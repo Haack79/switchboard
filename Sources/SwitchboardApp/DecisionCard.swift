@@ -140,6 +140,13 @@ struct DecisionCard: View {
     return item.source == .fallback && item.summary.isEmpty && item.options.isEmpty
   }
 
+  /// Whether the item's Details holds this card's call, so the card can
+  /// leave it out. An item from an older sbd has no call in its Details, and
+  /// its card then shows the call.
+  static func detailsHoldCall(cardSession: String, cardRef: String, of item: TriageItem, session: String) -> Bool {
+    cardSession == session && cardRef == item.ref && item.details.toolInput != nil
+  }
+
   private func summary(_ text: String) -> some View {
     MarkdownView(text: text)
   }
@@ -174,9 +181,11 @@ struct DecisionCard: View {
       let own = { (card: Card) in card.session == session.id && card.ref == item.ref }
       let cards = inbox.filter(own) + inbox.filter { !own($0) }
       GroupMessageBatch(cards: cards.filter { $0.kind == .send })
-      // Details holds the call and message text of the item's own card only.
       ForEach(cards) {
-        CardView(card: $0, draft: model.draft(for: $0), compact: own($0), offersTerminal: true)
+        CardView(
+          card: $0, draft: model.draft(for: $0),
+          compact: Self.detailsHoldCall(cardSession: $0.session, cardRef: $0.ref, of: item, session: session.id),
+          offersTerminal: true)
       }
     } else if !item.options.isEmpty {
       OptionList(session: session, item: item, takesShortcut: !item.hasDecisionList)
