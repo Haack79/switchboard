@@ -175,7 +175,7 @@ struct DecisionCard: View {
       MergeBatch(sessions: session.readyToMergeSessions(all: model.sessions))
     }
     if item.source == .card {
-      // Every other card shows its whole tool call, which an approval needs to see.
+      // An approval needs to see the whole tool call. A card leaves it out only when the item's Details shows it.
       let inbox = Card.inbox(session, all: model.sessions)
       // A chat's item can be a later card than a group message, so the item's card leads.
       let own = { (card: Card) in card.session == session.id && card.ref == item.ref }
