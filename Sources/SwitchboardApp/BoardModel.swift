@@ -200,6 +200,7 @@ final class BoardModel: ObservableObject {
   @Published var history = NavHistory(start: NavLocation(place: .inbox(nil), terminal: false))
   @Published var showingRecentPlaces = false
   var navigating = false
+  var activity = ActivityState()
   /// The last reply of the sessions the Inbox showed, read from their
   /// transcripts, by session id. `hook` is the `lastReply` that the read was for.
   @Published var replies: [String: (hook: String?, text: String)] = [:]
@@ -411,6 +412,11 @@ final class BoardModel: ObservableObject {
   /// Sends one request to sbd. Tests replace it.
   lazy var send: @Sendable (String, [String: JSON]) throws -> JSON = { [client = self.client] op, args in
     try client.call(op, args, timeout: 300)
+  }
+  /// Sends one request to sbd as the app quits. It gives up after 1 s, so a busy sbd can't hold the quit. Tests
+  /// replace it.
+  lazy var sendAtQuit: @Sendable (String, [String: JSON]) throws -> JSON = { [client = self.client] op, args in
+    try client.call(op, args, timeout: 1)
   }
   /// The undo manager that Edit > Undo reads for the session menu's actions. Tests replace it.
   var actionUndoManager: () -> UndoManager? = { NSApp.keyWindow?.undoManager ?? NSApp.mainWindow?.undoManager }
@@ -788,6 +794,7 @@ final class BoardModel: ObservableObject {
     if Bundle.main.bundleIdentifier != nil {
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
+    observeActivity()
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.refresh() }
@@ -814,7 +821,10 @@ final class BoardModel: ObservableObject {
       let issues = readFollowups ? try? client.call("issues", as: IssueList.self) : nil
       let usage = readUsage ? try? client.usage() : nil
       let removed = readRemoved ? try? client.call("removed-ls", as: [RemovedSession].self) : nil
+      let activity = readFollowups ? try? client.call("activity", ["counts": false], as: ActivityStatus.self) : nil
       Task { @MainActor in
+        if let activity { self.activityEnabled(activity.enabled) }
+        self.flushActivity()
         if let accounts, self.accounts != accounts { self.accounts = accounts }
         if let suggestions, self.suggestions != suggestions { self.suggestions = suggestions }
         if let proposals, self.planProposals != proposals { self.planProposals = proposals }
@@ -966,6 +976,7 @@ final class BoardModel: ObservableObject {
           if failed == nil { self.actionError = nil }
           then?(value)
         case .failure(let error):
+          self.recordError(op, error)
           if let failed { failed(error) } else { self.actionError = "\(op): \(error)" }
         }
         finally?()
@@ -1109,8 +1120,10 @@ final class BoardModel: ObservableObject {
 
   /// Sends `op` and selects the session whose id its answer holds.
   func performAndSelect(_ op: String, _ args: [String: JSON]) {
+    // The selection lands after sbd answers, when the command that started the navigation has returned.
+    let via = activity.navVia
     perform(op, args) { value in
-      if let id = value["id"]?.string { self.selectUnlisted(id) }
+      if let id = value["id"]?.string { self.withNavVia(via) { self.selectUnlisted(id) } }
     }
   }
 
@@ -1324,7 +1337,7 @@ final class BoardModel: ObservableObject {
     runHere: Bool = false, sent: (() -> Void)? = nil
   ) {
     guard sending.insert(id).inserted else { return }
-    var args: [String: JSON] = ["session": .string(id), "text": .string(text)]
+    var args: [String: JSON] = ["session": .string(id), "text": .string(text), "via": "field"]
     if let ref { args["ref"] = .string(ref) }
     if runHere { args["runHere"] = true }
     if !images.isEmpty { args["images"] = .array(images.map { Attachments.json(name: $0.name, data: $0.data) }) }
@@ -1340,7 +1353,7 @@ final class BoardModel: ObservableObject {
   /// first. A session that the app does not list is left alone.
   func reveal(_ id: String) {
     guard let session = summary(id) else { return }
-    showInSidebar(session)
+    withNavVia("notification") { showInSidebar(session) }
     showWindow?()
   }
 

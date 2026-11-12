@@ -28,7 +28,7 @@ extension BoardModel {
   func openFromSearch(_ id: String) {
     showingSearch = false
     guard let session = board.first(where: { $0.id == id }) else { return }
-    showInSidebar(session)
+    withNavVia("search") { showInSidebar(session) }
   }
 
   /// Selects the session as a sidebar click does and makes the sidebar show its row. A work session's collapsed

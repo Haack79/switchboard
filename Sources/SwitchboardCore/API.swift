@@ -24,6 +24,8 @@ public struct Response: Codable, Sendable {
 
 /// An error that sbd, sb, or the store reports with its message.
 public struct APIError: Error, CustomStringConvertible {
+  /// The message of the error that a call throws when sbd closes the socket before it answers.
+  public static let closed = "sbd closed the connection"
   public let description: String
   public init(_ description: String) { self.description = description }
 }
