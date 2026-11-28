@@ -1,5 +1,6 @@
 import Foundation
 import SwitchboardCore
+import os
 
 /// Finds each session's PR and polls GitHub for its state. One poll runs at
 /// a time, on `queue`. A poll reads the sessions from the service, asks

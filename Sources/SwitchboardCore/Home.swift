@@ -211,8 +211,6 @@ public struct Config: Codable, Equatable, Sendable {
       ssh, hosts, repos, repoRoots, branchPrefix, followupsFile,
       cleanupDeletes, supacode, removalDelaySeconds, conversationHintTokens
     case claudeConfigDirs, codexHomes, github, gitlab, depot, trunk, snapshotEvery, triage, autoContinue, usage, docket,
-      planUpdates,
-    case claudeConfigDirs, codexHomes, github, depot, trunk, snapshotEvery, triage, autoContinue, usage, docket,
       slack, planUpdates,
       quickAsk, managerSkills, sessionNames
     case manager

@@ -165,7 +165,7 @@ extension GitHubPoller {
       var req = request
       req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
       do {
-        return try transport(req)
+        return try client.transport(req)
       } catch {
         let until = nowMs() + 60_000
         gitlabHTTP.withLock { $0.unreachableUntil[host] = max($0.unreachableUntil[host] ?? 0, until) }

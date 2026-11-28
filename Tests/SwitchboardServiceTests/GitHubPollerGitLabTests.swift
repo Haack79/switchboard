@@ -5,7 +5,7 @@ import os
 
 @testable import SwitchboardService
 
-/// GitLab reads go through the poller's replaceable transport and a `glab` script, so a merge that
+/// GitLab reads go through the GitHub client's replaceable transport and a `glab` script, so a merge that
 /// drops the head sha, or a 500 treated as a missing merge request, fails here.
 @Suite struct GitHubPollerGitLabTests {
   private let page = "https://gitlab.com/acme/widgets/-/merge_requests/4"
@@ -16,7 +16,7 @@ import os
     let h = try PollerHarness(glabBody: strip)
     var header: String?
     var body: String?
-    h.poller.transport = { req in
+    h.poller.client.transport = { req in
       header = req.value(forHTTPHeaderField: "Authorization")
       body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
       return (200, [:], Data(#"{"state":"merged"}"#.utf8))
@@ -29,7 +29,7 @@ import os
   @Test func aFailedGlabFallsBackToConfigEnv() throws {
     let h = try PollerHarness(glabBody: "echo no >&2\nexit 1\n", env: ["GITLAB_TOKEN": "from-config"])
     var header: String?
-    h.poller.transport = { req in
+    h.poller.client.transport = { req in
       header = req.value(forHTTPHeaderField: "Authorization")
       return (200, [:], Data(#"{"state":"merged"}"#.utf8))
     }
@@ -42,7 +42,7 @@ import os
     let id = page
     h.poller.store(stored(id), comments: [], polled: 1)
     var calls = 0
-    h.poller.transport = { _ in
+    h.poller.client.transport = { _ in
       calls += 1
       return (500, [:], Data(#"{"message":"no"}"#.utf8))
     }
@@ -53,14 +53,14 @@ import os
 
   @Test func aMissingMergeRequestIsReportedGone() throws {
     let h = try signedIn()
-    h.poller.transport = { _ in (404, [:], Data()) }
+    h.poller.client.transport = { _ in (404, [:], Data()) }
     #expect(h.poller.readGitLab([page], now: 2) == [page])
   }
 
   @Test func anUnreachableHostIsSkippedUntilThePauseEnds() throws {
     let h = try signedIn()
     let calls = OSAllocatedUnfairLock(initialState: 0)
-    h.poller.transport = { _ in
+    h.poller.client.transport = { _ in
       calls.withLock { $0 += 1 }
       throw URLError(.cannotConnectToHost)
     }
@@ -80,7 +80,7 @@ import os
       h.service.entries["gl"] = Service.Entry(session: session("gl", cwd: gitlab))
       h.service.entries["gh"] = Service.Entry(session: session("gh", cwd: github))
     }
-    h.poller.transport = { req in
+    h.poller.client.transport = { req in
       let url = try #require(req.url)
       if url.host == "127.0.0.1" { throw APIError("github down") }
       return try gitlabReply(url)
