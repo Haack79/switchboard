@@ -52,6 +52,7 @@ import Testing
     let f = try folders(repos)
 
     let repository = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, f.listed[f.ids[$0]!]?.repository) })
+    let gitlabProject = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, f.listed[f.ids[$0]!]?.gitlabProject) })
     let keys = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, f.listed[f.ids[$0]!].flatMap(OrgFilter.key)) })
     let rows = try #require(JSON.parse(try f.sbd.sb("ls", "--json"))?.array)
     let posthog = try #require(rows.first { $0["id"]?.string == f.ids["posthog"] })
@@ -59,7 +60,7 @@ import Testing
 
     #expect(
       repository == [
-        "posthog": "PostHog/posthog", "fork": "haacked/fork", "gitlab": "acme/x", "plain": nil, "upstream-only": nil,
+        "posthog": "PostHog/posthog", "fork": "haacked/fork", "gitlab": nil, "plain": nil, "upstream-only": nil,
         "ssh-443": "PostHog/ssh",
       ])
     #expect(
@@ -67,6 +68,8 @@ import Testing
         "posthog": "posthog", "fork": "haacked", "gitlab": "acme", "plain": OrgFilter.localKey,
         "upstream-only": OrgFilter.localKey, "ssh-443": "posthog",
       ])
+    #expect(gitlabProject["gitlab"] == "acme/x")
+    #expect(gitlabProject["posthog"] == nil)
     #expect(posthog["repository"] == .string("PostHog/posthog"))
     #expect(posthog["repositoryRead"] == .bool(true))
     #expect(plain["repositoryRead"] == .bool(true))

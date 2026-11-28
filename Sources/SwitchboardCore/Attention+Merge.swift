@@ -67,9 +67,10 @@ extension SessionFacts {
   /// when sbd first saw the PR open and not a draft.
   public var readyToMergeSince: Int64? { pr?.approvedAt.flatMap(Transcript.milliseconds) ?? readySince }
 
-  /// How sbd lands the PR. A merge needs the poller to have read that the
-  /// repository has no `.trunk` folder and its base branch no merge queue,
-  /// because a merge that goes around a queue can't be undone.
+  /// How sbd lands the PR. A GitLab merge request always merges with a merge
+  /// commit. A GitHub merge needs the poller to have read that the repository
+  /// has no `.trunk` folder and its base branch no merge queue, because a
+  /// merge that goes around a queue can't be undone.
   public var mergeMethod: MergeMethod {
     if pr.map({ GitLab.isMR($0.id) }) == true { return .merge }
     if usesTrunk { return .trunk }

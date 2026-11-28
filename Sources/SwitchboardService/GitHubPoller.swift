@@ -28,23 +28,24 @@ final class GitHubPoller {
     var restPausedUntil: Int64 = 0
   }
   private let http = OSAllocatedUnfairLock(initialState: HTTPState())
-  /// The GitLab token for each host, and whether that host accepted it as a
-  /// personal access token rather than a bearer token. A request can run off
+  /// The GitLab token for each host, the rate-limit pause, and the time until
+  /// which a host that could not be reached is skipped. A request can run off
   /// `queue`, so the state sits behind a lock.
   struct GitLabHTTPState {
-    var credentials: [String: GitLabCredential] = [:]
+    var credentials: [String: String] = [:]
     var pausedUntil: Int64 = 0
-    var missingCLI = false
-  }
-  struct GitLabCredential {
-    var token: String
-    /// True when GitLab rejected `Authorization: Bearer` and accepted `PRIVATE-TOKEN`.
-    var privateToken: Bool
+    var unreachableUntil: [String: Int64] = [:]
+    /// Log lines already printed, so a missing glab or a dead host doesn't fill the log every poll.
+    var logged: Set<String> = []
   }
   /// Visible to `GitHubPoller+GitLab.swift`. `private` would hide it from that file.
   let gitlabHTTP = OSAllocatedUnfairLock(initialState: GitLabHTTPState())
-  /// GitLab project ids by `host` and lowercased project path. Lookups run on `queue`.
-  var gitlabProjectIDs: [String: Int] = [:]
+  /// A GitLab project's id and default branch, by `host` and lowercased project path. Lookups run on `queue`.
+  struct GitLabProjectInfo {
+    var id: Int
+    var defaultBranch: String?
+  }
+  var gitlabProjects: [String: GitLabProjectInfo] = [:]
   /// The requests and points since sbd started. `send` and `request` can run off `queue`, so the counts sit
   /// behind a lock.
   private let usage = OSAllocatedUnfairLock(initialState: GitHubUsage(since: nowMs()))
@@ -332,8 +333,15 @@ final class GitHubPoller {
     interest.keys.formUnion(dependencyKeys(sessions))
     interest.keys.formUnion(planKeys())
     targets = targets.filter { interest.keys.contains($0.key) }
+    // GitLab lookup and read stay outside this catch. A GitHub rate limit or a
+    // missing gh token must not leave merge requests on the last poll.
     do {
       try lookUp(all: all, now: now, interest: interest, stats: &stats)
+    } catch {
+      failure = "\(error)"
+      logLine("github: \(error)")
+    }
+    do {
       // A requested PR, such as an edge that `recordDependencies` kept, is read at once, as a new wait's PR is.
       var waited = waitedOn(interest)
       for id in requested { waited.created[id] = max(waited.created[id] ?? 0, now) }
@@ -353,8 +361,8 @@ final class GitHubPoller {
       try checkDeploys(
         deployTargets(interest) + edgeDeployTargets(sessions, now: now), all: all, now: now, stats: &stats)
     } catch {
-      failure = "\(error)"
       logLine("github: \(error)")
+      if failure == nil { failure = "\(error)" }
     }
     let depotError = refreshDepot(all: all, now: now, stats: &stats)
     let issuesError = refreshIssues(all: all, now: now, stats: &stats)
@@ -591,9 +599,15 @@ final class GitHubPoller {
     var found: [PRKey: String?] = [:]
     let gitlabKeys = keys.filter(\.isGitLab)
     if !gitlabKeys.isEmpty { found.merge(lookUpGitLab(Array(gitlabKeys))) { $1 } }
+    var githubError: Error?
     for chunk in GitHub.chunks(Array(keys.filter { !$0.isGitLab }), size: GitHub.lightChunkSize) {
-      let (query, variables) = GitHub.lookupQuery(chunk)
-      found.merge(GitHub.parseLookup(try request(query, variables, stats: &stats), chunk)) { $1 }
+      do {
+        let (query, variables) = GitHub.lookupQuery(chunk)
+        found.merge(GitHub.parseLookup(try request(query, variables, stats: &stats), chunk)) { $1 }
+      } catch {
+        githubError = error
+        break
+      }
     }
     stats.lookups = keys.count
     for key in interest.keys { if let result = found[key] { targets[key] = Target(prId: result, lookedUp: now) } }
@@ -609,6 +623,7 @@ final class GitHubPoller {
       }
       tracked[id] = t
     }
+    if let githubError { throw githubError }
   }
 
   /// Reads the due PRs in chunks, one request after another, then the
@@ -643,22 +658,29 @@ final class GitHubPoller {
     }
     var stacked: [String] = []
     var gone: Set<String> = []
+    var githubError: Error?
     for chunk in GitHub.chunks(ids.filter { !GitLab.isMR($0) }) {
       let before = stats
       var parsed = false
       // A request that throws still cost what `send` counted, so the split keeps it.
       defer { count(chunk, from: before, to: stats, countsReads: parsed) }
-      let (read, notFound) = GitHub.parseStatus(
-        try request(GitHub.statusQuery, idsVariable(chunk), stats: &stats), chunk)
-      gone.formUnion(notFound)
-      for (pr, comments) in read {
-        // A PR whose base query fails keeps the merged base that `store` carried over.
-        store(pr, comments: comments.filter { GitHub.bodyAuthors.contains($0.author) }, polled: now)
-        if pr.base != pr.defaultBranch { stacked.append(pr.id) }
+      do {
+        let (read, notFound) = GitHub.parseStatus(
+          try request(GitHub.statusQuery, idsVariable(chunk), stats: &stats), chunk)
+        gone.formUnion(notFound)
+        for (pr, comments) in read {
+          // A PR whose base query fails keeps the merged base that `store` carried over.
+          store(pr, comments: comments.filter { GitHub.bodyAuthors.contains($0.author) }, polled: now)
+          if pr.base != pr.defaultBranch { stacked.append(pr.id) }
+        }
+        stats.polled += read.count
+        parsed = true
+      } catch {
+        githubError = error
+        break
       }
-      stats.polled += read.count
-      parsed = true
     }
+    // A GitHub failure still reads the merge requests that this poll already found.
     gone.formUnion(readGitLab(gitlabIDs, now: now))
     for (id, var t) in tracked {
       if let prId = t.branch.prId, gone.contains(prId) {
@@ -694,6 +716,7 @@ final class GitHubPoller {
     for (key, target) in targets {
       if let prId = target.prId, gone.contains(prId) { targets[key] = Target(prId: nil, lookedUp: now) }
     }
+    if let githubError { throw githubError }
     for chunk in GitHub.chunks(stacked) {
       let before = stats
       defer { count(chunk, from: before, to: stats, countsReads: false) }

@@ -10,19 +10,28 @@ final class PollerHarness {
   let service: Service
   let poller: GitHubPoller
 
-  init() throws {
+  init(glabBody: String? = nil, env: [String: String] = [:]) throws {
     home = Home(path: try makeShortTempFolder())
     let gh = "\(home.path)/gh"
     try "#!/bin/sh\necho token\n".write(toFile: gh, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh)
-    let config: JSON = [
+    var config: [String: JSON] = [
       "claude": "/usr/bin/false", "github": ["gh": .string(gh), "url": "http://127.0.0.1:9", "pollSeconds": 0],
       "depot": ["enabled": false], "trunk": ["path": .string("\(home.path)/trunk")],
     ]
-    try config.text.write(toFile: home.config, atomically: true, encoding: .utf8)
+    if let glabBody {
+      let glab = "\(home.path)/glab"
+      try "#!/bin/sh\n\(glabBody)\n".write(toFile: glab, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: glab)
+      config["gitlab"] = .object(["glab": .string(glab)])
+    }
+    if !env.isEmpty { config["env"] = .object(env.mapValues { .string($0) }) }
+    let configJSON = JSON.object(config)
+    try configJSON.text.write(toFile: home.config, atomically: true, encoding: .utf8)
     service = try Service(home: home, sbPath: "/usr/bin/true")
     poller = GitHubPoller(
-      service: service, settings: service.config.github, depot: service.config.depot, trunk: service.config.trunk)
+      service: service, settings: service.config.github, depot: service.config.depot, trunk: service.config.trunk,
+      gitlab: service.config.gitlab)
     service.github = poller
   }
 

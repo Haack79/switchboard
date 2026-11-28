@@ -217,7 +217,14 @@ public final class Service {
   /// or nil when it names none, with the time of the lookup. sbd reads a
   /// checkout without one again after `checkoutRetryMs`. `failed` marks a
   /// lookup where git couldn't read the checkout, which also stores nil.
-  var repositories: [SitePath: (repository: String?, readMs: Int64, failed: Bool)] = [:]
+  /// The GitHub owner/name and GitLab project path that a checkout's origin names.
+  struct CheckoutOrigin {
+    var github: String?
+    var gitlab: String?
+    var readMs: Int64
+    var failed: Bool
+  }
+  var repositories: [SitePath: CheckoutOrigin] = [:]
   /// The checkouts whose origin a lookup off the queue is reading.
   var repositoryLookups: Set<SitePath> = []
   /// Each session's folded skill listing and the transcript it was read
@@ -1244,26 +1251,39 @@ public final class Service {
     try worktreeEntries(repo, at: site).first { try site.samePath($0.path, path) }
   }
 
-  /// The owner/name, or GitLab project path, that the origin remote of
-  /// `checkout` names. This returns nil until a lookup off the queue has read it.
+  /// The GitHub owner/name that the origin remote of `checkout` names. This
+  /// returns nil until a lookup off the queue has read it, and nil when
+  /// origin is not on GitHub.
   func repository(_ checkout: String, of s: Session) -> String? {
+    cachedOrigin(checkout, of: s)?.github
+  }
+
+  /// The GitLab project path that the origin remote of `checkout` names.
+  func gitlabProject(_ checkout: String, of s: Session) -> String? {
+    cachedOrigin(checkout, of: s)?.gitlab
+  }
+
+  /// Starts a lookup of the origin remote when the last one is missing or old, and returns what it stored.
+  private func cachedOrigin(_ checkout: String, of s: Session) -> CheckoutOrigin? {
     let site = self.site(for: s)
     let key = SitePath(checkout, at: site)
     if let known = repositories[key],
-      known.repository != nil || !GitHub.elapsed(since: known.readMs, Self.checkoutRetryMs, now: nowMs())
+      known.github != nil || known.gitlab != nil
+        || !GitHub.elapsed(since: known.readMs, Self.checkoutRetryMs, now: nowMs())
     {
-      return known.repository
+      return known
     }
     if repositoryLookups.insert(key).inserted {
       DispatchQueue.global().async { [self] in
         let result = try? site.machine.run(site.git(), ["-C", checkout, "remote", "get-url", "origin"])
         let url = result?.status == 0 ? result?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let hosts = config.gitlab.hostSet
-        let repository = url.flatMap { GitHub.repo(remoteURL: $0) ?? GitLab.project(remoteURL: $0, extraHosts: hosts) }
+        let github = url.flatMap { GitHub.repo(remoteURL: $0) }
+        let gitlab = url.flatMap { GitLab.project(remoteURL: $0, extraHosts: hosts) }
         // git exits 2 when the checkout has no origin remote, and 128 when it can't read the checkout.
         let failed = result.map { $0.status != 0 && $0.status != 2 } ?? true
         queue.async { [self] in
-          repositories[key] = (repository, nowMs(), failed)
+          repositories[key] = CheckoutOrigin(github: github, gitlab: gitlab, readMs: nowMs(), failed: failed)
           repositoryLookups.remove(key)
         }
       }
@@ -2966,6 +2986,7 @@ public final class Service {
     if s.kind == .work {
       out.checkout = checkout(s)
       out.repository = out.checkout.flatMap { repository($0, of: s) }
+      out.gitlabProject = out.checkout.flatMap { gitlabProject($0, of: s) }
       if repositoryRead(s, checkout: out.checkout) { out.repositoryRead = true }
     }
     out.parent = s.parent

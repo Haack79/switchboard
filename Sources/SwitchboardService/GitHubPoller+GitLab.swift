@@ -2,9 +2,10 @@ import Foundation
 import SwitchboardCore
 
 /// Looks up and reads GitLab merge requests. The token comes from `glab`, or
-/// from `GITLAB_TOKEN` for the host that variable applies to. A failure of
-/// one merge request is logged and skipped, so a GitLab problem doesn't drop
-/// the GitHub reads in the same poll.
+/// from `GITLAB_TOKEN` in config.json's `env`, or from the process environment
+/// for the host that variable applies to. A failure of one merge request is
+/// logged and skipped. GitHub's own requests are caught around this, so a
+/// GitHub failure doesn't drop the merge requests in the same poll.
 extension GitHubPoller {
   /// The node id of each key's merge request, or nil when the project has
   /// none. A key whose request failed is left out, so the next poll asks again.
@@ -45,7 +46,12 @@ extension GitHubPoller {
           continue
         }
         let approvals = gitlabApprovals(ref)
-        guard let pr = GitLab.pullRequest(mr: json, approvals: approvals, host: ref.host, project: ref.project) else {
+        let project = try gitlabProject(ref.host, ref.project)
+        guard
+          let pr = GitLab.pullRequest(
+            mr: json, approvals: approvals, host: ref.host, project: ref.project,
+            defaultBranch: project?.defaultBranch)
+        else {
           continue
         }
         store(pr, comments: [], polled: now)
@@ -69,13 +75,9 @@ extension GitHubPoller {
   }
 
   private func gitlabBranchID(host: String, project: String, branch: String, source: String) throws -> String? {
-    let sourceID: Int?
-    if source.lowercased() == project.lowercased() {
-      sourceID = nil
-    } else {
-      sourceID = try gitlabProjectID(host: host, project: source)
-      if sourceID == nil { return nil }
-    }
+    // The source project is the one the session pushes to. Another fork can
+    // have an open merge request from a branch of the same name.
+    guard let sourceID = try gitlabProject(host, source)?.id else { return nil }
     let opened = try gitlabMergeRequests(host: host, project: project, branch: branch, state: "opened")
     let list =
       opened.isEmpty
@@ -105,18 +107,20 @@ extension GitHubPoller {
     return list
   }
 
-  /// The source project's id, or nil when GitLab has no such project. The id
-  /// is cached for the life of this sbd.
-  private func gitlabProjectID(host: String, project: String) throws -> Int? {
+  /// The project's id and default branch, or nil when GitLab has no such
+  /// project. Both are cached for the life of this sbd. The default branch
+  /// is what blocks a merge request that targets another branch.
+  private func gitlabProject(_ host: String, _ project: String) throws -> (id: Int, defaultBranch: String?)? {
     let key = "\(host)\n\(project.lowercased())"
-    if let id = gitlabProjectIDs[key] { return id }
+    if let info = gitlabProjects[key] { return (info.id, info.defaultBranch) }
     let (status, json) = try gitlabGET(host, "projects/\(GitLab.pathID(project))")
     if status == 404 { return nil }
     guard status == 200, let id = json?["id"]?.int else {
       throw APIError("GitLab \(host) projects/\(project) answered \(status) \(GitHub.message(json))")
     }
-    gitlabProjectIDs[key] = id
-    return id
+    let info = GitLabProjectInfo(id: id, defaultBranch: json?["default_branch"]?.string)
+    gitlabProjects[key] = info
+    return (info.id, info.defaultBranch)
   }
 
   /// The approvals object, or nil when the read failed. A 404 means the
@@ -145,6 +149,9 @@ extension GitHubPoller {
     throws -> (Int, JSON?)
   {
     if gitlabHTTP.withLock({ $0.pausedUntil }) > nowMs() { throw APIError("paused after a GitLab rate limit") }
+    if gitlabHTTP.withLock({ $0.unreachableUntil[host] ?? 0 }) > nowMs() {
+      throw APIError("GitLab \(host) is unreachable")
+    }
     guard let url = gitlabURL(host, path, query) else { throw APIError("bad GitLab url \(host) \(path)") }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
     request.httpMethod = method
@@ -153,25 +160,27 @@ extension GitHubPoller {
       request.httpBody = Data(body.text.utf8)
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     }
-    let credential = try gitlabCredential(host)
-    func attempt(_ privateToken: Bool) throws -> (Int, [String: String], Data) {
+    let token = try gitlabCredential(host)
+    func attempt(_ token: String) throws -> (Int, [String: String], Data) {
       var req = request
-      if privateToken {
-        req.setValue(credential.token, forHTTPHeaderField: "PRIVATE-TOKEN")
-      } else {
-        req.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+      req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+      do {
+        return try transport(req)
+      } catch {
+        let until = nowMs() + 60_000
+        gitlabHTTP.withLock { $0.unreachableUntil[host] = max($0.unreachableUntil[host] ?? 0, until) }
+        throw error
       }
-      return try transport(req)
     }
-    var (status, headers, data) = try attempt(credential.privateToken)
+    var (status, headers, data) = try attempt(token)
+    // A 401 drops the cached token and asks glab once more. GitLab accepts a
+    // personal access token and an OAuth token as Bearer. If glab returns the
+    // same token, the read stays unauthorized until the stored token changes.
     if status == 401 {
-      let flipped = !credential.privateToken
       gitlabHTTP.withLock { $0.credentials[host] = nil }
-      (status, headers, data) = try attempt(flipped)
-      if status != 401 {
-        gitlabHTTP.withLock {
-          $0.credentials[host] = GitLabCredential(token: credential.token, privateToken: flipped)
-        }
+      if let fresh = gitlabToken(host), fresh != token {
+        gitlabHTTP.withLock { $0.credentials[host] = fresh }
+        (status, headers, data) = try attempt(fresh)
       }
     }
     if status == 429 {
@@ -202,42 +211,77 @@ extension GitHubPoller {
     CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
   }
 
-  private func gitlabCredential(_ host: String) throws -> GitLabCredential {
+  private func gitlabCredential(_ host: String) throws -> String {
     if let cached = gitlabHTTP.withLock({ $0.credentials[host] }) { return cached }
     guard let token = gitlabToken(host) else {
       throw APIError("no GitLab token for \(host); run `glab auth login`")
     }
-    let credential = GitLabCredential(token: token, privateToken: false)
-    gitlabHTTP.withLock { $0.credentials[host] = credential }
-    return credential
+    gitlabHTTP.withLock { $0.credentials[host] = token }
+    return token
   }
 
-  /// `glab config get token` for the host, else `GITLAB_TOKEN` when that
-  /// variable applies to the host. glab's own lookup reads the environment
-  /// first, then the global config that `glab auth login` writes.
+  /// What `glab config get token` did. A failure is not the same as a missing
+  /// command or a blank line, so each one is logged on its own.
+  private enum GlabToken {
+    case value(String)
+    case missing
+    case failed(String)
+    case empty
+  }
+
+  /// `glab config get token` for the host, else a token from config.json's
+  /// `env`, else the process environment when that variable applies to the
+  /// host. glab is run without `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, and
+  /// `OAUTH_TOKEN`, because it would print the environment's token for every
+  /// host and skip the host check below.
   private func gitlabToken(_ host: String) -> String? {
-    if let glab = findExecutable(gitlab.glab),
-      let result = try? runCommand(glab, ["config", "get", "token", "--host", host]), result.status == 0
-    {
-      let token = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !token.isEmpty, !token.contains(where: \.isWhitespace) { return token }
-    } else if findExecutable(gitlab.glab) == nil {
-      let warn = gitlabHTTP.withLock { state -> Bool in
-        if state.missingCLI { return false }
-        state.missingCLI = true
-        return true
-      }
-      if warn {
-        logLine(
-          "gitlab: can't find \(gitlab.glab); merge requests aren't read until glab is installed and signed in")
-      }
+    switch glabToken(host) {
+    case .value(let token):
+      return token
+    case .missing:
+      logGitLabOnce(
+        "missing",
+        "gitlab: can't find \(gitlab.glab); merge requests aren't read until glab is installed and signed in")
+    case .failed(let problem):
+      logGitLabOnce("glab-failed \(host)", "gitlab: glab config get token --host \(host) failed: \(problem)")
+    case .empty:
+      logGitLabOnce("glab-empty \(host)", "gitlab: glab printed no token for \(host)")
     }
     return gitlabTokenFromEnvironment(host)
   }
 
-  /// `GITLAB_TOKEN` applies to gitlab.com, or to the host `GITLAB_HOST` names.
+  private func glabToken(_ host: String) -> GlabToken {
+    guard let glab = findExecutable(gitlab.glab) else { return .missing }
+    var env = ProcessInfo.processInfo.environment
+    for key in ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] { env[key] = nil }
+    guard let result = try? runCommand(glab, ["config", "get", "token", "--host", host], env: env) else {
+      return .failed("couldn't run \(gitlab.glab)")
+    }
+    guard result.status == 0 else { return .failed(result.problem) }
+    let token = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    if token.isEmpty || token.contains(where: \.isWhitespace) { return .empty }
+    return .value(token)
+  }
+
+  private func logGitLabOnce(_ key: String, _ line: String) {
+    let first = gitlabHTTP.withLock { state -> Bool in
+      if state.logged.contains(key) { return false }
+      state.logged.insert(key)
+      return true
+    }
+    if first { logLine(line) }
+  }
+
+  /// `GITLAB_TOKEN` in config.json's `env` applies first. The launchd agent
+  /// sets only `SB_HOME`, so it never sees the user's shell. The process
+  /// environment is the fallback. The token applies to gitlab.com, or to the
+  /// host `GITLAB_HOST` names.
   private func gitlabTokenFromEnvironment(_ host: String) -> String? {
-    let env = ProcessInfo.processInfo.environment
+    if let token = gitlabToken(in: service.config.env, host: host) { return token }
+    return gitlabToken(in: ProcessInfo.processInfo.environment, host: host)
+  }
+
+  private func gitlabToken(in env: [String: String], host: String) -> String? {
     let named = env["GITLAB_HOST"] ?? env["GITLAB_URI"] ?? env["GL_HOST"]
     let applies = named.map { gitlabHost($0) == host } ?? (host == "gitlab.com")
     guard applies else { return nil }

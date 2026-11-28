@@ -18,7 +18,8 @@ import Testing
   {
     try sbd.waitFor("the checkouts", fetch: { try sbd.client.sessions() }) { all in
       all.allSatisfy {
-        (!inGit.contains($0.id) || $0.checkout != nil) && (!withOrigin.contains($0.id) || $0.repository != nil)
+        (!inGit.contains($0.id) || $0.checkout != nil)
+          && (!withOrigin.contains($0.id) || $0.repository != nil || $0.gitlabProject != nil)
       }
     }
     .filter { ids.contains($0.id) }
@@ -93,10 +94,12 @@ import Testing
   }
 
   @Test(arguments: [
-    ("no origin", nil as String?, nil as String?),
-    ("a GitLab origin", "https://gitlab.com/acme/beta.git", "acme/beta"),
+    ("no origin", nil as String?, nil as String?, nil as String?),
+    ("a GitLab origin", "https://gitlab.com/acme/beta.git", nil, "acme/beta"),
   ])
-  func givesTheRepositoryOfAGitHubOrGitLabOrigin(_ name: String, _ origin: String?, _ repository: String?) throws {
+  func givesTheRepositoryOfAGitHubOrGitLabOrigin(
+    _ name: String, _ origin: String?, _ repository: String?, _ gitlab: String?
+  ) throws {
     let sbd = try Instance()
     let beta = try sbd.makeRepo("beta", origin: origin)
     let external = try new(sbd, try sbd.addWorktree(beta, "feat-b"), "external")
@@ -104,12 +107,14 @@ import Testing
     // A checkout with a GitHub origin, read after the one under test.
     let control = try new(
       sbd, try sbd.makeRepo("gamma", origin: "https://github.com/acme/gamma.git"), "control")
-    let withOrigin = Set([control.id] + (repository == nil ? [] : [external.id, main.id]))
+    let named = repository != nil || gitlab != nil
+    let withOrigin = Set([control.id] + (named ? [external.id, main.id] : []))
 
     let sessions = try listed(
       sbd, [external.id, main.id, control.id], inGit: [external.id, main.id, control.id], withOrigin: withOrigin)
 
     #expect(sessions.map(\.repository) == [repository, repository, "acme/gamma"])
+    #expect(sessions.map(\.gitlabProject) == [gitlab, gitlab, nil])
   }
 
   @Test func keepsTheRepositoryOfAnSbdWorktreeWhoseFolderIsGone() throws {

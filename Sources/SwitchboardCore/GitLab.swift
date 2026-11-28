@@ -107,7 +107,9 @@ public enum GitLab {
   /// lookup asked, so the stored repo matches the branch key. `approvals` is
   /// the approvals endpoint, or nil when that read failed. A nil read leaves
   /// the review decision unread, so the next poll tries again.
-  public static func pullRequest(mr: JSON, approvals: JSON?, host: String, project: String) -> PullRequest? {
+  public static func pullRequest(
+    mr: JSON, approvals: JSON?, host: String, project: String, defaultBranch: String? = nil
+  ) -> PullRequest? {
     guard let number = mr["iid"]?.int, number > 0 else { return nil }
     let canonical = page(host: host, project: project, number: number)
     let review = review(of: approvals)
@@ -116,7 +118,7 @@ public enum GitLab {
       title: mr["title"]?.string ?? "", state: state(of: mr),
       draft: mr["draft"]?.bool == true || mr["work_in_progress"]?.bool == true,
       head: mr["source_branch"]?.string ?? "", headSha: mr["sha"]?.string ?? "",
-      base: mr["target_branch"]?.string ?? "", defaultBranch: nil, mergeable: mergeable(of: mr),
+      base: mr["target_branch"]?.string ?? "", defaultBranch: defaultBranch, mergeable: mergeable(of: mr),
       reviewDecision: review.decision, verdicts: review.verdicts, labels: labels(of: mr), checks: checks(of: mr),
       mergedAt: mr["merged_at"]?.string, closedAt: mr["closed_at"]?.string,
       mergeCommit: mr["merge_commit_sha"]?.string,
@@ -126,13 +128,19 @@ public enum GitLab {
   /// Whether GitLab can merge the branch. A conflict or a needed rebase is
   /// the conflicting state the board shows. A status GitLab is still
   /// computing is unknown, so the poller reads the merge request again soon.
-  /// Anything else, including a review or a pipeline that still blocks the
-  /// merge, is mergeable: those show through the review decision and the checks.
+  /// A status that blocks the merge for another reason, such as an open
+  /// discussion, is unknown too: treating it as mergeable would show Ready
+  /// to merge and then fail at the Merge button. A review or a pipeline
+  /// shows through the review decision and the checks when the status itself
+  /// is `mergeable`.
   public static func mergeable(of mr: JSON) -> Mergeable {
     switch mr["detailed_merge_status"]?.string {
+    case "mergeable":
+      return .mergeable
     case "conflict", "need_rebase":
       return .conflicting
-    case "unchecked", "checking", "preparing", "approvals_syncing", "checking_merge_request_status":
+    case "unchecked", "checking", "preparing", "approvals_syncing", "checking_merge_request_status",
+      "discussions_not_resolved", "blocked_status", "requested_changes":
       return .unknown
     case nil:
       switch mr["merge_status"]?.string {
@@ -141,7 +149,7 @@ public enum GitLab {
       default: return .unknown
       }
     default:
-      return .mergeable
+      return .unknown
     }
   }
 
@@ -174,7 +182,10 @@ public enum GitLab {
 
   /// The review decision from the approvals endpoint. No required approval
   /// and no approval leaves the decision empty and marked as read, which the
-  /// board treats as no review needed. An approval that wasn't required still counts.
+  /// board treats as no review needed. An approval that wasn't required still
+  /// counts. Approvals still owed, including one approval of two, stay
+  /// required: one name in `approved_by` is not enough while `approvals_left`
+  /// is above zero.
   static func review(of approvals: JSON?) -> (decision: ReviewDecision?, read: Bool?, verdicts: [Review]) {
     guard let approvals, approvals != .null else { return (nil, nil, []) }
     let required = approvals["approvals_required"]?.int ?? 0
@@ -183,8 +194,16 @@ public enum GitLab {
       guard let name, !name.isEmpty else { return nil }
       return Review(author: name, state: "APPROVED")
     }
+    let left: Int
+    if let stated = approvals["approvals_left"]?.int {
+      left = stated
+    } else if approvals["approved"]?.bool == true {
+      left = 0
+    } else {
+      left = max(0, required - users.count)
+    }
+    if left > 0 { return (.reviewRequired, true, users) }
     if approvals["approved"]?.bool == true || !users.isEmpty { return (.approved, true, users) }
-    if required > 0 { return (.reviewRequired, true, []) }
     return (nil, true, [])
   }
 }

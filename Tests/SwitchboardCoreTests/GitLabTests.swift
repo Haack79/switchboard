@@ -119,10 +119,41 @@ import Testing
     #expect(pr?.base == "main")
     #expect(pr?.checks == "PENDING")
     #expect(pr?.mergeable == .mergeable)
+    #expect(pr?.defaultBranch == nil)
     #expect(pr?.reviewDecision == .reviewRequired)
     #expect(pr?.reviewDecisionRead == true)
     #expect(pr?.author == "ada")
     #expect(pr?.labels == ["bug"])
+  }
+
+  @Test func oneApprovalOfTwoStillNeedsReview() {
+    let pr = GitLab.pullRequest(
+      mr: mr(iid: 3, state: "opened", source: 1, pipeline: "success", detailed: "mergeable"),
+      approvals: [
+        "approvals_required": 2, "approvals_left": 1, "approved": false,
+        "approved_by": [["user": ["username": "ada"]]],
+      ], host: "gitlab.com", project: "acme/widgets")
+    #expect(pr?.reviewDecision == .reviewRequired)
+    #expect(pr?.verdicts == [Review(author: "ada", state: "APPROVED")])
+  }
+
+  @Test func anUnresolvedDiscussionIsNotMergeable() {
+    let pr = GitLab.pullRequest(
+      mr: mr(iid: 4, state: "opened", source: 1, pipeline: "success", detailed: "discussions_not_resolved"),
+      approvals: ["approvals_required": 0, "approved": true], host: "gitlab.com", project: "acme/widgets")
+    #expect(pr?.mergeable == .unknown)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "blocked_status"]) == .unknown)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "requested_changes"]) == .unknown)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "not_open"]) == .unknown)
+  }
+
+  @Test func theProjectsDefaultBranchBlocksAStackedMergeRequest() {
+    let pr = GitLab.pullRequest(
+      mr: mr(iid: 5, state: "opened", source: 1, pipeline: "success", detailed: "mergeable", target: "feature"),
+      approvals: ["approvals_required": 0, "approved": true], host: "gitlab.com", project: "acme/widgets",
+      defaultBranch: "main")
+    #expect(pr?.base == "feature")
+    #expect(pr?.defaultBranch == "main")
   }
 
   @Test func anApprovalAndAFailedPipelineShowOnThePullRequest() {
@@ -159,11 +190,13 @@ import Testing
   }
 
   private func mr(
-    iid: Int, state: String, source: Int, pipeline: String? = nil, detailed: String? = nil, draft: Bool = false
+    iid: Int, state: String, source: Int, pipeline: String? = nil, detailed: String? = nil, draft: Bool = false,
+    target: String = "main"
   ) -> JSON {
     var object: [String: JSON] = [
       "iid": .number(Double(iid)), "state": .string(state), "title": "Fix it", "draft": .bool(draft),
-      "source_branch": "haacked/x", "target_branch": "main", "sha": "abc", "source_project_id": .number(Double(source)),
+      "source_branch": "haacked/x", "target_branch": .string(target), "sha": "abc",
+      "source_project_id": .number(Double(source)),
       "web_url": .string("https://gitlab.com/acme/widgets/-/merge_requests/\(iid)"),
       "author": ["username": "ada"], "labels": [["name": "bug"]], "merged_at": "2026-01-02T00:00:00Z",
       "merge_commit_sha": "def",

@@ -131,7 +131,7 @@ extension Service {
   /// nil when GitLab merged it. The request names the head commit, so a push
   /// that landed after the session became Ready to merge is refused.
   private func runGitLabMerge(_ pr: PullRequest) -> String? {
-    guard let github else { return "GitLab isn't configured" }
+    guard let github else { return "sbd has no GitHub poller" }
     do {
       try github.mergeGitLab(pr)
       return nil

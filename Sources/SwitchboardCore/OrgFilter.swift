@@ -101,7 +101,9 @@ public struct OrgFilter: KeyFilter {
   static func owner(of s: SessionSummary) -> String? {
     guard s.kind == .work else { return nil }
     if let docket = s.docket { return DocketRef(docket.pullRequest)?.org ?? localKey }
-    if let repo = s.repository ?? (s.repoFolder == nil ? s.pr?.repo : nil) ?? s.followup?.repository {
+    if let repo = s.repository ?? s.gitlabProject ?? (s.repoFolder == nil ? s.pr?.repo : nil)
+      ?? s.followup?.repository
+    {
       let owner = GitHub.ownerAndName(repo).owner
       if !owner.isEmpty { return owner }
     }

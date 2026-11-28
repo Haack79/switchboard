@@ -25,6 +25,14 @@ private func landablePR(
   return pr
 }
 
+/// A merge request whose repository hasn't been read for Trunk or a merge queue. An MR still merges.
+private func gitlabMergeRequest() -> PullRequest {
+  var pr = landablePR(trunkConfig: nil, mergeQueue: nil)
+  pr.id = "https://gitlab.com/acme/widgets/-/merge_requests/12"
+  pr.url = pr.id
+  return pr
+}
+
 /// A PR whose repository merges by `method`.
 private func landablePR(_ method: MergeMethod) -> PullRequest {
   switch method {
@@ -231,6 +239,7 @@ extension MergeMethodTests {
       ("trunk folder unread", landablePR(trunkConfig: nil), [], .unknown),
       ("merge queue unread", landablePR(mergeQueue: nil), [], .unknown),
       ("nothing read", landablePR(trunkConfig: nil, mergeQueue: nil), [], .unknown),
+      ("GitLab merge request", gitlabMergeRequest(), [], .merge),
     ])
     func mergeMethodFollowsWhatThePollerRead(
       _ label: String, _ pr: PullRequest, _ comments: [PRComment], _ method: MergeMethod
