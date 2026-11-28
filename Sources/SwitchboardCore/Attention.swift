@@ -140,6 +140,10 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// Whether the folder no longer exists, as the poller found when its count
   /// failed. A count that failed for another reason leaves this false.
   public var folderGone = false
+  /// Whether the folder's HEAD is on a remote's default branch, as the poller last found it for a work session
+  /// that never had a PR. A `worktree` event without the field reads false. A turn that starts resets it to false
+  /// until the poller's next count.
+  public var headOnDefault = false
   /// What the cleanup checks of the last `worktree` event found.
   public var cleanupChecked: CleanupStatus?
   /// The removal that a `cleanup` event recorded.
@@ -156,17 +160,18 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// The id of the last Stop event, which keys the turn's triage summary.
   public var lastStop: Int64 = 0
   /// The summary of the turn that ended at `lastStop`, once a `triage` event
-  /// recorded it.
-  public var triage: TriageSummary?
+  /// recorded it. The box keeps `SessionFacts` small enough for the server threads' stacks.
+  public var triage: Box<TriageSummary>?
   /// The card that the session wrote with `sb summary set` during its
-  /// current turn, and the id of its event.
-  public var sessionSummary: TriageSummary?
+  /// current turn, and the id of its event. The box keeps `SessionFacts` small enough for the server threads'
+  /// stacks.
+  public var sessionSummary: Box<TriageSummary>?
   public var sessionSummaryId: Int64 = 0
   /// Whether the turn of `sessionSummary` has ended at a main Stop. The next main Stop drops the card.
   public var sessionSummaryStopped = false
   /// The model's summary of the PR for the merge card, from the last
-  /// `mergeBrief` event that has one.
-  public var mergeBrief: MergeBrief?
+  /// `mergeBrief` event that has one. The box keeps `SessionFacts` small enough for the server threads' stacks.
+  public var mergeBrief: Box<MergeBrief>?
   /// When sbd called the model for a summary, within the last hour.
   public var summaryCalls: [Int64] = []
   /// When the user last sent the session a prompt or answered its card, or 0.
@@ -176,16 +181,28 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public func lastSeen(viewed: Int64) -> Int64 { max(lastTouched, viewed) }
   /// When sbd continued the session on its own, within the last hour.
   public var autoContinues: [Int64] = []
+  /// The main session's last turn, when it ended in a StopFailure and no prompt or Stop came after it. The box
+  /// keeps `SessionFacts` small enough for the server threads' stacks.
+  public var turnFailure: Box<TurnFailure>?
+  /// When sbd tried to continue a turn that stopped on a failed login, within the last hour. A send that failed
+  /// counts too.
+  public var loginResumes: [Int64] = []
+  /// When sbd last delivered the message that continues a turn that stopped on a failed login.
+  public var loginResumeSent: Int64?
   /// The PRs that the session's open PR waits on, as the poller last found them.
   public var dependencies: [Dependency] = []
   /// What a docket row's `docket` events say.
   public var docket = DocketStatus()
   /// The last merge that sbd ran.
   public var merge: MergeAttempt?
-  /// The last review request that sbd ran.
-  public var reviewRequest: ReviewRequestAttempt?
+  /// The last review request that sbd ran. The box keeps `SessionFacts` small enough for the server threads' stacks.
+  public var reviewRequest: Box<ReviewRequestAttempt>?
   /// The Inbox item that the user acknowledged during this turn.
   public var acknowledgment: Acknowledgment?
+  /// When sbd recorded the last `ack`. Unlike `acknowledgment`, it outlasts the turn.
+  public var lastAcknowledged: Int64?
+  /// The `lastAcknowledged` before the last `ack`, which an `unack` puts back. It holds only one earlier time.
+  public var ackBeforeLast: Int64?
   /// The user's snooze of the session, from the last `snooze` event, until
   /// `unsnooze` or, once it ended, until the user acts on the session.
   public var snooze: Snooze?
@@ -208,6 +225,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public var heldAsk: Box<DecisionAsk>?
   /// What sbd found for each draft's reply target.
   public var draftReplies = DraftReplyFacts()
+  /// The `GroupContext.fingerprint` of the group context that the session last heard, from its launch or from a
+  /// change notice. An empty string means the session was in no group. Nil before the first `group_context_heard`.
+  public var groupContextHeard: String?
   /// The ref of the item whose decisions the last accepted submit sent.
   /// It matters only while that item is the session's item.
   public var submittedDecisionsRef: String?
@@ -230,6 +250,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// The links of known kinds that sbd found in the session's prompts and sent Slack messages, in first-sighting
   /// order.
   public var links: [ExternalLink] = []
+  /// When the user last opened each page from Switchboard, keyed by `ExternalLink.pageKey` of its URL, from
+  /// `link-opened` events.
+  public var linkOpened: [String: Int64] = [:]
   /// The operator's `needsYou` reports that the user has not answered or acknowledged, oldest first.
   public var openReports: [OperatorReport] = []
   /// The reports that the latest `ack` closed, oldest first. An `unack` reopens them. It is empty while a report
@@ -410,8 +433,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       lastReply = d["last_assistant_message"]?.string
       promptSinceReply = false
     case "StopFailure", "idle":
-      // An API or usage limit error ends the turn without a Stop. So does
-      // Escape, which sbd finds out from `claude agents` and records as idle.
+      // An API, login, or usage limit error ends the turn without a Stop. So
+      // does Escape, which sbd finds out from `claude agents` and records as
+      // idle. `applyTurnFailure` keeps the error.
       endTurn()
     case "skill_blocked":
       // Claude Code sends no Stop after it blocks a prompt. A subagent's blocked call leaves the main call running.
@@ -464,6 +488,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     case "worktree":
       dirty = d["dirty"]?.int
       folderGone = d["gone"]?.bool ?? false
+      headOnDefault = d["onDefault"]?.bool ?? false
       cleanupChecked = d["cleanup"].map { CleanupStatus(blocker: $0.string) }
     case "cleanup":
       let kept = d["branch_removed"]?.bool == false ? d["branch"]?.string : nil
@@ -473,7 +498,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     case "merge":
       merge = try? JSONCoding.convert(event.data, to: MergeAttempt.self)
     case ReviewRequestAttempt.event:
-      reviewRequest = try? JSONCoding.convert(event.data, to: ReviewRequestAttempt.self)
+      reviewRequest = (try? JSONCoding.convert(event.data, to: ReviewRequestAttempt.self)).map(Box.init)
+    case GroupContext.heardEvent:
+      groupContextHeard = d["context"]?.string
     default:
       break
     }
@@ -485,6 +512,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     applyDecisions(event, turnEnded: turnEnded)
     applyDraftReplies(event)
     applyAutoContinue(event, userPrompt: userPrompt)
+    applyTurnFailure(event)
     applyAcknowledgment(event, promptsBefore: promptsBefore)
     applySnooze(event, before: snoozeBefore, touchedBefore: touchedBefore)
     applyRequest(event, userPrompt: userPrompt, turnEnded: turnEnded)
@@ -515,6 +543,8 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       turnRunning = true
       turnStarted = t
       acknowledgment = nil
+      // The turn can commit, so a session without a PR waits for the poller's next count before it reads Done.
+      headOnDefault = false
       if let s = snooze, !s.isActive(at: t) { snooze = nil }
     }
   }
@@ -603,6 +633,8 @@ public struct Verdict: Equatable, Sendable {
   public var savedAtAsk = false
   /// True for a verdict that the operator's routed asks or waits gave. Its item has source `.report`.
   public var fromOperator = false
+  /// True for the Needs you of a turn that a failed login stopped. An acknowledgment does not move it to Waiting.
+  public var loginFailed = false
 
   public static func == (a: Verdict, b: Verdict) -> Bool { a.state == b.state && a.reason == b.reason }
 }
@@ -719,6 +751,8 @@ public enum Attention {
       return v
     }
     if let ask { return ask }
+    // No wait, PR rule, or held wait may hide a turn that a failed login stopped.
+    if !facts.turnRunning, let v = loginFailureVerdict(facts) { return v }
     if let v = finishedPR(session, facts, now: now) { return v }
     if facts.turnRunning { return workingVerdict(facts, now: now) }
     let idle = idleRules(session, facts, now: now, stateOf: stateOf)
@@ -747,6 +781,7 @@ public enum Attention {
       }
       return Verdict(state: .needsYou, reason: "give it a first prompt")
     }
+    if let v = finishedWithoutPR(session, facts, now: now) { return v }
     if let v = blockedPR(facts, stateOf: stateOf) { return v }
     if let v = openPR(facts) { return v }
     if let v = awaitingReview(facts) { return v }

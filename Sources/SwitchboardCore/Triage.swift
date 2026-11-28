@@ -386,7 +386,7 @@ extension SessionFacts {
       dropSessionSummary()
     case Triage.sessionEvent:
       guard let card = try? JSONCoding.convert(event.data, to: TriageSummary.self) else { return }
-      sessionSummary = card
+      sessionSummary = Box(card)
       sessionSummaryId = event.id
       // A card recorded after its turn's Stop belongs to that ended turn.
       sessionSummaryStopped = !turnRunning
@@ -395,7 +395,7 @@ extension SessionFacts {
       guard lastStop != 0, event.data["stop"]?.int.map(Int64.init) == lastStop, event.data["error"] == nil,
         event.data["skipped"] == nil
       else { return }
-      triage = try? JSONCoding.convert(event.data, to: TriageSummary.self)
+      triage = (try? JSONCoding.convert(event.data, to: TriageSummary.self)).map(Box.init)
     default:
       break
     }
@@ -485,11 +485,11 @@ public enum Triage {
 
   /// Whether a card of this kind stops the session's turn until the user
   /// answers it. A send card does not: the turn goes on, and the card expires.
-  /// An MCP server request does, because the conversation ends its turn to
-  /// wait for the server.
+  /// An MCP server request and a script proposal do, because the session ends its turn to
+  /// wait for the user's decision.
   static func blocks(_ kind: Card.Kind) -> Bool {
     switch kind {
-    case .permission, .question, .trust, .mcp: true
+    case .permission, .question, .trust, .mcp, .script: true
     case .send: false
     }
   }
@@ -551,14 +551,14 @@ public enum Triage {
     } else if let card = facts.cards.first {
       item = cardItem(card)
       item.ref = card.ref
-    } else if let own = facts.sessionSummary, let ref = sessionSummaryRef(facts) {
+    } else if let own = facts.sessionSummary?.value, let ref = sessionSummaryRef(facts) {
       item = TriageItem(own, source: .session, ref: ref)
       if verdict.source != .reply { addRule(verdict, to: &item) }
     } else if !fromReply(facts, verdict) {
       item = ruleItem(verdict)
       item.ref = ruleRef(item.title)
     } else {
-      item = facts.triage.map { TriageItem($0, source: .summary) } ?? fallbackItem(facts.lastReply ?? "", verdict)
+      item = facts.triage.map { TriageItem($0.value, source: .summary) } ?? fallbackItem(facts.lastReply ?? "", verdict)
       item.ref = "stop:\(facts.lastStop)"
     }
     return item
@@ -675,6 +675,16 @@ public enum Triage {
         ], source: .card,
         details: TriageDetails(
           openByDefault: true, toolInput: .init(tool: card.tool, text: card.mcpRequest?.reason ?? "")))
+    case .script:
+      // Allow stores a command that runs with no permission prompt, so neither option is the default.
+      let proposal = card.scriptProposal?.value
+      return TriageItem(
+        title: title(card.reason), kind: .approval, summary: proposal.map(scriptSummary) ?? "",
+        options: [TriageOption(label: "Allow", action: .allow), TriageOption(label: "Deny", action: .deny)],
+        source: .card,
+        details: TriageDetails(
+          openByDefault: true, toolInput: .init(tool: card.tool, text: proposal?.command ?? ""),
+          notes: proposal.map(scriptNotes) ?? []))
     case .permission:
       return TriageItem(
         title: title(card.reason), kind: .approval, summary: permissionSummary(card),
@@ -699,6 +709,21 @@ public enum Triage {
         summary: card.questions.map(\.question).joined(separator: " "), options: options,
         multiSelect: only?.multiSelect ?? false, source: .card)
     }
+  }
+
+  /// What a script proposal's item says it does: where and how often the command runs.
+  static func scriptSummary(_ p: ScriptProposal) -> String {
+    return
+      "Claude asks to \(p.whatText) in \(p.targetName) (\(codeSpan(p.folder))), \(p.timingText). Nothing runs until you allow it."
+  }
+
+  /// The proposal's reason, the command that an edit replaces, and the note about code in the session's folder.
+  static func scriptNotes(_ p: ScriptProposal) -> [String] {
+    var notes: [String] = []
+    if !p.reason.isEmpty { notes.append("Reason: \(p.reason)") }
+    if let before = p.before { notes.append("Replaces: \(before.command.printable)") }
+    notes.append(ScriptProposal.worktreeNote)
+    return notes
   }
 
   static func ruleItem(_ verdict: Verdict) -> TriageItem {
@@ -928,13 +953,13 @@ public enum Triage {
     }
   }
 
-  /// How the Inbox, the menu bar, and a notification name the session. A
-  /// group chat goes by its group's current name, and a Manager conversation
-  /// says that it is one.
+  /// How the Inbox, the menu bar, and a notification name the session. A group chat with the default name of its
+  /// group goes by that name. Another chat of the group adds its own name after it. A Manager conversation says that
+  /// it is one.
   public static func inboxName(_ s: SessionSummary, groupName: String?) -> String {
     switch s.kind {
     case .work: s.name
-    case .chat: groupName.map { Chat.name(group: $0) } ?? s.name
+    case .chat: groupName.map { Chat.title(group: $0, name: s.name) } ?? s.name
     case .manager: s.name == Manager.name ? s.name : "Manager: \(s.name)"
     case .operator: "Background follow-through"
     }
@@ -1000,7 +1025,7 @@ public struct TriageSettings: Codable, Equatable, Sendable {
   /// Goes to every work session and group chat as `--append-system-prompt`. A Manager conversation and the
   /// operator get their own prompt instead. Empty turns it off.
   public var systemPrompt =
-    "\(TriageSettings.choiceGuidance) The exception is a turn that ends with three or more separate decisions of your own for the user: list them in your reply, then write them with `sb summary set` and its decisions field, and don't call AskUserQuestion. Don't write decisions for a list of work you finished. `sb summary help` shows the format. When you write a reply to a comment or review on your GitHub PR for the user to post, put it in `sb summary set` as a draft with `replyTo` set to the comment's `html_url` from `gh api`, copied as is. Leave `replyTo` out if you don't have that URL. Don't post the reply yourself, because the user's Post button in the Inbox is the approval. \(ChildQuestions.guidance) \(ChildChanges.guidance) \(SessionLink.guidance) \(BranchSwitch.guidance)"
+    "\(TriageSettings.choiceGuidance) The exception is a turn that ends with three or more separate decisions of your own for the user: list them in your reply, then write them with `sb summary set` and its decisions field, and don't call AskUserQuestion. Don't write decisions for a list of work you finished. `sb summary help` shows the format. When you write a reply to a comment or review on your GitHub PR for the user to post, put it in `sb summary set` as a draft with `replyTo` set to the comment's `html_url` from `gh api`, copied as is. Leave `replyTo` out if you don't have that URL. Don't post the reply yourself, because the user's Post button in the Inbox is the approval. \(ChildQuestions.guidance) \(ChildChanges.guidance) \(SessionLink.guidance) \(BranchSwitch.guidance) \(EventSubscriptions.guidance)"
 
   /// The rule that the default `systemPrompt` starts with. A Manager conversation gets it alone.
   public static let choiceGuidance =

@@ -63,7 +63,8 @@ private func watched(
   _ id: String, cwd: String, at site: any SessionSite, configDir: String, facts: SessionFacts = SessionFacts()
 ) -> GitHubPoller.Watched {
   GitHubPoller.Watched(
-    id: id, cwd: cwd, claudeSessionId: "u-\(id)", configDir: configDir, site: site, branch: nil, facts: facts)
+    id: id, cwd: cwd, claudeSessionId: "u-\(id)", configDir: configDir, site: site, branch: nil, kind: .work,
+    facts: facts)
 }
 
 private func remoteSession(_ id: String, cwd: String = "/srv/repo", host: String? = "mini") -> Session {
@@ -457,7 +458,7 @@ private let listedPR = FakeGraphQL.PR(id: "PR_77", repo: "secret/listed", number
     ]
     try withReadyService(host: ["repos": ["Secret/Listed": "~/listed"]], config: config) { _, service, facts in
       let p = poller(service)
-      p.transport = github.answer
+      p.client.transport = github.answer
       try body(service, p, facts)
     }
   }
@@ -900,6 +901,7 @@ func withReadyService(
   private struct SpentFor: QuotaBudget {
     let account: String
     func hasBudget(account: String) -> Bool { account != self.account }
+    func loginWorks(account: String, since: Int64) -> Bool { false }
   }
 
   @Test(.timeLimit(.minutes(1)))

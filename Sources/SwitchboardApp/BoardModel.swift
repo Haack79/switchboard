@@ -29,13 +29,13 @@ enum MainView: CaseIterable {
     }
   }
 
-  /// The key that, with ⌘, shows the view from the View menu.
-  var shortcutKey: Character {
+  /// The View menu's shortcut that shows the view.
+  var shortcut: AppShortcut {
     switch self {
-    case .inbox: "1"
-    case .board: "2"
-    case .issues: "3"
-    case .loops: "4"
+    case .inbox: .showInbox
+    case .board: .showBoard
+    case .issues: .showIssues
+    case .loops: .showLoops
     }
   }
 }
@@ -147,9 +147,14 @@ final class BoardModel: ObservableObject {
   private(set) var loopEditorOpening = 0
   /// A loop editor's save is on its way to sbd, so a second Save would add a second loop.
   @Published var savingLoop = false
+  /// The Output sheet's run log, or nil while the sheet is closed.
+  @Published var loopOutput: LoopOutput?
+  /// The open shortcuts overlay.
+  @Published var shortcutsOverlay: ShortcutsOverlayRequest?
   var presentingSheet: Bool {
     newSession != nil || showingImport || showingSearch || showingDoneRemoval || quickAsk != nil
       || pickingSnoozeTime != nil || pickingPauseTime != nil || editingNotes != nil || loopEditor != nil
+      || renaming != nil || shortcutsOverlay != nil || loopOutput != nil
   }
   func openNewSession(group: String? = nil, parent: String? = nil) {
     newSession = NewSessionRequest(group: group, parent: parent)
@@ -177,6 +182,11 @@ final class BoardModel: ObservableObject {
   @Published var terminalFocus: String?
   /// The session whose empty Message Claude field shows under its terminal. A field with a draft always shows.
   @Published var revealedMessageField: String?
+  /// The session whose session view shows, in the detail column or beside the Inbox. The toolbar leaves out Import
+  /// Sessions while one shows, so that the session's own items fit at 1024 pt.
+  @Published var shownSession: String?
+  /// The session view that set `shownSession`. Two views of one session can overlap while one replaces the other.
+  var shownSessionOwner: ObjectIdentifier?
   /// The session whose Message Claude field takes keyboard focus when it shows. The field clears it.
   @Published var messageFieldFocus: String?
   /// The Board's open cards as it last drew them. BoardView keeps it current. The Go menu's ⌘T state and
@@ -200,6 +210,10 @@ final class BoardModel: ObservableObject {
   @Published var itemContexts: [String: ItemContext] = [:]
   /// Each Manager conversation's last messages, by session id, read while its status strip shows.
   @Published var chatLogs: [String: [ChatMessage]] = [:]
+  /// The transcripts that ⌘K read, by session id, with the `lastActivity` of the session when they were read.
+  private var searchTranscripts: [String: (lastActivity: Int64, transcript: SessionSearch.Transcript)] = [:]
+  /// The last ⌘K transcript read. The next read waits for it.
+  private var transcriptReads: Task<[String: SessionSearch.Transcript], Never>?
   /// Each Manager conversation's last `manager-mcp` answer, by session id, read while its pane shows.
   @Published var mcpAnswers: [String: ManagerMCPAnswer] = [:]
   /// The commands that each session's claude takes after `/`, by session id, read when a message field's list opens.
@@ -228,6 +242,8 @@ final class BoardModel: ObservableObject {
   @Published var pickingPauseTime: String?
   /// The session whose notes the Notes… sheet of a session row's context menu shows.
   @Published var editingNotes: String?
+  /// The id of the conversation whose Rename sheet shows.
+  @Published var renaming: String?
   /// Follow-ups whose start is on its way to sbd. Their Start buttons stay
   /// disabled until sbd replies, because making a worktree can take seconds.
   @Published var starting: Set<String> = []
@@ -270,8 +286,10 @@ final class BoardModel: ObservableObject {
   @Published var checkingDrafts: Set<String> = []
   /// sbd's refusal of a draft's last post or check, by reply key.
   @Published var draftErrors: [String: String] = [:]
-  /// Whether the sidebar shows the archived Manager conversations.
+  /// Whether the sidebar shows its archived conversations.
   @Published var showingArchive = false
+  /// The groups whose conversations column shows its Archive.
+  @Published var shownChatArchives: Set<String> = []
   /// The sidebar sections that the user collapsed. Follow-ups that haven't
   /// started can number in the hundreds, so their section starts collapsed.
   @Published var collapsed: Set<AttentionState> = [.notStarted]
@@ -341,8 +359,17 @@ final class BoardModel: ObservableObject {
   @Published var liveCap: Int?
   /// Whether new sessions start in auto mode, as sbd last answered it, or nil before the Settings window reads it.
   @Published var defaultAutoMode: Bool?
+  /// Whether new sessions open a shell, as sbd last answered it, or nil before the Settings window reads it.
+  @Published var openShellByDefault: Bool?
   /// sbd's refusal of the last change in Settings ▸ General. The tab shows it instead of the main window's banner.
   @Published var settingsError: String?
+  /// Where sbd learns of PR changes, for the GitHub row of Settings ▸ General.
+  @Published var prSources: PRUpdatesRow.Read = .loading
+  /// Whether a read of sbd's sources runs.
+  var prSourcesLoading = false
+  /// `sources` waits for sbd's GitHub poll to finish, which can take seconds. Its reads therefore run apart from the
+  /// session list and the Settings writes.
+  let sourcesWork = DispatchQueue(label: "switchboard.sources")
   /// The Settings ▸ General writes that sbd hasn't answered yet, by op. A reply applies only when no newer write of
   /// its op is pending, so an older answer doesn't undo a newer click.
   var pendingSettingWrites: [String: Int] = [:]
@@ -621,6 +648,12 @@ final class BoardModel: ObservableObject {
     sessions.filter { $0.kind == .manager }.sorted(by: Manager.newestFirst)
   }
 
+  /// The Manager conversations and group chats that the sidebar's Conversations section lists, newest activity first.
+  /// The group filter hides the chats of a hidden group.
+  var sidebarConversations: [SessionSummary] {
+    sessions.filter(\.kind.isUserConversation).sorted(by: Manager.newestFirst)
+  }
+
   /// The Manager conversation that the toolbar's Manager icon names while one waits on the user.
   var waitingManager: SessionSummary? { managers.first { ChatMark($0).needsMeReason != nil } }
 
@@ -646,10 +679,25 @@ final class BoardModel: ObservableObject {
   /// group. The Manager has its own sidebar row. A group's Board row opens its chat.
   var workBoard: [SessionSummary] { board.filter { $0.kind == .work } }
 
-  /// The group's chat, or nil before its first start.
-  /// It reads every listed session, because the group filter can hide the chat.
-  func chat(of group: String) -> SessionSummary? {
-    allSessions.first { !$0.isBeingRemoved && $0.kind == .chat && $0.chat == group }
+  /// The group's most recent conversation, or nil before its first start.
+  func chat(of group: String) -> SessionSummary? { Self.chat(of: group, in: allSessions) }
+
+  /// The group's conversations in sbd's order. It reads every listed session, because the group filter can hide a
+  /// chat.
+  func chats(of group: String) -> [SessionSummary] { Self.chats(of: group, in: allSessions) }
+
+  /// The group's chats in `sessions` in `Chat.Order`, as sbd orders them. It leaves out a chat that sbd is removing.
+  static func chats(of group: String, in sessions: [SessionSummary]) -> [SessionSummary] {
+    sessions.filter { isChat($0, of: group) }.sorted { Chat.Order($0) < Chat.Order($1) }
+  }
+
+  /// The first chat of `chats(of:in:)`.
+  static func chat(of group: String, in sessions: [SessionSummary]) -> SessionSummary? {
+    sessions.lazy.filter { isChat($0, of: group) }.min { Chat.Order($0) < Chat.Order($1) }
+  }
+
+  private static func isChat(_ s: SessionSummary, of group: String) -> Bool {
+    !s.isBeingRemoved && s.kind == .chat && s.chat == group
   }
 
   /// The current name of the group that the chat manages, or nil for any other session.
@@ -657,6 +705,10 @@ final class BoardModel: ObservableObject {
     guard let group = s.chat else { return nil }
     return groups.first { $0.id == group }?.name
   }
+
+  /// The title of the session's row in the sidebar's Conversations section: the chat's group and name for a group
+  /// chat, else the session's name.
+  func conversationTitle(_ s: SessionSummary) -> String { s.kind == .chat ? inboxName(s) : s.name }
 
   /// How the Inbox, the menu bar, and a notification name the session.
   func inboxName(_ s: SessionSummary) -> String { Triage.inboxName(s, groupName: groupName(of: s)) }
@@ -712,10 +764,11 @@ final class BoardModel: ObservableObject {
 
   var selected: SessionSummary? { board.first { $0.id == selection } }
 
-  /// True while the sidebar has no rows and sbd answers. It is false when the filters or the search field hide
+  /// True while the sidebar has no work sessions and no conversations and sbd answers. The Conversations header
+  /// still shows then. It is false when the filters or the search field hide
   /// every work session, because the sidebar then says so instead.
   var sidebarIsEmpty: Bool {
-    workBoard.isEmpty && managers.isEmpty && unreachable == nil && !filterHidesAllWork
+    workBoard.isEmpty && sidebarConversations.isEmpty && unreachable == nil && !filterHidesAllWork
   }
 
   /// The main view while no session is selected, else nil.
@@ -783,15 +836,16 @@ final class BoardModel: ObservableObject {
     return (Result { try sessions() }, more)
   }
 
-  /// Whether two lists differ only in `lastActivity`, which sbd bumps on every
-  /// hook event. Publishing for it would redraw every view each second. The
-  /// hover card shows `lastActivity`, so its "active" time can lag until
-  /// another shown field changes.
+  /// Whether two lists differ only in the `lastActivity` of sessions other than Manager conversations and group
+  /// chats. sbd bumps `lastActivity` on every hook event, and publishing for it would redraw every view each second.
+  /// The hover card shows `lastActivity`, so a work session's "active" time can lag until another shown field
+  /// changes. A conversation's `lastActivity` orders its group's chats and the Manager sidebar, so a change to it
+  /// counts.
   private func sameShown(_ a: [SessionSummary], _ b: [SessionSummary]) -> Bool {
     a.count == b.count
       && zip(a, b).allSatisfy { old, new in
         var old = old
-        old.lastActivity = new.lastActivity
+        if !new.kind.isUserConversation { old.lastActivity = new.lastActivity }
         return old == new
       }
   }
@@ -825,6 +879,8 @@ final class BoardModel: ObservableObject {
       // A hidden session keeps its drafts.
       let open = Set(list.flatMap { $0.cards.map(\.id) })
       drafts = drafts.filter { open.contains($0.key) }
+      // Before the prune, which drops the group keys.
+      messageDrafts.moveGroupDrafts { BoardModel.chat(of: $0, in: list)?.id }
       messageDrafts.prune(
         keeping: Set(list.map(MessageDrafts.key)).union(MessageDrafts.decisionKeys(list))
           .union(MessageDrafts.replyKeys(list)).union(MessageDrafts.operatorAnswerKeys(list)))
@@ -1012,28 +1068,35 @@ final class BoardModel: ObservableObject {
   /// Opens the most recent Manager conversation, or starts the first one, and
   /// selects it. With `new`, it starts a conversation, which its first prompt names.
   func openManager(new: Bool = false) {
-    perform("manager", new ? ["new": true] : [:]) { value in
-      if let id = value["id"]?.string { self.selectUnlisted(id) }
-    }
+    performAndSelect("manager", new ? ["new": true] : [:])
   }
 
   /// Selects the operator. sbd creates it when none exists, and resumes a stopped one.
   func openOperator() {
-    perform("operator", [:]) { value in
-      if let id = value["id"]?.string { self.selectUnlisted(id) }
-    }
+    performAndSelect("operator", [:])
   }
 
-  /// Selects the group's chat. The first time, it starts the chat. A chat
+  /// Starts another conversation in the group and selects it.
+  func newChat(_ group: String) {
+    performAndSelect("chat", ["group": .string(group), "new": true])
+  }
+
+  /// Renames the session. sbd refuses an empty name, so a name of only white space sends nothing.
+  func rename(_ id: String, to name: String) {
+    let name = name.trimmed
+    guard !name.isEmpty else { return }
+    perform("rename", ["session": .string(id), "name": .string(name)])
+  }
+
+  /// Selects the group's most recent conversation. The first time, it starts the chat. A chat
   /// that exists resumes only when the user sends it a message or shows its terminal.
   func openChat(_ group: String) {
     if let chat = chat(of: group) {
+      openArchive(of: chat)
       selection = chat.id
       return
     }
-    perform("chat", ["group": .string(group)]) { value in
-      if let id = value["id"]?.string { self.selectUnlisted(id) }
-    }
+    performAndSelect("chat", ["group": .string(group)])
   }
 
   /// Selects a session that sbd just made, which the next refresh lists.
@@ -1041,6 +1104,13 @@ final class BoardModel: ObservableObject {
     navigate {
       pendingSelection = id
       selection = id
+    }
+  }
+
+  /// Sends `op` and selects the session whose id its answer holds.
+  func performAndSelect(_ op: String, _ args: [String: JSON]) {
+    perform(op, args) { value in
+      if let id = value["id"]?.string { self.selectUnlisted(id) }
     }
   }
 
@@ -1077,11 +1147,12 @@ final class BoardModel: ObservableObject {
   static let startNowHelp =
     "Start claude now. When the live cap is full, sbd stops the lowest-priority idle session to make room."
   func setDone(_ id: String, _ done: Bool) { perform("done", ["session": .string(id), "done": .bool(done)]) }
-  /// Sets the group's description, or clears it when `text` is blank. The
-  /// Board shows the new text before sbd answers. It returns false when it
+  /// Saves the description field's draft as the group's description, or clears it when the draft is blank. `opened`
+  /// is the text that the field opened with. A draft that still matches it sends nothing, even when sbd's text
+  /// changed while the field was open. The Board shows the new text before sbd answers. It returns false when it
   /// refuses the text, such as text over the length limit.
   @discardableResult
-  func describeGroup(_ id: String, _ text: String) -> Bool {
+  func describeGroup(_ id: String, _ text: String, opened: String?) -> Bool {
     guard let index = groups.firstIndex(where: { $0.id == id }) else { return true }
     let clean: String?
     do {
@@ -1090,16 +1161,17 @@ final class BoardModel: ObservableObject {
       actionError = "\(error)"
       return false
     }
-    guard clean != groups[index].description else { return true }
+    guard clean != opened else { return true }
     groups[index].description = clean
     groups[index].descriptionBy = nil
     if let clean {
-      perform("group-describe", ["group": .string(id), "text": .string(clean)])
+      perform("group-describe", ["group": .string(id), "text": .string(clean), "by": .string(Author.you.rawValue)])
     } else {
       perform("group-describe", ["group": .string(id), "clear": true])
     }
     return true
   }
+
   /// The ids, in the given order, that `moveToGroup` would move to `group`: each names a work session on the
   /// Board that is not already in that lane. None qualify when sbd didn't list `group`.
   func movableIDs(_ ids: [String], to group: String?) -> [String] {
@@ -1638,8 +1710,7 @@ final class BoardModel: ObservableObject {
   func loadChatLog(_ session: String) {
     let send = send
     poller.async {
-      let messages = try? JSONCoding.convert(
-        send("chat-log", ["session": .string(session)]), to: [ChatMessage].self)
+      let messages = Self.chatMessages(send, ["session": .string(session)])
       Task { @MainActor in
         if let messages, self.chatLogs[session] != messages {
           self.chatLogs[session] = messages
@@ -1647,6 +1718,57 @@ final class BoardModel: ObservableObject {
       }
     }
   }
+
+  /// The recent messages of the archived Manager conversations among `sessions`, for ⌘K, by session id. It reads
+  /// the `searchedTranscriptCount` most recent ones. It reads a transcript again only when its session's
+  /// `lastActivity` changed. A failed or empty read leaves that conversation out. The reads run off the main thread and off
+  /// `poller`, so they never delay a refresh. Each call starts after the previous call finishes, so two opens never
+  /// read at once and the second one reuses what the first one read.
+  func archivedTranscripts(for sessions: [SessionSummary]) async -> [String: SessionSearch.Transcript] {
+    let previous = transcriptReads
+    let call = Task {
+      _ = await previous?.value
+      return await self.readArchivedTranscripts(for: sessions)
+    }
+    transcriptReads = call
+    return await call.value
+  }
+
+  private func readArchivedTranscripts(for sessions: [SessionSummary]) async -> [String: SessionSearch.Transcript] {
+    let archived = sessions.filter { $0.kind == .manager && $0.activity?.archived == true }
+      .sorted(by: Manager.newestFirst).prefix(Self.searchedTranscriptCount)
+    let current = Dictionary(uniqueKeysWithValues: archived.map { ($0.id, $0.lastActivity) })
+    searchTranscripts = searchTranscripts.filter { current[$0.key] == $0.value.lastActivity }
+    let stale = archived.filter { searchTranscripts[$0.id] == nil }.map { ($0.id, $0.lastActivity) }
+    if !stale.isEmpty {
+      let send = send
+      let read = await Task.detached {
+        var read: [String: (lastActivity: Int64, transcript: SessionSearch.Transcript)] = [:]
+        for (id, lastActivity) in stale {
+          let args: [String: JSON] = ["session": .string(id), "limit": .number(Double(Self.searchedMessageCount))]
+          // `chat-log` answers an empty list when it cannot read the transcript. An archived conversation always has
+          // messages, so an empty answer counts as a failed read and the next open tries again.
+          guard let messages = Self.chatMessages(send, args), !messages.isEmpty else { continue }
+          read[id] = (lastActivity, SessionSearch.Transcript(messages.map(\.text)))
+        }
+        return read
+      }.value
+      searchTranscripts.merge(read) { $1 }
+    }
+    return searchTranscripts.mapValues(\.transcript)
+  }
+
+  /// The messages that `chat-log` answers for `args`, or nil when the read fails.
+  nonisolated static func chatMessages(
+    _ send: @Sendable (String, [String: JSON]) throws -> JSON, _ args: [String: JSON]
+  ) -> [ChatMessage]? {
+    try? JSONCoding.convert(send("chat-log", args), to: [ChatMessage].self)
+  }
+
+  /// How many archived conversations ⌘K searches the transcripts of.
+  nonisolated static let searchedTranscriptCount = 100
+  /// How many of a conversation's last messages ⌘K searches. `chat-log` reads from the end of the transcript.
+  nonisolated static let searchedMessageCount = 50
 
   /// Reads the commands that the session's claude takes after `/`. A failed read keeps the stored rows, which the
   /// message field shows while sbd answers. `then` gets the rows that sbd answered, or nil when the read failed.
@@ -1723,11 +1845,26 @@ final class BoardModel: ObservableObject {
   func clearWait(_ session: String, wait: String) {
     let key = Self.clearingWaitKey(session, wait)
     guard clearingWaits.insert(key).inserted else { return }
-    perform(
-      "clear-wait", ["session": .string(session), "wait": .string(wait)],
-      then: { _ in self.waitErrors[session] = nil },
-      failed: { self.waitErrors[session] = "\($0)" },
+    performWaitRequest(
+      "clear-wait", ["session": .string(session), "wait": .string(wait)], session: session,
       finally: { self.clearingWaits.remove(key) })
+  }
+
+  /// Asks sbd to read a reply wait's thread first at its next Slack poll. A refusal shows in the wait panel, not in
+  /// the error banner.
+  func checkWait(session: String, wait: String) {
+    performWaitRequest(
+      "wait-check", ["session": .string(session), "wait": .string(wait), "by": .string(Author.you.rawValue)],
+      session: session)
+  }
+
+  /// Sends a request about one of the session's waits. Its refusal goes to the session's wait panel.
+  private func performWaitRequest(
+    _ op: String, _ args: [String: JSON], session: String, finally: (() -> Void)? = nil
+  ) {
+    perform(
+      op, args, then: { _ in self.waitErrors[session] = nil }, failed: { self.waitErrors[session] = "\($0)" },
+      finally: finally)
   }
 
   /// Whether sbd has not yet answered the Clear wait of this wait.
@@ -1742,14 +1879,12 @@ final class BoardModel: ObservableObject {
   func loadBlockSources(_ session: String, then done: @escaping @MainActor @Sendable (BlockSources) -> Void) {
     let send = send
     poller.async {
-      let messages = try? JSONCoding.convert(
-        send(
-          "chat-log",
-          [
-            "session": .string(session), "role": .string(ChatMessage.Role.assistant.rawValue),
-            "limit": .number(Double(Self.blockSourceMessageCount)),
-          ]),
-        to: [ChatMessage].self)
+      let messages = Self.chatMessages(
+        send,
+        [
+          "session": .string(session), "role": .string(ChatMessage.Role.assistant.rawValue),
+          "limit": .number(Double(Self.blockSourceMessageCount)),
+        ])
       let sources = BlockSources(messages: (messages ?? []).reversed().map(\.text))
       Task { @MainActor in done(sources) }
     }
@@ -1864,12 +1999,28 @@ final class BoardModel: ObservableObject {
   /// Sends `link-rm` for a session's link and `group-link-rm` for a group's. sbd deletes a link that someone added
   /// and hides a link that it found. When it deletes a session's added link, it also hides a found link to the same
   /// page.
-  func removeLink(_ row: LinkRows.Row) {
+  func removeLink(_ row: LinkRows.Row) { removeLink(row.link.id, of: row.owner) }
+
+  /// Removes the link with the id `link` from its session or group, as `removeLink(_:)` does for a row.
+  func removeLink(_ link: String, of owner: LinkRows.Owner) {
     let by = JSON.string(Author.you.rawValue)
-    switch row.owner {
-    case .session(let id): perform("link-rm", ["session": .string(id), "link": .string(row.link.id), "by": by])
-    case .group(let id): perform("group-link-rm", ["group": .string(id), "link": .string(row.link.id), "by": by])
+    switch owner {
+    case .session(let id): perform("link-rm", ["session": .string(id), "link": .string(link), "by": by])
+    case .group(let id): perform("group-link-rm", ["group": .string(id), "link": .string(link), "by": by])
     }
+  }
+
+  /// Records an Open of a session's link, which clears a Slack link's new-reply mark. The Open button opens the URL
+  /// itself. sbd keeps no Open time for a group's own link, so that Open sends nothing. `at` is the time of the click,
+  /// because the request waits on the model's queue and a reply can arrive before sbd records it.
+  func openLink(_ row: LinkRows.Row) {
+    guard case .session(let id) = row.owner else { return }
+    perform(
+      "link-open",
+      [
+        "session": .string(id), "link": .string(row.link.id), "by": .string(Author.you.rawValue),
+        "at": .number(Double(nowMs())),
+      ])
   }
 
   /// Every listed session by id, whatever the sidebar's filters hide.

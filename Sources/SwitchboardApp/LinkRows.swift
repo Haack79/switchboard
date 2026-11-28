@@ -88,8 +88,8 @@ struct LinkRows {
     rows = Self.sorted(own + members)
   }
 
-  /// The lane link's title, such as `Links 2`, or nil when there are no rows.
-  var linkTitle: String? { rows.isEmpty ? nil : "Links \(rows.count)" }
+  /// The lane link's title, such as `Links 2`, or `Add a link` when there are no rows.
+  var linkTitle: String { rows.isEmpty ? "Add a link" : "Links \(rows.count)" }
 
   /// The link's title, or a short form when sbd filled the title in from the URL: the title that the link's kind
   /// gives, else the URL's host and path.
@@ -101,9 +101,10 @@ struct LinkRows {
     return oneLine(host + path, max: ExternalLink.titleLimit)
   }
 
-  /// The caption starts with the owner's name when there is one.
+  /// The caption starts with the owner's name when there is one, and ends with a Slack thread's status when sbd sent
+  /// one.
   private static func row(_ link: ExternalLink, owner: Owner, ownerName: String? = nil, now: Int64) -> Row {
-    let caption = link.caption(now: now)
+    let caption = [link.caption(now: now), link.status?.line(now: now)].compactMap { $0 }.joined(separator: " · ")
     return Row(
       link: link, owner: owner, ownerName: ownerName, caption: ownerName.map { "\($0) · \(caption)" } ?? caption)
   }

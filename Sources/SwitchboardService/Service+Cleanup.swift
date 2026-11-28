@@ -7,8 +7,8 @@ extension Service {
   /// and a turn that is running also refuses, so a refusal changes nothing.
   /// The checks run again after `finishPaneStop` returns, which waits for
   /// claude, the panes' processes, and every process with the folder open to
-  /// exit. A refusal at that point leaves the session, the folder, and the
-  /// branch.
+  /// exit, and stops the session's leftover processes. A refusal at that point
+  /// leaves the session, the folder, and the branch.
   /// After the worktree is gone, the session records the cleanup whatever
   /// happens to the branch, because its folder is missing. A failed delete
   /// keeps the branch and throws. A caller inside the session is refused
@@ -46,7 +46,10 @@ extension Service {
         try requireNoTurn(e)
         install(fresh, of: session)
         try scope.require()
-        return try beginPaneStop(session.id, ancestry: ancestry, command: command)
+        let stop = try beginPaneStop(session.id, ancestry: ancestry, command: command)
+        // A run sbd started is below no pane, so no pane stop reaches it.
+        cancelRuns(of: session.id)
+        return stop
       }
       try finishPaneStop(session, stop, again: "run `\(command)` again")
       _ = try checkCleanup(session, pr: pr, sharedWith: sharedWith, at: at)
@@ -129,16 +132,20 @@ extension Service {
   /// Throws for a follow-up that hasn't started, and for a session whose
   /// folder is gone. tmux starts a pane whose folder is missing in the home
   /// folder. For a session on a host, it throws `HostUnread` unless the host answered the check, so a folder
-  /// is reported gone only when the host said so.
+  /// is reported gone only when the host said so. It throws `FolderGone` only when the site confirms that the
+  /// folder does not exist. A folder that the site can't read throws an error that a later retry can pass.
   func requireFolder(_ session: Session) throws {
     try refuseNotStarted(session)
-    let exists = try site(for: session).confirmed("the folder of \(session.id)") { $0.exists(session.cwd) }
+    let site = site(for: session)
+    let exists = try site.confirmed("the folder of \(session.id)") { $0.exists(session.cwd) }
     guard !exists else { return }
-    if entries[session.id]?.facts.cleanedUp != nil {
-      throw APIError("\(session.mention) was cleaned up, and its worktree is gone.")
+    guard try site.folderGone(session.cwd) else {
+      throw APIError("\(session.cwd) can't be read, so \(session.mention) can't start there.")
     }
-    throw APIError(
-      "\(session.cwd) is gone, so \(session.mention) can't start there.")
+    if entries[session.id]?.facts.cleanedUp != nil {
+      throw FolderGone(description: "\(session.mention) was cleaned up, and its worktree is gone.")
+    }
+    throw FolderGone(description: "\(session.cwd) is gone, so \(session.mention) can't start there.")
   }
 
   private func requireNoTurn(_ e: Entry) throws {
@@ -147,4 +154,9 @@ extension Service {
         "\(e.session.mention) is running a turn. Clean it up once the turn ends.")
     }
   }
+}
+
+/// `requireFolder` throws it when the session's site confirmed that the session's folder does not exist.
+struct FolderGone: Error, CustomStringConvertible {
+  var description: String
 }

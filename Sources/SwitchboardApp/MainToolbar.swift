@@ -4,24 +4,29 @@ import SwitchboardCore
 extension View {
   /// The main window's toolbar. macOS 26 draws each group in its own capsule and puts the system's gap between groups.
   /// Earlier versions draw no capsules and get no spacers. Apply it to the split view's detail column. On the split
-  /// view itself, SwiftUI puts every spacer in the sidebar's part of the toolbar.
-  @ViewBuilder func mainToolbar() -> some View {
+  /// view itself, SwiftUI puts every spacer in the sidebar's part of the toolbar. Import Sessions shows only when
+  /// `showsImport` is true, and the view picker only when `showsViewPicker` is true. A session's toolbar items do not
+  /// fit beside the sidebar and the picker in a 1024 pt window on macOS 26. Beside the Inbox the picker fits, because
+  /// the sidebar hides there at that width.
+  @ViewBuilder func mainToolbar(showsImport: Bool, showsViewPicker: Bool) -> some View {
     if #available(macOS 26, *) {
       toolbar {
         NavHistoryControls()
-        // A spacer with the navigation placement lands after the picker, so the picker takes the default placement.
-        ToolbarSpacer(.fixed)
-        ToolbarItem { ViewPicker() }
+        if showsViewPicker {
+          // A spacer with the navigation placement lands after the picker, so the picker takes the default placement.
+          ToolbarSpacer(.fixed)
+          ToolbarItem { ViewPicker() }
+        }
         ToolbarSpacer(.flexible)
-        TrailingItems()
+        TrailingItems(showsImport: showsImport)
       }
     } else {
       toolbar {
         NavHistoryControls()
-        ToolbarItem(placement: .navigation) { ViewPicker() }
+        if showsViewPicker { ToolbarItem(placement: .navigation) { ViewPicker() } }
         ToolbarItem(placement: .navigation) { SessionFilterMenu() }
         AccountItems()
-        ToolbarItem { ImportButton() }
+        if showsImport { ToolbarItem { ImportButton() } }
         ToolbarItem { NewSessionButton() }
       }
     }
@@ -32,13 +37,17 @@ extension View {
 /// `ToolbarContent` because the macOS 26 SDK's toolbar builder takes at most 10 items in one block.
 @available(macOS 26, *)
 private struct TrailingItems: ToolbarContent {
+  let showsImport: Bool
+
   var body: some ToolbarContent {
     ToolbarItem { SessionFilterMenu() }
     ToolbarSpacer(.fixed)
     AccountItems()
     ToolbarSpacer(.fixed)
-    ToolbarItem { ImportButton() }
-    ToolbarSpacer(.fixed)
+    if showsImport {
+      ToolbarItem { ImportButton() }
+      ToolbarSpacer(.fixed)
+    }
     ToolbarItem { NewSessionButton() }
   }
 }
@@ -53,7 +62,7 @@ private struct AccountItems: ToolbarContent {
   }
 }
 
-/// Inbox, Board, Issues, and Loops. No segment is selected while a session shows.
+/// Inbox, Board, Issues, and Loops. No segment is selected while a session is selected.
 private struct ViewPicker: View {
   @EnvironmentObject var model: BoardModel
 
@@ -73,7 +82,9 @@ private struct ViewPicker: View {
       }
       .pickerStyle(.segmented)
       .labelsHidden()
-      .help("Show the Inbox (⌘1), the Board (⌘2), Issues (⌘3), or Loops (⌘4)")
+      .help(
+        "Show the Inbox (\(AppShortcut.showInbox.glyphs)), the Board (\(AppShortcut.showBoard.glyphs)), Issues (\(AppShortcut.showIssues.glyphs)), or Loops (\(AppShortcut.showLoops.glyphs))"
+      )
     }
   }
 }
@@ -87,7 +98,7 @@ private struct ImportButton: View {
     } label: {
       Label("Import Sessions", systemImage: "square.and.arrow.down")
     }
-    .help("Import Claude sessions that run outside Switchboard (⇧⌘I)")
+    .help(AppShortcut.importSessions.help("Import Claude sessions that run outside Switchboard"))
   }
 }
 
@@ -100,6 +111,6 @@ private struct NewSessionButton: View {
     } label: {
       Label("New Session", systemImage: "plus")
     }
-    .help("Start a session (⌘N)")
+    .help(AppShortcut.newSession.help("Start a session"))
   }
 }

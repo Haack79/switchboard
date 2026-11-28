@@ -162,6 +162,13 @@ public final class Service {
   let topupQueue = DispatchQueue(label: "sbd.topup")
   /// The schedules whose top-up runs on `topupQueue`. The tick skips them, so they stay due until the top-up ends.
   var topupsInFlight: Set<String> = []
+  /// Runs headless and script schedules off the state queue, up to `Schedule.maxRunning` at once.
+  let scheduleRunQueue = DispatchQueue(label: "sbd.schedule-run", attributes: .concurrent)
+  /// Each headless or script run in flight, keyed by the schedule's id. Only the state queue reads and writes it.
+  var runsInFlight: [String: RunInFlight] = [:]
+  /// The schedules whose run in flight sbd cancels. The lock guards it, because each run reads it on
+  /// `scheduleRunQueue`.
+  let cancelledRuns = OSAllocatedUnfairLock(initialState: Set<String>())
   /// The operator settings that `operatorSettings` last read, with config.json's modification date at that read.
   /// The lock guards it, because the follow-through and top-up queues read the settings too.
   let operatorSettingsRead = OSAllocatedUnfairLock<(stamp: Date?, settings: OperatorSettings)?>(initialState: nil)
@@ -345,6 +352,8 @@ public final class Service {
   var liveCap: Int
   /// Whether new sessions start in auto mode. `sb auto-mode` changes it.
   var defaultAutoMode: Bool
+  /// Whether new work sessions open their shell pane. `sb open-shell` changes it.
+  var openShellByDefault: Bool
   /// The `operator` settings that the tick last read, with config.json's modification time then.
   var cachedOperatorSettings: (modified: Date?, settings: OperatorSettings)?
   /// The model of a Manager conversation or a group chat without its own. `sb manager model` changes it.
@@ -367,6 +376,11 @@ public final class Service {
     return jobs
   }()
   var docketPoll = DocketPoll()
+  /// The stored Slack threads by `LinkTarget.key`.
+  var slackThreads: [String: SlackThread] = [:]
+  var slackPoll = SlackPollState()
+  /// Only `Service.slackQueue` touches it.
+  var slackAccounts: [String: SlackAccountState] = [:]
   let keeper: SnapshotKeeper
 
   /// The panes and processes from one tmux and ps pass.
@@ -403,6 +417,7 @@ public final class Service {
     self.keeper = SnapshotKeeper(path: home.database, every: config.snapshotEvery)
     self.liveCap = config.liveCap
     self.defaultAutoMode = config.autoMode
+    self.openShellByDefault = config.openShell
     self.managerModel = config.manager.model
     self.issueSettings = config.issues
     let links = Service.makeHostLinks(config: config, home: home)
@@ -444,6 +459,7 @@ public final class Service {
     for s in try store.claudeSessions() { remembered[s.id] = s }
     for g in try store.groups() { groups[g.id] = g }
     for p in try store.plans() { plans[p.id] = p }
+    slackThreads = try store.slackThreads()
     pruneDeclinedSuggestions()
     mac.snapshot = buildSnapshot() ?? Snapshot()
     for (id, texts) in uncertain {
@@ -451,6 +467,7 @@ public final class Service {
       if entries[id]?.session.host == nil { try settleUncertain(id, texts) } else { unsettled[id] = texts }
     }
     markInterruptedPosts()
+    recoverRuns()
     // Replay gives no session its Operator items. The parent marks must include them, or the next digest tells each
     // parent again about an ask that it already heard about.
     syncOperatorItems()
@@ -540,6 +557,7 @@ public final class Service {
   func route(_ request: Request, origin: RequestOrigin, caller: Caller, hookGone: @escaping @Sendable () -> Bool) throws
     -> Response
   {
+    let request = withCallerAuthor(request, origin: origin, caller: caller)
     switch request.op {
     case "hook":
       return try handleHook(request.args, hookGone: hookGone)
@@ -588,11 +606,18 @@ public final class Service {
           install(fresh)
           return try approveWait(request.args, caller: caller)
         })
-    case "schedule", "schedules", "remove-schedule", "pause-schedule", "edit-schedule", "run-schedule":
-      // A top-up's caller check reads the client's panes, so it takes a new snapshot.
+    case "schedule-log":
+      // A log can hold a mebibyte, so sbd reads it after it leaves the state queue.
+      let log = try prepared(request, origin: origin) { try scheduleLogPath(request.args) }
+      return .success(try Self.scheduleLog(log))
+    case "schedule", "schedules", "remove-schedule", "pause-schedule", "edit-schedule", "run-schedule",
+      "schedule-pending":
+      // The caller checks of a top-up, a script, and a coordinator's headless schedule read the client's panes, so
+      // they take a new snapshot.
       let checksCaller =
-        (request.op == "schedule" && request.args["gate"] != nil)
-        || (request.op == "edit-schedule" && queue.sync { editsGatedSchedule(request.args) })
+        (request.op == "schedule"
+          && (request.args["gate"] != nil || ["script", "headless"].contains(request.args["runner"]?.string)))
+        || (request.op == "edit-schedule" && queue.sync { editChecksCaller(request.args) })
       let fresh = checksCaller ? buildSnapshot() : nil
       return try .success(
         prepared(request, origin: origin) {
@@ -628,7 +653,12 @@ public final class Service {
     case "import":
       return .success(try JSON(encoding: importSessions(request.args)))
     case "triage", "choose", "reply", "summary-set", "item-context":
-      return try triageRequest(request, origin: origin)
+      return try triageRequest(request, origin: origin, caller: caller)
+    case "answer":
+      // An allow of a `script` card checks who sent it. `prepared` takes a fresh snapshot for an answer, so the check
+      // reads the current panes.
+      return try .success(
+        prepared(request, origin: origin) { try answer(request.args, origin: origin, caller: caller) })
     case "decisions", "decision-answer", "decision-submit", "decision-resend", "decision-discard", "decision-ask":
       return try decisionRequest(request.op, request.args)
     case "plan-attach", "plan-update":
@@ -646,6 +676,12 @@ public final class Service {
       if request.args["stats"]?.bool == true { return .success(github?.usageReport() ?? [:]) }
       // A poll waits on GitHub, so it runs off the state queue.
       return .success(github?.poll(all: request.args["all"]?.bool ?? false) ?? [:])
+    case "sources":
+      // The report waits for the poller's queue. A poll holds that queue while it waits for the state queue, so the
+      // report runs off the state queue.
+      return .success(
+        try JSON(encoding: github?.sources(recheck: request.args["recheck"]?.bool ?? false) ?? PRSources(providers: []))
+      )
     case "ref-details":
       // A fetch waits on GitHub, so it runs off the state queue.
       return .success(try JSON(encoding: referenceDetails(request.args)))
@@ -689,7 +725,7 @@ public final class Service {
 
   /// Takes the steps that `request` needs before it acts, then runs `body`
   /// on the state queue.
-  func prepared(_ request: Request, origin: RequestOrigin, _ body: () throws -> JSON) throws -> JSON {
+  func prepared<T>(_ request: Request, origin: RequestOrigin, _ body: () throws -> T) throws -> T {
     let hostRead = try readHost(for: request)
     if Service.settles.contains(request.op), let id = try? queue.sync(execute: { try messaged(request) }) {
       settle(id)
@@ -792,37 +828,7 @@ public final class Service {
       if args["terminals"]?.bool == true { return try JSON(encoding: terminals(id)) }
       return try JSON(encoding: summary(id, for: origin))
     case "send":
-      let id = try lookup(args)
-      guard let text = args["text"]?.string, !text.isEmpty else { throw APIError("send needs text") }
-      let runHere = args["runHere"]?.bool == true
-      if runHere { try refuseRunHere(id, args) }
-      // The `sent` event names a session that messages itself as the sender. Its launch trigger stays `send`.
-      // A sender that sbd no longer knows goes unrecorded.
-      let sender = try? lookup(["session": args["from"] ?? .null])
-      let author = Service.author(args)
-      // claude's prompt shows an attached image as `[Image #n]` after the text, so the request keeps the text alone.
-      let typed = (Attachments.split(text, folder: home.attachmentsFolder(id))?.text ?? text)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      // A message from a Claude Code, such as the Manager's, doesn't hold the session for the user.
-      let request = author == .claude ? nil : args["ref"]?.string.flatMap { inboxRequest(id, ref: $0, message: typed) }
-      let trigger: LaunchTrigger = sender == nil || sender == id ? .send : .session
-      // Only the user's message closes the operator's reports, so `reports` from a Claude Code is dropped.
-      var extra: [String: JSON] = [:]
-      if let reports = args["reports"] {
-        // A dropped `reports` would make the `sent` event close every open report.
-        guard let list = reports.array, list.allSatisfy({ $0.int != nil }) else {
-          throw APIError("send's reports must be an array of integer report ids")
-        }
-        if author == .you, id == operatorID() { extra["reports"] = .array(list) }
-      }
-      let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
-      if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
-      var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
-      if let session = entries[id]?.session, let pause = session.pause {
-        reply["held"] = .string(pause.line)
-        reply["name"] = .string(session.name)
-      }
-      return .object(reply)
+      return try sendRequest(args, by: Service.author(args))
     case "dependency-resolved":
       return try dependencyResolved(args)
     case "pause":
@@ -855,12 +861,18 @@ public final class Service {
       return try noteRequest(op, args, origin: origin)
     case "link-add", "link-rm":
       return try sessionLinkRequest(op, args, origin: origin)
+    case "link-open":
+      return try linkOpenRequest(args, origin: origin)
+    case "wait-check":
+      return try waitCheckRequest(args, origin: origin)
     case "resolved-todos":
       return try resolvedTodos(args)
     case "rm-retry", "rm-keep", "rm-cancel", "removal-notices", "removal-notice-dismiss":
       return try removalRequest(op, args)
     case "manager-ls":
       return try JSON(encoding: managerList())
+    case "chat-ls":
+      return try JSON(encoding: chatList(args))
     case "manager-mcp":
       return try managerMCP(args)
     case "manager-mcp-request":
@@ -879,6 +891,8 @@ public final class Service {
       return try operatorModelRequest(args)
     case "auto-mode":
       return try autoModeRequest(args)
+    case "open-shell":
+      return try openShellRequest(args)
     case "rename":
       let id = try lookup(args)
       guard let name = args["name"]?.string, !name.isEmpty else { throw APIError("rename needs a name") }
@@ -917,8 +931,6 @@ public final class Service {
         } ?? store.events(session: session, sessions: sessions, kinds: kinds, limit: limit, newest: true)
       if case .remote(let host) = origin { events = events.map { event($0, shownTo: host) } }
       return try JSON(encoding: args["full"]?.bool == true ? events : events.map(\.slimmed))
-    case "answer":
-      return try answer(args, origin: origin)
     case "screen":
       let id = try lookup(args)
       let pane = Pane(rawValue: args["pane"]?.string ?? "claude") ?? .claude
@@ -947,6 +959,8 @@ public final class Service {
       // A session that started after the user asked, such as on a second click, is already where it should be.
       try openSession(try lookup(args))
       return try liveRequest(.object([:]))
+    case "group-show":
+      return try JSON(encoding: groupShow(args, origin: origin))
     case "group-ls", "group-add", "group-rm", "group-move", "group-note", "group-describe", "group-link-add",
       "group-link-rm", "group-account",
       "group-suggest",
@@ -998,10 +1012,15 @@ public final class Service {
   /// time. The result is nil, and nothing is recorded, when the id is already recorded. It throws, and
   /// records nothing, when the store can't keep the event.
   func hook(_ args: JSON, stamp: HostEventStamp? = nil) throws -> (event: Event, answer: JSON)? {
-    guard let id = args["session"]?.string, let session = entries[id]?.session, let payload = args["payload"] else {
+    guard let id = args["session"]?.string, let session = entries[id]?.session, var payload = args["payload"] else {
       return nil
     }
     let kind = payload["hook_event_name"]?.string ?? "unknown"
+    // The facts replay from the log, so the event itself names the account whose login may have failed.
+    if kind == "StopFailure", case .object(var fields) = payload {
+      fields["account"] = .string(claudeAccount(of: id).key)
+      payload = .object(fields)
+    }
     if let stamp, try store.hasHostEvent(stamp.id) { return nil }
     let before = entries[id]!.facts
     // A job starts inside a turn, and the tick skips a running turn. The count
@@ -1057,11 +1076,17 @@ public final class Service {
         answer = block
         break
       }
-      try nameConversation(id, prompt: payload["prompt"]?.string)
-      // A host's hook answer never reaches claude, so a host session keeps its digest and its replies unheard.
+      // The facts count only the user's prompts. A message that sbd sent on its own, such as a wait's outcome, names
+      // no conversation.
+      if let after = entries[id]?.facts, after.prompts > before.prompts {
+        try nameConversation(id, prompt: payload["prompt"]?.string)
+      }
+      // A host's hook answer never reaches claude, so a host session keeps its digest, its replies, and its group's
+      // changes unheard.
       let digestText = stamp == nil ? digest(id, now: event.t) : nil
       if let digestText { record(id, "digest", ["text": .string(digestText)]) }
-      let context = [digestText, stamp == nil ? repliesNotice(id) : nil].compactMap { $0 }
+      let notices = stamp == nil ? [repliesNotice(id), groupContextNotice(id)] : []
+      let context = ([digestText] + notices).compactMap { $0 }
       if !context.isEmpty { answer = ParentDigest.hookOutput(context.joined(separator: "\n\n"), event: kind) }
     case "PreToolUse":
       answer = managerSkillToolGate(id, payload, stamp: stamp) ?? answer
@@ -1476,6 +1501,7 @@ public final class Service {
     configure(&session)
     // A conversation shows Claude's terminal alone. The user opens its shell on demand.
     if session.kind.isConversation { session.shellClosed = true }
+    applyOpenShellSetting(to: &session)
     session.model = SessionModel.stored(kind: session.kind, requested: session.model, workModel: config.model)
     if session.kind != .operator { try refuseOperatorName(session.name) }
     if let host = session.host {
@@ -1575,7 +1601,8 @@ public final class Service {
   }
 
   /// The text of a launch's `--append-system-prompt`, or nil to pass none. The triage prompt is written for work
-  /// sessions, so a Manager conversation and the operator get their own prompt instead.
+  /// sessions, so a Manager conversation and the operator get their own prompt instead. A work session in a group
+  /// also gets the group's block.
   func appendedSystemPrompt(for session: Session) -> String? {
     let text =
       switch session.kind {
@@ -1583,7 +1610,8 @@ public final class Service {
       case .operator: Manager.operatorPrompt
       case .work, .chat: config.triage.systemPrompt
       }
-    return text.isEmpty ? nil : text
+    let parts = [text.isEmpty ? nil : text, groupPromptBlock(for: session)].compactMap { $0 }
+    return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
   }
 
   /// Starts claude in the session's Claude pane. A launch resumes the
@@ -1609,26 +1637,17 @@ public final class Service {
     if local {
       try writeClaudeSettings(id, session)
       args += ["--settings", home.claudeSettings(id)]
-      args += launchMCPArgs(id, session)
-      // Claude in Chrome loads even under `--strict-mcp-config`. Nobody reads the operator's chat, so it has no use
-      // for a browser.
-      if session.kind == .operator { args.append("--no-chrome") }
     } else {
       args += ["--settings", "\(try site(for: session).sbFolder())/claude-settings.json"]
     }
-    if let model = SessionModel.launch(
-      kind: session.kind, stored: session.model, coordinatorModel: managerModel,
-      operatorModel: operatorSettings.model)
-    {
-      args += ["--model", model]
-    }
-    if local { args += config.claudeArgs }
-    // After claudeArgs, so that the session's mode wins over a global one.
     let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
-    if let mode { args += ["--permission-mode", mode] }
-    if let system = appendedSystemPrompt(for: session) {
-      args += ["--append-system-prompt", system]
-    }
+    args += ClaudeLaunch.options(
+      mcpArgs: local ? launchMCPArgs(id, session) : [], noChrome: local && session.kind == .operator,
+      model: SessionModel.launch(
+        kind: session.kind, stored: session.model, coordinatorModel: managerModel,
+        operatorModel: operatorSettings.model),
+      claudeArgs: local ? config.claudeArgs : [], permissionMode: mode,
+      appendedPrompt: appendedSystemPrompt(for: session))
     // `--` keeps a prompt that starts with a dash from reading as an option.
     if let prompt, !prompt.isEmpty { args += ["--", prompt] }
     let site = self.site(for: session)
@@ -1672,6 +1691,9 @@ public final class Service {
         "permission_mode": mode.map(JSON.string) ?? .null,
         "trigger": .string(trigger.rawValue),
       ])
+    // The block carries only the number of notes. A resumed conversation therefore hears a change it missed as a
+    // notice at its next prompt.
+    if !resume { hearGroupContext(id) }
   }
 
   /// Whether the session's conversation has a transcript. `--resume` fails
@@ -1730,6 +1752,42 @@ public final class Service {
   }
 
   private var pasteSettleMs: Int64 { Int64(config.pasteSettleSeconds * 1000) }
+
+  /// Handles the `send` request with `author` as the writer of the text. `Service.author` derives the author of a
+  /// request from its `from` and `insideClaude`. sbd's own callers pass `sbd`, which no request field can set. It runs
+  /// on the state queue.
+  func sendRequest(_ args: JSON, by author: MessageAuthor) throws -> JSON {
+    let id = try lookup(args)
+    guard let text = args["text"]?.string, !text.isEmpty else { throw APIError("send needs text") }
+    let runHere = args["runHere"]?.bool == true
+    if runHere { try refuseRunHere(id, args) }
+    // The `sent` event names a session that messages itself as the sender. Its launch trigger stays `send`.
+    // A sender that sbd no longer knows goes unrecorded.
+    let sender = try? lookup(["session": args["from"] ?? .null])
+    // claude's prompt shows an attached image as `[Image #n]` after the text, so the request keeps the text alone.
+    let typed = (Attachments.split(text, folder: home.attachmentsFolder(id))?.text ?? text)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    // A message from a Claude Code, such as the Manager's, doesn't hold the session for the user.
+    let request = author == .claude ? nil : args["ref"]?.string.flatMap { inboxRequest(id, ref: $0, message: typed) }
+    let trigger: LaunchTrigger = sender == nil || sender == id ? .send : .session
+    // Only the user's message closes the operator's reports, so `reports` from a Claude Code is dropped.
+    var extra: [String: JSON] = [:]
+    if let reports = args["reports"] {
+      // A dropped `reports` would make the `sent` event close every open report.
+      guard let list = reports.array, list.allSatisfy({ $0.int != nil }) else {
+        throw APIError("send's reports must be an array of integer report ids")
+      }
+      if author == .you, id == operatorID() { extra["reports"] = .array(list) }
+    }
+    let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+    if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
+    var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
+    if let session = entries[id]?.session, let pause = session.pause {
+      reply["held"] = .string(pause.line)
+      reply["name"] = .string(session.name)
+    }
+    return .object(reply)
+  }
 
   /// `by` is who wrote the message, which the `sent` event records. With `launchesWithPrompt` false, a stopped
   /// claude starts without a prompt and gets the message as a paste, which
@@ -2060,13 +2118,12 @@ public final class Service {
   ) throws -> [String] {
     var picked: [String] = []
     var panes: [String] = []
-    _ = try prepared(request, origin: origin) {
+    try prepared(request, origin: origin) {
       picked = try pick()
       for id in picked {
         try stop(id, reason: reason)
         if entries[id]?.session.host == nil { panes.append(paneName(id, .claude)) }
       }
-      return .null
     }
     if !panes.isEmpty {
       let terminals = mac.terminals()
@@ -2295,6 +2352,8 @@ public final class Service {
       install(fresh, of: session)
       if whileIdle, let e = entries[session.id], turnRuns(e) { throw TurnRunsError(name: session.name) }
       try scope.require()
+      // A run sbd started is below no pane, so no pane stop reaches it.
+      cancelRuns(of: session.id)
       if worktree { return try beginPaneStop(session.id, ancestry: ancestry, command: Self.removalCommand) }
       try stopForRemoval(session, at: site(for: session))
       return nil
@@ -2919,10 +2978,13 @@ public final class Service {
       rotateOperatorIfDue(now: now)
       deferDueQuestions(now: now)
       expireGroupMessages(now: now)
+      expireScriptProposals(now: now)
       readyDueFollowups(now: now)
       pollDocketsIfDue(now: now)
+      pollSlackThreadsIfDue(now: now)
       applyMCPChanges(now: now)
       autoContinueSessions(now: now)
+      resumeFailedLogins(now: now)
       pruneActivityIfDue(now: now)
       compactSnapshots()
       pruneHostEvents(now: now)
@@ -2950,16 +3012,20 @@ public final class Service {
 
   func summaries(for origin: RequestOrigin = .mac) -> [SessionSummary] {
     let rowFollowups = planRowFollowups()
-    return entries.keys.map { summary($0, rowFollowups: rowFollowups, for: origin) }.sorted {
+    let watched = watchedSlackKeys(now: nowMs())
+    return entries.keys.map { summary($0, rowFollowups: rowFollowups, watchedSlack: watched, for: origin) }.sorted {
       $0.state != $1.state ? $0.state < $1.state : $0.since < $1.since
     }
   }
 
   /// The summary of session `id` as a request from `origin` may read it. A request from a host reads the GitHub
-  /// data only where `showsGitHub` allows it.
-  func summary(_ id: String, rowFollowups: PlanRowFollowups? = nil, for origin: RequestOrigin = .mac)
-    -> SessionSummary
-  {
+  /// data only where `showsGitHub` allows it. `watchedSlack` is `watchedSlackKeys`, which it computes when it is nil
+  /// and the session lists a Slack link or has a reply wait. A caller that builds many summaries computes the set once
+  /// and passes it to each call. Each reply wait gets its thread's status, which no stored wait has.
+  func summary(
+    _ id: String, rowFollowups: PlanRowFollowups? = nil, watchedSlack: Set<String>? = nil,
+    for origin: RequestOrigin = .mac
+  ) -> SessionSummary {
     let e = entries[id]!
     let now = nowMs()
     let facts = shownFacts(id, for: origin)
@@ -2970,11 +3036,12 @@ public final class Service {
       claudeSessionId: s.claudeSessionId, state: verdict.state, reason: verdict.reason, since: facts.stateSince,
       lastActivity: facts.lastActivity,
       live: facts.live, claudePid: claudePid(id),
-      attached: attached(id), lastReply: facts.lastReply,
+      attached: attached(id), lastReply: facts.shownReply,
       waits: s.waits ?? [], notes: s.notes ?? [], cards: facts.cards,
       openPrompt: facts.openPermission != nil || facts.openQuestion != nil, pr: facts.pr.map(PRSummary.init),
       markedDone: s.done)
     out.url = SessionLink.url(for: id).absoluteString
+    if let pr = facts.pr { out.pr?.source = github?.hub.source(of: PRRef(repo: pr.repo, number: pr.number)) }
     // `prNumbers` keeps no repo, so a host could read the number of an earlier PR in a repo that it may not read.
     // `shownFacts` keeps every number, because `seedParentMarks` reads them to skip PRs that a parent already heard about.
     if origin == .mac {
@@ -2982,7 +3049,8 @@ public final class Service {
       let earlier = facts.earlierPRNumbers
       if !earlier.isEmpty { out.earlierPRs = earlier }
     }
-    if s.schedules?.isEmpty == false { out.schedules = s.schedules }
+    let schedules = s.allSchedules
+    if !schedules.isEmpty { out.schedules = schedules }
     if s.kind == .work {
       out.checkout = checkout(s)
       out.repository = out.checkout.flatMap { repository($0, of: s) }
@@ -3017,8 +3085,12 @@ public final class Service {
     if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
     out.plans = planSummaries(session: s, rowFollowups: rowFollowups)
     if !facts.artifacts.isEmpty { out.artifacts = facts.artifacts }
-    let links = s.links(found: facts.links)
+    let listed = s.links(found: facts.links)
+    let readsSlack = listed.contains { $0.kind == .slack } || out.waits.contains { $0.kind == .reply }
+    let watched = watchedSlack ?? (readsSlack ? watchedSlackKeys(now: now) : [])
+    let links = listed.map { withSlackStatus($0, facts: facts, watched: watched) }
     if !links.isEmpty { out.links = links }
+    out.waits = out.waits.map { withThreadStatus($0, watched: watched) }
     out.conversationStarted = facts.conversationStarted
     out.docket = s.docket.map { DocketSummary($0, facts.docket) }
     out.mergeError = facts.mergeError
@@ -3058,7 +3130,7 @@ public final class Service {
         facts: facts, created: s.created, pause: s.pause)
       if s.runsClaude { out.issues = Issues.shown(set: s.issue, pr: facts.pr, branch: e.branch) }
     }
-    if s.kind == .manager { addConversationFields(to: &out, e, facts) }
+    if s.kind.isUserConversation { addConversationFields(to: &out, e, facts) }
     return out
   }
 

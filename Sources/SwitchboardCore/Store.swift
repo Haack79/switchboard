@@ -45,6 +45,7 @@ public final class Store {
     try exec("CREATE TABLE IF NOT EXISTS snapshots (session TEXT PRIMARY KEY, json TEXT NOT NULL)")
     try exec("CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
     try exec("CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
+    try exec("CREATE TABLE IF NOT EXISTS slack_threads (key TEXT PRIMARY KEY, json TEXT NOT NULL)")
     try exec("CREATE TABLE IF NOT EXISTS declined_suggestions (id TEXT PRIMARY KEY)")
     try exec("CREATE TABLE IF NOT EXISTS known_repos (path TEXT PRIMARY KEY, used INTEGER NOT NULL)")
     // `delete(session:)` leaves a session's activity rows, so the log outlives the session.
@@ -235,6 +236,29 @@ public final class Store {
     }
   }
 
+  /// The stored Slack threads by key. It skips and logs a row that fails to decode. That thread's next read then
+  /// reads the whole thread.
+  public func slackThreads() throws -> [String: SlackThread] {
+    let rows = try query("SELECT key, json FROM slack_threads", []) { row in (row.text(0), row.text(1)) }
+    var threads: [String: SlackThread] = [:]
+    for (key, json) in rows {
+      do { threads[key] = try JSONCoding.decode(SlackThread.self, from: json) } catch {
+        logLine("skipping the stored Slack thread \(key): \(error)")
+      }
+    }
+    return threads
+  }
+
+  /// Saves the threads and deletes the keys in one transaction.
+  public func save(slackThreads: [String: SlackThread], deleting: [String]) throws {
+    try transaction {
+      for (key, thread) in slackThreads {
+        try run("INSERT OR REPLACE INTO slack_threads (key, json) VALUES (?, ?)", [key, try JSONCoding.encode(thread)])
+      }
+      for key in deleting { try run("DELETE FROM slack_threads WHERE key = ?", [key]) }
+    }
+  }
+
   public func decline(suggestion id: String) throws {
     try run("INSERT OR IGNORE INTO declined_suggestions (id) VALUES (?)", [id])
   }
@@ -384,11 +408,11 @@ public final class Store {
     try query("\(Store.eventColumns) WHERE id = ?", [id], Store.event).first
   }
 
-  /// The `send_decided` event that closed the session's group message card with this id.
-  public func decision(card: Int64, session: String) throws -> Event? {
+  /// The event of `kind`, such as `send_decided`, that closed the session's card with this id.
+  public func decision(card: Int64, session: String, kind: String) throws -> Event? {
     try query(
-      "\(Store.eventColumns) WHERE session = ? AND id > ? AND kind = 'send_decided' AND json_extract(data, '$.card') = ? LIMIT 1",
-      [session, card, card], Store.event
+      "\(Store.eventColumns) WHERE session = ? AND id > ? AND kind = ? AND json_extract(data, '$.card') = ? LIMIT 1",
+      [session, card, kind, card], Store.event
     ).first
   }
 

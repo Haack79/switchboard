@@ -1,6 +1,7 @@
 import AppKit
 import SwiftTerm
 import SwiftUI
+import SwitchboardCore
 
 /// A scripted check of the shell pane, run by `bin/test-gui`. SB_SHELL_TEST=<folder> makes the app run each
 /// command that a script writes to <folder>/cmd, one at a time. When the command is done, the app appends
@@ -13,7 +14,7 @@ import SwiftUI
 /// toggle does. `select <session>` selects a session. `type <text>` types the text and
 /// Return into the shell pane. `ctrl-d` types Ctrl-D there. `panes` reports how many terminals the window
 /// shows. `cmd-w` sends ⌘W to the menu bar and reports the menu item that owns ⌘W. `nav-keys` sends each of
-/// `NavShortcuts` to the menu bar as a US keyboard types it, and reports the title of the menu item that ran.
+/// `navKeys` to the menu bar as a US keyboard types it, and reports the title of the menu item that ran.
 /// `mouse <3|4>` posts a press of mouse button 4 or 5 (button numbers 3 and 4) over the window to the app's
 /// event queue, so it passes through the app's event monitors as a real press does. `where` reports the place
 /// that the window shows. `snapshot <path>` draws the window as SB_SNAPSHOT does. `click-row <session>` clicks the
@@ -32,15 +33,33 @@ import SwiftUI
 /// sessions have started since launch from the view each drag pressed or one of its superviews. `settings-key`
 /// sends ⌘, to the menu bar and reports the menu item that ran, as `nav-keys` does. `settings` reports `shown
 /// <tab>` while the Settings window is on screen, else `hidden`. `open-settings <tab>` opens Settings at the tab,
-/// as the Issues view's gear button does. `width <points>` sets the window's content width and keeps its height. It
+/// as the Issues view's gear button does. `pr-updates` reports the title and detail of Settings ▸ General's GitHub row,
+/// joined by " | ". `width <points>` sets the window's content width and keeps its height. It
 /// stops AppKit from saving the window's frame until `width restore` puts the frame from before the first `width`
 /// back. It reports `width <content width>`, and `width restore` reports `restored`. `anchors <prefix>
 /// [<container>]` scrolls each click anchor whose name starts with the prefix into view, in every window, and
 /// reports `none` or the sorted names joined by commas, each followed by `:in` when the anchor lies inside its
 /// window's content and inside the container anchor's frame, else `:out`. `click-anchor <name>` clicks the view
-/// with that click anchor in the main window, as `click-delete-selected` does.
+/// with that click anchor, as `click-delete-selected` does. It looks in the main window first, then in the app's other
+/// windows, such as a popover's. `fill <placeholder>|<text>` types the text into the field with that placeholder,
+/// in any of the app's windows. `submit <placeholder>|<text>` types the text the same way and then presses Return in
+/// the field. `menu-shortcuts` checks every menu item that has a key against `AppShortcut` and reports `none`, or each
+/// mismatch joined by "; ": `unlisted <title> <keys>` for an item that no entry names, `wrong <title> <keys> want
+/// <keys>`, or `missing <entry>` for a menu entry that no item carries. `question [sheet]` posts a ? press to the main
+/// window, or to its sheet, through the app's event queue, so the press passes through the app's key monitors as a
+/// typed ? does. `overlay` reports `hidden`, or `shown` and the overlay's areas joined by commas. `toolbar` reports the
+/// window toolbar's titled items in order, each followed by `:in` when the toolbar shows it or `:out` when its
+/// overflow menu holds it, joined by commas. `frame <anchor>` reports the width and height of the view with that click
+/// anchor in the main window, as `<width>x<height>`, or `none`.
 @MainActor
 enum ShellSelfTest {
+  /// The shortcuts that `nav-keys` sends, in order. Search Sessions is last, because it opens a sheet. New
+  /// Conversation, Message Claude, and Ask Switchboard stay out, because each one starts a conversation, moves
+  /// focus into a field, or opens a sheet that `bin/test-gui shell` does not expect.
+  nonisolated static let navKeys: [AppShortcut] = [
+    .nextSession, .previousSession, .focusList, .focusTerminal, .back, .forward, .showRecentPlaces, .searchSessions,
+  ]
+
   static let folder = ProcessInfo.processInfo.environment["SB_SHELL_TEST"]
   /// `board-drag` hides this view so that it can't take a card drag.
   private static var dragControl: NSView?
@@ -115,12 +134,27 @@ enum ShellSelfTest {
       return "handled \(handled) by \(owner?.title ?? "no item")"
     case "nav-keys":
       guard let window else { return "no window" }
-      return NavShortcuts.all.map { menuItem(running: $0, in: window) }.joined(separator: "; ")
+      return navKeys.map { menuItem(running: $0.binding, in: window) }.joined(separator: "; ")
+    case "menu-shortcuts":
+      let found = menuShortcutMismatches()
+      return found.isEmpty ? "none" : found.joined(separator: "; ")
+    case "question":
+      let target = rest == "sheet" ? window?.attachedSheet : window
+      guard let target else { return "no window" }
+      guard let event = keyDown("?", ignoringModifiers: "/", in: target) else { return "no event" }
+      NSApp.postEvent(event, atStart: false)
+      return "posted"
+    case "overlay":
+      guard let request = model.shortcutsOverlay else { return "hidden" }
+      return "shown " + request.areas.map { "\($0)" }.joined(separator: ",")
     case "settings-key":
       guard let window else { return "no window" }
       return menuItem(running: KeyboardShortcut(","), in: window)
     case "settings":
       return model.settingsShown ? "shown \(model.settingsTab.rawValue)" : "hidden"
+    case "pr-updates":
+      let text = PRUpdatesRow.text(model.prSources, now: nowMs())
+      return [text.title, text.detail].compactMap { $0 }.joined(separator: " | ")
     case "open-settings":
       guard let tab = SettingsTab(rawValue: rest) else { return "no tab \(rest)" }
       model.openSettings(tab)
@@ -192,12 +226,56 @@ enum ShellSelfTest {
       return anchors(prefix: prefix, container: args.count > 1 ? args[1] : nil)
     case "click-anchor":
       return click(anchor: rest, throughWindow: false)
+    case "fill", "submit":
+      let parts = rest.split(separator: "|", maxSplits: 1).map(String.init)
+      guard parts.count == 2 else { return "\(words[0]) needs <placeholder>|<text>" }
+      return fill(placeholder: parts[0], with: parts[1], submit: words[0] == "submit")
     case "board-selection":
       let ids = model.multiSelection.sorted()
       return ids.isEmpty ? "none" : ids.joined(separator: ",")
+    case "toolbar":
+      guard let toolbar = window?.toolbar else { return "no toolbar" }
+      let visible = Set((toolbar.visibleItems ?? []).map(ObjectIdentifier.init))
+      return toolbarReport(
+        toolbar.items.map { (title: title(of: $0), visible: visible.contains(ObjectIdentifier($0))) })
+    case "frame":
+      guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root) else { return "none" }
+      return size(anchor.bounds)
     default:
       return "unknown command"
     }
+  }
+
+  /// The actions of the items that macOS adds to the Edit menu. Their keys use the Globe key, which a
+  /// `KeyboardShortcut` can't name.
+  private static let systemActions: Set<Selector> = [
+    Selector(("startDictation:")), #selector(NSApplication.orderFrontCharacterPalette(_:)),
+  ]
+
+  private static let modifierPairs: [(NSEvent.ModifierFlags, EventModifiers)] = [
+    (.command, .command), (.option, .option), (.shift, .shift), (.control, .control),
+  ]
+
+  private static func menuShortcutMismatches() -> [String] {
+    let entries = AppShortcut.available.filter { $0.kind == .menu || $0.kind == .menuAlternate }
+    var found: [String] = []
+    var carried: Set<AppShortcut> = []
+    let menus = (NSApp.mainMenu?.items ?? []).compactMap { $0.submenu.map { refreshedMenu($0.title) ?? $0 } }
+    for item in menus.flatMap(\.items) {
+      guard let key = item.keyEquivalent.first, !(item.action.map(systemActions.contains) ?? false) else { continue }
+      let mask = item.keyEquivalentModifierMask
+      let press = AppShortcut.Press(key, EventModifiers(Self.modifierPairs.filter { mask.contains($0.0) }.map(\.1)))
+      let keys = AppShortcut.glyphs(KeyboardShortcut(KeyEquivalent(press.key), modifiers: press.modifiers))
+      guard let entry = AppShortcut.entry(menuTitle: item.title) else {
+        if !AppShortcut.systemPresses.contains(press) { found.append("unlisted \(item.title) \(keys)") }
+        continue
+      }
+      carried.insert(entry)
+      if press != AppShortcut.Press(entry.keys[0]) {
+        found.append("wrong \(item.title) \(keys) want \(AppShortcut.glyphs(entry.keys[0]))")
+      }
+    }
+    return found + entries.filter { !carried.contains($0) }.map { "missing \($0)" }
   }
 
   /// The menu bar's menu with `title`. SwiftUI sets the items' titles when the menu opens. This function asks for
@@ -284,10 +362,12 @@ enum ShellSelfTest {
   /// goes to that view. A window that is not key drops a first click on a button, and a hidden launch never makes
   /// its window key. A sidebar row needs the window, because the window's handling of the mouse-down selects the row.
   private static func click(anchor name: String, throughWindow: Bool) -> String {
-    guard let window, let root = window.contentView else { return "no window" }
-    guard let anchor = ClickAnchorView.find(name, in: root) ?? scrollIntoView(name, in: root) else {
-      return "no \(name)"
-    }
+    guard let main = window?.contentView else { return "no window" }
+    guard
+      let anchor = roots.lazy.compactMap({ ClickAnchorView.find(name, in: $0) }).first
+        ?? scrollIntoView(name, in: main),
+      let window = anchor.window, let root = window.contentView
+    else { return "no \(name)" }
     // A row near the edge of the sidebar can be built but partly hidden under another view.
     anchor.scrollToVisible(anchor.bounds)
     root.layoutSubtreeIfNeeded()
@@ -305,6 +385,21 @@ enum ShellSelfTest {
       return "no event"
     }
     return "clicked at \(Int(point.x)),\(Int(point.y)) on \(type(of: hit))"
+  }
+
+  /// Types `text` into the text field whose placeholder is `placeholder`, in any of the app's windows, as an input
+  /// method inserts it. With `submit`, it then presses Return in the field.
+  private static func fill(placeholder: String, with text: String, submit: Bool) -> String {
+    guard let field = roots.lazy.compactMap({ TerminalSelfTest.textField(placeholder: placeholder, in: $0) }).first
+    else { return "no field \(placeholder)" }
+    guard field.window?.makeFirstResponder(field) == true, let editor = field.currentEditor() as? NSTextView else {
+      return "no focus"
+    }
+    editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    guard submit else { return "filled" }
+    // The field editor ends editing on a new line, and the field then runs its SwiftUI onSubmit.
+    editor.insertNewline(nil)
+    return "submitted"
   }
 
   private static func setWidth(_ arg: String) -> String {
@@ -331,7 +426,7 @@ enum ShellSelfTest {
 
   private static func anchors(prefix: String, container: String?) -> String {
     var found: [String] = []
-    for root in NSApp.windows.compactMap(\.contentView) {
+    for root in roots {
       // The frame view is the window's whole area. A content view can be larger than it, and a click outside it
       // hits nothing.
       let frameView = root.superview ?? root
@@ -349,6 +444,19 @@ enum ShellSelfTest {
       }
     }
     return found.isEmpty ? "none" : found.sorted().joined(separator: ",")
+  }
+
+  static func toolbarReport(_ items: [(title: String?, visible: Bool)]) -> String {
+    items.compactMap { item in
+      guard let title = item.title, !title.isEmpty else { return nil }
+      return "\(title):\(item.visible ? "in" : "out")"
+    }.joined(separator: ",")
+  }
+
+  /// SwiftUI leaves some items' labels empty, and then only the hosted view's accessibility label names the item. A
+  /// spacer has only a palette label, so it reports no title.
+  private static func title(of item: NSToolbarItem) -> String? {
+    [item.label, item.view?.accessibilityLabel() ?? ""].first { !$0.isEmpty }
   }
 
   private static func size(_ rect: NSRect) -> String { "\(Int(rect.width))x\(Int(rect.height))" }
@@ -402,19 +510,23 @@ enum ShellSelfTest {
     (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables)
   }
 
+  /// A key press of `char` in `window`, with ⇧ added when a US keyboard types `char` with ⇧.
+  private static func keyDown(
+    _ char: String, ignoringModifiers: String? = nil, flags: NSEvent.ModifierFlags = [], in window: NSWindow
+  ) -> NSEvent? {
+    let (code, shift) = TerminalSelfTest.keystroke(for: char)
+    return NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: shift ? flags.union(.shift) : flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+      characters: char, charactersIgnoringModifiers: ignoringModifiers ?? char, isARepeat: false, keyCode: code)
+  }
+
   /// Reports the menu item that `shortcut` runs. When none runs, it reports the item that owns the key and
   /// whether that item is enabled. The event has ⇧ when the character is a shifted one, such as "}", because
   /// a keyboard sends ⇧⌘] that way.
   private static func menuItem(running shortcut: KeyboardShortcut, in window: NSWindow) -> String {
     let char = String(shortcut.key.character)
-    let (code, shift) = TerminalSelfTest.keystroke(for: char)
-    let flags: NSEvent.ModifierFlags = shift ? [.command, .shift] : .command
-    guard
-      let event = NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, characters: char, charactersIgnoringModifiers: char,
-        isARepeat: false, keyCode: code)
-    else { return "\(char) no event" }
+    guard let event = keyDown(char, flags: .command, in: window) else { return "\(char) no event" }
     var ran: String?
     let observer = NotificationCenter.default.addObserver(
       forName: NSMenu.didSendActionNotification, object: nil, queue: nil
@@ -454,6 +566,12 @@ enum ShellSelfTest {
   }
 
   private static var window: NSWindow? { TerminalSelfTest.window }
+
+  /// The content views of the app's windows, the main window's first. A popover draws in a window of its own.
+  private static var roots: [NSView] {
+    let main = window?.contentView
+    return [main].compactMap { $0 } + NSApp.windows.compactMap(\.contentView).filter { $0 !== main }
+  }
 
   private static func panes() -> [TerminalView] { TerminalSelfTest.panes() }
 

@@ -2,7 +2,7 @@ import AppKit
 import SwitchboardCore
 
 extension BoardModel {
-  /// The sessions in the order the sidebar lists them: the Manager conversations, then each section's rows. A
+  /// The sessions in the order the sidebar lists them: the conversations, then each section's rows. A
   /// collapsed section's rows are left out, because the sidebar hides them. So are the archived conversations
   /// while the archive is closed.
   var sidebarOrder: [String] {
@@ -36,12 +36,20 @@ extension BoardModel {
   /// archived conversation.
   func showInSidebar(_ session: SessionSummary) {
     if session.kind == .work { collapsed.remove(session.state) }
-    if session.activity?.archived == true { showingArchive = true }
+    openArchive(of: session)
     selection = session.id
     // Setting `selection` widens a filter that hides the session. The query check has to read the widened filter.
     if session.kind == .work, sidebarQueryHides(session) { sidebarQuery = "" }
     // A list focus request would take keyboard focus from an open sheet's fields.
     if !presentingSheet { requestListFocus() }
+  }
+
+  /// Opens the Archive groups that list the conversation when it is archived: the sidebar's, and the group column's
+  /// for a group chat.
+  func openArchive(of session: SessionSummary) {
+    guard session.activity?.archived == true, session.kind.isUserConversation else { return }
+    showingArchive = true
+    if session.kind == .chat, let group = session.chat { shownChatArchives.insert(group) }
   }
 
   /// The focused Board card while the Board still shows it, else the first card, as the Inbox falls back to

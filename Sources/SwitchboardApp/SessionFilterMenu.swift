@@ -23,7 +23,7 @@ struct SessionFilterMenu: View {
       }
       .foregroundStyle(on ? Color.accentColor : .primary)
     }
-    .help("Show sessions from some GitHub or GitLab groups, or session groups, only (⇧⌘O)")
+    .help(AppShortcut.filterSessions.help("Show sessions from some GitHub or GitLab groups, or session groups, only"))
     .accessibilityIdentifier("session-filter")
     .popover(isPresented: $model.showingFilter, arrowEdge: .bottom) {
       SessionFilterList(orgEntries: orgEntries, groupEntries: groupEntries)
