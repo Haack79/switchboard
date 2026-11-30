@@ -229,17 +229,18 @@ import Testing
   }
 
   /// A session that was Done before sbd recorded `doneSince` gets it at the first tick of the sbd that first sees it,
-  /// and counts its age from there.
+  /// and counts its age from there. The replay alone would date Done from the session's first event, which is 3 days
+  /// older here.
   @Test func aSessionDoneBeforeTheUpgradeCountsFromTheFirstStart() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(config: ["snapshotEvery": 0])
     let s = try sbd.idleSession()
     try sbd.markSessionDone(s.id)
-    try sbd.advanceClock(3 * Self.dayMs)
     sbd.stopSbd()
     let store = try Store(path: sbd.home.database)
     var stored = try #require(try store.sessions().first { $0.id == s.id })
     stored.doneSince = nil
     try store.save(stored)
+    try sbd.sqlite("UPDATE events SET t = t - \(3 * Self.dayMs) WHERE session = '\(s.id)'")
     try sbd.startSbd()
     let startedAt = try sbd.now()
     try setDays(sbd, 1)
@@ -321,6 +322,26 @@ import Testing
     let reason = try #require(skip(run, s.id)?.reason, Comment(rawValue: "\(run)"))
     #expect(reason.contains("open to-do"), Comment(rawValue: reason))
     #expect(try sbd.listedIds().contains(s.id))
+  }
+
+  /// The removal job keeps a session that the sweep queued when the session left Done before the job reached it.
+  @Test func theJobKeepsAQueuedSessionThatLeftDone() throws {
+    let s = try MergedPRRepo(config: ["removalDelaySeconds": 600])
+    let merged = try s.merged(.breaker, push: true)
+    try s.pollUntilDone(merged)
+    try setDays(s.sbd, 1)
+    #expect(try sweep(s.sbd, after: 2 * Self.dayMs).queued == [merged.id])
+    s.github.change(RemovalPR.breaker.number) { $0["state"] = "OPEN" }
+    try s.sbd.poll(all: true)
+    try s.sbd.waitFor(merged.id, "not Done") { $0.state != .done }
+
+    try s.sbd.advanceClock(601_000)
+
+    try s.sbd.waitFor("the job to drop the removal") { try s.sbd.removal(merged.id) == nil }
+    #expect(try s.sbd.listedIds().contains(merged.id))
+    #expect(FileManager.default.fileExists(atPath: merged.cwd))
+    let log = try String(contentsOfFile: s.sbd.home.log, encoding: .utf8)
+    #expect(log.components(separatedBy: "auto-remove dropped \(merged.id):").count == 2, Comment(rawValue: log))
   }
 
   /// A clean worktree whose PR merged goes with its local branch, as `sb rm --done --worktree` removes it. The

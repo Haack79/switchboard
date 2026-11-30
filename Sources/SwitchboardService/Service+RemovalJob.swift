@@ -244,9 +244,9 @@ extension Service {
 
   /// Takes the first session in `removalOrder` whose removal is running, or
   /// queued with its `notBefore` passed, and records it as running. It drops
-  /// the sessions that the job no longer holds, and the removals that the
-  /// `removeDoneAfterDays` sweep queued for a session that left Done or whose
-  /// turn runs. When the rest all wait for
+  /// the sessions that the job no longer holds, and the queued removals that
+  /// the `removeDoneAfterDays` sweep made for a session that left Done or whose
+  /// turn runs, while the folder is still in place. When the rest all wait for
   /// their `notBefore`, it sets `removalWake` for the earliest one and
   /// returns nil. It runs on the state queue.
   private func takeNextRemoval() -> (id: String, removal: Removal)? {
@@ -262,7 +262,8 @@ extension Service {
       }
       let id = removalOrder.remove(at: index)
       guard var removal = entries[id]?.session.removal else { continue }
-      if removal.auto == true, let e = entries[id] {
+      // A removal whose folder already moved goes on, so the folder doesn't stay in the trash.
+      if removal.auto == true, removal.state == .queued, !removal.released, trashedFolder(id) == nil, let e = entries[id] {
         if !summary(id).isRemovableDone {
           dropAutoRemoval(id, because: "\(e.session.name) is no longer in Done")
           continue
@@ -308,7 +309,8 @@ extension Service {
   /// with `rm`'s message, and the session stays. A branch or remote branch
   /// that stayed becomes a removal notice, stored as the session is forgotten.
   /// A turn that runs when the job would stop a removal that the
-  /// `removeDoneAfterDays` sweep queued drops the removal instead.
+  /// `removeDoneAfterDays` sweep queued drops the removal instead, unless an
+  /// earlier run moved the folder to the trash.
   /// It runs on `removalQueue`.
   private func runRemoval(_ id: String, _ removal: Removal) {
     do {
@@ -316,7 +318,7 @@ extension Service {
       var trash: String?
       _ = try removeAtSite(
         id, worktree: removal.worktree, branch: removal.branch, remoteBranch: removal.remoteBranch,
-        resolving: Set(removal.resolve), ancestry: nil, whileIdle: removal.auto == true, by: .job
+        resolving: Set(removal.resolve), ancestry: nil, whileIdle: removal.auto == true && inTrash == nil, by: .job
       ) { check, checked, site in
         trash = try releaseThroughTrash(check, checked, removal, inTrash: inTrash)
         if trash == nil, let repo = checked.repo {
