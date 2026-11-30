@@ -12,16 +12,18 @@ struct SessionHeader: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
+        // Selectable text shows its own right-click menu in place of a context menu. Copy Link is in the Session menu.
         Text(session.name).font(.title3.bold())
           .lineLimit(1)
           .truncationMode(.tail)
           .help(session.name)
-          .contextMenu { CopyLinkMenuItem(session: session) }
+          .textSelection(.enabled)
         StateBadge(state: session.state).fixedSize()
         Text(SessionHeaderLine.caption(for: session))
           .font(.caption)
           .foregroundStyle(.secondary)
           .fixedSize()
+          .textSelection(.enabled)
         Spacer(minLength: 8)
         // The toolbar has no room for Notes at 1024 pt.
         NotesButton(session: session, always: true).fixedSize()
@@ -41,8 +43,8 @@ struct SessionHeader: View {
       }
       .font(.caption)
       .foregroundStyle(.secondary)
-      CleanupNote(session: session)
-      BranchSwitchNote(session: session)
+      CleanupNote(session: session).textSelection(.enabled)
+      BranchSwitchNote(session: session).textSelection(.enabled)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 12)
@@ -54,13 +56,13 @@ struct SessionHeader: View {
   @ViewBuilder private func link(_ item: SessionHeaderLine.Item) -> some View {
     switch item.kind {
     case .repo:
-      Text(item.text).fontWeight(.medium).lineLimit(1).fixedSize().help(item.help)
+      Text(item.text).fontWeight(.medium).lineLimit(1).fixedSize().help(item.help).textSelection(.enabled)
     case .pr:
       HStack(spacing: 4) {
         if let url = item.url { Link(item.text, destination: url).lineLimit(1).help(item.help) }
         if let owners = session.pr?.codeOwners { CodeOwnerShield(status: owners).fixedSize() }
         if let count = session.pr?.commitCount {
-          Text("\(count) \(count == 1 ? "commit" : "commits")").fixedSize()
+          Text("\(count) \(count == 1 ? "commit" : "commits")").fixedSize().textSelection(.enabled)
         }
       }
       .layoutPriority(1)

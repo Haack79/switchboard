@@ -1,0 +1,23 @@
+HTTP/2 200 
+cache-control: no-cache
+content-type: text/event-stream
+x-accepted-oauth-scopes: repo
+x-oauth-client-id: 178c6fc778ccc68e1d6a
+x-oauth-scopes: admin:public_key, admin:ssh_signing_key, gist, project, read:org, repo, user, workflow
+date: Wed, 25 Nov 2026 23:56:31 GMT
+server: github.com
+x-ratelimit-limit: 5000
+x-ratelimit-remaining: 4580
+x-ratelimit-reset: 1795651886
+x-ratelimit-used: 420
+x-ratelimit-resource: core
+x-github-request-id: DE19:390091:BD63A:12751E:6B0775AF
+x-github-edge-region: westus2
+
+: keep-alive
+
+: keep-alive
+
+event: github.stream.end
+data: {"outcome":"subscription_ended","reason":"deleted"}
+
