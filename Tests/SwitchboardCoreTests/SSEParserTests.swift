@@ -140,4 +140,25 @@ import Testing
 
     #expect(parser.feed(Data()).isEmpty)
   }
+
+  /// sse-520.raw holds only keep-alives, so it gives no event.
+  @Test(arguments: EventStreamCaptures.streams)
+  func aCapturedStreamGivesItsEvents(_ stream: EventStreamCaptures.Stream) throws {
+    let expected = try stream.sseEvents()
+
+    #expect(try EventStreamCaptures.events(stream.file) == expected)
+  }
+
+  @Test(arguments: EventStreamCaptures.streams)
+  func aCapturedStreamSplitAtEveryOffsetGivesItsEvents(_ stream: EventStreamCaptures.Stream) throws {
+    let bytes = try EventStreamCaptures.body(stream.file)
+    let expected = try stream.sseEvents()
+
+    let failing = (0...bytes.count).filter { offset in
+      var parser = SSEParser()
+      return parser.feed(bytes.prefix(offset)) + parser.feed(bytes.dropFirst(offset)) != expected
+    }
+
+    #expect(failing.isEmpty, "splits that gave other events")
+  }
 }
