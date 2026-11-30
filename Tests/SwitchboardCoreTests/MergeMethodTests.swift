@@ -290,6 +290,15 @@ extension MergeMethodTests {
       #expect(verdict(f).options.contains { $0.label == "Acknowledge" && $0.action == .dismiss })
     }
 
+    @Test func aMergeTrainSaysToMergeOnGitLab() throws {
+      let f = try prFacts(gitlabMergeTrain())
+
+      #expect(
+        verdict(f).reason
+          == "#42 is ready to merge, approved by alice; can't tell how acme/widgets merges, so merge !42 on GitLab"
+      )
+    }
+
     @Test(arguments: [MergeMethod.merge, .mergeQueue, .trunk])
     func reasonNamesTheApprovers(_ method: MergeMethod) throws {
       let f = try methodFacts(method)

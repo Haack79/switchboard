@@ -92,7 +92,11 @@ extension Attention {
     var reason = "#\(pr.number) is ready to merge\(approvedBy(pr))"
     var options = [TriageOption(label: "Acknowledge", action: .dismiss)]
     if method == .unknown {
-      reason += "; can't tell how \(pr.repo) merges, so merge it on GitHub"
+      if GitLab.isMR(pr.id) {
+        reason += "; can't tell how \(pr.repo) merges, so merge !\(pr.number) on GitLab"
+      } else {
+        reason += "; can't tell how \(pr.repo) merges, so merge it on GitHub"
+      }
     } else if review.amber.isEmpty {
       options.insert(TriageOption(label: "\(method.verb) #\(pr.number)", action: .merge, recommended: true), at: 0)
     } else {
@@ -129,7 +133,11 @@ extension Attention {
     parts.append(pr.approvers.isEmpty ? "No review required." : "Approved by \(names(pr.approvers)).")
     parts.append("Checks passed.")
     if facts.mergeMethod == .unknown {
-      parts.append("sbd can't tell how \(pr.repo) merges, so merge it on GitHub.")
+      if GitLab.isMR(pr.id) {
+        parts.append("sbd can't tell how \(pr.repo) merges, so merge !\(pr.number) on GitLab.")
+      } else {
+        parts.append("sbd can't tell how \(pr.repo) merges, so merge it on GitHub.")
+      }
     }
     let prose = facts.currentMergeBrief?.text ?? details?.gist
     return [prose, parts.joined(separator: " ")].compactMap { $0 }.map(MarkdownText.escaped)

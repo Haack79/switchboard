@@ -1,6 +1,5 @@
 import Foundation
 import SwitchboardCore
-import os
 
 /// Finds each session's PR and polls GitHub for its state. One poll runs at
 /// a time, on `queue`. A poll reads the sessions from the service, asks
@@ -18,20 +17,8 @@ final class GitHubPoller {
 
   /// Sends the poller's requests to GitHub.
   let client: GitHubClient
-  /// The GitLab token for each host, the rate-limit pause, and the time until
-  /// which a host that could not be reached is skipped. A request can run off
-  /// `queue`, so the state sits behind a lock.
-  struct GitLabHTTPState {
-    var credentials: [String: String] = [:]
-    var pausedUntil: Int64 = 0
-    var unreachableUntil: [String: Int64] = [:]
-    /// When a host's token was rejected, so the next polls skip it instead of asking glab again.
-    var unauthorizedUntil: [String: Int64] = [:]
-    /// Log lines already printed, so a missing glab or a dead host doesn't fill the log every poll.
-    var logged: Set<String> = []
-  }
-  /// Visible to `GitHubPoller+GitLab.swift`. `private` would hide it from that file.
-  let gitlabHTTP = OSAllocatedUnfairLock(initialState: GitLabHTTPState())
+  /// Sends the poller's requests to GitLab.
+  let gitlabClient: GitLabClient
   /// A GitLab project's id and default branch, by `host` and lowercased project path. Lookups run on `queue`.
   struct GitLabProjectInfo {
     var id: Int
@@ -238,6 +225,7 @@ final class GitHubPoller {
     self.gitlab = gitlab
     let client = GitHubClient(settings: settings)
     self.client = client
+    self.gitlabClient = GitLabClient(service: service, settings: gitlab)
     self.depot = depot.enabled ? DepotPoller(settings: depot) : nil
     self.trunk = TrunkPoller(settings: trunk, intervalMs: settings.pendingMs)
     let events: [any PRChangeProvider] =

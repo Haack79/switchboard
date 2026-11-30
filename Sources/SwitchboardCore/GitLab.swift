@@ -54,7 +54,7 @@ public enum GitLab {
   /// `extraHosts` names it.
   public static func isHost(_ host: String, extraHosts: Set<String> = []) -> Bool {
     let host = host.lowercased()
-    if host == "github.com" || host == "ssh.github.com" { return false }
+    if GitHub.githubHosts.contains(host) { return false }
     if host == "gitlab.com" || host.contains("gitlab") { return true }
     return extraHosts.contains(host)
   }
@@ -85,6 +85,13 @@ public enum GitLab {
     "https://\(host)/\(project)/-/merge_requests/\(number)"
   }
 
+  /// `projects/<id>` on the API, or `projects/<id>/merge_requests/<number>` when `number` is set.
+  public static func apiPath(project: String, number: Int? = nil) -> String {
+    var path = "projects/\(pathID(project))"
+    if let number { path += "/merge_requests/\(number)" }
+    return path
+  }
+
   /// The project path as a GitLab API project id: each slash is `%2F`.
   public static func pathID(_ project: String) -> String {
     var allowed = CharacterSet.urlPathAllowed
@@ -93,13 +100,10 @@ public enum GitLab {
   }
 
   /// The merge request to keep from a list already ordered newest first. An
-  /// open one wins. When `sourceProjectID` is set, a merge request from
-  /// another source project is a different fork's and doesn't count.
-  public static func choose(_ list: [JSON], sourceProjectID: Int?) -> JSON? {
-    let mine = list.filter { mr in
-      guard let sourceProjectID else { return true }
-      return mr["source_project_id"]?.int == sourceProjectID
-    }
+  /// open one wins. A merge request from another source project is a different
+  /// fork's and doesn't count.
+  public static func choose(_ list: [JSON], sourceProjectID: Int) -> JSON? {
+    let mine = list.filter { $0["source_project_id"]?.int == sourceProjectID }
     return mine.first { $0["state"]?.string == "opened" } ?? mine.first
   }
 
@@ -141,7 +145,11 @@ public enum GitLab {
       return .mergeable
     case "conflict", "need_rebase":
       return .conflicting
-    case "discussions_not_resolved", "blocked_status", "requested_changes":
+    case "draft_status", "not_approved", "ci_must_pass", "ci_still_running":
+      return .mergeable
+    case "discussions_not_resolved", "blocked_status", "requested_changes", "merge_request_blocked",
+      "external_status_checks", "jira_association_missing", "security_policy_violations", "locked_paths",
+      "locked_lfs_files", "title_regex", "merge_time", "commits_status":
       return .blocked
     case "unchecked", "checking", "preparing", "approvals_syncing", "checking_merge_request_status":
       return .unknown
@@ -165,8 +173,10 @@ public enum GitLab {
     switch pipeline["status"]?.string {
     case "success", "skipped": return "SUCCESS"
     case "failed": return "FAILURE"
-    case "created", "waiting_for_resource", "preparing", "pending", "running", "manual", "scheduled":
+    case "created", "waiting_for_resource", "preparing", "pending", "running", "scheduled":
       return "PENDING"
+    case "manual":
+      return "MANUAL"
     default: return nil
     }
   }

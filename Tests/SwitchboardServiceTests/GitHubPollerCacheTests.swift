@@ -10,7 +10,9 @@ final class PollerHarness {
   let service: Service
   let poller: GitHubPoller
 
-  init(glabBody: String? = nil, env: [String: String] = [:], hosts: [String: JSON] = [:]) throws {
+  init(
+    glabBody: String? = nil, env: [String: String] = [:], hosts: [String: JSON] = [:], mergeRepos: [String] = []
+  ) throws {
     home = Home(path: try makeShortTempFolder())
     let gh = "\(home.path)/gh"
     try "#!/bin/sh\necho token\n".write(toFile: gh, atomically: true, encoding: .utf8)
@@ -26,6 +28,9 @@ final class PollerHarness {
       config["gitlab"] = .object(["glab": .string(glab)])
     }
     if !env.isEmpty { config["env"] = .object(env.mapValues { .string($0) }) }
+    if !mergeRepos.isEmpty {
+      config["operator"] = .object(["mergeRepos": .array(mergeRepos.map { .string($0) })])
+    }
     if !hosts.isEmpty { config["hosts"] = .object(hosts) }
     let configJSON = JSON.object(config)
     try configJSON.text.write(toFile: home.config, atomically: true, encoding: .utf8)

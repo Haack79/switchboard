@@ -27,5 +27,6 @@ func sessionOrPR(_ target: String) -> [String: JSON] {
   guard let pr = Wait.PullRequest(parsing: target) else { return ["session": .string(target)] }
   var args: [String: JSON] = ["pr": .number(Double(pr.number))]
   if let repository = pr.repository { args["repository"] = .string(repository) }
+  if let host = pr.host { args["host"] = .string(host) }
   return args
 }

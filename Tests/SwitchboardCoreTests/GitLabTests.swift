@@ -93,6 +93,8 @@ import Testing
 
   @Test func pathIDEncodesSlashes() {
     #expect(GitLab.pathID("acme/team/widgets") == "acme%2Fteam%2Fwidgets")
+    #expect(
+      GitLab.apiPath(project: "acme/team/widgets", number: 4) == "projects/acme%2Fteam%2Fwidgets/merge_requests/4")
   }
 
   @Test func anOpenMergeRequestWinsOverANewerClosedOneFromAnotherFork() {
@@ -145,6 +147,19 @@ import Testing
     #expect(GitLab.mergeable(of: ["detailed_merge_status": "blocked_status"]) == .blocked)
     #expect(GitLab.mergeable(of: ["detailed_merge_status": "requested_changes"]) == .blocked)
     #expect(GitLab.mergeable(of: ["detailed_merge_status": "not_open"]) == .unknown)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "merge_request_blocked"]) == .blocked)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "ci_still_running"]) == .mergeable)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "draft_status"]) == .mergeable)
+  }
+
+  @Test func aManualJobIsNotChecksRunning() throws {
+    let pr = GitLab.pullRequest(
+      mr: mr(iid: 6, state: "opened", source: 1, pipeline: "manual", detailed: "mergeable"),
+      approvals: ["approvals_required": 0, "approved": true], host: "gitlab.com", project: "acme/widgets",
+      defaultBranch: "main")
+    let read = try #require(pr)
+    #expect(read.checks == "MANUAL")
+    #expect(Attention.mergeBlocker(read, SessionFacts()) == .unrecognizedChecks("MANUAL"))
   }
 
   @Test func theProjectsDefaultBranchBlocksAStackedMergeRequest() {

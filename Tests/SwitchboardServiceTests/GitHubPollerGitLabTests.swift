@@ -5,18 +5,17 @@ import os
 
 @testable import SwitchboardService
 
-/// GitLab reads go through the GitHub client's replaceable transport and a `glab` script, so a merge that
+/// GitLab reads go through the GitLab client's replaceable transport and a `glab` script, so a merge that
 /// drops the head sha, or a 500 treated as a missing merge request, fails here.
 @Suite struct GitHubPollerGitLabTests {
   private let page = "https://gitlab.com/acme/widgets/-/merge_requests/4"
 
   @Test func mergeSendsTheHeadShaAndIgnoresTheEnvironmentToken() throws {
-    setenv("GITLAB_TOKEN", "secret", 1)
-    defer { unsetenv("GITLAB_TOKEN") }
     let h = try PollerHarness(glabBody: strip)
+    h.poller.gitlabClient.environment = { ["GITLAB_TOKEN": "secret"] }
     var header: String?
     var body: String?
-    h.poller.client.transport = { req in
+    h.poller.gitlabClient.transport = { req in
       header = req.value(forHTTPHeaderField: "Authorization")
       body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
       return (200, [:], Data(#"{"state":"merged"}"#.utf8))
@@ -29,7 +28,7 @@ import os
   @Test func aFailedGlabFallsBackToConfigEnv() throws {
     let h = try PollerHarness(glabBody: "echo no >&2\nexit 1\n", env: ["GITLAB_TOKEN": "from-config"])
     var header: String?
-    h.poller.client.transport = { req in
+    h.poller.gitlabClient.transport = { req in
       header = req.value(forHTTPHeaderField: "Authorization")
       return (200, [:], Data(#"{"state":"merged"}"#.utf8))
     }
@@ -42,7 +41,7 @@ import os
     let id = page
     h.poller.store(stored(id), comments: [], polled: 1)
     var calls = 0
-    h.poller.client.transport = { _ in
+    h.poller.gitlabClient.transport = { _ in
       calls += 1
       return (500, [:], Data(#"{"message":"no"}"#.utf8))
     }
@@ -53,14 +52,14 @@ import os
 
   @Test func aMissingMergeRequestIsReportedGone() throws {
     let h = try signedIn()
-    h.poller.client.transport = { _ in (404, [:], Data()) }
+    h.poller.gitlabClient.transport = { _ in (404, [:], Data()) }
     #expect(h.poller.readGitLab([page], now: 2) == [page])
   }
 
   @Test func anUnreachableHostIsSkippedUntilThePauseEnds() throws {
     let h = try signedIn()
     let calls = OSAllocatedUnfairLock(initialState: 0)
-    h.poller.client.transport = { _ in
+    h.poller.gitlabClient.transport = { _ in
       calls.withLock { $0 += 1 }
       throw URLError(.cannotConnectToHost)
     }
@@ -85,19 +84,26 @@ import os
       h.poller.store(pr, comments: [], polled: 1)
     }
     var statusReads = 0
-    h.poller.client.transport = { req in
+    var leaked = false
+    let transport: (URLRequest) throws -> (Int, [String: String], Data) = { req in
       let url = try #require(req.url)
       if url.host == "127.0.0.1" {
         let body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
-        if body.contains("query Status") { statusReads += 1 }
+        if body.contains("query Status") {
+          statusReads += 1
+          leaked = leaked || body.contains(page)
+        }
         throw APIError("github down")
       }
       return try gitlabReply(url)
     }
+    h.poller.client.transport = transport
+    h.poller.gitlabClient.transport = transport
 
     let result = h.poller.poll(all: true)
 
     #expect(statusReads == 1)
+    #expect(!leaked)
     #expect(result["error"]?.string?.contains("github down") == true)
     let pr = try #require(h.poller.prs[page]?.pr)
     #expect(pr.number == 4)
@@ -107,7 +113,7 @@ import os
 
   @Test func anOpenMergeRequestFromAnotherForkDoesNotHideOurs() throws {
     let h = try signedIn()
-    h.poller.client.transport = { req in try forkHidesOurs(try #require(req.url)) }
+    h.poller.gitlabClient.transport = { req in try forkHidesOurs(try #require(req.url)) }
     let key = PRKey.gitlabBranch(
       host: "gitlab.com", project: "acme/widgets", branch: "feature", source: "acme/widgets")
 
@@ -119,7 +125,7 @@ import os
   @Test func aGitLabComTokenIsNotSentToAnotherHost() throws {
     let h = try PollerHarness(glabBody: "echo no >&2\nexit 1\n", env: ["GITLAB_TOKEN": "from-config"])
     var calls = 0
-    h.poller.client.transport = { _ in
+    h.poller.gitlabClient.transport = { _ in
       calls += 1
       return (200, [:], Data())
     }
@@ -132,7 +138,7 @@ import os
   @Test func aRejectedTokenIsRetriedOnceWithTheNextToken() throws {
     let h = try PollerHarness(glabBody: glabTokens)
     var headers: [String] = []
-    h.poller.client.transport = { req in
+    h.poller.gitlabClient.transport = { req in
       let header = req.value(forHTTPHeaderField: "Authorization") ?? ""
       headers.append(header)
       if header == "Bearer first-token" { return (401, [:], Data(#"{"message":"401"}"#.utf8)) }
@@ -147,12 +153,15 @@ import os
   @Test func aRateLimitSkipsTheNextRequestUntilThePauseEnds() throws {
     let h = try signedIn()
     let calls = OSAllocatedUnfairLock(initialState: 0)
-    h.poller.client.transport = { _ in
+    h.poller.gitlabClient.transport = { _ in
       calls.withLock { $0 += 1 }
-      return (429, ["retry-after": "60"], Data())
+      return (429, ["retry-after": "15"], Data())
     }
 
     _ = h.poller.readGitLab([page], now: 1)
+    let pause = h.poller.gitlabClient.pausedUntil
+    #expect(pause > nowMs() + 10_000)
+    #expect(pause < nowMs() + 20_000)
     _ = h.poller.readGitLab([page], now: 2)
 
     #expect(calls.withLock { $0 } == 1)
@@ -163,7 +172,7 @@ import os
       glabBody: "echo good-token\n",
       hosts: ["mini": ["kind": "ssh", "destination": "haacked@mini.local", "repos": ["acme/widgets": "~/widgets"]]])
     var calls = 0
-    h.poller.client.transport = { _ in
+    h.poller.gitlabClient.transport = { _ in
       calls += 1
       return (200, [:], Data())
     }
@@ -235,6 +244,155 @@ import os
     #expect(interest.keys.contains(.gitlabNumber(host: "gitlab.com", project: "acme/widgets", number: 12)))
   }
 
+  @Test func aRemoteHostDoesNotReadAnMRURLItMayReadOnGitHub() throws {
+    let h = try PollerHarness(
+      glabBody: "echo good-token\n",
+      hosts: ["mini": ["kind": "ssh", "destination": "haacked@mini.local", "repos": ["acme/widgets": "~/widgets"]]])
+    var calls = 0
+    h.poller.gitlabClient.transport = { _ in
+      calls += 1
+      return (200, [:], Data())
+    }
+    h.service.queue.sync {
+      var s = session("m1", cwd: "/srv/repo")
+      s.host = "mini"
+      s.waits = [
+        Wait(
+          id: "url", kind: .merge,
+          pr: Wait.PullRequest(repository: "acme/widgets", number: 4, host: "gitlab.com"), created: 1)
+      ]
+      h.service.entries["m1"] = Service.Entry(session: s)
+    }
+
+    let keys = h.poller.queue.sync { h.poller.interests().keys }
+    _ = h.poller.poll(all: true)
+
+    #expect(!keys.contains { $0.isGitLab })
+    #expect(calls == 0)
+  }
+
+  @Test func aRejectedTokenThatDoesNotChangeSkipsTheNextRead() throws {
+    let h = try PollerHarness(glabBody: "echo same-token\n")
+    let calls = OSAllocatedUnfairLock(initialState: 0)
+    h.poller.gitlabClient.transport = { _ in
+      calls.withLock { $0 += 1 }
+      return (401, [:], Data(#"{"message":"401"}"#.utf8))
+    }
+
+    _ = h.poller.readGitLab([page], now: 1)
+    _ = h.poller.readGitLab([page], now: 2)
+
+    #expect(calls.withLock { $0 } == 1)
+  }
+
+  @Test func aHostWithNoTokenSkipsGlabUntilThePauseEnds() throws {
+    let h = try PollerHarness(glabBody: glabRuns)
+    h.poller.gitlabClient.transport = { _ in (200, [:], Data()) }
+
+    _ = h.poller.readGitLab([page], now: 1)
+    _ = h.poller.readGitLab([page], now: 2)
+
+    let runs = try String(contentsOfFile: "\(h.home.path)/runs", encoding: .utf8)
+    #expect(runs.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+  }
+
+  @Test func aStackedMergeRequestDoesNotDependOnAGitHubPullRequest() throws {
+    let h = try signedIn()
+    let stacked = openPR(number: 8, head: "stacked", base: "feature", gitlab: true)
+    let gitLabBase = openPR(number: 4, head: "feature", base: "main", gitlab: true)
+    let github = openPR(number: 7, head: "feature", base: "main", gitlab: false)
+    let githubStacked = openPR(number: 9, head: "stacked", base: "feature", gitlab: false)
+    let site = h.service.site(for: session("s", cwd: h.home.path))
+    func watch(_ id: String, _ pr: PullRequest, edges: [Dependency] = []) -> GitHubPoller.Watched {
+      var facts = SessionFacts()
+      facts.pr = pr
+      facts.dependencies = edges
+      return GitHubPoller.Watched(
+        id: id, cwd: h.home.path, claudeSessionId: "u-\(id)", configDir: "", site: site, branch: nil, kind: .work,
+        facts: facts)
+    }
+    let owned = [("base", gitLabBase), ("gh", github)].map { (id: $0.0, pr: $0.1) }
+    let stackedEdges = h.poller.dependencies(of: watch("stacked", stacked), stacked, owned: owned, recorded: [])
+    let githubEdges = h.poller.dependencies(
+      of: watch("above", githubStacked), githubStacked, owned: owned, recorded: [])
+    let holding = Dependency(via: .stack, repo: "acme/widgets", number: 7, base: "feature", state: .open)
+    let keys = h.poller.dependencyKeys([
+      watch("stacked", stacked, edges: [holding]), watch("gh", github, edges: [holding]),
+    ])
+
+    #expect(stackedEdges.map(\.number) == [4])
+    #expect(githubEdges.map(\.number) == [7])
+    #expect(!keys.contains { $0.isGitLab })
+    #expect(keys.contains(.number(repo: "acme/widgets", number: 7)))
+    #expect(keys.filter(\.isGitLab).isEmpty)
+  }
+
+  @Test func anMRURLDoesNotMatchAGitHubPullRequestWithTheSameNumber() throws {
+    let h = try signedIn()
+    let id = try h.service.queue.sync {
+      var github = Service.Entry(session: session("gh", cwd: h.home.path))
+      github.facts.pr = openPR(number: 7, head: "feature", base: "main", gitlab: false)
+      var gitlab = Service.Entry(session: session("gl", cwd: h.home.path))
+      gitlab.facts.pr = openPR(number: 7, head: "feature", base: "main", gitlab: true)
+      h.service.entries["gh"] = github
+      h.service.entries["gl"] = gitlab
+      return (
+        try h.service.sessionByPR(["pr": .number(7), "repository": .string("acme/widgets")]),
+        try h.service.sessionByPR(
+          ["pr": .number(7), "repository": .string("acme/widgets"), "host": .string("gitlab.com")])
+      )
+    }
+
+    #expect(id.0 == "gh")
+    #expect(id.1 == "gl")
+  }
+
+  @Test func aMergeWaitOnAGitLabMergeRequestDoesNotMerge() throws {
+    let h = try PollerHarness(glabBody: "echo good-token\n", mergeRepos: ["acme/widgets"])
+    var calls = 0
+    h.poller.gitlabClient.transport = { _ in
+      calls += 1
+      return (200, [:], Data())
+    }
+    h.service.queue.sync {
+      var entry = Service.Entry(session: session("s", cwd: h.home.path))
+      entry.facts.pr = openPR(number: 4, head: "feature", base: "main", gitlab: true)
+      h.service.entries["s"] = entry
+    }
+    let wait = Wait(id: "w", kind: .merge, session: Wait.SessionTarget(id: "s", name: "s"), created: 1)
+
+    let outcome = try h.service.runMerge("holder", wait)
+
+    guard case .judgment(let question, _, _) = outcome else {
+      Issue.record("expected a judgment, got \(outcome)")
+      return
+    }
+    #expect(question.contains("doesn't merge a GitLab merge request"))
+    #expect(calls == 0)
+    #expect(h.service.queue.sync { h.service.entries["s"]?.facts.currentMerge } == nil)
+  }
+
+  @Test func landPRMergesAGitLabMergeRequest() throws {
+    let h = try signedIn()
+    var body = ""
+    h.poller.gitlabClient.transport = { req in
+      body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+      return (200, [:], Data(#"{"state":"merged"}"#.utf8))
+    }
+    var s = session("s", cwd: h.home.path)
+    s.done = true
+    h.service.queue.sync {
+      var entry = Service.Entry(session: s)
+      entry.facts.pr = mr()
+      h.service.entries["s"] = entry
+    }
+
+    let attempt = try h.service.landPR("s", pr: mr(), method: .merge)
+
+    #expect(attempt.result == .merged)
+    #expect(body.contains("\"sha\":\"abc123\""))
+  }
+
   private func signedIn() throws -> PollerHarness {
     try PollerHarness(glabBody: "echo good-token\n")
   }
@@ -260,6 +418,21 @@ import os
     return s
   }
 
+  private func openPR(number: Int, head: String, base: String, gitlab: Bool) -> PullRequest {
+    var pr = cachePR()
+    pr.number = number
+    pr.head = head
+    pr.base = base
+    pr.defaultBranch = "main"
+    pr.state = .open
+    if gitlab {
+      let id = "https://gitlab.com/acme/widgets/-/merge_requests/\(number)"
+      pr.id = id
+      pr.url = id
+    }
+    return pr
+  }
+
   private func followup(_ id: String, host: String?) -> Session {
     var s = session(id, cwd: "/tmp/\(id)")
     s.followup = Followup(
@@ -276,6 +449,14 @@ private let strip = """
   echo good-token
   """
 
+private let glabRuns = """
+  dir=$(dirname "$0")
+  n=$(cat "$dir/runs" 2>/dev/null || echo 0)
+  echo $((n + 1)) > "$dir/runs"
+  echo no >&2
+  exit 1
+  """
+
 private let glabTokens = """
   dir=$(dirname "$0")
   n=$(cat "$dir/runs" 2>/dev/null || echo 0)
@@ -285,9 +466,11 @@ private let glabTokens = """
   """
 
 private func forkHidesOurs(_ url: URL) throws -> (Int, [String: String], Data) {
-  let path = url.path
+  let path = url.path(percentEncoded: true)
   let query = url.query ?? ""
-  if path.hasSuffix("/projects/acme/widgets") {
+  guard path.contains("acme%2Fwidgets") else { return (500, [:], Data()) }
+  if path.hasSuffix("/merge_requests"), !query.contains("source_branch=feature") { return (500, [:], Data()) }
+  if path.hasSuffix("/projects/acme%2Fwidgets") {
     return (200, [:], Data(#"{"id":7,"default_branch":"main"}"#.utf8))
   }
   let fork = #"{"iid":5,"state":"opened","source_project_id":99,"source_branch":"feature"}"#
@@ -317,7 +500,11 @@ private func gitRepo(_ path: String, origin: String) throws {
 }
 
 private func gitlabReply(_ url: URL) throws -> (Int, [String: String], Data) {
-  let path = url.path
+  let path = url.path(percentEncoded: true)
+  guard path.contains("acme%2Fwidgets") else { return (500, [:], Data()) }
+  if path.hasSuffix("/merge_requests"), !(url.query ?? "").contains("source_branch=feature") {
+    return (500, [:], Data())
+  }
   let ours = """
     {"iid":4,"state":"opened","title":"Fix","source_branch":"feature","target_branch":"main","sha":"abc",\
     "source_project_id":7,"detailed_merge_status":"mergeable","author":{"username":"ada"}}
@@ -331,7 +518,7 @@ private func gitlabReply(_ url: URL) throws -> (Int, [String: String], Data) {
   }
   if path.hasSuffix("/merge_requests/4") { return (200, [:], Data(ours.utf8)) }
   if path.hasSuffix("/merge_requests") { return (200, [:], Data("[\(fork),\(ours)]".utf8)) }
-  if path.hasSuffix("/projects/acme/widgets") {
+  if path.hasSuffix("/projects/acme%2Fwidgets") {
     return (200, [:], Data(#"{"id":7,"default_branch":"main"}"#.utf8))
   }
   return (500, [:], Data())
