@@ -1204,7 +1204,8 @@ check_header() {
     result=$(app toolbar)
     for title in "$@"; do [[ ",$result," == *",$title:in,"* ]] || return 1; done
   }
-  session_items=("Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
+  # The click anchors name the view picker and the filter, which have no label.
+  session_items=("view-picker" "session-filter" "Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
 
   SB_SELECT="$s" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -sessionSidePanel YES >>"$shots/app.log" 2>&1 &
   app_pid=$!
@@ -1216,9 +1217,12 @@ check_header() {
   size=$(app frame session-header)
   echo "header: the header's size at 1024 pt: $size"
   echo "header: the toolbar at 1024 pt: $(app toolbar)"
+  echo "header: the view picker's size: $(app frame view-picker), the filter's size: $(app frame session-filter)"
   [ "$size" != none ] || fail "the session view shows no header"
   [ "${size#*x}" -le 80 ] || fail "the header is ${size#*x} pt tall, more than 80 pt: $size"
   wait_for 10 toolbar_has "${session_items[@]}" || fail "the toolbar does not show every session item: $result"
+  result=$(app toolbar-segments)
+  [[ "$result" == Inbox*,Board,Issues*,Loops* ]] || fail "the compact view picker's segments do not name their views: $result"
   sb stop "$s" >/dev/null
   # A key or a click in a stopped terminal starts claude again, so the check sends neither.
   wait_for 10 toolbar_has "Resume Claude" || fail "the toolbar did not offer Resume Claude after sb stop: $result"
@@ -1234,7 +1238,9 @@ check_header() {
   wait_for 60 terminal_shows || fail "the Inbox did not show the Claude terminal of $s: $(app panes) panes"
   pinned
   app snapshot "$shots/inbox.png" >/dev/null
-  wait_for 10 toolbar_has "Pause" "Mark Done" "Side Panel" "Remove Session…" ||
+  # Claude starts again after sb resume. Only a running claude offers Stop Claude.
+  wait_for 30 toolbar_has "Stop Claude" || fail "the toolbar did not offer Stop Claude beside the Inbox's terminal: $result"
+  wait_for 10 toolbar_has "${session_items[@]}" ||
     fail "the toolbar does not show the session items beside the Inbox's terminal: $result"
   echo "header: the toolbar beside the Inbox's terminal: $result"
   app width restore >/dev/null

@@ -246,8 +246,18 @@ enum ShellSelfTest {
     case "stack":
       guard let id = model.selection, let stack = model.summary(id)?.stack else { return "none" }
       return StackChip.text(for: stack) + " | " + stack.entries.reversed().map { "\($0.number)" }.joined(separator: ",")
+    case "toolbar-segments":
+      // VoiceOver reads an image segment by its image's accessibility description.
+      guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
+      else { return "none" }
+      return (0..<control.segmentCount).map {
+        control.image(forSegment: $0)?.accessibilityDescription ?? control.label(forSegment: $0) ?? ""
+      }.joined(separator: ",")
     case "frame":
-      guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root) else { return "none" }
+      // The theme frame holds the toolbar's views as well as the content view.
+      guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root.superview ?? root) else {
+        return "none"
+      }
       return size(anchor.bounds)
     default:
       return "unknown command"
@@ -464,10 +474,16 @@ enum ShellSelfTest {
     }.joined(separator: ",")
   }
 
-  /// SwiftUI leaves some items' labels empty, and then only the hosted view's accessibility label names the item. A
-  /// spacer has only a palette label, so it reports no title.
+  /// SwiftUI leaves some items' labels empty, and then only the hosted view's accessibility label or a click anchor
+  /// inside the hosted view names the item. A spacer has only a palette label, so it reports no title.
   private static func title(of item: NSToolbarItem) -> String? {
-    [item.label, item.view?.accessibilityLabel() ?? ""].first { !$0.isEmpty }
+    if !item.label.isEmpty { return item.label }
+    if let label = item.view?.accessibilityLabel(), !label.isEmpty { return label }
+    return item.view.flatMap { ClickAnchorView.all(prefix: "", in: $0).first?.name }
+  }
+
+  private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
+    (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(segmentedControl(in:)).first
   }
 
   private static func size(_ rect: NSRect) -> String { "\(Int(rect.width))x\(Int(rect.height))" }

@@ -8,16 +8,6 @@ import Testing
   private static let pr = PRRef(repo: "PostHog/posthog", number: 141619)
   private static let checkSuiteType = "com.github.pull_request.check_suite.status.changed.v1"
 
-  /// The check suite event recorded from PostHog/posthog#141619, unedited.
-  private static let recordedCheckSuite = #"""
-    {"specversion":"1.0","id":"eda99af6-1b29-5b9f-bd76-8c18b74e3ad1","source":"https://api.github.com/repositories/235901813","type":"com.github.pull_request.check_suite.status.changed.v1","subject":"pulls/141619","datacontenttype":"application/json","dataschema":"https://api.github.com/schemas/events/pull-request-check-suite-status-changed/1.0.0/schema.json","time":"2026-11-24T22:52:19.563896417Z","data":{"api_url":"https://api.github.com/repositories/235901813/check-suites/123127561561","conclusion":"success"}}
-    """#
-
-  /// The review event recorded from PostHog/posthog#141619, unedited.
-  private static let recordedReview = #"""
-    {"specversion":"1.0","id":"686135e8-fa2c-4cc8-b6c4-9d65942a0ae2","source":"https://api.github.com/repositories/235901813","type":"com.github.pull_request.review.submitted.v1","subject":"pulls/141619","datacontenttype":"application/json","dataschema":"https://api.github.com/schemas/events/thin-resource-change/1.0.0/schema.json","time":"2026-11-24T22:55:56.151528596Z","data":{"api_url":"https://api.github.com/repositories/235901813/pulls/141619/reviews/6048691856"}}
-    """#
-
   /// An event as the stream sends it: the SSE id and event lines name the CloudEvent's id and type.
   private static func event(
     _ type: String, id: String = "e1", conclusion: String? = nil, time: String = "2026-11-24T22:52:19Z"
@@ -48,32 +38,6 @@ import Testing
         "com.github.pull_request.review.submitted.v1",
         "com.github.pull_request.state.changed.v1",
       ])
-  }
-
-  /// 2026-11-24T22:52:19Z is 20781 days and 82339 s after the epoch. The nanoseconds are cut to ms, not rounded.
-  @Test func theRecordedCheckSuiteEventIsAChecksSignal() {
-    let sse = SSEEvent(
-      id: "eda99af6-1b29-5b9f-bd76-8c18b74e3ad1", event: Self.checkSuiteType, data: Self.recordedCheckSuite)
-
-    #expect(
-      GitHubEventStream.decode(sse, pr: Self.pr)
-        == .signal(
-          PRSignal(
-            provider: "github-events", id: "eda99af6-1b29-5b9f-bd76-8c18b74e3ad1", target: .pr(Self.pr), kind: .checks,
-            at: 1_795_560_739_563, failed: false)))
-  }
-
-  @Test func theRecordedReviewEventIsAReviewSignal() {
-    let sse = SSEEvent(
-      id: "686135e8-fa2c-4cc8-b6c4-9d65942a0ae2", event: "com.github.pull_request.review.submitted.v1",
-      data: Self.recordedReview)
-
-    #expect(
-      GitHubEventStream.decode(sse, pr: Self.pr)
-        == .signal(
-          PRSignal(
-            provider: "github-events", id: "686135e8-fa2c-4cc8-b6c4-9d65942a0ae2", target: .pr(Self.pr), kind: .review,
-            at: 1_795_560_956_151, failed: false)))
   }
 
   @Test(
@@ -165,5 +129,44 @@ import Testing
 
   @Test func aStreamEndWhoseDataIsNotJSONIsIgnored() {
     #expect(GitHubEventStream.decode(SSEEvent(event: "github.stream.end", data: "bye"), pr: Self.pr) == .ignored)
+  }
+
+  @Test(arguments: EventStreamCaptures.streams)
+  func eachCapturedEventDecodesToItsSignal(_ stream: EventStreamCaptures.Stream) throws {
+    let events = try EventStreamCaptures.cloudEvents(stream.file)
+
+    #expect(
+      events.map { GitHubEventStream.decode($0, pr: stream.pr) }
+        == stream.signals.map { .signal($0.signal(stream.pr)) })
+  }
+
+  /// `gh event listen` prints the CloudEvent without the SSE id and event lines.
+  @Test func eachEventThatGhEventListenPrintedDecodesToItsSignal() throws {
+    let lines = try EventStreamCaptures.listenLines()
+
+    #expect(
+      lines.map { GitHubEventStream.decode(SSEEvent(data: $0), pr: Self.pr) }
+        == EventStreamCaptures.listen.map { .signal($0.signal(Self.pr)) })
+  }
+
+  @Test(arguments: EventStreamCaptures.streams.filter { !$0.signals.isEmpty })
+  func theSSEIdAndEventOfACapturedEventAreItsCloudEventIdAndType(_ stream: EventStreamCaptures.Stream) throws {
+    let events = try EventStreamCaptures.cloudEvents(stream.file)
+
+    #expect(events.count == stream.signals.count)
+    for event in events {
+      let cloud = JSON.parse(event.data)
+      #expect(event.id != nil)
+      #expect(cloud?["id"]?.string == event.id)
+      #expect(cloud?["type"]?.string == event.event)
+    }
+  }
+
+  @Test(arguments: EventStreamCaptures.streams.filter(\.endsDeleted))
+  func aCapturedStreamEndsWithADeletedSubscription(_ stream: EventStreamCaptures.Stream) throws {
+    let last = try #require(try EventStreamCaptures.events(stream.file).last)
+
+    #expect(last.event == GitHubEventStream.endEvent)
+    #expect(GitHubEventStream.decode(last, pr: stream.pr) == .end(outcome: "subscription_ended", reason: "deleted"))
   }
 }
