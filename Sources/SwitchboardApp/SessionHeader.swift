@@ -58,6 +58,7 @@ struct SessionHeader: View {
     case .pr:
       HStack(spacing: 4) {
         if let url = item.url { Link(item.text, destination: url).lineLimit(1).help(item.help) }
+        if let stack = session.stack { StackChip(stack: stack, session: session.id).fixedSize() }
         if let owners = session.pr?.codeOwners { CodeOwnerShield(status: owners).fixedSize() }
         if let count = session.pr?.commitCount {
           Text("\(count) \(count == 1 ? "commit" : "commits")").fixedSize()

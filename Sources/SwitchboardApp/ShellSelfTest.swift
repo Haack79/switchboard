@@ -51,7 +51,8 @@ import SwitchboardCore
 /// typed ? does. `overlay` reports `hidden`, or `shown` and the overlay's areas joined by commas. `toolbar` reports the
 /// window toolbar's titled items in order, each followed by `:in` when the toolbar shows it or `:out` when its
 /// overflow menu holds it, joined by commas. `frame <anchor>` reports the width and height of the view with that click
-/// anchor in the main window, as `<width>x<height>`, or `none`.
+/// anchor in the main window, as `<width>x<height>`, or `none`. `stack` reports `none` when the selected session's PR
+/// has no stack, else the stack chip's text and the popover's PR numbers, top first, as in `2 of 4 | 104,103,102,101`.
 @MainActor
 enum ShellSelfTest {
   /// The shortcuts that `nav-keys` sends, in order. Search Sessions is last, because it opens a sheet. New
@@ -241,6 +242,10 @@ enum ShellSelfTest {
       let visible = Set((toolbar.visibleItems ?? []).map(ObjectIdentifier.init))
       return toolbarReport(
         toolbar.items.map { (title: title(of: $0), visible: visible.contains(ObjectIdentifier($0))) })
+    case "stack":
+      guard let id = model.selection, let stack = model.summary(id)?.stack else { return "none" }
+      let rows = StackRow.rows(of: stack, session: id, names: model.sessionNames)
+      return StackChip.text(for: stack) + " | " + rows.map { "\($0.number)" }.joined(separator: ",")
     case "frame":
       guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root) else { return "none" }
       return size(anchor.bounds)
