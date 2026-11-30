@@ -173,7 +173,8 @@ extension Service {
   }
 
   /// Clears the queued removal of each session in `sessions`. The job stopped nothing yet, so the session is as
-  /// it was before `rm-queue`. It clears a queued removal whose `notBefore` passed too. It refuses each id that
+  /// it was before `rm-queue`. It clears a queued removal whose `notBefore` passed too. It records the session's
+  /// `doneSince` as `keptDoneSince`, so the `removeDoneAfterDays` sweep doesn't queue it again in the same state. It refuses each id that
   /// names no session, no removal, a running or failed removal, or a queued removal whose folder is in the trash.
   /// A refusal does not stop the other ids. It runs on the state queue.
   private func cancelRemovals(_ args: JSON) throws -> RemovalCancelled {
@@ -197,7 +198,10 @@ extension Service {
         continue
       }
       do {
-        try updateOrRestore([id]) { _, s in s.removal = nil }
+        try updateOrRestore([id]) { _, s in
+          s.removal = nil
+          s.keptDoneSince = s.doneSince
+        }
       } catch {
         result.refused.append(.init(id: id, name: session.name, reason: "\(error)"))
         continue

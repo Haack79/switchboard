@@ -77,6 +77,58 @@ extension SessionSummary {
   public var isBeingRemoved: Bool { removal?.holdsSession == true }
 }
 
+/// What the `auto-remove` request answers: config.json's `removeDoneAfterDays` and the last sweep since sbd started.
+public struct AutoRemoveStatus: Codable, Equatable, Sendable {
+  /// How many days a work session stays Done before sbd removes it, or 0 for never.
+  public var days: Int
+  public var lastRun: AutoRemoveRun?
+
+  public init(days: Int, lastRun: AutoRemoveRun?) {
+    self.days = days
+    self.lastRun = lastRun
+  }
+
+  /// The ages that the Settings window offers.
+  public static let presets = [1, 3, 7, 14, 30]
+
+  /// Never, the presets, and `days` when it is none of them, in order.
+  public static func choices(including days: Int) -> [Int] {
+    Array(Set([0] + presets + [days])).sorted()
+  }
+
+  /// How the Settings window names an age.
+  public static func label(_ days: Int) -> String {
+    switch days {
+    case 0: "Never"
+    case 1: "After 1 day"
+    default: "After \(days) days"
+    }
+  }
+
+  /// The sentence that `sb auto-remove` prints for the setting.
+  public static func sentence(_ days: Int) -> String {
+    guard days > 0 else { return "Done sessions stay until you remove them." }
+    let age = days == 1 ? "1 day" : "\(days) days"
+    return "sbd removes each work session that has been Done for \(age), as `sb rm --done --worktree` does."
+  }
+}
+
+/// One sweep of `removeDoneAfterDays`.
+public struct AutoRemoveRun: Codable, Equatable, Sendable {
+  /// When the sweep started, in ms since the epoch.
+  public var at: Int64
+  /// The sessions that the sweep handed to the removal job.
+  public var queued: [String]
+  /// The sessions past the age that the sweep left, with the reason.
+  public var skipped: [RemovalPlan.Skip]
+
+  public init(at: Int64, queued: [String], skipped: [RemovalPlan.Skip]) {
+    self.at = at
+    self.queued = queued
+    self.skipped = skipped
+  }
+}
+
 /// A session's place in sbd's removal job, stored in the session's JSON.
 /// `worktree`, `branch`, and `remoteBranch` are the `rm` arguments that the
 /// job runs with.

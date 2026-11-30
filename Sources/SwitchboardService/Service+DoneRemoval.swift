@@ -175,6 +175,12 @@ extension Service {
     /// The open to-dos that the removal resolves, across every target.
     var resolve: Set<String> = []
 
+    /// Options for sbd's own removals, which no client's process runs inside.
+    init(worktree: Bool, remoteBranch: Bool) {
+      self.worktree = worktree
+      self.remoteBranch = remoteBranch
+    }
+
     init(_ args: JSON, caller: Caller) throws {
       worktree = args["worktree"]?.bool == true
       remoteBranch = args["remote_branch"]?.bool == true

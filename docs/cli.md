@@ -51,6 +51,7 @@ sb rm <session> --worktree   # also deletes its worktree
 sb rm <session> --worktree --delete-branch  # also deletes its local branch
 sb rm <session> --resolve <id> --resolve <id>  # resolves each open to-do and removes the session
 sb rm --done --worktree       # deletes every Done session that passes the checks, after listing them; skips the rest
+sb auto-remove 7             # sbd deletes each session Done for 7 days, as rm --done --worktree does; off turns it off
 sb rm --keep <session>       # cancels the session's failed delete and keeps the session, as Keep does
 sb cleanup <session>         # removes a merged PR's worktree and local branch; the session stays in Done
 sb merge <session|#N>        # merges or enqueues a Ready to merge session's PR, then resumes the session

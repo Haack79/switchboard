@@ -627,6 +627,10 @@ let usage = """
                                   auto mode. Sessions that exist keep theirs
     open-shell [on|off]           show or set whether new sessions open a shell
                                   beside Claude. Sessions that exist keep theirs
+    auto-remove [off|DAYS]        show or set how many days a work session
+                                  stays Done before sbd removes it, as rm
+                                  --done --worktree does, and the last sweep's
+                                  skips. Off by default
     autocontinue [on|off|status]  send "Claude can continue" sessions their
                                   next step on their own, or show what holds
                                   each one back. Off by default
@@ -1344,6 +1348,8 @@ case "auto-mode":
   autoMode(a)
 case "open-shell":
   openShell(a)
+case "auto-remove":
+  autoRemove(a)
 case "activity":
   activity(a)
 case "live":

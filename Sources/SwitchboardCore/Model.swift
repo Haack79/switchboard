@@ -133,6 +133,12 @@ public struct Session: Codable, Equatable, Sendable {
   public var pause: Pause?
   /// Set while sbd's removal job holds the session, and after it failed.
   public var removal: Removal?
+  /// When the session last entered Done, in ms since the epoch, or nil while it is not Done. A restart replays every
+  /// event under the current session, so the replayed `stateSince` can't give this time.
+  public var doneSince: Int64?
+  /// The `doneSince` that the session had when the user cancelled a removal of it. While the session stays in that
+  /// Done state, the `removeDoneAfterDays` sweep skips it.
+  public var keptDoneSince: Int64?
   /// True for the operator, the one background Manager session. It also has
   /// `manager` set, so an older sbd treats it as a conversation.
   public var isOperator: Bool?
