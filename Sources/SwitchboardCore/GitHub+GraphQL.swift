@@ -460,8 +460,8 @@ extension GitHub {
         }
       return (
         read.repo, ("b\(i)", "String!", .string(branch)),
-        "pullRequests(\(filter)) { nodes { "
-          + "number title url state isDraft createdAt headRefName baseRefName headRepositoryOwner { login } } }"
+        "pullRequests(\(filter)) { nodes { number title url state isDraft createdAt mergedAt closedAt "
+          + "headRefName baseRefName headRepositoryOwner { login } } }"
       )
     }
   }
@@ -489,7 +489,8 @@ extension GitHub {
     return PRStack.Node(
       repo: repo, number: number, title: node["title"]?.string ?? "", url: node["url"]?.string ?? "", state: state,
       draft: node["isDraft"]?.bool ?? false, head: head, base: base,
-      headOwner: node["headRepositoryOwner"]?["login"]?.string, createdAt: node["createdAt"]?.string ?? "")
+      headOwner: node["headRepositoryOwner"]?["login"]?.string, createdAt: node["createdAt"]?.string ?? "",
+      endedAt: PRStack.Node.endedAt(state, mergedAt: node["mergedAt"]?.string, closedAt: node["closedAt"]?.string))
   }
 }
 

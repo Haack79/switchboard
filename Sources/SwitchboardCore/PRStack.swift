@@ -19,6 +19,13 @@ public struct PRStack: Codable, Equatable, Sendable {
     /// The other session whose PR this is. The builder leaves it nil.
     public var session: String?
 
+    /// Takes the state, draft flag, and title of `pr`, which sbd may have read more recently than the walk.
+    public mutating func refresh(from pr: PullRequest) {
+      state = pr.state
+      draft = pr.draft
+      title = pr.title
+    }
+
     /// The PR's state in one word: draft for an open draft, else open, merged, or closed.
     public var stateName: String { state == .open && draft ? "draft" : state.rawValue.lowercased() }
 
@@ -50,10 +57,12 @@ public struct PRStack: Codable, Equatable, Sendable {
     public var headOwner: String?
     /// When the PR was opened, as GitHub sends it.
     public var createdAt: String
+    /// When the PR merged or closed, as GitHub sends it. nil for an open PR.
+    public var endedAt: String?
 
     public init(
       repo: String, number: Int, title: String, url: String, state: PRState, draft: Bool, head: String, base: String,
-      headOwner: String?, createdAt: String
+      headOwner: String?, createdAt: String, endedAt: String?
     ) {
       self.repo = repo
       self.number = number
@@ -65,10 +74,30 @@ public struct PRStack: Codable, Equatable, Sendable {
       self.base = base
       self.headOwner = headOwner
       self.createdAt = createdAt
+      self.endedAt = endedAt
+    }
+
+    /// The time that a PR in `state` ended: `mergedAt` for a merged PR, `closedAt` for a closed one, nil for an
+    /// open one.
+    public static func endedAt(_ state: PRState, mergedAt: String?, closedAt: String?) -> String? {
+      switch state {
+      case .open: nil
+      case .merged: mergedAt
+      case .closed: closedAt
+      }
     }
 
     /// Whether the head branch lives in the repo that the PR merges into.
     public var fromBaseRepo: Bool { headOwner?.lowercased() == GitHub.ownerAndName(repo).owner.lowercased() }
+
+    /// Whether the PR was open when `child` was created. A PR that merged or closed earlier, such as an old release
+    /// PR whose head is a long-lived branch, can't be the PR that `child` builds on. A missing time counts as not
+    /// open.
+    func wasOpen(whenCreated child: Node) -> Bool {
+      guard state != .open else { return true }
+      guard let endedAt, !child.createdAt.isEmpty else { return false }
+      return endedAt > child.createdAt
+    }
   }
 
   /// Bottom first: the PR nearest the stack's base, then the PRs above it,
@@ -87,10 +116,11 @@ public struct PRStack: Codable, Equatable, Sendable {
   public static let limit = 10
 
   /// The parent of `node` among `nodes`, which are in `node`'s repo: the PR from the base repo whose head
-  /// branch is `node`'s base. An open one wins, then the newest. nil when `node` merges into `defaultBranch`.
+  /// branch is `node`'s base and that was open when `node` was created. An open one wins, then the newest. nil
+  /// when `node` merges into `defaultBranch`.
   public static func parent(of node: Node, in nodes: some Sequence<Node>, defaultBranch: String) -> Node? {
     guard node.base != defaultBranch else { return nil }
-    return nodes.filter { $0.head == node.base && $0.fromBaseRepo }
+    return nodes.filter { $0.head == node.base && $0.fromBaseRepo && $0.wasOpen(whenCreated: node) }
       .max {
         ($0.state == .open ? 1 : 0, $0.createdAt, $0.number) < ($1.state == .open ? 1 : 0, $1.createdAt, $1.number)
       }
@@ -101,7 +131,9 @@ public struct PRStack: Codable, Equatable, Sendable {
   ///
   /// A PR's parent is the PR in the same repo whose head branch is the PR's
   /// base, unless that base is `defaultBranch`. A fork PR is never a parent.
-  /// When several PRs head that branch, an open one wins, then the newest.
+  /// A merged or closed PR is a parent only when it ended after the PR was
+  /// created. When several PRs head that branch, an open one wins, then the
+  /// newest.
   /// A closed PR above `current` stays only when an open or merged PR builds
   /// on it. The walk takes the `limit` nearest PRs each way and visits no PR
   /// twice.

@@ -14,6 +14,8 @@ private struct FakePR {
   var draft = false
   var owner = "acme"
   var createdAt = "2026-11-01T00:00:00Z"
+  /// When the PR merged or closed. The fake sends it as mergedAt for a merged PR and as closedAt for a closed one.
+  var endedAt: String?
 }
 
 /// A service whose sessions name settled PRs that the poller read a second ago, so no status read is due. GitHub is a
@@ -39,14 +41,15 @@ private final class StackReads {
   var reads: [(direction: String, branch: String)] { served.withLock { $0 } }
 
   /// The session's PR as the fake table holds it, read once so the poller has it.
-  func pr(_ number: Int, mergedAt: String? = nil, closedAt: String? = nil) throws -> PullRequest {
+  func pr(_ number: Int) throws -> PullRequest {
     let fake = try #require(table.withLock { $0.first { $0.number == number } })
     var pr = PullRequest(
       id: "PR_\(number)", number: number, url: "https://github.com/acme/widgets/pull/\(number)", repo: "acme/widgets",
       title: "PR \(number)", state: fake.state, draft: fake.draft, head: fake.head, headSha: "sha\(number)",
-      base: fake.base, defaultBranch: "main", reviewDecision: .approved, checks: "SUCCESS", mergedAt: mergedAt,
-      closedAt: closedAt, reviewDecisionRead: true)
+      base: fake.base, defaultBranch: "main", reviewDecision: .approved, checks: "SUCCESS",
+      mergedAt: fake.state == .merged ? fake.endedAt : nil, closedAt: fake.endedAt, reviewDecisionRead: true)
     pr.headOwner = fake.owner
+    pr.createdAt = fake.createdAt
     return pr
   }
 
@@ -124,7 +127,9 @@ private final class StackReads {
     [
       "id": .string("PR_\(pr.number)"), "number": .number(Double(pr.number)), "title": .string("PR \(pr.number)"),
       "url": .string("https://github.com/acme/widgets/pull/\(pr.number)"), "state": .string(pr.state.rawValue),
-      "isDraft": .bool(pr.draft), "createdAt": .string(pr.createdAt), "headRefName": .string(pr.head),
+      "isDraft": .bool(pr.draft), "createdAt": .string(pr.createdAt),
+      "mergedAt": pr.state == .merged ? pr.endedAt.map(JSON.string) ?? .null : .null,
+      "closedAt": pr.state == .open ? .null : pr.endedAt.map(JSON.string) ?? .null, "headRefName": .string(pr.head),
       "baseRefName": .string(pr.base), "headRepositoryOwner": ["login": .string(pr.owner)],
     ]
   }
@@ -327,16 +332,31 @@ private func isoAgo(hours: Double) -> String {
     #expect(reads.count == Set(reads).count, "reads: \(reads)")
   }
 
+  /// #701 heads develop, the base of the session's #702, which was created on 2026-11-01. #701 is #702's parent only
+  /// when it merged after that.
+  @Test(arguments: [("2026-10-02T00:00:00Z", false), ("2026-11-02T00:00:00Z", true)])
+  func aPRThatMergedBeforeThePRWasCreatedIsNotItsParent(_ mergedAt: String, _ parent: Bool) throws {
+    let r = try StackReads([
+      FakePR(
+        number: 701, head: "develop", base: "main", state: .merged, createdAt: "2026-10-01T00:00:00Z", endedAt: mergedAt
+      ),
+      FakePR(number: 702, head: "feat/x", base: "develop"),
+    ])
+    r.addSession("s1", name: "first", pr: try r.pr(702))
+
+    try r.poll()
+
+    #expect(r.stack("s1")?.entries.map(\.number) == (parent ? [701, 702] : nil))
+  }
+
   /// A finished PR's stack shows for a day after the PR merged or closed. A PR in the stack still builds on it.
   @Test(arguments: [(PRState.merged, 2.0, true), (.merged, 48.0, false), (.closed, 2.0, true), (.closed, 48.0, false)])
   func aFinishedPRsStackIsReadOnlyForADay(_ state: PRState, _ hoursAgo: Double, _ read: Bool) throws {
     var table = fourStack
     table[1].state = state
+    table[1].endedAt = isoAgo(hours: hoursAgo)
     let r = try StackReads(table)
-    let at = isoAgo(hours: hoursAgo)
-    r.addSession(
-      "s1", name: "first",
-      pr: try r.pr(102, mergedAt: state == .merged ? at : nil, closedAt: at))
+    r.addSession("s1", name: "first", pr: try r.pr(102))
 
     try r.poll()
 
@@ -469,8 +489,9 @@ private func isoAgo(hours: Double) -> String {
     #expect(r.stack("s1")?.entries.map(\.number) == [101, 102, 103, 104])
   }
 
-  /// An entry names another session only when that session is on the same host and isn't marked done.
-  @Test(arguments: ["host", "done"])
+  /// An entry names another session only when that session is on the same host, isn't marked done, and has a PR in
+  /// the entry's repo.
+  @Test(arguments: ["host", "done", "repo"])
   func anEntryOfASessionOnAnotherHostOrMarkedDoneCarriesNoSession(_ change: String) throws {
     let r = try twoSessions()
     try r.poll()
@@ -478,6 +499,7 @@ private func isoAgo(hours: Double) -> String {
     r.h.service.queue.sync {
       if change == "host" { r.h.service.entries["s2"]?.session.host = "box" }
       if change == "done" { r.h.service.entries["s2"]?.session.done = true }
+      if change == "repo" { r.h.service.entries["s2"]?.facts.pr?.repo = "acme/gadgets" }
     }
 
     let stack = try #require(r.stack("s1"))

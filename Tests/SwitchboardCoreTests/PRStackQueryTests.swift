@@ -6,12 +6,13 @@ import Testing
 /// One node of a stack read's pullRequests, with the fields that `GitHub.stackQuery` selects.
 private func stackPull(
   _ number: Int, head: String, base: String, state: String = "OPEN", draft: Bool = false, owner: String? = "acme",
-  createdAt: String = "2026-11-01T00:00:00Z"
+  createdAt: String = "2026-11-01T00:00:00Z", mergedAt: String? = nil, closedAt: String? = nil
 ) -> JSON {
   [
     "number": .number(Double(number)), "title": .string("PR \(number)"),
     "url": .string("https://github.com/acme/widgets/pull/\(number)"), "state": .string(state), "isDraft": .bool(draft),
-    "createdAt": .string(createdAt), "headRefName": .string(head), "baseRefName": .string(base),
+    "createdAt": .string(createdAt), "mergedAt": mergedAt.map(JSON.string) ?? .null,
+    "closedAt": closedAt.map(JSON.string) ?? .null, "headRefName": .string(head), "baseRefName": .string(base),
     "headRepositoryOwner": owner.map { ["login": .string($0)] } ?? .null,
   ]
 }
@@ -21,11 +22,11 @@ private func connection(_ pulls: [JSON]) -> JSON { ["pullRequests": ["nodes": .a
 /// The node that `stackPull` describes, as `GitHub.parseStack` should give it.
 private func expectedNode(
   _ number: Int, repo: String = "acme/widgets", head: String, base: String, state: PRState = .open,
-  draft: Bool = false, owner: String? = "acme", createdAt: String = "2026-11-01T00:00:00Z"
+  draft: Bool = false, owner: String? = "acme", createdAt: String = "2026-11-01T00:00:00Z", endedAt: String? = nil
 ) -> PRStack.Node {
   PRStack.Node(
     repo: repo, number: number, title: "PR \(number)", url: "https://github.com/acme/widgets/pull/\(number)",
-    state: state, draft: draft, head: head, base: base, headOwner: owner, createdAt: createdAt)
+    state: state, draft: draft, head: head, base: base, headOwner: owner, createdAt: createdAt, endedAt: endedAt)
 }
 
 /// `GitHub.stackQuery` and `GitHub.parseStack`: the reads of a stack walk. An up read asks for the PRs whose head
@@ -86,7 +87,7 @@ private func expectedNode(
   }
 
   static let selection =
-    "{nodes{numbertitleurlstateisDraftcreatedAtheadRefNamebaseRefNameheadRepositoryOwner{login}}}"
+    "{nodes{numbertitleurlstateisDraftcreatedAtmergedAtclosedAtheadRefNamebaseRefNameheadRepositoryOwner{login}}}"
 
   @Test(arguments: ["$b0", "$b2"])
   func upReadAsksForTheNewestFivePRsWhoseHeadIsTheBranch(_ branch: String) {
@@ -203,6 +204,29 @@ private func expectedNode(
     let found = parsed(data, [Self.reads[0]])
 
     #expect(found[Self.reads[0]]?.first?.createdAt == "2026-11-30T12:34:56Z")
+  }
+
+  /// The end time is GitHub's mergedAt for a merged PR and its closedAt for a closed one. GitHub sets closedAt on a
+  /// merged PR too.
+  @Test(
+    arguments: [
+      ("MERGED", "2026-11-02T00:00:00Z", "2026-11-02T00:00:00Z", "2026-11-02T00:00:00Z"),
+      ("MERGED", "2026-11-02T00:00:00Z", nil, "2026-11-02T00:00:00Z"),
+      ("CLOSED", nil, "2026-11-03T00:00:00Z", "2026-11-03T00:00:00Z"),
+      ("OPEN", nil, nil, nil),
+    ] as [(String, String?, String?, String?)])
+  func endedAtIsTheTimeThePRMergedOrClosed(_ state: String, _ mergedAt: String?, _ closedAt: String?, _ ended: String?)
+  {
+    let data: JSON = [
+      "q0": connection([
+        stackPull(101, head: "feat/base", base: "main", state: state, mergedAt: mergedAt, closedAt: closedAt)
+      ])
+    ]
+
+    let found = parsed(data, [Self.reads[0]])
+
+    #expect(found[Self.reads[0]]?.count == 1)
+    #expect(found[Self.reads[0]]?.first?.endedAt == ended)
   }
 
   @Test func nullNodesAreSkipped() {

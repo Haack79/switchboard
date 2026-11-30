@@ -6,14 +6,19 @@ import Testing
 
 private let repo = "acme/widgets"
 
-/// Every test builds its nodes here, so a change to Node's initializer changes only this function.
+/// Every test builds its nodes here, so a change to Node's initializer changes only this function. A merged or closed
+/// node ends after every node's creation time, so it stays the parent of the PRs that build on it.
 private func node(
   _ number: Int, head: String, base: String, state: PRState = .open, draft: Bool = false
 ) -> PRStack.Node {
   PRStack.Node(
     repo: repo, number: number, title: "PR \(number)", url: "https://github.com/\(repo)/pull/\(number)",
-    state: state, draft: draft, head: head, base: base, headOwner: "acme",
-    createdAt: ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(number))))
+    state: state, draft: draft, head: head, base: base, headOwner: "acme", createdAt: iso(number),
+    endedAt: state == .open ? nil : iso(1_000_000))
+}
+
+private func iso(_ seconds: Int) -> String {
+  ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
 }
 
 /// A linear chain on `base`: PR n's head branch is "b<n>", and each PR after the first targets the head of the PR

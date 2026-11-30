@@ -1067,6 +1067,7 @@ final class FakeGitHub {
             [
               "number": pr["number"] ?? .null, "title": pr["title"] ?? "", "url": pr["url"] ?? "",
               "state": pr["state"] ?? "OPEN", "isDraft": pr["isDraft"] ?? false, "createdAt": pr["createdAt"] ?? "",
+              "mergedAt": pr["mergedAt"] ?? .null, "closedAt": pr["closedAt"] ?? .null,
               "headRefName": pr["headRefName"] ?? "", "baseRefName": pr["baseRefName"] ?? "",
               "headRepositoryOwner": pr["headRepositoryOwner"] ?? ["login": .string(owner)],
             ]

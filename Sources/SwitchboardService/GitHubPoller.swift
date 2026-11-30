@@ -384,11 +384,12 @@ final class GitHubPoller {
     stats.trunkRuns = readTrunk(sessions, all: all, now: now)
     let mergeDetailsError = readMergeDetails(sessions, now: now, stats: &stats)
     applyMergeDetails()
-    let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     for s in sessions { stats.changed += record(s, all: all, now: now) ? 1 : 0 }
     resolveWaits(interest, stats: &stats)
     recordDependencies(sessions, now: now, stats: &stats)
     updatePlans(all: all, now: now, stats: &stats)
+    // The stack is display only, so its reads follow the state updates and never delay them.
+    let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
     recordedDepot = recordedDepot.filter { kept.contains($0.key) }

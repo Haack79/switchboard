@@ -69,7 +69,7 @@ extension GitHubPoller {
           }
           answers.merge(found) { $1 }
         } catch {
-          failure = "stacks: \(error)"
+          failure = failure ?? "stacks: \(error)"
           break rounds
         }
       }
@@ -119,7 +119,8 @@ private struct StackWalk {
     self.defaultBranch = defaultBranch
     current = PRStack.Node(
       repo: pr.repo, number: pr.number, title: pr.title, url: pr.url, state: pr.state, draft: pr.draft, head: pr.head,
-      base: pr.base, headOwner: pr.headOwner, createdAt: pr.createdAt ?? "")
+      base: pr.base, headOwner: pr.headOwner, createdAt: pr.createdAt ?? "",
+      endedAt: PRStack.Node.endedAt(pr.state, mergedAt: pr.mergedAt, closedAt: pr.closedAt))
     top = current
     visited = [pr.number]
     up = pr.base == defaultBranch ? nil : .up(repo: pr.repo, branch: pr.base)

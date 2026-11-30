@@ -57,8 +57,8 @@ def stack(query, variables):
         repo = f"{owner}/{variables[f'n{i}']}"
         field = "headRefName" if up else "baseRefName"
         found = sorted((pr for pr in prs() if in_repo(pr, repo) and pr[field] == branch), key=lambda pr: -pr["number"])
-        keys = ["number", "title", "url", "state", "isDraft", "createdAt", "headRefName", "baseRefName", "headRepositoryOwner"]
-        data[f"q{i}"] = {"pullRequests": {"nodes": [{k: pr[k] for k in keys} for pr in found[: 5 if up else 10]]}}
+        keys = ["number", "title", "url", "state", "isDraft", "createdAt", "mergedAt", "closedAt", "headRefName", "baseRefName", "headRepositoryOwner"]
+        data[f"q{i}"] = {"pullRequests": {"nodes": [{k: pr.get(k) for k in keys} for pr in found[: 5 if up else 10]]}}
     return {"data": data}
 
 

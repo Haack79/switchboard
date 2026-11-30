@@ -6,15 +6,21 @@ import Testing
 private let repo = "acme/widgets"
 
 /// Every test builds its nodes here, so a change to Node's initializer
-/// changes only this function.
+/// changes only this function. Times are seconds since 1970. A merged or
+/// closed node ends at `ended`. Its default is later than every test's
+/// creation time, so the node stays the parent of the PRs that build on it.
 private func node(
   _ number: Int, head: String, base: String, state: PRState = .open, draft: Bool = false, owner: String? = "acme",
-  created: Int? = nil, in nodeRepo: String = repo
+  created: Int? = nil, ended: Int? = nil, in nodeRepo: String = repo
 ) -> PRStack.Node {
   PRStack.Node(
     repo: nodeRepo, number: number, title: "PR \(number)", url: "https://github.com/\(nodeRepo)/pull/\(number)",
-    state: state, draft: draft, head: head, base: base, headOwner: owner,
-    createdAt: ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(created ?? number))))
+    state: state, draft: draft, head: head, base: base, headOwner: owner, createdAt: iso(created ?? number),
+    endedAt: state == .open ? nil : iso(ended ?? 10_000))
+}
+
+private func iso(_ seconds: Int) -> String {
+  ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
 }
 
 /// A linear chain: the first PR targets base, and each later PR targets the
@@ -546,6 +552,77 @@ private func entry(_ stack: PRStack?, _ number: Int) -> PRStack.Entry? {
 
       #expect(stack?.count == 21)
       #expect(stack?.position == 11)
+    }
+  }
+
+  /// A PR that merged or closed before a PR was created is not that PR's parent. An old release PR from develop
+  /// into main heads develop, but a feature PR into develop does not build on it.
+  @Suite struct EndedParent {
+    let feature = node(5, head: "feat", base: "develop", created: 100)
+
+    @Test(arguments: [PRState.merged, .closed])
+    func prThatEndedBeforeTheChildWasCreatedIsNotAParent(_ state: PRState) {
+      let release = node(1, head: "develop", base: "main", state: state, created: 1, ended: 50)
+
+      #expect(build(feature, [release]) == nil)
+    }
+
+    @Test(arguments: [PRState.merged, .closed])
+    func prThatEndedAfterTheChildWasCreatedStaysAParent(_ state: PRState) {
+      let parent = node(1, head: "develop", base: "main", state: state, created: 1, ended: 150)
+      let stack = build(feature, [parent, node(6, head: "top", base: "feat", created: 120)])
+
+      #expect(stack?.entries.map(\.number) == [1, 5, 6])
+    }
+
+    @Test func prThatEndedWhenTheChildWasCreatedIsNotAParent() {
+      let release = node(1, head: "develop", base: "main", state: .merged, created: 1, ended: 100)
+
+      #expect(build(feature, [release]) == nil)
+    }
+
+    @Test func openPRCreatedBeforeTheChildStaysAParent() {
+      let parent = node(1, head: "develop", base: "main", created: 1)
+
+      #expect(numbers(build(feature, [parent])) == [1, 5])
+    }
+
+    @Test func mergedPRWithNoEndTimeIsNotAParent() {
+      var release = node(1, head: "develop", base: "main", state: .merged, created: 1)
+      release.endedAt = nil
+
+      #expect(build(feature, [release]) == nil)
+    }
+
+    @Test func childWithNoCreationTimeHasNoEndedParent() {
+      var child = feature
+      child.createdAt = ""
+      let parent = node(1, head: "develop", base: "main", state: .merged, created: 1, ended: 150)
+
+      #expect(build(child, [parent]) == nil)
+    }
+
+    /// The newer PR on develop merged before the feature PR was created, so the older one that merged later wins.
+    @Test func newerPRThatEndedBeforeTheChildLosesToAnOlderOneThatEndedAfter() {
+      let nodes = [
+        node(1, head: "develop", base: "main", state: .merged, created: 1, ended: 150),
+        node(2, head: "develop", base: "main", state: .merged, created: 2, ended: 50),
+      ]
+
+      #expect(numbers(build(feature, nodes)) == [1, 5])
+    }
+
+    /// The walk down uses the same rule, so the old release PR's stack holds no feature PR.
+    @Test func currentPRThatEndedBeforeAChildWasCreatedHasNoChildren() {
+      let release = node(1, head: "develop", base: "main", state: .merged, created: 1, ended: 50)
+
+      #expect(build(release, [feature]) == nil)
+    }
+
+    @Test func currentPRThatEndedAfterAChildWasCreatedKeepsTheChild() {
+      let release = node(1, head: "develop", base: "main", state: .merged, created: 1, ended: 150)
+
+      #expect(numbers(build(release, [feature])) == [1, 5])
     }
   }
 

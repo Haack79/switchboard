@@ -72,7 +72,7 @@ struct StackRow: Equatable, Identifiable {
       let current = i == stack.current
       return StackRow(
         number: entry.number, title: entry.title, symbol: symbol(of: entry), state: entry.stateName,
-        tone: tone(of: entry), indent: entry.depth, highlighted: current,
+        tone: .pullRequest(entry.state, draft: entry.draft), indent: entry.depth, highlighted: current,
         link: current ? nil : URL(httpsOnly: entry.url),
         owner: current ? nil : entry.session.map { Owner(id: $0, name: names.name($0)) })
     }
@@ -83,14 +83,6 @@ struct StackRow: Equatable, Identifiable {
     case .open: entry.draft ? "circle.dashed" : "arrow.triangle.pull"
     case .merged: "arrow.triangle.merge"
     case .closed: "xmark.circle"
-    }
-  }
-
-  private static func tone(of entry: PRStack.Entry) -> ReferenceCardContent.Tone {
-    switch entry.state {
-    case .open: entry.draft ? .gray : .green
-    case .merged: .purple
-    case .closed: .red
     }
   }
 }
@@ -134,8 +126,9 @@ struct StackPopover: View {
     }
     .padding(Spacing.medium)
     .frame(width: 380)
-    // The header's line of links sets the caption font, and the popover would inherit it.
+    // The header's line of links sets the caption font and the secondary style. The popover would inherit both.
     .font(.body)
+    .foregroundStyle(.primary)
   }
 
   private func label(_ row: StackRow) -> some View {
