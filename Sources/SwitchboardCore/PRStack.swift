@@ -19,6 +19,9 @@ public struct PRStack: Codable, Equatable, Sendable {
     /// The other session whose PR this is. The builder leaves it nil.
     public var session: String?
 
+    /// The PR's state in one word: draft for an open draft, else open, merged, or closed.
+    public var stateName: String { state == .open && draft ? "draft" : state.rawValue.lowercased() }
+
     init(_ node: Node, depth: Int) {
       repo = node.repo
       number = node.number
@@ -65,10 +68,7 @@ public struct PRStack: Codable, Equatable, Sendable {
     }
 
     /// Whether the head branch lives in the repo that the PR merges into.
-    public var fromBaseRepo: Bool {
-      guard let headOwner, let owner = repo.split(separator: "/").first else { return false }
-      return headOwner.lowercased() == owner.lowercased()
-    }
+    public var fromBaseRepo: Bool { headOwner?.lowercased() == GitHub.ownerAndName(repo).owner.lowercased() }
   }
 
   /// Bottom first: the PR nearest the stack's base, then the PRs above it,
@@ -163,12 +163,10 @@ public struct PRStack: Codable, Equatable, Sendable {
   }
 
   /// The stack in one line for `sb get`, such as `2 of 4 (#101 merged, #102 open <, #103 open (session s3))`.
-  /// `<` marks the current PR. A PR in another repo shows as `owner/name#N`.
+  /// `<` marks the current PR.
   public func line() -> String {
-    let repo = entries[current].repo
     let prs = entries.enumerated().map { i, entry in
-      var text = (Dependencies.sameRepo(entry.repo, repo) ? "" : entry.repo) + "#\(entry.number) "
-      text += entry.state == .open && entry.draft ? "draft" : entry.state.rawValue.lowercased()
+      var text = "#\(entry.number) \(entry.stateName)"
       if i == current { text += " <" }
       if let session = entry.session { text += " (session \(session))" }
       return text

@@ -41,11 +41,13 @@ private final class StackReads {
   /// The session's PR as the fake table holds it, read once so the poller has it.
   func pr(_ number: Int, mergedAt: String? = nil, closedAt: String? = nil) throws -> PullRequest {
     let fake = try #require(table.withLock { $0.first { $0.number == number } })
-    return PullRequest(
+    var pr = PullRequest(
       id: "PR_\(number)", number: number, url: "https://github.com/acme/widgets/pull/\(number)", repo: "acme/widgets",
       title: "PR \(number)", state: fake.state, draft: fake.draft, head: fake.head, headSha: "sha\(number)",
       base: fake.base, defaultBranch: "main", reviewDecision: .approved, checks: "SUCCESS", mergedAt: mergedAt,
       closedAt: closedAt, reviewDecisionRead: true)
+    pr.headOwner = fake.owner
+    return pr
   }
 
   /// Adds session `id`, named `name`, whose PR is `pr`, and stores the PR in the poller's cache as read a second ago.
@@ -416,8 +418,7 @@ private func isoAgo(hours: Double) -> String {
 
     try r.poll()
 
-    // The walk also reads its own head branch, for the PR's head owner.
-    #expect(r.reads.filter { $0.direction == "up" }.count == PRStack.limit + 1)
+    #expect(r.reads.filter { $0.direction == "up" }.count == PRStack.limit)
     let stack = try #require(r.stack("s1"))
     #expect(stack.entries.map(\.number) == Array(603...613))
   }
@@ -435,6 +436,37 @@ private func isoAgo(hours: Double) -> String {
 
     #expect(!r.reads.contains { $0.direction == "down" && $0.branch == "feat/two" })
     #expect(r.stack("s1")?.entries.map(\.number) == [401, 402])
+  }
+
+  /// The session's PR comes from a fork, so its head is a branch of the fork, and the walk reads no PR on it.
+  @Test func theWalkDoesNotGoDownFromAForkPR() throws {
+    let r = try StackReads([
+      FakePR(number: 411, head: "feat/one", base: "main"),
+      FakePR(number: 412, head: "feat/two", base: "feat/one", owner: "someone-else"),
+      FakePR(number: 413, head: "feat/three", base: "feat/two"),
+    ])
+    r.addSession("s1", name: "first", pr: try r.pr(412))
+
+    try r.poll()
+
+    #expect(!r.reads.contains { $0.direction == "down" })
+    #expect(r.stack("s1")?.entries.map(\.number) == [411, 412])
+  }
+
+  /// A PR that an older sbd recorded has no head owner until a status read gives one, and a walk then reads its
+  /// children.
+  @Test func aNewHeadOwnerWalksTheStackAgain() throws {
+    let r = try StackReads(fourStack)
+    var pr = try r.pr(102)
+    pr.headOwner = nil
+    r.addSession("s1", name: "first", pr: pr)
+    try r.poll()
+    #expect(r.stack("s1")?.entries.map(\.number) == [101, 102])
+
+    r.change("s1", to: try r.pr(102))
+    try r.poll()
+
+    #expect(r.stack("s1")?.entries.map(\.number) == [101, 102, 103, 104])
   }
 
   /// An entry names another session only when that session is on the same host and isn't marked done.

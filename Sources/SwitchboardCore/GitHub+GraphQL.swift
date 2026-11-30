@@ -10,6 +10,7 @@ extension GitHub {
         ... on PullRequest {
           id number url title state isDraft createdAt mergedAt closedAt mergeCommit { oid } body author { login }
           headRefName headRefOid baseRefName mergeable reviewDecision isMergeQueueEnabled isInMergeQueue
+          headRepositoryOwner { login }
           repository { nameWithOwner defaultBranchRef { name } trunkConfig: object(expression: "HEAD:.trunk") { id } }
           labels(first: 20) { nodes { name } }
           reviewRequests(first: 20) {
@@ -247,6 +248,7 @@ extension GitHub {
       author: node["author"].map(login), codeOwnerRequests: node["reviewRequests"].flatMap(codeOwnerRequests),
       closesIssues: node["body"]?.string.flatMap { Issues.closingRefs(inBody: $0, repo: repo) })
     pr.createdAt = node["createdAt"]?.string
+    pr.headOwner = node["headRepositoryOwner"]?["login"]?.string
     pr.commitCount = node["commits"]?["totalCount"]?.int
     var seen: Set<String> = []
     let comments = (nodes(node["firstComments"]) + nodes(node["lastComments"])).compactMap(parseComment)
@@ -377,38 +379,50 @@ extension GitHub {
     (connection?["nodes"]?.array ?? []).filter { $0 != .null }
   }
 
-  /// One query with an alias per key. Each key's values go in variables, so
-  /// no branch name appears in the query text.
-  public static func lookupQuery(_ keys: [PRKey]) -> (query: String, variables: JSON) {
+  /// The arguments of a read of the newest five PRs whose head is the branch in `$b<i>`.
+  static func headBranchFilter(_ i: Int) -> String {
+    "headRefName: $b\(i), first: 5, orderBy: {field: CREATED_AT, direction: DESC}"
+  }
+
+  /// A query named `name` that asks for its cost and has one alias per read,
+  /// `q<i>: repository(owner: $o<i>, name: $n<i>) { <selection> }`. `alias` gives each read's repo, its one other
+  /// variable, and its selection. Each value goes in a variable, so no value appears in the query text.
+  static func repositoryQuery<Read>(
+    _ name: String, _ reads: [Read],
+    alias: (Int, Read) -> (repo: String, variable: (name: String, type: String, value: JSON), selection: String)
+  ) -> (query: String, variables: JSON) {
     var declarations: [String] = []
     var fields: [String] = []
     var variables: [String: JSON] = [:]
-    for (i, key) in keys.enumerated() {
-      let repo: String
-      let field: String
-      switch key {
-      case .branch(let r, let branch, _):
-        repo = r
-        declarations.append("$b\(i): String!")
-        variables["b\(i)"] = .string(branch)
-        field =
-          "pullRequests(headRefName: $b\(i), first: 5, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { id state headRepositoryOwner { login } } }"
-      case .number(let r, let number):
-        repo = r
-        declarations.append("$k\(i): Int!")
-        variables["k\(i)"] = .number(Double(number))
-        field = "pullRequest(number: $k\(i)) { id }"
-      }
-      let (owner, name) = ownerAndName(repo)
-      declarations += ["$o\(i): String!", "$n\(i): String!"]
+    for (i, read) in reads.enumerated() {
+      let (repo, variable, selection) = alias(i, read)
+      let (owner, repoName) = ownerAndName(repo)
+      declarations += ["$o\(i): String!", "$n\(i): String!", "$\(variable.name): \(variable.type)"]
       variables["o\(i)"] = .string(owner)
-      variables["n\(i)"] = .string(name)
-      fields.append("  q\(i): repository(owner: $o\(i), name: $n\(i)) { \(field) }")
+      variables["n\(i)"] = .string(repoName)
+      variables[variable.name] = variable.value
+      fields.append("  q\(i): repository(owner: $o\(i), name: $n\(i)) { \(selection) }")
     }
     let query =
-      "query Lookup(\(declarations.joined(separator: ", "))) {\n  rateLimit { cost }\n"
+      "query \(name)(\(declarations.joined(separator: ", "))) {\n  rateLimit { cost }\n"
       + fields.joined(separator: "\n") + "\n}"
     return (query, .object(variables))
+  }
+
+  /// One query with an alias per key. Each key's values go in variables, so
+  /// no branch name appears in the query text.
+  public static func lookupQuery(_ keys: [PRKey]) -> (query: String, variables: JSON) {
+    repositoryQuery("Lookup", keys) { i, key in
+      switch key {
+      case .branch(let repo, let branch, _):
+        (
+          repo, ("b\(i)", "String!", .string(branch)),
+          "pullRequests(\(headBranchFilter(i))) { nodes { id state headRepositoryOwner { login } } }"
+        )
+      case .number(let repo, let number):
+        (repo, ("k\(i)", "Int!", .number(Double(number))), "pullRequest(number: $k\(i)) { id }")
+      }
+    }
   }
 
   /// The node id of each key's PR, or nil for a key with no PR, as for a
@@ -438,30 +452,18 @@ extension GitHub {
   /// One query with an alias per read of a stack walk. Each read's values go in variables, so no branch name
   /// appears in the query text.
   public static func stackQuery(_ reads: [StackRead]) -> (query: String, variables: JSON) {
-    var declarations: [String] = []
-    var fields: [String] = []
-    var variables: [String: JSON] = [:]
-    for (i, read) in reads.enumerated() {
-      let (repo, branch, filter) =
+    repositoryQuery("Stack", reads) { i, read in
+      let (branch, filter) =
         switch read {
-        case .up(let repo, let branch):
-          (repo, branch, "headRefName: $b\(i), first: 5, orderBy: {field: CREATED_AT, direction: DESC}")
-        case .down(let repo, let branch):
-          (repo, branch, "baseRefName: $b\(i), first: 10, states: [OPEN, MERGED, CLOSED]")
+        case .up(_, let branch): (branch, headBranchFilter(i))
+        case .down(_, let branch): (branch, "baseRefName: $b\(i), first: 10, states: [OPEN, MERGED, CLOSED]")
         }
-      let (owner, name) = ownerAndName(repo)
-      declarations += ["$o\(i): String!", "$n\(i): String!", "$b\(i): String!"]
-      variables["o\(i)"] = .string(owner)
-      variables["n\(i)"] = .string(name)
-      variables["b\(i)"] = .string(branch)
-      fields.append(
-        "  q\(i): repository(owner: $o\(i), name: $n\(i)) { pullRequests(\(filter)) { nodes { "
-          + "number title url state isDraft createdAt headRefName baseRefName headRepositoryOwner { login } } } }")
+      return (
+        read.repo, ("b\(i)", "String!", .string(branch)),
+        "pullRequests(\(filter)) { nodes { "
+          + "number title url state isDraft createdAt headRefName baseRefName headRepositoryOwner { login } } }"
+      )
     }
-    let query =
-      "query Stack(\(declarations.joined(separator: ", "))) {\n  rateLimit { cost }\n"
-      + fields.joined(separator: "\n") + "\n}"
-    return (query, .object(variables))
   }
 
   /// The PRs that each read found, each in the repo that its read asked. A repo that GitHub reports NOT_FOUND has

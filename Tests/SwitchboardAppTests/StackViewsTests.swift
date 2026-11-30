@@ -5,8 +5,6 @@ import Testing
 @testable import SwitchboardApp
 
 private let repo = "acme/widgets"
-/// The session whose header shows the stack.
-private let me = "s1"
 
 /// Every test builds its nodes here, so a change to Node's initializer changes only this function.
 private func node(
@@ -46,7 +44,7 @@ private func mixed() -> [PRStack.Node] {
 }
 
 private func rows(_ stack: PRStack, names: [String: String] = [:]) -> [StackRow] {
-  StackRow.rows(of: stack, session: me, names: SessionNames(live: names, removed: [:]))
+  StackRow.rows(of: stack, names: SessionNames(live: names, removed: [:]))
 }
 
 private func row(_ number: Int, in rows: [StackRow]) throws -> StackRow {
@@ -215,7 +213,7 @@ private func helpLines(_ stack: PRStack) -> [String] {
     var s = try stack(2, chain(1...4))
     s.entries[s.current].session = "s9"
 
-    #expect(try row(2, in: rows(s)).session == nil)
+    #expect(try row(2, in: rows(s)).owner == nil)
   }
 
   @Test func givesTheCurrentRowNoLinkEvenWhenItsEntryNamesASession() throws {
@@ -260,7 +258,7 @@ private func helpLines(_ stack: PRStack) -> [String] {
     var s = try stack(2, chain(1...4))
     s.entries[2].session = "s3"
 
-    #expect(try row(3, in: rows(s)).session == "s3")
+    #expect(try row(3, in: rows(s)).owner?.id == "s3")
   }
 
   @Test func givesARowNoOneOwnsNoSessionButton() throws {
@@ -269,8 +267,8 @@ private func helpLines(_ stack: PRStack) -> [String] {
 
     let all = rows(s)
 
-    #expect(try row(1, in: all).session == nil)
-    #expect(try row(4, in: all).session == nil)
+    #expect(try row(1, in: all).owner == nil)
+    #expect(try row(4, in: all).owner == nil)
   }
 
   /// A stack where only some PRs have sessions gets buttons on those rows only.
@@ -279,29 +277,22 @@ private func helpLines(_ stack: PRStack) -> [String] {
     s.entries[0].session = "s0"
     s.entries[3].session = "s4"
 
-    let buttons = rows(s).filter { $0.session != nil }.map(\.number)
+    let buttons = rows(s).filter { $0.owner != nil }.map(\.number)
 
     #expect(buttons == [4, 1])
   }
 
-  @Test func givesARowThatNamesTheCurrentSessionNoSessionButton() throws {
-    var s = try stack(2, chain(1...4))
-    s.entries[2].session = me
-
-    #expect(try row(3, in: rows(s)).session == nil)
-  }
-
   @Test func givesNoRowASessionButtonWhenNoEntryNamesASession() throws {
-    #expect(rows(try stack(2, chain(1...4))).allSatisfy { $0.session == nil })
+    #expect(rows(try stack(2, chain(1...4))).allSatisfy { $0.owner == nil })
   }
 
-  @Test func namesTheSessionInTheButtonsHelp() throws {
+  @Test func namesTheSessionThatOwnsTheRow() throws {
     var s = try stack(2, chain(1...4))
     s.entries[2].session = "s3"
 
-    let help = try row(3, in: rows(s, names: ["s3": "Cache the flag lookups"])).sessionHelp
+    let owner = try row(3, in: rows(s, names: ["s3": "Cache the flag lookups"])).owner
 
-    #expect(help == "Show session Cache the flag lookups")
+    #expect(owner?.name == "Cache the flag lookups")
   }
 
   /// The app may not list the session yet, as right after another session opens the PR.
@@ -309,44 +300,41 @@ private func helpLines(_ stack: PRStack) -> [String] {
     var s = try stack(2, chain(1...4))
     s.entries[2].session = "s3"
 
-    #expect(try row(3, in: rows(s)).sessionHelp == "Show session s3")
-  }
-
-  @Test func givesARowWithoutAButtonNoButtonHelp() throws {
-    #expect(try row(3, in: rows(try stack(2, chain(1...4)))).sessionHelp == nil)
+    #expect(try row(3, in: rows(s)).owner?.name == "s3")
   }
 }
 
-/// A merged row is secondary, a closed-unmerged row uses the warning color, and an open or draft row is plain.
+/// A row's glyph takes the reference card's tone for its PR's state: green while open, gray for a draft, purple once
+/// merged, and red once closed.
 @Suite struct StackRowStyle {
-  @Test func stylesAMergedRowAsMerged() throws {
-    #expect(try row(1, in: rows(try stack(2, mixed()))).style == .merged)
+  @Test func tonesAMergedRowPurple() throws {
+    #expect(try row(1, in: rows(try stack(2, mixed()))).tone == .purple)
   }
 
-  @Test func stylesAClosedRowInTheMiddleAsClosed() throws {
+  @Test func tonesAClosedRowInTheMiddleRed() throws {
     let nodes = [
       node(1, head: "b1", base: "main"), node(2, head: "b2", base: "b1", state: .closed),
       node(3, head: "b3", base: "b2"),
     ]
 
-    #expect(try row(2, in: rows(try stack(3, nodes))).style == .closed)
+    #expect(try row(2, in: rows(try stack(3, nodes))).tone == .red)
   }
 
-  @Test func stylesAClosedRowAboveTheCurrentPRAsClosed() throws {
+  @Test func tonesAClosedRowAboveTheCurrentPRRed() throws {
     let nodes = [
       node(1, head: "b1", base: "main"), node(2, head: "b2", base: "b1", state: .closed),
       node(3, head: "b3", base: "b2"),
     ]
 
-    #expect(try row(2, in: rows(try stack(1, nodes))).style == .closed)
+    #expect(try row(2, in: rows(try stack(1, nodes))).tone == .red)
   }
 
-  @Test func stylesAnOpenRowAsPlain() throws {
-    #expect(try row(3, in: rows(try stack(2, mixed()))).style == .plain)
+  @Test func tonesAnOpenRowGreen() throws {
+    #expect(try row(3, in: rows(try stack(2, mixed()))).tone == .green)
   }
 
-  @Test func stylesADraftRowAsPlain() throws {
-    #expect(try row(4, in: rows(try stack(2, mixed()))).style == .plain)
+  @Test func tonesADraftRowGray() throws {
+    #expect(try row(4, in: rows(try stack(2, mixed()))).tone == .gray)
   }
 
   @Test func givesOpenDraftMergedAndClosedRowsFourDifferentGlyphs() throws {

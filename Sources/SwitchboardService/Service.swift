@@ -3061,15 +3061,11 @@ public final class Service {
     }
     if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
     if let pr = facts.pr, var stack = github?.stack(of: pr.id) {
-      // This owner rule copies `prOwner(of:besides:onHost:)`.
-      // That function takes the state queue, which this call already holds.
       for i in stack.entries.indices {
         let entry = stack.entries[i]
-        stack.entries[i].session =
-          entries.values.first {
-            $0.session.id != id && $0.session.host == s.host && !$0.session.done
-              && $0.facts.pr.map { Dependencies.sameRepo($0.repo, entry.repo) && $0.number == entry.number } == true
-          }?.session.id
+        stack.entries[i].session = prOwner(besides: id, onHost: s.host) {
+          $0.number == entry.number && Dependencies.sameRepo($0.repo, entry.repo)
+        }
       }
       out.stack = stack
     }

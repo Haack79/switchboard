@@ -23,8 +23,8 @@ public enum ReadTrigger: String, CaseIterable, Sendable {
   case confirm
 }
 
-/// The GitHub requests and GraphQL points that sbd spent since it started. The totals count every request. The
-/// PR reads split the poll's status, merged-base, comment-body, and stack requests by why the poller read each PR and by
+/// The GitHub requests and GraphQL points that sbd spent since it started. The totals count every request. The PR
+/// reads split the poll's status, merged-base, comment-body, and stack requests by why the poller read each PR and by
 /// the owner of its repo. A request that reads several PRs counts an equal share for each of them. Other requests,
 /// such as lookups, code owners, merge details, and Actions runs, count only in the totals.
 public struct GitHubUsage: Equatable, Sendable {

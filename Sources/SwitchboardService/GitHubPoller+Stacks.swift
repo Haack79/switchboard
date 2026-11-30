@@ -6,9 +6,10 @@ import SwitchboardCore
 extension GitHubPoller {
   /// A PR's stack as one walk read it.
   struct CachedStack {
-    /// The PR's head and base when the walk read it.
+    /// The PR's head, base, and head owner when the walk read it.
     var head: String
     var base: String
+    var headOwner: String?
     /// When the walk read it, in ms.
     var read: Int64
     /// nil when no other PR builds on the PR or under it.
@@ -19,31 +20,34 @@ extension GitHubPoller {
   func stack(of prId: String) -> PRStack? { stacks.withLock { $0[prId]?.stack } }
 
   /// Walks the stack of each session PR that is open, or that merged or closed within the last day, when the poller
-  /// has no stack for it, its head or base changed, or `stackRefreshMs` passed. With `all`, it walks each of them. The walks share each read of one
-  /// poll. A walk whose read failed keeps the PR's last stack, so the next poll walks it again. Returns the first
-  /// failure.
+  /// has no stack for it, its head, base, or head owner changed, or `stackRefreshMs` passed. With `all`, it walks
+  /// each of them. The walks share each read of one poll. A walk whose read failed keeps the PR's last stack, so the
+  /// next poll walks it again. Returns the first failure.
   func readStacks(_ sessions: [Watched], all: Bool, now: Int64, stats: inout Stats) -> String? {
-    var shown: [String: PullRequest] = [:]
+    var shown: [String: (pr: PullRequest, defaultBranch: String)] = [:]
     for s in sessions {
-      guard let pr = currentPR(s), pr.defaultBranch != nil else { continue }
-      if pr.state == .open || pr.endedAt.map({ now - $0 < Attention.dayMs }) == true { shown[pr.id] = pr }
+      guard let pr = currentPR(s), let defaultBranch = pr.defaultBranch else { continue }
+      if pr.state == .open || pr.endedAt.map({ now - $0 < Attention.dayMs }) == true {
+        shown[pr.id] = (pr, defaultBranch)
+      }
     }
     let cached = stacks.withLock { [shown] cache in
       cache = cache.filter { shown[$0.key] != nil }
       return cache
     }
-    var walks = shown.values.compactMap { pr -> StackWalk? in
-      if all { return StackWalk(pr, trigger: .poll) }
-      guard let last = cached[pr.id], last.head == pr.head, last.base == pr.base else {
-        return StackWalk(pr, trigger: .first)
+    var walks = shown.values.compactMap { entry -> StackWalk? in
+      let pr = entry.pr
+      let walk = { (trigger: ReadTrigger) in StackWalk(pr, defaultBranch: entry.defaultBranch, trigger: trigger) }
+      if all { return walk(.poll) }
+      guard let last = cached[pr.id], last.head == pr.head, last.base == pr.base, last.headOwner == pr.headOwner else {
+        return walk(.first)
       }
-      return GitHub.elapsed(since: last.read, stackRefreshMs, now: now) ? StackWalk(pr, trigger: .idle) : nil
+      return GitHub.elapsed(since: last.read, stackRefreshMs, now: now) ? walk(.idle) : nil
     }
     var answers: [StackRead: [PRStack.Node]] = [:]
     var asked: Set<StackRead> = []
     var failure: String?
-    var stopped = false
-    while !walks.isEmpty && !stopped {
+    rounds: while !walks.isEmpty {
       let wanted = Set(walks.flatMap(\.pending)).subtracting(asked)
       asked.formUnion(wanted)
       for chunk in GitHub.chunks(Array(wanted), size: GitHub.lightChunkSize) {
@@ -66,8 +70,7 @@ extension GitHubPoller {
           answers.merge(found) { $1 }
         } catch {
           failure = "stacks: \(error)"
-          stopped = true
-          break
+          break rounds
         }
       }
       var next: [StackWalk] = []
@@ -79,7 +82,7 @@ extension GitHubPoller {
         }
         let id = walk.pr.id
         let read = CachedStack(
-          head: walk.pr.head, base: walk.pr.base, read: now,
+          head: walk.pr.head, base: walk.pr.base, headOwner: walk.pr.headOwner, read: now,
           stack: PRStack.build(current: walk.current, nodes: walk.nodes, defaultBranch: walk.defaultBranch))
         stacks.withLock { $0[id] = read }
       }
@@ -89,16 +92,14 @@ extension GitHubPoller {
   }
 }
 
-/// One PR's walk through its stack in one poll. The first round reads the PR's own head branch, for the PR's head
-/// owner, which a status read doesn't give. It also reads the first step each way.
+/// One PR's walk through its stack in one poll. The first round reads the first step each way.
 private struct StackWalk {
   let pr: PullRequest
   /// Why the poll walks the PR's stack, for `GitHubUsage`.
   let trigger: ReadTrigger
   let defaultBranch: String
-  /// The PR as the read of its own head branch shows it. Until then, or when that read misses it, the PR without a
-  /// head owner, which `PRStack.build` never takes as a parent.
-  var current: PRStack.Node
+  /// The PR as its status read shows it.
+  let current: PRStack.Node
   /// Every PR that the walk read.
   var nodes: [PRStack.Node] = []
   /// The highest PR that the walk reached.
@@ -106,37 +107,30 @@ private struct StackWalk {
   var visited: Set<Int>
   var above = 0
   var below = 0
-  var own: StackRead?
   var up: StackRead?
   var down: [StackRead]
 
   /// The reads that the walk waits on.
-  var pending: [StackRead] { [own, up].compactMap { $0 } + down }
+  var pending: [StackRead] { [up].compactMap { $0 } + down }
 
-  init(_ pr: PullRequest, trigger: ReadTrigger) {
+  init(_ pr: PullRequest, defaultBranch: String, trigger: ReadTrigger) {
     self.pr = pr
     self.trigger = trigger
-    defaultBranch = pr.defaultBranch ?? ""
+    self.defaultBranch = defaultBranch
     current = PRStack.Node(
       repo: pr.repo, number: pr.number, title: pr.title, url: pr.url, state: pr.state, draft: pr.draft, head: pr.head,
-      base: pr.base, headOwner: nil, createdAt: pr.createdAt ?? "")
+      base: pr.base, headOwner: pr.headOwner, createdAt: pr.createdAt ?? "")
     top = current
     visited = [pr.number]
-    own = .up(repo: pr.repo, branch: pr.head)
     up = pr.base == defaultBranch ? nil : .up(repo: pr.repo, branch: pr.base)
-    down = pr.head == defaultBranch ? [] : [.down(repo: pr.repo, branch: pr.head)]
+    // A fork PR's head is a branch of the fork, so no PR in the base repo builds on it.
+    down = pr.head == defaultBranch || !current.fromBaseRepo ? [] : [.down(repo: pr.repo, branch: pr.head)]
   }
 
   /// Takes the answers to `pending`, which must all be in `answers`, and sets the next reads. The walk goes up
   /// through each parent that `PRStack.parent` picks, and down breadth first through every child from the base
   /// repo, until it holds `PRStack.limit` PRs that way.
   mutating func advance(_ answers: [StackRead: [PRStack.Node]]) {
-    if let own {
-      let found = answers[own] ?? []
-      nodes += found
-      if let node = found.first(where: { $0.number == pr.number }) { current = node }
-      self.own = nil
-    }
     if let up {
       nodes += answers[up] ?? []
       self.up = nil

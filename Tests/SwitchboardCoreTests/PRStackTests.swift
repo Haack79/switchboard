@@ -579,13 +579,10 @@ private func entry(_ stack: PRStack?, _ number: Int) -> PRStack.Entry? {
       ]
     }
 
-    func stack(current: Int, bottom: PRState = .merged, session: String? = nil, repoOf103: String? = nil) throws
-      -> PRStack
-    {
+    func stack(current: Int, bottom: PRState = .merged, session: String? = nil) throws -> PRStack {
       var stack = try #require(build(current, nodes(bottom: bottom)))
       let i = try #require(stack.entries.firstIndex { $0.number == 103 })
       stack.entries[i].session = session
-      if let repoOf103 { stack.entries[i].repo = repoOf103 }
       return stack
     }
 
@@ -605,12 +602,6 @@ private func entry(_ stack: PRStack?, _ number: Int) -> PRStack.Entry? {
       let stack = try stack(current: 102, bottom: .closed)
 
       #expect(stack.line() == "2 of 4 (#101 closed, #102 open <, #103 open, #104 draft)")
-    }
-
-    @Test func prInAnotherRepoShowsItsRepo() throws {
-      let stack = try stack(current: 102, repoOf103: "other/lib")
-
-      #expect(stack.line() == "2 of 4 (#101 merged, #102 open <, other/lib#103 open, #104 draft)")
     }
   }
 
