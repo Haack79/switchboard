@@ -7,7 +7,7 @@ import SwitchboardCore
 /// visible sign.
 struct SessionFilterMenu: View {
   @EnvironmentObject var model: BoardModel
-  /// A compact menu shows no filter label. Its help and accessibility label carry it.
+  /// A compact menu shows no filter label. Its help and accessibility value carry it.
   let compact: Bool
 
   var body: some View {
@@ -28,7 +28,8 @@ struct SessionFilterMenu: View {
       }
       .foregroundStyle(on ? Color.accentColor : .primary)
     }
-    .accessibilityLabel(label)
+    .accessibilityLabel("Filter")
+    .accessibilityValue(label)
     .help(compact ? "\(label). \(help)" : help)
     .accessibilityIdentifier("session-filter")
     .clickAnchor("session-filter")

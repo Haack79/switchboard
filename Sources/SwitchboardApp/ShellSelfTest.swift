@@ -241,12 +241,18 @@ enum ShellSelfTest {
       let visible = Set((toolbar.visibleItems ?? []).map(ObjectIdentifier.init))
       return toolbarReport(
         toolbar.items.map { (title: title(of: $0), visible: visible.contains(ObjectIdentifier($0))) })
+    case "toolbar-segments":
+      // VoiceOver reads an image segment by its image's accessibility description.
+      guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
+      else { return "none" }
+      return (0..<control.segmentCount).map {
+        control.image(forSegment: $0)?.accessibilityDescription ?? control.label(forSegment: $0) ?? ""
+      }.joined(separator: ",")
     case "frame":
       // The theme frame holds the toolbar's views as well as the content view.
-      guard let content = window?.contentView,
-        let anchor = ClickAnchorView.find(rest, in: content)
-          ?? content.superview.flatMap({ ClickAnchorView.find(rest, in: $0) })
-      else { return "none" }
+      guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root.superview ?? root) else {
+        return "none"
+      }
       return size(anchor.bounds)
     default:
       return "unknown command"
@@ -469,6 +475,10 @@ enum ShellSelfTest {
     if !item.label.isEmpty { return item.label }
     if let label = item.view?.accessibilityLabel(), !label.isEmpty { return label }
     return item.view.flatMap { ClickAnchorView.all(prefix: "", in: $0).first?.name }
+  }
+
+  private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
+    (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(segmentedControl(in:)).first
   }
 
   private static func size(_ rect: NSRect) -> String { "\(Int(rect.width))x\(Int(rect.height))" }

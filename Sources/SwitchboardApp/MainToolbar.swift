@@ -98,8 +98,9 @@ private struct ViewPicker: View {
   /// The Inbox's tray fills while the Inbox holds items.
   @ViewBuilder private func segment(_ view: MainView, count: Int) -> some View {
     let label = ContentView.viewLabel(view.title, count)
+    let symbol = view == .inbox && count > 0 ? "tray.full" : view.symbol
     if compact {
-      Image(systemName: view == .inbox && count > 0 ? "tray.full" : view.symbol).accessibilityLabel(label)
+      Image(nsImage: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage())
     } else {
       Text(label)
     }
