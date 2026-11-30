@@ -141,9 +141,9 @@ import Testing
     let pr = GitLab.pullRequest(
       mr: mr(iid: 4, state: "opened", source: 1, pipeline: "success", detailed: "discussions_not_resolved"),
       approvals: ["approvals_required": 0, "approved": true], host: "gitlab.com", project: "acme/widgets")
-    #expect(pr?.mergeable == .unknown)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "blocked_status"]) == .unknown)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "requested_changes"]) == .unknown)
+    #expect(pr?.mergeable == .blocked)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "blocked_status"]) == .blocked)
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": "requested_changes"]) == .blocked)
     #expect(GitLab.mergeable(of: ["detailed_merge_status": "not_open"]) == .unknown)
   }
 

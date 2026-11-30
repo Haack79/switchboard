@@ -33,6 +33,13 @@ private func gitlabMergeRequest() -> PullRequest {
   return pr
 }
 
+/// A merge request whose project uses a merge train. The merge API would skip the train, so sbd offers no Merge button.
+private func gitlabMergeTrain() -> PullRequest {
+  var pr = gitlabMergeRequest()
+  pr.mergeTrain = true
+  return pr
+}
+
 /// A PR whose repository merges by `method`.
 private func landablePR(_ method: MergeMethod) -> PullRequest {
   switch method {
@@ -240,6 +247,7 @@ extension MergeMethodTests {
       ("merge queue unread", landablePR(mergeQueue: nil), [], .unknown),
       ("nothing read", landablePR(trunkConfig: nil, mergeQueue: nil), [], .unknown),
       ("GitLab merge request", gitlabMergeRequest(), [], .merge),
+      ("GitLab merge train", gitlabMergeTrain(), [], .unknown),
     ])
     func mergeMethodFollowsWhatThePollerRead(
       _ label: String, _ pr: PullRequest, _ comments: [PRComment], _ method: MergeMethod

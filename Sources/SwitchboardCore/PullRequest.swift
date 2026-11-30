@@ -11,6 +11,8 @@ public enum Mergeable: String, Codable, Sendable {
   case conflicting = "CONFLICTING"
   /// GitHub hasn't computed the mergeability yet.
   case unknown = "UNKNOWN"
+  /// GitLab reports a status that blocks the merge, such as an open discussion.
+  case blocked = "BLOCKED"
 }
 
 public enum ReviewDecision: String, Codable, Sendable {
@@ -158,6 +160,11 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// Whether the base branch merges through GitHub's merge queue. nil when
   /// the poll did not read it.
   public var mergeQueue: Bool?
+  /// Whether the GitLab project merges through a merge train. nil for a GitHub
+  /// pull request, and for a merge request whose project was not read. The
+  /// merge API merges at once on a project that has a train, so the Merge
+  /// button stays hidden.
+  public var mergeTrain: Bool? = nil
   /// Whether the PR is in GitHub's merge queue. nil when the poll did not
   /// read it.
   public var inMergeQueue: Bool?

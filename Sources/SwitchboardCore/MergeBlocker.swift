@@ -7,6 +7,8 @@ enum MergeBlocker: Equatable, Sendable {
   case checksFailed, checksRunning
   /// GitHub has not computed the mergeability yet.
   case mergeabilityUnknown
+  /// GitLab reports a status that blocks the merge, such as an open discussion.
+  case blocked
   /// The poll did not read the mergeability.
   case mergeabilityUnread
   case noChecks
@@ -59,6 +61,7 @@ extension Attention {
     if pr.checksRunning { return .checksRunning }
     switch pr.mergeable {
     case .mergeable, .conflicting: break
+    case .blocked: return .blocked
     case .unknown: return .mergeabilityUnknown
     case nil: return .mergeabilityUnread
     }

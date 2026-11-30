@@ -156,11 +156,13 @@ public enum Issues {
   /// replaces the others. Otherwise the PR body's closing refs show, or else
   /// the branch's number. nil when no source names one.
   public static func shown(set: IssueRef?, pr: PullRequest?, branch: String?) -> [SessionIssue]? {
-    if let set { return [issue(repo: set.repo ?? pr?.repo, number: set.number, via: .set)] }
+    // A merge request's project path is not a GitHub repository, so it cannot build a GitHub issue URL.
+    let repo = pr.flatMap { GitLab.isMR($0.id) ? nil : $0.repo }
+    if let set { return [issue(repo: set.repo ?? repo, number: set.number, via: .set)] }
     if let refs = pr?.closesIssues, !refs.isEmpty {
       return refs.map { issue(repo: $0.repo, number: $0.number, via: .body) }
     }
-    if let n = branchNumber(branch, prNumber: pr?.number) { return [issue(repo: pr?.repo, number: n, via: .branch)] }
+    if let n = branchNumber(branch, prNumber: pr?.number) { return [issue(repo: repo, number: n, via: .branch)] }
     return nil
   }
 

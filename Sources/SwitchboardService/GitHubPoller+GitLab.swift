@@ -4,8 +4,9 @@ import SwitchboardCore
 /// Looks up and reads GitLab merge requests. The token comes from `glab`, or
 /// from `GITLAB_TOKEN` in config.json's `env`, or from the process environment
 /// for the host that variable applies to. A failure of one merge request is
-/// logged and skipped. GitHub's own requests are caught around this, so a
-/// GitHub failure doesn't drop the merge requests in the same poll.
+/// logged once per host until a later read succeeds. GitHub's requests are
+/// caught around these calls, and the GitHub error is rethrown after the
+/// merge requests are read.
 extension GitHubPoller {
   /// The node id of each key's merge request, or nil when the project has
   /// none. A key whose request failed is left out, so the next poll asks again.
@@ -22,7 +23,7 @@ extension GitHubPoller {
           break
         }
       } catch {
-        logLine("gitlab: \(error)")
+        logGitLabFailure(key, error)
       }
     }
     return found
@@ -42,7 +43,9 @@ extension GitHubPoller {
           continue
         }
         guard status == 200, let json else {
-          logLine("gitlab: \(ref.project)!\(ref.number) answered \(status) \(GitHub.message(json))")
+          logGitLabOnce(
+            "status \(ref.host)",
+            "gitlab: \(ref.project)!\(ref.number) answered \(status) \(GitHub.message(json))")
           continue
         }
         let approvals = gitlabApprovals(ref)
@@ -50,13 +53,15 @@ extension GitHubPoller {
         guard
           let pr = GitLab.pullRequest(
             mr: json, approvals: approvals, host: ref.host, project: ref.project,
-            defaultBranch: project?.defaultBranch)
+            defaultBranch: project?.defaultBranch, mergeTrain: project?.mergeTrains == true)
         else {
           continue
         }
+        clearGitLabLog(ref.host)
         store(pr, comments: [], polled: now)
       } catch {
-        logLine("gitlab: \(error)")
+        let host = ref.host
+        logGitLabOnce("error \(host)", "gitlab: \(error)")
       }
     }
     return gone
@@ -79,9 +84,11 @@ extension GitHubPoller {
     // have an open merge request from a branch of the same name.
     guard let sourceID = try gitlabProject(host, source)?.id else { return nil }
     let opened = try gitlabMergeRequests(host: host, project: project, branch: branch, state: "opened")
+    // Another fork's open merge request must not hide this project's merged one.
+    let ours = opened.filter { $0["source_project_id"]?.int == sourceID }
     let list =
-      opened.isEmpty
-      ? try gitlabMergeRequests(host: host, project: project, branch: branch, state: "all") : opened
+      ours.isEmpty
+      ? try gitlabMergeRequests(host: host, project: project, branch: branch, state: "all") : ours
     guard let mr = GitLab.choose(list, sourceProjectID: sourceID), let number = mr["iid"]?.int else { return nil }
     return GitLab.page(host: host, project: project, number: number)
   }
@@ -107,20 +114,24 @@ extension GitHubPoller {
     return list
   }
 
-  /// The project's id and default branch, or nil when GitLab has no such
-  /// project. Both are cached for the life of this sbd. The default branch
-  /// is what blocks a merge request that targets another branch.
-  private func gitlabProject(_ host: String, _ project: String) throws -> (id: Int, defaultBranch: String?)? {
+  /// The project's id, default branch, and whether it uses a merge train, or
+  /// nil when GitLab has no such project. Cached for the life of this sbd.
+  /// The default branch is what blocks a merge request that targets another
+  /// branch. A merge train keeps the Merge button hidden, because the merge
+  /// API merges at once and skips the train.
+  private func gitlabProject(_ host: String, _ project: String) throws -> GitLabProjectInfo? {
     let key = "\(host)\n\(project.lowercased())"
-    if let info = gitlabProjects[key] { return (info.id, info.defaultBranch) }
+    if let info = gitlabProjects[key] { return info }
     let (status, json) = try gitlabGET(host, "projects/\(GitLab.pathID(project))")
     if status == 404 { return nil }
     guard status == 200, let id = json?["id"]?.int else {
       throw APIError("GitLab \(host) projects/\(project) answered \(status) \(GitHub.message(json))")
     }
-    let info = GitLabProjectInfo(id: id, defaultBranch: json?["default_branch"]?.string)
+    let info = GitLabProjectInfo(
+      id: id, defaultBranch: json?["default_branch"]?.string,
+      mergeTrains: json?["merge_trains_enabled"]?.bool == true)
     gitlabProjects[key] = info
-    return (info.id, info.defaultBranch)
+    return info
   }
 
   /// The approvals object, or nil when the read failed. A 404 means the
@@ -131,12 +142,12 @@ extension GitHubPoller {
         ref.host, "projects/\(GitLab.pathID(ref.project))/merge_requests/\(ref.number)/approvals")
       if status == 404 { return .object(["approvals_required": .number(0), "approved": .bool(false)]) }
       guard status == 200 else {
-        logLine("gitlab: approvals for \(ref.project)!\(ref.number) answered \(status)")
+        logGitLabOnce("status \(ref.host)", "gitlab: approvals for \(ref.project)!\(ref.number) answered \(status)")
         return nil
       }
       return json
     } catch {
-      logLine("gitlab: approvals for \(ref.project)!\(ref.number): \(error)")
+      logGitLabOnce("error \(ref.host)", "gitlab: approvals for \(ref.project)!\(ref.number): \(error)")
       return nil
     }
   }
@@ -151,6 +162,9 @@ extension GitHubPoller {
     if gitlabHTTP.withLock({ $0.pausedUntil }) > nowMs() { throw APIError("paused after a GitLab rate limit") }
     if gitlabHTTP.withLock({ $0.unreachableUntil[host] ?? 0 }) > nowMs() {
       throw APIError("GitLab \(host) is unreachable")
+    }
+    if gitlabHTTP.withLock({ $0.unauthorizedUntil[host] ?? 0 }) > nowMs() {
+      throw APIError("GitLab \(host) rejected the token")
     }
     guard let url = gitlabURL(host, path, query) else { throw APIError("bad GitLab url \(host) \(path)") }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
@@ -182,13 +196,19 @@ extension GitHubPoller {
         gitlabHTTP.withLock { $0.credentials[host] = fresh }
         (status, headers, data) = try attempt(fresh)
       }
+      if status == 401 {
+        let until = nowMs() + 60_000
+        gitlabHTTP.withLock { $0.unauthorizedUntil[host] = max($0.unauthorizedUntil[host] ?? 0, until) }
+      }
     }
     if status == 429 {
-      let retry = headers["retry-after"].flatMap(Double.init) ?? 60
+      let header = headers.first { $0.key.lowercased() == "retry-after" }?.value
+      let retry = Double(header ?? "") ?? 60
       let until = nowMs() + Int64(retry * 1000)
       gitlabHTTP.withLock { $0.pausedUntil = max($0.pausedUntil, until) }
       throw APIError("GitLab rate limit")
     }
+    if status == 200 { clearGitLabLog(host) }
     return (status, JSON.parse(data))
   }
 
@@ -270,6 +290,23 @@ extension GitHubPoller {
       return true
     }
     if first { logLine(line) }
+  }
+
+  /// One line per host for a skipped, paused, or rejected read. The next 200 clears it.
+  private func logGitLabFailure(_ key: PRKey, _ error: Error) {
+    switch key {
+    case .gitlabBranch(let host, _, _, _), .gitlabNumber(let host, _, _):
+      logGitLabOnce("error \(host)", "gitlab: \(error)")
+    case .branch, .number:
+      logLine("gitlab: \(error)")
+    }
+  }
+
+  private func clearGitLabLog(_ host: String) {
+    gitlabHTTP.withLock { state in
+      state.logged.remove("error \(host)")
+      state.logged.remove("status \(host)")
+    }
   }
 
   /// `GITLAB_TOKEN` in config.json's `env` applies first. The launchd agent

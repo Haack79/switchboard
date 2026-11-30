@@ -109,7 +109,7 @@ extension MergeBlockerTests {
       case runningChecksWithMergeabilityUnknown, failedChecksWithMergeabilityUnknown, mergeabilityUnknownWithBase
       case baseWithReviewRequested, reviewRequestedFromACodeOwnerTeam
       case baseWithNoChecks, reviewRequestedWithMergeabilityUnknown, mergeabilityUnreadWithNoChecks
-      case staleChangeRequestWithRunningChecks
+      case staleChangeRequestWithRunningChecks, gitlabBlocked
 
       func apply(_ pr: inout PullRequest) {
         switch self {
@@ -167,6 +167,8 @@ extension MergeBlockerTests {
         case .staleChangeRequestWithRunningChecks:
           MergeBlockerTests.addStaleChangeRequest(&pr)
           pr.checks = "PENDING"
+        case .gitlabBlocked:
+          pr.mergeable = .blocked
         }
       }
 
@@ -203,6 +205,8 @@ extension MergeBlockerTests {
           Verdict(
             state: .waiting,
             reason: "review requested from @acme/owners and bob on #42; approved by alice; #42 needs no review")
+        case .gitlabBlocked:
+          Verdict(state: .needsYou, reason: "GitLab is blocking #42; approved by alice")
         }
       }
 
@@ -216,7 +220,7 @@ extension MergeBlockerTests {
           .unrecognizedChecks, .baseWithRunningChecks, .reviewRequestedWithRunningChecks, .mergeabilityUnknownWithBase,
           .baseWithReviewRequested, .reviewRequestedFromACodeOwnerTeam, .baseWithNoChecks,
           .reviewRequestedWithMergeabilityUnknown, .mergeabilityUnreadWithNoChecks,
-          .staleChangeRequestWithRunningChecks:
+          .staleChangeRequestWithRunningChecks, .gitlabBlocked:
           true
         case .queueUnknownWithFailedChecks, .mergeabilityUnknownWithNoChecks, .baseWithFailedChecks,
           .holdingDependencyWithFailedChecks, .trunkSubmittedWithFailedChecks, .runningChecksWithMergeabilityUnknown,

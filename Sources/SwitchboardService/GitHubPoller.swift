@@ -25,6 +25,8 @@ final class GitHubPoller {
     var credentials: [String: String] = [:]
     var pausedUntil: Int64 = 0
     var unreachableUntil: [String: Int64] = [:]
+    /// When a host's token was rejected, so the next polls skip it instead of asking glab again.
+    var unauthorizedUntil: [String: Int64] = [:]
     /// Log lines already printed, so a missing glab or a dead host doesn't fill the log every poll.
     var logged: Set<String> = []
   }
@@ -34,6 +36,7 @@ final class GitHubPoller {
   struct GitLabProjectInfo {
     var id: Int
     var defaultBranch: String?
+    var mergeTrains: Bool
   }
   var gitlabProjects: [String: GitLabProjectInfo] = [:]
   var tracked: [String: Tracked] = [:]
@@ -225,29 +228,29 @@ final class GitHubPoller {
     var issueReads = 0
   }
 
-init(
-  service: Service, settings: GitHubSettings, depot: DepotSettings, trunk: TrunkSettings,
-  gitlab: GitLabSettings = GitLabSettings(),
-  providers: [any PRChangeProvider] = []
-) {
-  self.service = service
-  self.settings = settings
-  self.gitlab = gitlab
-  let client = GitHubClient(settings: settings)
-  self.client = client
-  self.depot = depot.enabled ? DepotPoller(settings: depot) : nil
-  self.trunk = TrunkPoller(settings: trunk, intervalMs: settings.pendingMs)
-  let events: [any PRChangeProvider] =
-    settings.events.mode == .off ? [] : [EventStreamsProvider(client: client, settings: settings.events)]
-  let mode: PRChangeHub.Mode =
-    switch settings.events.mode {
-    case .shadow: .shadow
-    // `.off` creates no events provider, so the mode applies only to the providers that a test passes in.
-    case .off, .read: .read
-    }
-  self.hub = PRChangeHub(providers: providers + events, queue: queue, mode: mode)
-  hub.reader = self
-}
+  init(
+    service: Service, settings: GitHubSettings, depot: DepotSettings, trunk: TrunkSettings,
+    gitlab: GitLabSettings = GitLabSettings(),
+    providers: [any PRChangeProvider] = []
+  ) {
+    self.service = service
+    self.settings = settings
+    self.gitlab = gitlab
+    let client = GitHubClient(settings: settings)
+    self.client = client
+    self.depot = depot.enabled ? DepotPoller(settings: depot) : nil
+    self.trunk = TrunkPoller(settings: trunk, intervalMs: settings.pendingMs)
+    let events: [any PRChangeProvider] =
+      settings.events.mode == .off ? [] : [EventStreamsProvider(client: client, settings: settings.events)]
+    let mode: PRChangeHub.Mode =
+      switch settings.events.mode {
+      case .shadow: .shadow
+      // `.off` creates no events provider, so the mode applies only to the providers that a test passes in.
+      case .off, .read: .read
+      }
+    self.hub = PRChangeHub(providers: providers + events, queue: queue, mode: mode)
+    hub.reader = self
+  }
 
   /// Starts the providers, and the poll timer unless `pollSeconds` is 0. A provider runs without the timer.
   func start() {
@@ -313,9 +316,12 @@ init(
     host.map { service.hostMayRead(repo, on: $0) } ?? true
   }
 
-  /// The key when `mayRead` allows its repo for the session's host.
+  /// The key when `mayRead` allows its repo for the session's host. A remote host's `repos` name GitHub
+  /// repositories. The same owner/name on GitLab is a different project, and a host cannot name a GitLab host yet,
+  /// so a session on a remote host does not look up a merge request.
   private func readable(_ key: PRKey?, for host: String?) -> PRKey? {
-    key.flatMap { mayRead($0.repo, for: host) ? $0 : nil }
+    guard let key, !(key.isGitLab && host != nil) else { return nil }
+    return mayRead(key.repo, for: host) ? key : nil
   }
 
   /// Runs one poll and returns what it did. With `all`, it reads every PR,
@@ -361,8 +367,8 @@ init(
     interest.keys.formUnion(dependencyKeys(sessions))
     interest.keys.formUnion(planKeys())
     targets = targets.filter { interest.keys.contains($0.key) }
-    // GitLab lookup and read stay outside this catch. A GitHub rate limit or a
-    // missing gh token must not leave merge requests on the last poll.
+    // GitLab lookup and read run inside these catches. The GitHub error is rethrown after them, so a rate limit
+    // or a missing gh token still updates the merge requests from this poll.
     do {
       try lookUp(all: all, now: now, interest: interest, stats: &stats)
     } catch {
@@ -463,7 +469,10 @@ init(
       tracked[s.id]
       ?? Tracked(
         transcript: Transcript(claudeSessionId: s.claudeSessionId),
-        recordedPRId: s.facts.pr.flatMap { mayRead($0.repo, for: host) ? $0.id : nil })
+        recordedPRId: s.facts.pr.flatMap { pr in
+          guard mayRead(pr.repo, for: host), !(host != nil && GitLab.isMR(pr.id)) else { return nil }
+          return pr.id
+        })
     t.host = host
     refreshBranch(
       &t.branch, cwd: s.cwd, at: site, all: all, now: now, watchReflog: !t.hidden.isEmpty, configs: &shared.configs)
@@ -662,18 +671,18 @@ init(
     }
     guard !keys.isEmpty else { return }
     var found: [PRKey: String?] = [:]
-let gitlabKeys = keys.filter(\.isGitLab)
-if !gitlabKeys.isEmpty { found.merge(lookUpGitLab(Array(gitlabKeys))) { $1 } }
-var githubError: Error?
-for chunk in GitHub.chunks(Array(keys.filter { !$0.isGitLab }), size: GitHub.lightChunkSize) {
-  do {
-    let (query, variables) = GitHub.lookupQuery(chunk)
-    found.merge(GitHub.parseLookup(try client.request(query, variables, stats: &stats), chunk)) { $1 }
-  } catch {
-    githubError = error
-    break
-  }
-}
+    let gitlabKeys = keys.filter(\.isGitLab)
+    if !gitlabKeys.isEmpty { found.merge(lookUpGitLab(Array(gitlabKeys))) { $1 } }
+    var githubError: Error?
+    for chunk in GitHub.chunks(Array(keys.filter { !$0.isGitLab }), size: GitHub.lightChunkSize) {
+      do {
+        let (query, variables) = GitHub.lookupQuery(chunk)
+        found.merge(GitHub.parseLookup(try client.request(query, variables, stats: &stats), chunk)) { $1 }
+      } catch {
+        githubError = error
+        break
+      }
+    }
     stats.lookups = keys.count
     for key in interest.keys { if let result = found[key] { targets[key] = Target(prId: result, lookedUp: now) } }
     for (id, var t) in tracked {

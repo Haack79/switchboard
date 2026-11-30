@@ -146,6 +146,8 @@ extension Attention {
       return Verdict(state: .waiting, reason: oneLine("review requested\(from) on \(n)\(approvers)"))
     case .checksRunning:
       return Verdict(state: .waiting, reason: "checks running on \(n)")
+    case .blocked:
+      return Verdict(state: .needsYou, reason: oneLine("GitLab is blocking \(n)\(approvers)"))
     case .mergeabilityUnknown:
       return Verdict(state: .waiting, reason: "GitHub is still checking whether \(n) can merge")
     case .mergeabilityUnread:

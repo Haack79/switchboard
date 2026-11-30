@@ -20,24 +20,34 @@ extension GitHubPoller {
   func interests() -> Interest {
     let waits = service.openWaits(GitHubPoller.waitKinds)
     var seen: Set<String> = []
-    let merges = service.followupPullRequests().filter { seen.insert($0.text.lowercased()).inserted }
+    let merges = service.followupPullRequests().filter { seen.insert(Self.mergeKey($0)).inserted }
     let named =
       waits.compactMap { w in w.wait.pr.map { (pr: $0, session: Optional(w.session)) } }
       + merges.map { (pr: $0, session: nil) }
     return Interest(waits: waits, merges: merges, keys: Set(named.compactMap { key(of: $0.pr, session: $0.session) }))
   }
 
+  /// The host and the path, so a GitHub pull request and a GitLab merge request with the same path and number
+  /// both stay. `text` has no host.
+  private static func mergeKey(_ pr: Wait.PullRequest) -> String {
+    "\(pr.host?.lowercased() ?? "github.com")\n\(pr.text.lowercased())"
+  }
+
   /// The key of the PR, or nil when `mayRead` refuses its repo for the session's host. A PR without a repo takes
-  /// the session's repo, which the box can change at any time. The check therefore runs at each poll.
+  /// the session's repo, which the box can change at any time. The check therefore runs at each poll. A remote
+  /// host cannot name a GitLab host yet, so its session does not look up a merge request.
   private func key(of pr: Wait.PullRequest, session: Session?) -> PRKey? {
     if let host = pr.host {
-      guard let repo = pr.repository, mayRead(repo, for: session?.host) else { return nil }
+      guard session?.host == nil, let repo = pr.repository, mayRead(repo, for: nil) else { return nil }
       return .gitlabNumber(host: host, project: repo, number: pr.number)
     }
-    if pr.repository == nil, let own = session.flatMap({ tracked[$0.id]?.branch.key }),
-      case .gitlabBranch(let host, let project, _, _) = own, mayRead(project, for: session?.host)
-    {
-      return .gitlabNumber(host: host, project: project, number: pr.number)
+    if pr.repository == nil, let session, session.host == nil {
+      if case .gitlabBranch(let host, let project, _, _) = tracked[session.id]?.branch.key {
+        return .gitlabNumber(host: host, project: project, number: pr.number)
+      }
+      if let id = tracked[session.id]?.prId, let ref = GitLab.ref(id) {
+        return .gitlabNumber(host: ref.host, project: ref.project, number: pr.number)
+      }
     }
     guard let repo = pr.repository ?? session.flatMap({ ownRepository($0.id) }), mayRead(repo, for: session?.host)
     else { return nil }

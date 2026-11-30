@@ -94,6 +94,7 @@ struct ReferenceCardContent: Equatable {
       case .mergeable?: "No conflicts"
       case .conflicting?: "Conflicts"
       case .unknown?: "Checking mergeability"
+      case .blocked?: "Blocked"
       case nil: nil
       }
     return [checks, review, mergeable].compactMap { $0 }

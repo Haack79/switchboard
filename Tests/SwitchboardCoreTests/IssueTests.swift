@@ -300,6 +300,16 @@ private let badRepos = [
     #expect(shown == [SessionIssue(repo: nil, number: 5, via: .set, url: nil)])
   }
 
+  @Test func aGitLabMergeRequestDoesNotBuildAGitHubIssueURL() {
+    var mr = pr()
+    mr.id = "https://gitlab.com/acme/widgets/-/merge_requests/4"
+    let set = Issues.shown(set: ref(5, nil), pr: mr, branch: nil)
+    let branch = Issues.shown(set: nil, pr: mr, branch: "haacked/123-fix-cache")
+
+    #expect(set == [SessionIssue(repo: nil, number: 5, via: .set, url: nil)])
+    #expect(branch == [SessionIssue(repo: nil, number: 123, via: .branch, url: nil)])
+  }
+
   @Test func bodyRefsBeatTheBranch() {
     let shown = Issues.shown(
       set: nil, pr: pr(closes: [ref(174), ref(9, "PostHog/charts")]), branch: "haacked/123-fix-cache")

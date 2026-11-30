@@ -108,12 +108,13 @@ public enum GitLab {
   /// the approvals endpoint, or nil when that read failed. A nil read leaves
   /// the review decision unread, so the next poll tries again.
   public static func pullRequest(
-    mr: JSON, approvals: JSON?, host: String, project: String, defaultBranch: String? = nil
+    mr: JSON, approvals: JSON?, host: String, project: String, defaultBranch: String? = nil,
+    mergeTrain: Bool = false
   ) -> PullRequest? {
     guard let number = mr["iid"]?.int, number > 0 else { return nil }
     let canonical = page(host: host, project: project, number: number)
     let review = review(of: approvals)
-    return PullRequest(
+    var pr = PullRequest(
       id: canonical, number: number, url: mr["web_url"]?.string ?? canonical, repo: project,
       title: mr["title"]?.string ?? "", state: state(of: mr),
       draft: mr["draft"]?.bool == true || mr["work_in_progress"]?.bool == true,
@@ -123,24 +124,26 @@ public enum GitLab {
       mergedAt: mr["merged_at"]?.string, closedAt: mr["closed_at"]?.string,
       mergeCommit: mr["merge_commit_sha"]?.string,
       reviewDecisionRead: review.read, author: mr["author"]?["username"]?.string)
+    if mergeTrain { pr.mergeTrain = true }
+    return pr
   }
 
   /// Whether GitLab can merge the branch. A conflict or a needed rebase is
   /// the conflicting state the board shows. A status GitLab is still
   /// computing is unknown, so the poller reads the merge request again soon.
-  /// A status that blocks the merge for another reason, such as an open
-  /// discussion, is unknown too: treating it as mergeable would show Ready
-  /// to merge and then fail at the Merge button. A review or a pipeline
-  /// shows through the review decision and the checks when the status itself
-  /// is `mergeable`.
+  /// An open discussion, requested changes, or another block is blocked, so
+  /// the session needs the user instead of waiting on a check. A review or a
+  /// pipeline shows through the review decision and the checks when the
+  /// status itself is `mergeable`.
   public static func mergeable(of mr: JSON) -> Mergeable {
     switch mr["detailed_merge_status"]?.string {
     case "mergeable":
       return .mergeable
     case "conflict", "need_rebase":
       return .conflicting
-    case "unchecked", "checking", "preparing", "approvals_syncing", "checking_merge_request_status",
-      "discussions_not_resolved", "blocked_status", "requested_changes":
+    case "discussions_not_resolved", "blocked_status", "requested_changes":
+      return .blocked
+    case "unchecked", "checking", "preparing", "approvals_syncing", "checking_merge_request_status":
       return .unknown
     case nil:
       switch mr["merge_status"]?.string {
