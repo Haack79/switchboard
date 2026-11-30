@@ -1,6 +1,7 @@
 import AppKit
 import SwiftTerm
 import SwiftUI
+import SwitchboardCore
 
 /// A scripted check of the shell pane, run by `bin/test-gui`. SB_SHELL_TEST=<folder> makes the app run each
 /// command that a script writes to <folder>/cmd, one at a time. When the command is done, the app appends
@@ -32,14 +33,16 @@ import SwiftUI
 /// sessions have started since launch from the view each drag pressed or one of its superviews. `settings-key`
 /// sends ⌘, to the menu bar and reports the menu item that ran, as `nav-keys` does. `settings` reports `shown
 /// <tab>` while the Settings window is on screen, else `hidden`. `open-settings <tab>` opens Settings at the tab,
-/// as the Issues view's gear button does. `width <points>` sets the window's content width and keeps its height. It
+/// as the Issues view's gear button does. `pr-updates` reports the title and detail of Settings ▸ General's GitHub row,
+/// joined by " | ". `width <points>` sets the window's content width and keeps its height. It
 /// stops AppKit from saving the window's frame until `width restore` puts the frame from before the first `width`
 /// back. It reports `width <content width>`, and `width restore` reports `restored`. `anchors <prefix>
 /// [<container>]` scrolls each click anchor whose name starts with the prefix into view, in every window, and
 /// reports `none` or the sorted names joined by commas, each followed by `:in` when the anchor lies inside its
 /// window's content and inside the container anchor's frame, else `:out`. `click-anchor <name>` clicks the view
 /// with that click anchor, as `click-delete-selected` does. It looks in the main window first, then in the app's other
-/// windows, such as a popover's. `fill <placeholder>|<text>` types the text into the field with that placeholder,
+/// windows, such as a popover's. `press-anchor <name>` clicks the same way through the anchor's window, and makes the
+/// hit view's class take a first click. `fill <placeholder>|<text>` types the text into the field with that placeholder,
 /// in any of the app's windows. `submit <placeholder>|<text>` types the text the same way and then presses Return in
 /// the field. `menu-shortcuts` checks every menu item that has a key against `AppShortcut` and reports `none`, or each
 /// mismatch joined by "; ": `unlisted <title> <keys>` for an item that no entry names, `wrong <title> <keys> want
@@ -150,6 +153,9 @@ enum ShellSelfTest {
       return menuItem(running: KeyboardShortcut(","), in: window)
     case "settings":
       return model.settingsShown ? "shown \(model.settingsTab.rawValue)" : "hidden"
+    case "pr-updates":
+      let text = PRUpdatesRow.text(model.prSources, now: nowMs())
+      return [text.title, text.detail].compactMap { $0 }.joined(separator: " | ")
     case "open-settings":
       guard let tab = SettingsTab(rawValue: rest) else { return "no tab \(rest)" }
       model.openSettings(tab)
@@ -221,6 +227,8 @@ enum ShellSelfTest {
       return anchors(prefix: prefix, container: args.count > 1 ? args[1] : nil)
     case "click-anchor":
       return click(anchor: rest, throughWindow: false)
+    case "press-anchor":
+      return click(anchor: rest, throughWindow: true, firstMouse: true)
     case "fill", "submit":
       let parts = rest.split(separator: "|", maxSplits: 1).map(String.init)
       guard parts.count == 2 else { return "\(words[0]) needs <placeholder>|<text>" }
@@ -356,7 +364,9 @@ enum ShellSelfTest {
   /// middle, and reports the type of the view that the window hits there. Without `throughWindow`, the mouse-down
   /// goes to that view. A window that is not key drops a first click on a button, and a hidden launch never makes
   /// its window key. A sidebar row needs the window, because the window's handling of the mouse-down selects the row.
-  private static func click(anchor name: String, throughWindow: Bool) -> String {
+  /// With `firstMouse`, the hit view's class takes a first click. On macOS 26 a bordered Button in a scroll view or a
+  /// sheet is not an AppKit button, so a mouse-down sent to the hit view does nothing. The click needs the window.
+  private static func click(anchor name: String, throughWindow: Bool, firstMouse: Bool = false) -> String {
     guard let main = window?.contentView else { return "no window" }
     guard
       let anchor = roots.lazy.compactMap({ ClickAnchorView.find(name, in: $0) }).first
@@ -376,6 +386,7 @@ enum ShellSelfTest {
     if let row = enclosingRow(of: anchor), !hit.isDescendant(of: row) {
       return "\(type(of: hit)) covers \(name)"
     }
+    if firstMouse { acceptFirstMouse(hit) }
     guard TerminalSelfTest.click(at: point, in: window, on: throughWindow ? nil : hit) else {
       return "no event"
     }
