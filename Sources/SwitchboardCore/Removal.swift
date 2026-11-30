@@ -158,6 +158,9 @@ public struct Removal: Codable, Equatable, Sendable {
   public var released = false
   /// The ids of the session's open to-dos that the removal resolves.
   public var resolve: [String]
+  /// True when the `removeDoneAfterDays` sweep queued the removal. The job then drops the removal instead of stopping
+  /// a turn, and drops it for a session that is no longer Done.
+  public var auto: Bool?
 
   public init(
     requested: Int64, notBefore: Int64, worktree: Bool, branch: Bool, remoteBranch: Bool, resolve: [String]
@@ -185,6 +188,7 @@ public struct Removal: Codable, Equatable, Sendable {
     trash = try c.decodeIfPresent(String.self, forKey: .trash)
     released = try c.decodeIfPresent(Bool.self, forKey: .released) ?? false
     resolve = try c.decodeIfPresent([String].self, forKey: .resolve) ?? []
+    auto = try c.decodeIfPresent(Bool.self, forKey: .auto)
   }
 
   /// True while the job holds the session: queued or running.

@@ -209,7 +209,65 @@ import Testing
     #expect(try sweep(sbd, after: 2 * Self.dayMs).queued == [s.id])
   }
 
+  /// A Done session that the user keeps prompting counts its age from the last prompt, not from when it entered Done.
+  @Test func aDoneSessionThatTheUserStillPromptsStays() throws {
+    let sbd = try Instance(config: ["removeDoneAfterDays": 1])
+    let s = try sbd.idleSession()
+    try sbd.markSessionDone(s.id)
+    try sbd.advanceClock(Self.dayMs - Self.hourMs)
+    try sbd.sb("send", s.id, "one more thing")
+    try sbd.waitFor(s.id, "the reply") { $0.lastReply == "Done: one more thing" && $0.state == .done }
+
+    let early = try sweep(sbd, after: Self.dayMs - Self.hourMs)
+
+    #expect(early.queued.isEmpty, Comment(rawValue: "\(early)"))
+    #expect(try sbd.listedIds().contains(s.id))
+
+    let late = try sweep(sbd, after: 2 * Self.hourMs)
+
+    #expect(late.queued == [s.id], Comment(rawValue: "\(late)"))
+  }
+
+  /// A session that was Done before sbd recorded `doneSince` gets it at the first tick of the sbd that first sees it,
+  /// and counts its age from there.
+  @Test func aSessionDoneBeforeTheUpgradeCountsFromTheFirstStart() throws {
+    let sbd = try Instance()
+    let s = try sbd.idleSession()
+    try sbd.markSessionDone(s.id)
+    try sbd.advanceClock(3 * Self.dayMs)
+    sbd.stopSbd()
+    let store = try Store(path: sbd.home.database)
+    var stored = try #require(try store.sessions().first { $0.id == s.id })
+    stored.doneSince = nil
+    try store.save(stored)
+    try sbd.startSbd()
+    let startedAt = try sbd.now()
+    try setDays(sbd, 1)
+
+    let early = try sweep(sbd, after: startedAt + Self.dayMs - Self.hourMs - (try sbd.now()))
+
+    #expect(early.queued.isEmpty, Comment(rawValue: "\(early)"))
+
+    let late = try sweep(sbd, after: 2 * Self.hourMs)
+
+    #expect(late.queued == [s.id], Comment(rawValue: "\(late)"))
+  }
+
   // MARK: Safety
+
+  /// A turn that runs past the age, with no hook since, would stop if the job took the session.
+  @Test func aDoneSessionWhoseTurnRunsIsSkipped() throws {
+    let sbd = try Instance(config: ["removeDoneAfterDays": 1])
+    let s = try LiveCapTests().busySession(sbd, name: "busy", seconds: 60)
+    try sbd.markSessionDone(s.id)
+
+    let run = try sweep(sbd, after: 2 * Self.dayMs)
+
+    #expect(run.queued.isEmpty, Comment(rawValue: "\(run)"))
+    let reason = try #require(skip(run, s.id)?.reason, Comment(rawValue: "\(run)"))
+    #expect(reason.contains("turn"), Comment(rawValue: reason))
+    #expect(try sbd.removal(s.id) == nil)
+  }
 
   /// `rm`'s checks refuse a worktree with uncommitted files, so the sweep leaves the session and its worktree and
   /// reports why. The next sweep reports it again.
@@ -233,6 +291,8 @@ import Testing
     let again = try sweep(sbd, after: 2 * Self.hourMs)
 
     #expect(skip(again, dirty.id) != nil, Comment(rawValue: "\(again)"))
+    let log = try String(contentsOfFile: sbd.home.log, encoding: .utf8)
+    #expect(log.components(separatedBy: "auto-remove skipped \(dirty.id):").count == 2, Comment(rawValue: log))
   }
 
   @Test func aSessionWithUnpushedCommitsIsSkipped() throws {

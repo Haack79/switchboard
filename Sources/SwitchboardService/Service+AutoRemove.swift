@@ -4,8 +4,11 @@ import SwitchboardCore
 /// What sbd keeps about the sweep of `removeDoneAfterDays`. It lives on the state queue and starts over when sbd
 /// restarts.
 struct AutoRemoval {
-  /// True from the tick that starts a sweep until the sweep records its run, so a tick starts no second one.
-  var running = false
+  /// When the sweep that runs started, from the tick that starts it until it records its run. A tick starts no second
+  /// sweep while it is set.
+  var runningSince: Int64?
+  /// True once sbd logged that the running sweep takes longer than `Service.autoRemoveEveryMs`.
+  var loggedSlow = false
   /// The earliest time at which a tick starts the next sweep. Nil lets the next tick start one.
   var nextRun: Int64?
   var lastRun: AutoRemoveRun?
@@ -14,8 +17,8 @@ struct AutoRemoval {
 }
 
 /// The sweep that removes each work session that has been Done for `removeDoneAfterDays`. The age counts from the
-/// session's `doneSince`, which `recordDoneSince` clears when the session leaves Done, so a session that leaves
-/// Done starts over. The sweep hands the sessions to the removal job with the arguments and checks of
+/// later of the session's `doneSince` and its last prompt or reply. `recordDoneSince` clears `doneSince` when the session
+/// leaves Done, so a session that leaves Done starts over, and so does a Done session that the user still prompts. The sweep hands the sessions to the removal job with the arguments and checks of
 /// `sb rm --done --worktree`, so the Removing row's Undo works for them too.
 extension Service {
   /// How long after one sweep starts the next one may start.
@@ -40,8 +43,17 @@ extension Service {
   /// Starts a sweep on `autoRemovalQueue` when `removeDoneAfterDays` is on, no sweep runs, and `nextRun` passed. It
   /// runs on the state queue, from the tick.
   func startDueAutoRemoval(now: Int64) {
-    guard removeDoneAfterDays > 0, !autoRemoval.running, now >= autoRemoval.nextRun ?? now else { return }
-    autoRemoval.running = true
+    guard removeDoneAfterDays > 0 else { return }
+    if let since = autoRemoval.runningSince {
+      // A git command that hangs holds the sweep, and a second sweep would wait on the same worktree.
+      if now - since > Self.autoRemoveEveryMs, !autoRemoval.loggedSlow {
+        logLine("the auto-remove sweep that started \(ago(since, now: now)) still runs, so no new sweep starts")
+        autoRemoval.loggedSlow = true
+      }
+      return
+    }
+    guard now >= autoRemoval.nextRun ?? now else { return }
+    autoRemoval.runningSince = now
     autoRemoval.nextRun = now + Self.autoRemoveEveryMs
     let (due, skipped) = autoRemovalCandidates(now: now)
     autoRemovalQueue.async { [self] in sweepDone(due, skipped: skipped, startedAt: now) }
@@ -54,7 +66,7 @@ extension Service {
     let plan = due.isEmpty ? RemovalPlan(remove: [], skip: []) : planRemoval(due, scope: .done, options)
     let queued: RemovalQueued = queue.sync {
       let again = autoRemovalCandidates(of: plan.remove.map(\.id), now: nowMs())
-      var result = enqueueRemovals(again.due, scope: .done, options)
+      var result = enqueueRemovals(again.due, scope: .done, options, auto: true)
       result.skipped = skipped + plan.skip + again.skipped + result.skipped
       finishAutoRemoval(result, startedAt: startedAt)
       return result
@@ -62,8 +74,8 @@ extension Service {
     if !queued.queued.isEmpty { runRemovals() }
   }
 
-  /// Sorts `ids`, or every session when nil, into the work sessions that have been Done for `removeDoneAfterDays`
-  /// and that `RemovalGuard` lets sbd remove, and the ones past the age that it holds, with the reason. A session
+  /// Sorts `ids`, or every session when nil, into the work sessions that have been Done, with no prompt or reply, for
+  /// `removeDoneAfterDays` and that `RemovalGuard` lets sbd remove, and the ones past the age that it holds, with the reason. A session
   /// that `keptDoneSince` keeps is skipped too. A session that is not Done, not Done for that long, or that the
   /// removal job holds is in neither list. It runs on the state queue.
   private func autoRemovalCandidates(of ids: [String]? = nil, now: Int64) -> (
@@ -74,8 +86,8 @@ extension Service {
     var due: [String] = []
     var skipped: [RemovalPlan.Skip] = []
     for id in ids ?? entries.keys.sorted() {
-      guard let e = entries[id], e.session.removal == nil, let since = e.session.doneSince, now - since >= ageMs,
-        summary(id).isRemovableDone
+      guard let e = entries[id], e.session.removal == nil, let since = e.session.doneSince,
+        now - max(since, e.facts.lastMessageAt ?? 0) >= ageMs, summary(id).isRemovableDone
       else { continue }
       let name = e.session.name
       if e.session.keptDoneSince == since {
@@ -110,7 +122,8 @@ extension Service {
   /// Records the sweep as the last run and logs each queued session and each skip whose reason changed. It runs on
   /// the state queue.
   private func finishAutoRemoval(_ result: RemovalQueued, startedAt: Int64) {
-    autoRemoval.running = false
+    autoRemoval.runningSince = nil
+    autoRemoval.loggedSlow = false
     autoRemoval.lastRun = AutoRemoveRun(at: startedAt, queued: result.queued, skipped: result.skipped)
     for id in result.queued { logLine("auto-remove queued \(id), Done for \(removeDoneAfterDays) days or longer") }
     var logged: [String: String] = [:]

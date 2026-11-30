@@ -90,9 +90,11 @@ extension Service {
   }
 
   /// Records a queued `Removal` on each of `targets` that passes `rm-queue`'s checks, in one store transaction,
-  /// and adds them to the job's order. A store that refuses the transaction skips every target. The caller starts
+  /// and adds them to the job's order. `auto` marks the removals as the `removeDoneAfterDays` sweep's. A store that refuses the transaction skips every target. The caller starts
   /// the job. It runs on the state queue.
-  func enqueueRemovals(_ targets: [String], scope: RemovalScope, _ options: RemovalOptions) -> RemovalQueued {
+  func enqueueRemovals(_ targets: [String], scope: RemovalScope, _ options: RemovalOptions, auto: Bool = false)
+    -> RemovalQueued
+  {
     var result = RemovalQueued(queued: [], skipped: [])
     let now = nowMs()
     var removals: [String: Removal] = [:]
@@ -106,6 +108,7 @@ extension Service {
         removals[id] = Removal(
           requested: now, notBefore: now + removalDelayMs, worktree: t.worktree, branch: t.branch,
           remoteBranch: t.remoteBranch, resolve: t.resolve)
+        if auto { removals[id]?.auto = true }
       }
     }
     do {

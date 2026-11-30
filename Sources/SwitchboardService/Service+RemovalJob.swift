@@ -244,7 +244,9 @@ extension Service {
 
   /// Takes the first session in `removalOrder` whose removal is running, or
   /// queued with its `notBefore` passed, and records it as running. It drops
-  /// the sessions that the job no longer holds. When the rest all wait for
+  /// the sessions that the job no longer holds, and the removals that the
+  /// `removeDoneAfterDays` sweep queued for a session that left Done or whose
+  /// turn runs. When the rest all wait for
   /// their `notBefore`, it sets `removalWake` for the earliest one and
   /// returns nil. It runs on the state queue.
   private func takeNextRemoval() -> (id: String, removal: Removal)? {
@@ -260,6 +262,16 @@ extension Service {
       }
       let id = removalOrder.remove(at: index)
       guard var removal = entries[id]?.session.removal else { continue }
+      if removal.auto == true, let e = entries[id] {
+        if !summary(id).isRemovableDone {
+          dropAutoRemoval(id, because: "\(e.session.name) is no longer in Done")
+          continue
+        }
+        if turnRuns(e) {
+          dropAutoRemoval(id, because: TurnRunsError(name: e.session.name).description)
+          continue
+        }
+      }
       // `rm-queue` and `rm-retry` refuse a session that `rm` or `cleanup` is removing. This check covers any other path.
       if let refusal = removingRefusal(id) {
         failRemoval(id, refusal)
@@ -295,6 +307,8 @@ extension Service {
   /// failure before the session is forgotten records the removal as failed
   /// with `rm`'s message, and the session stays. A branch or remote branch
   /// that stayed becomes a removal notice, stored as the session is forgotten.
+  /// A turn that runs when the job would stop a removal that the
+  /// `removeDoneAfterDays` sweep queued drops the removal instead.
   /// It runs on `removalQueue`.
   private func runRemoval(_ id: String, _ removal: Removal) {
     do {
@@ -302,7 +316,7 @@ extension Service {
       var trash: String?
       _ = try removeAtSite(
         id, worktree: removal.worktree, branch: removal.branch, remoteBranch: removal.remoteBranch,
-        resolving: Set(removal.resolve), ancestry: nil, by: .job
+        resolving: Set(removal.resolve), ancestry: nil, whileIdle: removal.auto == true, by: .job
       ) { check, checked, site in
         trash = try releaseThroughTrash(check, checked, removal, inTrash: inTrash)
         if trash == nil, let repo = checked.repo {
@@ -313,9 +327,23 @@ extension Service {
           remoteBranch: check.remoteTarget, at: site)
       }
       if let trash { purge(trash) }
+    } catch let error as TurnRunsError where removal.auto == true {
+      queue.sync { dropAutoRemoval(id, because: error.description) }
     } catch {
       queue.sync { failRemoval(id, error) }
     }
+  }
+
+  /// Clears a removal that the `removeDoneAfterDays` sweep queued, so the session stays where it was, and pastes the
+  /// messages that waited while the job held it. It runs on the state queue.
+  func dropAutoRemoval(_ id: String, because reason: String) {
+    do {
+      try clearRemoval(id)
+    } catch {
+      return failRemoval(id, error)
+    }
+    deliverPending(id, after: 0)
+    logLine("auto-remove dropped \(id): \(reason)")
   }
 
   /// Records the removal as failed, and pastes the messages that waited
