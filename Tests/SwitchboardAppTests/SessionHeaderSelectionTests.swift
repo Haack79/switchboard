@@ -5,7 +5,7 @@ import Testing
 
 @testable import SwitchboardApp
 
-/// A work session named for the title check, in a checkout of PostHog/posthog, so the link line starts with the repo.
+/// A work session in a checkout of PostHog/posthog, so the link line starts with the repo.
 private func namedWork() -> SessionSummary {
   var s = notedSession([])
   s.name = "selectable-session-header-text"
