@@ -1041,6 +1041,33 @@ final class FakeGitHub {
           }
           i += 1
         }
+      case "Stack":
+        kind = "stack"
+        let aliases = query.matches(
+          of: #/q(\d+): repository\(owner: \$o\d+, name: \$n\d+\) \{ pullRequests\((headRefName|baseRefName)/#)
+        for match in aliases {
+          let i = String(match.1)
+          let owner = variables["o\(i)"]?.string ?? ""
+          let repo = "\(owner)/\(variables["n\(i)"]?.string ?? "")"
+          let branch = variables["b\(i)"]?.string ?? ""
+          let up = match.2 == "headRefName"
+          ids.append("\(up ? "up" : "down") \(repo):\(branch)")
+          let found = prs.values.filter {
+            Dependencies.sameRepo($0["repository"]?["nameWithOwner"]?.string ?? "", repo)
+              && $0[up ? "headRefName" : "baseRefName"]?.string == branch
+          }
+          .sorted { ($0["number"]?.int ?? 0) > ($1["number"]?.int ?? 0) }
+          .prefix(up ? 5 : 10)
+          .map { pr -> JSON in
+            [
+              "number": pr["number"] ?? .null, "title": pr["title"] ?? "", "url": pr["url"] ?? "",
+              "state": pr["state"] ?? "OPEN", "isDraft": pr["isDraft"] ?? false, "createdAt": pr["createdAt"] ?? "",
+              "headRefName": pr["headRefName"] ?? "", "baseRefName": pr["baseRefName"] ?? "",
+              "headRepositoryOwner": pr["headRepositoryOwner"] ?? ["login": .string(owner)],
+            ]
+          }
+          data["q\(i)"] = ["pullRequests": ["nodes": .array(Array(found))]]
+        }
       default:
         kind = "unknown"
         errors.append(["message": .string("FakeGitHub has no answer for operation \(operation ?? "(unnamed)")")])

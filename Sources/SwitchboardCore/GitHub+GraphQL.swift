@@ -434,6 +434,61 @@ extension GitHub {
     }
     return found
   }
+
+  /// One query with an alias per read of a stack walk. Each read's values go in variables, so no branch name
+  /// appears in the query text.
+  public static func stackQuery(_ reads: [StackRead]) -> (query: String, variables: JSON) {
+    var declarations: [String] = []
+    var fields: [String] = []
+    var variables: [String: JSON] = [:]
+    for (i, read) in reads.enumerated() {
+      let (repo, branch, filter) =
+        switch read {
+        case .up(let repo, let branch):
+          (repo, branch, "headRefName: $b\(i), first: 5, orderBy: {field: CREATED_AT, direction: DESC}")
+        case .down(let repo, let branch):
+          (repo, branch, "baseRefName: $b\(i), first: 10, states: [OPEN, MERGED, CLOSED]")
+        }
+      let (owner, name) = ownerAndName(repo)
+      declarations += ["$o\(i): String!", "$n\(i): String!", "$b\(i): String!"]
+      variables["o\(i)"] = .string(owner)
+      variables["n\(i)"] = .string(name)
+      variables["b\(i)"] = .string(branch)
+      fields.append(
+        "  q\(i): repository(owner: $o\(i), name: $n\(i)) { pullRequests(\(filter)) { nodes { "
+          + "number title url state isDraft createdAt headRefName baseRefName headRepositoryOwner { login } } } }")
+    }
+    let query =
+      "query Stack(\(declarations.joined(separator: ", "))) {\n  rateLimit { cost }\n"
+      + fields.joined(separator: "\n") + "\n}"
+    return (query, .object(variables))
+  }
+
+  /// The PRs that each read found, each in the repo that its read asked. A repo that GitHub reports NOT_FOUND has
+  /// none. A read whose alias failed in another way is left out, so the poller asks again.
+  public static func parseStack(_ response: JSON, _ reads: [StackRead]) -> [StackRead: [PRStack.Node]] {
+    let errors = errorTypes(response)
+    var found: [StackRead: [PRStack.Node]] = [:]
+    for (i, read) in reads.enumerated() {
+      if let type = errors["q\(i)"] {
+        if type == notFound { found[read] = [] }
+        continue
+      }
+      guard let pulls = response["data"]?["q\(i)"]?["pullRequests"], pulls != .null else { continue }
+      found[read] = nodes(pulls).compactMap { stackNode($0, repo: read.repo) }
+    }
+    return found
+  }
+
+  static func stackNode(_ node: JSON, repo: String) -> PRStack.Node? {
+    guard let number = node["number"]?.int, let state = node["state"]?.string.flatMap(PRState.init(rawValue:)),
+      let head = node["headRefName"]?.string, let base = node["baseRefName"]?.string
+    else { return nil }
+    return PRStack.Node(
+      repo: repo, number: number, title: node["title"]?.string ?? "", url: node["url"]?.string ?? "", state: state,
+      draft: node["isDraft"]?.bool ?? false, head: head, base: base,
+      headOwner: node["headRepositoryOwner"]?["login"]?.string, createdAt: node["createdAt"]?.string ?? "")
+  }
 }
 
 /// What one actions read shows about a PR's last commit.

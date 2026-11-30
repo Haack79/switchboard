@@ -353,6 +353,9 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   public var groupDescription: String?
   /// The PRs that the session's open PR waits on, or nil when it waits on none.
   public var dependencies: [Dependency]?
+  /// The stack of PRs that the session's PR belongs to, or nil when no other PR builds on it or under it. Only
+  /// `sb get` and the app show it.
+  public var stack: PRStack?
   /// The plans attached to the session and to its group, or nil when there are none.
   public var plans: [PlanSummary]?
   /// The artifacts that the session published, in first-publish order, or nil when there are none.

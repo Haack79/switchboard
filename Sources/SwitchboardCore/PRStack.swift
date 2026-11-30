@@ -65,7 +65,7 @@ public struct PRStack: Codable, Equatable, Sendable {
     }
 
     /// Whether the head branch lives in the repo that the PR merges into.
-    var fromBaseRepo: Bool {
+    public var fromBaseRepo: Bool {
       guard let headOwner, let owner = repo.split(separator: "/").first else { return false }
       return headOwner.lowercased() == owner.lowercased()
     }
@@ -84,7 +84,17 @@ public struct PRStack: Codable, Equatable, Sendable {
   public var count: Int
 
   /// The most PRs that the walk takes above the current PR, and the most below it.
-  static let limit = 10
+  public static let limit = 10
+
+  /// The parent of `node` among `nodes`, which are in `node`'s repo: the PR from the base repo whose head
+  /// branch is `node`'s base. An open one wins, then the newest. nil when `node` merges into `defaultBranch`.
+  public static func parent(of node: Node, in nodes: some Sequence<Node>, defaultBranch: String) -> Node? {
+    guard node.base != defaultBranch else { return nil }
+    return nodes.filter { $0.head == node.base && $0.fromBaseRepo }
+      .max {
+        ($0.state == .open ? 1 : 0, $0.createdAt, $0.number) < ($1.state == .open ? 1 : 0, $1.createdAt, $1.number)
+      }
+  }
 
   /// The stack of `current` out of the PRs that the walk read, or nil when the
   /// stack has only `current`.
@@ -100,13 +110,7 @@ public struct PRStack: Codable, Equatable, Sendable {
     for node in nodes where Dependencies.sameRepo(node.repo, current.repo) { pool[node.number] = node }
     pool[current.number] = current
 
-    func parent(of node: Node) -> Node? {
-      guard node.base != defaultBranch else { return nil }
-      return pool.values.filter { $0.head == node.base && $0.fromBaseRepo }
-        .max {
-          ($0.state == .open ? 1 : 0, $0.createdAt, $0.number) < ($1.state == .open ? 1 : 0, $1.createdAt, $1.number)
-        }
-    }
+    func parent(of node: Node) -> Node? { PRStack.parent(of: node, in: pool.values, defaultBranch: defaultBranch) }
     var children: [Int: [Node]] = [:]
     for node in pool.values.sorted(by: { $0.number < $1.number }) {
       if let parent = parent(of: node) { children[parent.number, default: []].append(node) }

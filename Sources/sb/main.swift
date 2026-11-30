@@ -853,6 +853,7 @@ func printSession(_ s: SessionSummary) {
       "  depends: \(d.label(from: s.pr?.repo ?? d.repo)) \(d.state?.rawValue.lowercased() ?? "unknown")\(deploy)\(session)"
     )
   }
+  if let stack = s.stack { print("  stack:   \(stack.line())") }
   for p in s.plans ?? [] { printPlan(p, indent: "  ") }
   for a in (s.artifacts ?? []).newestFirst { print("  artifact: \(a.title)  \(a.url)  (\(a.caption()))".printable) }
   for l in (s.links ?? []).reversed() { print(linkLine(l)) }
