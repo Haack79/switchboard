@@ -97,20 +97,18 @@ public struct AutoRemoveStatus: Codable, Equatable, Sendable {
   }
 
   /// How the Settings window names an age.
-  public static func label(_ days: Int) -> String {
-    switch days {
-    case 0: "Never"
-    case 1: "After 1 day"
-    default: "After \(days) days"
-    }
-  }
+  public static func label(_ days: Int) -> String { days == 0 ? "Never" : "After \(age(days))" }
 
   /// The sentence that `sb auto-remove` prints for the setting.
   public static func sentence(_ days: Int) -> String {
     guard days > 0 else { return "Done sessions stay until you remove them." }
-    let age = days == 1 ? "1 day" : "\(days) days"
+    let age = age(days)
     return "sbd removes each work session that has been Done for \(age), as `sb rm --done --worktree` does."
   }
+}
+
+extension AutoRemoveStatus {
+  fileprivate static func age(_ days: Int) -> String { days == 1 ? "1 day" : "\(days) days" }
 }
 
 /// One sweep of `removeDoneAfterDays`.
@@ -160,10 +158,11 @@ public struct Removal: Codable, Equatable, Sendable {
   public var resolve: [String]
   /// True when the `removeDoneAfterDays` sweep queued the removal. The job then drops the removal instead of stopping
   /// a turn, and drops it for a session that is no longer Done.
-  public var auto: Bool?
+  public var auto = false
 
   public init(
-    requested: Int64, notBefore: Int64, worktree: Bool, branch: Bool, remoteBranch: Bool, resolve: [String]
+    requested: Int64, notBefore: Int64, worktree: Bool, branch: Bool, remoteBranch: Bool, resolve: [String],
+    auto: Bool = false
   ) {
     self.state = .queued
     self.requested = requested
@@ -172,6 +171,7 @@ public struct Removal: Codable, Equatable, Sendable {
     self.branch = branch
     self.remoteBranch = remoteBranch
     self.resolve = resolve
+    self.auto = auto
   }
 
   /// It fills in a missing `released`, `notBefore`, or `resolve`, because a store row that fails to decode stops
@@ -188,7 +188,7 @@ public struct Removal: Codable, Equatable, Sendable {
     trash = try c.decodeIfPresent(String.self, forKey: .trash)
     released = try c.decodeIfPresent(Bool.self, forKey: .released) ?? false
     resolve = try c.decodeIfPresent([String].self, forKey: .resolve) ?? []
-    auto = try c.decodeIfPresent(Bool.self, forKey: .auto)
+    auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
   }
 
   /// True while the job holds the session: queued or running.

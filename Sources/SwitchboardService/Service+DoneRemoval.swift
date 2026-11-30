@@ -107,8 +107,7 @@ extension Service {
         accepted.append(id)
         removals[id] = Removal(
           requested: now, notBefore: now + removalDelayMs, worktree: t.worktree, branch: t.branch,
-          remoteBranch: t.remoteBranch, resolve: t.resolve)
-        if auto { removals[id]?.auto = true }
+          remoteBranch: t.remoteBranch, resolve: t.resolve, auto: auto)
       }
     }
     do {
@@ -270,7 +269,7 @@ extension Service {
 }
 
 extension RemovalScope {
-  fileprivate func admits(_ s: SessionSummary) -> Bool {
+  func admits(_ s: SessionSummary) -> Bool {
     switch self {
     case .done: s.isRemovableDone
     case .work: s.isRemovableWork

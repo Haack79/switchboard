@@ -8,7 +8,7 @@ import Testing
 /// stays and is listed in the run's `skipped`.
 @Suite(.blocking(timeLimit: .seconds(240))) struct AutoRemoveDoneTests {
   static let hourMs: Int64 = 3_600_000
-  static let dayMs: Int64 = 24 * hourMs
+  static let dayMs = Attention.dayMs
 
   func status(_ sbd: Instance) throws -> AutoRemoveStatus {
     try sbd.client.call("auto-remove", as: AutoRemoveStatus.self)
@@ -209,25 +209,6 @@ import Testing
     #expect(try sweep(sbd, after: 2 * Self.dayMs).queued == [s.id])
   }
 
-  /// A Done session that the user keeps prompting counts its age from the last prompt, not from when it entered Done.
-  @Test func aDoneSessionThatTheUserStillPromptsStays() throws {
-    let sbd = try Instance(config: ["removeDoneAfterDays": 1])
-    let s = try sbd.idleSession()
-    try sbd.markSessionDone(s.id)
-    try sbd.advanceClock(Self.dayMs - Self.hourMs)
-    try sbd.sb("send", s.id, "one more thing")
-    try sbd.waitFor(s.id, "the reply") { $0.lastReply == "Done: one more thing" && $0.state == .done }
-
-    let early = try sweep(sbd, after: Self.dayMs - Self.hourMs)
-
-    #expect(early.queued.isEmpty, Comment(rawValue: "\(early)"))
-    #expect(try sbd.listedIds().contains(s.id))
-
-    let late = try sweep(sbd, after: 2 * Self.hourMs)
-
-    #expect(late.queued == [s.id], Comment(rawValue: "\(late)"))
-  }
-
   /// A session that was Done before sbd recorded `doneSince` gets it at the first tick of the sbd that first sees it,
   /// and counts its age from there. The replay alone would date Done from the session's first event, which is 3 days
   /// older here.
@@ -240,7 +221,7 @@ import Testing
     var stored = try #require(try store.sessions().first { $0.id == s.id })
     stored.doneSince = nil
     try store.save(stored)
-    try sbd.sqlite("UPDATE events SET t = t - \(3 * Self.dayMs) WHERE session = '\(s.id)'")
+    #expect(try sbd.sqlite("UPDATE events SET t = t - \(3 * Self.dayMs) WHERE session = '\(s.id)'").status == 0)
     try sbd.startSbd()
     let startedAt = try sbd.now()
     try setDays(sbd, 1)

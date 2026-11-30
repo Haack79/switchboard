@@ -245,8 +245,8 @@ extension Service {
   /// Takes the first session in `removalOrder` whose removal is running, or
   /// queued with its `notBefore` passed, and records it as running. It drops
   /// the sessions that the job no longer holds, and the queued removals that
-  /// the `removeDoneAfterDays` sweep made for a session that left Done or whose
-  /// turn runs, while the folder is still in place. When the rest all wait for
+  /// the `removeDoneAfterDays` sweep made for a session that left Done, while
+  /// the folder is still in place. When the rest all wait for
   /// their `notBefore`, it sets `removalWake` for the earliest one and
   /// returns nil. It runs on the state queue.
   private func takeNextRemoval() -> (id: String, removal: Removal)? {
@@ -262,16 +262,13 @@ extension Service {
       }
       let id = removalOrder.remove(at: index)
       guard var removal = entries[id]?.session.removal else { continue }
-      // A removal whose folder already moved goes on, so the folder doesn't stay in the trash.
-      if removal.auto == true, removal.state == .queued, !removal.released, trashedFolder(id) == nil, let e = entries[id] {
-        if !summary(id).isRemovableDone {
-          dropAutoRemoval(id, because: "\(e.session.name) is no longer in Done")
-          continue
-        }
-        if turnRuns(e) {
-          dropAutoRemoval(id, because: TurnRunsError(name: e.session.name).description)
-          continue
-        }
+      // A removal whose folder already moved goes on, so the folder doesn't stay in the trash. `whileIdle` covers a
+      // turn that runs.
+      if removal.auto, removal.state == .queued, !removal.released, trashedFolder(id) == nil,
+        !RemovalScope.done.admits(summary(id))
+      {
+        dropAutoRemoval(id, because: "\(entries[id]?.session.name ?? id) is no longer in Done")
+        continue
       }
       // `rm-queue` and `rm-retry` refuse a session that `rm` or `cleanup` is removing. This check covers any other path.
       if let refusal = removingRefusal(id) {
@@ -318,7 +315,7 @@ extension Service {
       var trash: String?
       _ = try removeAtSite(
         id, worktree: removal.worktree, branch: removal.branch, remoteBranch: removal.remoteBranch,
-        resolving: Set(removal.resolve), ancestry: nil, whileIdle: removal.auto == true && inTrash == nil, by: .job
+        resolving: Set(removal.resolve), ancestry: nil, whileIdle: removal.auto && inTrash == nil, by: .job
       ) { check, checked, site in
         trash = try releaseThroughTrash(check, checked, removal, inTrash: inTrash)
         if trash == nil, let repo = checked.repo {
@@ -329,7 +326,7 @@ extension Service {
           remoteBranch: check.remoteTarget, at: site)
       }
       if let trash { purge(trash) }
-    } catch let error as TurnRunsError where removal.auto == true {
+    } catch let error as TurnRunsError where removal.auto {
       queue.sync { dropAutoRemoval(id, because: error.description) }
     } catch {
       queue.sync { failRemoval(id, error) }
