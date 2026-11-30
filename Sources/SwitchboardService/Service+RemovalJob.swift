@@ -262,8 +262,8 @@ extension Service {
       }
       let id = removalOrder.remove(at: index)
       guard var removal = entries[id]?.session.removal else { continue }
-      // A removal whose folder already moved goes on, so the folder doesn't stay in the trash. `whileIdle` covers a
-      // turn that runs.
+      // A removal whose folder already moved goes on, so the folder doesn't stay in the trash. `runRemoval` passes
+      // `whileIdle`, which drops the removal when a turn runs.
       if removal.auto, removal.state == .queued, !removal.released, trashedFolder(id) == nil,
         !RemovalScope.done.admits(summary(id))
       {

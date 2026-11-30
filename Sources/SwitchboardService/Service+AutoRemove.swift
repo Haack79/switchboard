@@ -45,7 +45,7 @@ extension Service {
   func startDueAutoRemoval(now: Int64) {
     guard removeDoneAfterDays > 0 else { return }
     if let since = autoRemoval.runningSince {
-      // A git command that hangs holds the sweep, and a second sweep would wait on the same worktree.
+      // A git command that hangs keeps the sweep running. A second sweep would wait on the same worktree.
       if now - since > Self.autoRemoveEveryMs, !autoRemoval.loggedSlow {
         logLine("the auto-remove sweep that started \(ago(since, now: now)) still runs, so no new sweep starts")
         autoRemoval.loggedSlow = true

@@ -156,8 +156,8 @@ public struct Removal: Codable, Equatable, Sendable {
   public var released = false
   /// The ids of the session's open to-dos that the removal resolves.
   public var resolve: [String]
-  /// True when the `removeDoneAfterDays` sweep queued the removal. The job then drops the removal instead of stopping
-  /// a turn, and drops it for a session that is no longer Done.
+  /// True when the `removeDoneAfterDays` sweep queued the removal. While the folder is still in place, the job drops
+  /// such a removal for a session that is no longer Done or whose turn runs.
   public var auto = false
 
   public init(
