@@ -438,9 +438,85 @@ private func isoAgo(hours: Double) -> String {
 
     try r.poll()
 
-    #expect(r.reads.filter { $0.direction == "up" }.count == PRStack.limit)
+    // The walk also reads the PRs that head #613's head branch. That read is not a step up.
+    #expect(r.reads.filter { $0.direction == "up" && $0.branch != "chain/13" }.count == PRStack.limit)
     let stack = try #require(r.stack("s1"))
     #expect(stack.entries.map(\.number) == Array(603...613))
+  }
+
+  /// The closed or open #101 heads feature, and #102 builds on feature. The open #103 also heads feature and is newer.
+  /// `PRStack.parent` therefore picks #103 as #102's parent, and #101's stack holds only #101.
+  @Test(arguments: [PRState.closed, .open])
+  func aPRThatLosesItsHeadToANewerOpenPRHasNoStack(_ state: PRState) throws {
+    let r = try StackReads([
+      FakePR(
+        number: 101, head: "feature", base: "main", state: state, createdAt: "2026-11-01T00:00:00Z",
+        endedAt: state == .open ? nil : isoAgo(hours: 2)),
+      FakePR(number: 102, head: "feat/x", base: "feature", createdAt: "2026-11-02T00:00:00Z"),
+      FakePR(number: 103, head: "feature", base: "release", createdAt: "2026-11-03T00:00:00Z"),
+    ])
+    r.addSession("s1", name: "first", pr: try r.pr(101))
+    r.addSession("s2", name: "other", pr: try r.pr(102))
+
+    try r.poll()
+
+    #expect(r.stack("s1") == nil)
+    #expect(r.stack("s2")?.entries.map(\.number) == [103, 102])
+  }
+
+  /// #302 builds on the session's #301, and #303 builds on #302's head. The newer open #304 also heads that branch.
+  /// #304 is therefore #303's parent. A closed #302 then has nothing above it and leaves the stack. An open #302 stays
+  /// without #303.
+  @Test(arguments: [(PRState.closed, nil), (.open, [301, 302])])
+  func aChildThatLosesItsHeadToANewerOpenPRLosesItsChildren(_ state: PRState, _ shown: [Int]?) throws {
+    let r = try StackReads([
+      FakePR(number: 301, head: "feat/one", base: "main"),
+      FakePR(
+        number: 302, head: "feat/two", base: "feat/one", state: state, createdAt: "2026-11-02T00:00:00Z",
+        endedAt: state == .open ? nil : isoAgo(hours: 2)),
+      FakePR(number: 303, head: "feat/three", base: "feat/two", createdAt: "2026-11-03T00:00:00Z"),
+      FakePR(number: 304, head: "feat/two", base: "main", createdAt: "2026-11-04T00:00:00Z"),
+    ])
+    r.addSession("s1", name: "first", pr: try r.pr(301))
+
+    try r.poll()
+
+    #expect(r.stack("s1")?.entries.map(\.number) == shown)
+    #expect(!r.reads.contains { $0.direction == "down" && $0.branch == "feat/three" })
+  }
+
+  /// Ten closed PRs build on the session's #1, and the open #12 builds on #2, which closed after #12 was created.
+  /// Closed PRs don't count toward `PRStack.limit`. The walk therefore reads on below them.
+  @Test func closedChildrenDoNotStopTheWalkDown() throws {
+    let r = try StackReads(
+      [FakePR(number: 1, head: "feat/1", base: "main")]
+        + (2...11).map {
+          FakePR(number: $0, head: "feat/\($0)", base: "feat/1", state: .closed, endedAt: isoAgo(hours: 2))
+        }
+        + [FakePR(number: 12, head: "feat/12", base: "feat/2", createdAt: "2026-11-02T00:00:00Z")])
+    r.addSession("s1", name: "first", pr: try r.pr(1))
+
+    try r.poll()
+
+    #expect(r.stack("s1")?.entries.map(\.number) == [1, 2, 12])
+  }
+
+  /// A chain of closed PRs longer than the read limit builds on the session's #800, with the open #900 on top.
+  @Test func theWalkDownSendsAtMostTheReadLimit() throws {
+    let closed = GitHubPoller.stackDownReadLimit + 5
+    let r = try StackReads(
+      [FakePR(number: 800, head: "feat/top", base: "main")]
+        + (1...closed).map { i in
+          FakePR(
+            number: 800 + i, head: "closed/\(i)", base: i == 1 ? "feat/top" : "closed/\(i - 1)", state: .closed,
+            endedAt: isoAgo(hours: 2))
+        }
+        + [FakePR(number: 900, head: "feat/open", base: "closed/\(closed)")])
+    r.addSession("s1", name: "first", pr: try r.pr(800))
+
+    try r.poll()
+
+    #expect(r.reads.filter { $0.direction == "down" }.count == GitHubPoller.stackDownReadLimit)
   }
 
   /// A child from a fork joins the stack, but its head is a branch of the fork, so the walk reads no PR on it.

@@ -130,6 +130,17 @@ private func entry(_ stack: PRStack?, _ number: Int) -> PRStack.Entry? {
       #expect(stack?.entries.map(\.depth) == [0, 0, 0])
     }
 
+    /// The closed PR 3 shares head h with the open PR 2. PR 4 therefore builds on PR 2, and PR 3's stack holds only
+    /// PR 3.
+    @Test func currentPRThatSharesItsHeadWithAnOpenPRHasNoChildren() {
+      let nodes = [
+        node(2, head: "h", base: "main"), node(3, head: "h", base: "release", state: .closed),
+        node(4, head: "b4", base: "h"),
+      ]
+
+      #expect(build(3, nodes) == nil)
+    }
+
     @Test func prWhoseHeadIsTheDefaultBranchHasNoChildren() {
       let nodes = [node(9, head: "main", base: "release"), node(1, head: "b1", base: "main")]
 
