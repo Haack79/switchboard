@@ -179,6 +179,12 @@ clicked() { # <anchor>
   [[ $result == "clicked at "* ]]
 }
 
+# Clicks through the anchor's window. On macOS 26 a bordered Button in a scroll view or a sheet ignores `clicked`.
+pressed() { # <anchor>
+  result=$(app press-anchor "$1")
+  [[ $result == "clicked at "* ]]
+}
+
 # Sets the window to the 1024 pt width of CI's display. The check runs `app width restore` before it ends the app.
 pinned() {
   result=$(app width 1024)
@@ -1211,10 +1217,10 @@ check_header() {
   app show-terminal >/dev/null
   wait_for 60 terminal_shows || fail "the Inbox did not show the Claude terminal of $s: $(app panes) panes"
   pinned
-  wait_for 10 toolbar_has "Pause" "Mark Done" "Remove Session…" ||
+  app snapshot "$shots/inbox.png" >/dev/null
+  wait_for 10 toolbar_has "Pause" "Mark Done" "Side Panel" "Remove Session…" ||
     fail "the toolbar does not show the session items beside the Inbox's terminal: $result"
   echo "header: the toolbar beside the Inbox's terminal: $result"
-  app snapshot "$shots/inbox.png" >/dev/null
   app width restore >/dev/null
   end_app
   save_shots
@@ -1308,7 +1314,7 @@ check_scriptcard() {
   pinned
   wait_for 10 card_shows || fail "the session view does not show card $card's command and Allow inside the window: $result"
   app snapshot "$shots/script-card.png" >/dev/null
-  wait_for 10 clicked "script-card-$card-allow" || fail "the app could not click Allow on card $card: $result"
+  wait_for 10 pressed "script-card-$card-allow" || fail "the app could not click Allow on card $card: $result"
   wait_for 10 stored || fail "Allow did not store the script: $(sb get "$session" --json | jq -c '.schedules')"
   [ -z "$(script_card)" ] || fail "card $card stayed open after Allow"
   app width restore >/dev/null
@@ -1343,10 +1349,10 @@ check_loops() {
   wait_for 60 shows loops || fail "the app did not show the Loops view: $(app where)"
   pinned
   wait_for 20 editor_shows || fail "New Loop… did not show its Runs picker inside the window: $result"
-  wait_for 10 clicked loop-editor-runner-script || fail "the app could not pick Script in the Runs picker: $result"
+  wait_for 10 pressed loop-editor-runner-script || fail "the app could not pick Script in the Runs picker: $result"
   wait_for 10 script_fields || fail "the editor does not show the command and timeout fields for a script: $result"
   app snapshot "$shots/loop-editor-script.png" >/dev/null
-  wait_for 10 clicked loop-editor-cancel || fail "the app could not cancel the loop editor: $result"
+  wait_for 10 pressed loop-editor-cancel || fail "the app could not cancel the loop editor: $result"
   end_app
 
   id=$(sb schedule "$session" --every 1h --script 'echo loops-output' --json | jq -r '.schedule.id')
@@ -1361,7 +1367,7 @@ check_loops() {
   wait_for 60 shows loops || fail "the app did not show the Loops view: $(app where)"
   pinned
   wait_for 10 row_shows || fail "the loop row of $id shows no Output… button inside the window: $result"
-  wait_for 10 clicked "loop-output-$id" || fail "the app could not click Output… on $id: $result"
+  wait_for 10 pressed "loop-output-$id" || fail "the app could not click Output… on $id: $result"
   wait_for 10 sheet_shows || fail "the Output sheet does not show the log and the run picker: $result"
   app snapshot "$shots/loop-output.png" >/dev/null
   app width restore >/dev/null
