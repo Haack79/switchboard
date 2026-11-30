@@ -490,7 +490,7 @@ extension GitHub {
       repo: repo, number: number, title: node["title"]?.string ?? "", url: node["url"]?.string ?? "", state: state,
       draft: node["isDraft"]?.bool ?? false, head: head, base: base,
       headOwner: node["headRepositoryOwner"]?["login"]?.string, createdAt: node["createdAt"]?.string ?? "",
-      endedAt: PRStack.Node.endedAt(state, mergedAt: node["mergedAt"]?.string, closedAt: node["closedAt"]?.string))
+      endedAt: state.endedAt(mergedAt: node["mergedAt"]?.string, closedAt: node["closedAt"]?.string))
   }
 }
 

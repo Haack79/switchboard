@@ -3061,15 +3061,14 @@ public final class Service {
     }
     if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
     if let pr = facts.pr, var stack = github?.stack(of: pr.id) {
-      stack.entries[stack.current].refresh(from: pr)
       for i in stack.entries.indices {
         let entry = stack.entries[i]
         let owner = prOwner(besides: id, onHost: s.host) {
           $0.number == entry.number && Dependencies.sameRepo($0.repo, entry.repo)
         }
         stack.entries[i].session = owner
-        if i != stack.current, let ownerPR = owner.flatMap({ entries[$0]?.facts.pr }) {
-          stack.entries[i].refresh(from: ownerPR)
+        if let newer = i == stack.current ? pr : owner.flatMap({ entries[$0]?.facts.pr }) {
+          stack.entries[i].refresh(from: newer)
         }
       }
       out.stack = stack

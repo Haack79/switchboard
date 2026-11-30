@@ -77,16 +77,6 @@ public struct PRStack: Codable, Equatable, Sendable {
       self.endedAt = endedAt
     }
 
-    /// The time that a PR in `state` ended: `mergedAt` for a merged PR, `closedAt` for a closed one, nil for an
-    /// open one.
-    public static func endedAt(_ state: PRState, mergedAt: String?, closedAt: String?) -> String? {
-      switch state {
-      case .open: nil
-      case .merged: mergedAt
-      case .closed: closedAt
-      }
-    }
-
     /// Whether the head branch lives in the repo that the PR merges into.
     public var fromBaseRepo: Bool { headOwner?.lowercased() == GitHub.ownerAndName(repo).owner.lowercased() }
 

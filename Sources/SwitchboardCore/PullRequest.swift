@@ -4,6 +4,16 @@ public enum PRState: String, Codable, Sendable {
   case open = "OPEN"
   case merged = "MERGED"
   case closed = "CLOSED"
+
+  /// The time that a PR in this state ended: `mergedAt` for a merged PR, `closedAt` for a closed one, nil for an open
+  /// one.
+  public func endedAt(mergedAt: String?, closedAt: String?) -> String? {
+    switch self {
+    case .open: nil
+    case .merged: mergedAt
+    case .closed: closedAt
+    }
+  }
 }
 
 public enum Mergeable: String, Codable, Sendable {
@@ -281,11 +291,7 @@ public struct PullRequest: Codable, Equatable, Sendable {
 
   /// When the PR merged or closed, in ms, or nil while it is open or when GitHub gave no time.
   public var endedAt: Int64? {
-    switch state {
-    case .merged: mergedAt.flatMap(Transcript.milliseconds)
-    case .closed: closedAt.flatMap(Transcript.milliseconds)
-    case .open: nil
-    }
+    state.endedAt(mergedAt: mergedAt, closedAt: closedAt).flatMap(Transcript.milliseconds)
   }
 
   /// When the newest approval was submitted.
