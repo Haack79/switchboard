@@ -12,7 +12,9 @@ enum EventStreamCaptures {
   /// The SSE body of a capture. `curl -i` writes the HTTP headers before the body. sbd reads only the body.
   static func body(_ file: String) throws -> Data {
     let data = try Data(contentsOf: folder.appendingPathComponent(file))
-    guard data.starts(with: Data("HTTP/".utf8)), let end = data.range(of: Data("\r\n\r\n".utf8)) else { return data }
+    guard data.starts(with: Data("HTTP/".utf8)) else { return data }
+    let end = try #require(
+      data.range(of: Data("\r\n\r\n".utf8)), "\(file) has HTTP headers without a CRLF blank line")
     return Data(data[end.upperBound...])
   }
 
