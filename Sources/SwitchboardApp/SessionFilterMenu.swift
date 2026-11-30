@@ -7,24 +7,32 @@ import SwitchboardCore
 /// visible sign.
 struct SessionFilterMenu: View {
   @EnvironmentObject var model: BoardModel
+  /// A compact menu shows no filter label. Its help and accessibility value carry it.
+  let compact: Bool
 
   var body: some View {
     let orgEntries = model.orgEntries
     let groupEntries = model.groupEntries
     let on = !model.filter.isAll
+    let label = model.filter.label(orgEntries: orgEntries, groupEntries: groupEntries)
+    let help = AppShortcut.filterSessions.help("Show sessions from some GitHub orgs or groups only")
     Button {
       model.showingFilter.toggle()
     } label: {
       HStack(spacing: 4) {
         Image(systemName: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        Text(model.filter.label(orgEntries: orgEntries, groupEntries: groupEntries))
-          .lineLimit(1).truncationMode(.tail).frame(maxWidth: 140)
-        Image(systemName: "chevron.down").imageScale(.small)
+        if !compact {
+          Text(label).lineLimit(1).truncationMode(.tail).frame(maxWidth: 140)
+          Image(systemName: "chevron.down").imageScale(.small)
+        }
       }
       .foregroundStyle(on ? Color.accentColor : .primary)
     }
-    .help(AppShortcut.filterSessions.help("Show sessions from some GitHub orgs or groups only"))
+    .accessibilityLabel("Filter")
+    .accessibilityValue(label)
+    .help(compact ? "\(label). \(help)" : help)
     .accessibilityIdentifier("session-filter")
+    .clickAnchor("session-filter")
     .popover(isPresented: $model.showingFilter, arrowEdge: .bottom) {
       SessionFilterList(orgEntries: orgEntries, groupEntries: groupEntries)
     }
