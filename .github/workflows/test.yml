@@ -21,11 +21,16 @@ env:
 
 concurrency:
   group: test-${{ github.ref }}
-  # A ready_for_review run never cancels a run. GitHub can handle a push after
-  # the ready_for_review event that followed it, and the ready run then has
-  # the previous commit. Cancelling the push's run would leave the PR's head
-  # without a Test check.
-  cancel-in-progress: ${{ github.event.action != 'ready_for_review' }}
+  # A push to main never cancels the main run in progress, so every main run
+  # that starts gets to finish. GitHub keeps at most one pending run in the
+  # group. A newer push replaces the pending run.
+  #
+  # A pull_request event other than ready_for_review cancels that PR's run in
+  # progress. A ready_for_review run never cancels a run. GitHub can handle a
+  # push after the ready_for_review event that followed it, and the ready run
+  # then has the previous commit. Cancelling the push's run would leave the
+  # PR's head without a Test check.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 jobs:
   # Decides which macOS jobs the change runs (bin/lib/ci-jobs). A draft PR
