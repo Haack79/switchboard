@@ -346,6 +346,9 @@ public final class Service {
   var memoryPinOff = false
   /// The key that hashes message text for the activity log. sbd reads or makes it at the first hash.
   var activityKey: SymmetricKey?
+  /// True from the start of `load` until its trailing state-queue block runs. Events that `load` records off the
+  /// state queue start no turn summary, because that block starts the summaries itself.
+  var loading = false
   /// The most claude processes that may run at once. `sb live --set` changes it.
   var liveCap: Int
   /// Whether new sessions start in auto mode. `sb auto-mode` changes it.
@@ -438,6 +441,7 @@ public final class Service {
   /// paste may have reached claude. Its last step queues the pastes of each
   /// running claude's queued messages on the state queue.
   public func load() throws {
+    loading = true
     loadChosenAccount()
     for refusal in Account.survey(claudeConfigDirs: config.claudeConfigDirs, codexHomes: config.codexHomes).refusals {
       logLine("not listing an account: \(refusal)")
@@ -486,6 +490,7 @@ public final class Service {
     quota = reader
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
+      loading = false
       // A summary that was running when sbd stopped never finished. `summarizeTurn` builds the summary on the state
       // queue, so it starts after load's own changes.
       for (id, e) in entries {
