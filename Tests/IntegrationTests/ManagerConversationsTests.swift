@@ -815,6 +815,26 @@ import Testing
     #expect(missing?.data["servers"] == ["nosuch"])
   }
 
+  @Test func aConfigFileThatDoesNotDecodeFallsBackToTheStartupDefaults() throws {
+    let sbd = try Instance(config: Self.defaultServers(["grafana"]))
+    _ = try sbd.waitForRunning("grafana")
+    try "{".write(toFile: sbd.home.config, atomically: true, encoding: .utf8)
+
+    let c = try idleConversation(sbd)
+
+    #expect(serverNames(try scriptArgs(sbd, c.id)) == ["grafana", "switchboard"])
+  }
+
+  @Test func mcpOnNewAcceptsAServerFromTheActiveAccountsClaudeConfig() throws {
+    let sbd = try Instance(config: Self.sharedServers)
+    try addUserServers(try #require(sbd.inheritedAccount), ["notes": Self.userServer])
+
+    let c = try decode(SessionSummary.self, sbd.sb("manager", "new", "--mcp", "notes", "--json"))
+    try sbd.waitFor(c.id, "the stub") { $0.live }
+
+    #expect(serverNames(try scriptArgs(sbd, c.id)) == ["notes", "switchboard"])
+  }
+
   @Test func theOperatorIgnoresManagerMCP() throws {
     let sbd = try Instance(config: Self.defaultServers(["grafana"]))
 
