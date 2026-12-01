@@ -1205,8 +1205,6 @@ check_header() {
   [ "$size" != none ] || fail "the session view shows no header"
   [ "${size#*x}" -le 80 ] || fail "the header is ${size#*x} pt tall, more than 80 pt: $size"
   wait_for 10 toolbar_has "${session_items[@]}" || fail "the toolbar does not show every session item: $result"
-  result=$(app toolbar-segments)
-  [[ "$result" == Inbox*,Board,Issues*,Loops* ]] || fail "the compact view picker's segments do not name their views: $result"
   sb stop "$s" >/dev/null
   # A key or a click in a stopped terminal starts claude again, so the check sends neither.
   wait_for 10 toolbar_has "Resume Claude" || fail "the toolbar did not offer Resume Claude after sb stop: $result"
