@@ -51,7 +51,7 @@ func waitCommand(_ a: Args) {
   if a.switches.contains("--needs-you") { args["needsYou"] = true }
   args.merge(callerArg) { $1 }
   if block { BlockingWait(session: session).run(args, timeout: timeout) }
-  let result = call("wait", args)
+  let result = call("wait", args, timeout: setTimeout(args))
   if a.json { return printJSON(result) }
   let holder = summary(result)
   printSession(holder)
@@ -61,6 +61,11 @@ func waitCommand(_ a: Args) {
   } else if holder.waits.last?.handedFrom != nil {
     print("the operator follows this through")
   }
+}
+
+/// How long sb waits for sbd to set the wait, in seconds. sbd reads a reply wait's Slack thread first.
+func setTimeout(_ args: [String: JSON]) -> TimeInterval {
+  args["kind"]?.string == Wait.Kind.reply.rawValue ? SlackPoll.probeTimeout : 60
 }
 
 /// The seconds that `--timeout` gives, or nil without it. A value that is not a positive number ends sb.

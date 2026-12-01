@@ -33,6 +33,8 @@ struct SlackReply {
   var ts: String
   var user: String
   var name: String
+  /// The reply's body in the read's text.
+  var text = "Looks good."
 }
 
 /// The files of the stub's `<slack-self>` and `<slack-threads>` branches in SB_HOME. Every assumption about their
@@ -67,7 +69,10 @@ extension Instance {
     channel: String = SlackExample.channel, ts: String = SlackExample.rootTs, _ replies: [SlackReply]
   ) throws {
     let json: JSON = [
-      "replies": .array(replies.map { ["ts": .string($0.ts), "user": .string($0.user), "name": .string($0.name)] })
+      "replies": .array(
+        replies.map {
+          ["ts": .string($0.ts), "user": .string($0.user), "name": .string($0.name), "text": .string($0.text)]
+        })
     ]
     try json.text.write(toFile: "\(home.path)/slack-thread-\(channel)-\(ts).json", atomically: true, encoding: .utf8)
   }
@@ -104,5 +109,18 @@ extension Instance {
     let due = try now() + ms
     try advanceClock(ms)
     return due
+  }
+
+  /// Moves the clock by `ms` so a scan is due, waits until the scan stored a read of the thread, then moves the clock
+  /// one second so a tick runs after the poll applied. A reply wait or a pause's Slack condition settles on that tick.
+  func pollThenTick(
+    channel: String = SlackExample.channel, thread: String = SlackExample.rootTs, by ms: Int64 = SlackFixtures.step
+  ) throws {
+    let due = try advanceToPoll(by: ms)
+    _ = try waitFor(
+      "a read of \(channel)/\(thread) at or after \(due)", timeout: 30,
+      fetch: { try self.slackThreadRow(channel: channel, thread: thread) },
+      until: { Int64($0["read"]?.int ?? 0) >= due })
+    try advanceClock(1000)
   }
 }

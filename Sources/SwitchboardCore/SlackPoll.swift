@@ -242,6 +242,17 @@ public enum SlackPoll {
     return entries
   }
 
+  // MARK: The set-time check
+
+  /// The seconds that a client waits for sbd to set a reply wait or a Slack pause condition. sbd reads the thread
+  /// first, with a profile call of up to 60 s and a read of up to 80 s.
+  public static let probeTimeout: TimeInterval = 180
+
+  /// `probeTimeout` when the `--until` text is a Slack thread link, else nil.
+  public static func probeTimeout(until text: String) -> TimeInterval? {
+    (try? Pause.parseUntil(text, now: 0))?.kind == Wait.Kind.reply.rawValue ? probeTimeout : nil
+  }
+
   // MARK: Parsing the stream
 
   /// One thread's answer that passed every check.
@@ -271,6 +282,8 @@ public enum SlackPoll {
       var input: [String: JSON]
       /// The raw text block of its tool result, or nil without a result or with an error result.
       var raw: String?
+      /// The text of its error result, or nil without one.
+      var error: String?
       /// The text of its tool result.
       var result: String? { raw.map(Stream.text) }
     }
@@ -282,6 +295,7 @@ public enum SlackPoll {
       var order: [String] = []
       var uses: [String: (name: String, input: [String: JSON])] = [:]
       var results: [String: String] = [:]
+      var errors: [String: String] = [:]
       for line in Headless.lines(output) {
         guard let o = JSON.parse(String(line))?.object else { continue }
         let blocks = o["message"]?["content"]?.array ?? []
@@ -294,15 +308,19 @@ public enum SlackPoll {
           }
         case "user":
           for b in blocks where b["type"]?.string == "tool_result" {
-            guard let id = b["tool_use_id"]?.string, b["is_error"]?.bool != true else { continue }
-            results[id] = Self.raw(b["content"])
+            guard let id = b["tool_use_id"]?.string else { continue }
+            if b["is_error"]?.bool == true {
+              errors[id] = Self.text(Self.raw(b["content"]))
+            } else {
+              results[id] = Self.raw(b["content"])
+            }
           }
         default:
           break
         }
       }
       calls = order.compactMap { id in
-        uses[id].map { Call(name: $0.name, input: $0.input, raw: results[id]) }
+        uses[id].map { Call(name: $0.name, input: $0.input, raw: results[id], error: errors[id]) }
       }
       envelope = Headless.envelope(output)
     }
@@ -343,7 +361,8 @@ public enum SlackPoll {
   /// reply's ts and author id must be well formed, the ts must come after the root and the oldest, and one message
   /// header in that call's result must hold both. An answer for a thread that wasn't asked is dropped. A last reply
   /// more than an hour after `now`, the scan's time, is refused, because a made-up ts would become the oldest of
-  /// every later read. It throws when the call failed as a whole.
+  /// every later read. A thread whose matching calls got only error results fails with the first error's text. It
+  /// throws when the call failed as a whole.
   ///
   /// An accepted read with replies also gives `lastOther`: among the message headers of the whole-thread results,
   /// the one with the greatest ts whose author is neither `you` nor a bot id and whose ts is after the root, after
@@ -368,7 +387,13 @@ public enum SlackPoll {
     let calls = stream.calls.filter { $0.name == readTool && $0.input == ask.input }
     guard !calls.isEmpty else { throw ReadError("claude didn't read the thread as asked") }
     let answered = calls.filter { $0.raw != nil }
-    guard !answered.isEmpty else { throw ReadError("the thread's read got no result") }
+    guard !answered.isEmpty else {
+      // The text names the connector's reason, such as a channel that the account can't see.
+      if let refusal = calls.lazy.compactMap(\.error).first {
+        throw ReadError("the connector refused the read: \(SlackThreadStatus.clipped(refusal, max: 200))")
+      }
+      throw ReadError("the thread's read got no result")
+    }
     let results = answered.filter { isWholeThread($0.raw ?? "") }.compactMap(\.result)
     guard !results.isEmpty else { throw ReadError("the thread has more messages than one read returns") }
     let mine = answers.filter { $0["channel_id"]?.string == ask.channel && $0["message_ts"]?.string == ask.thread }

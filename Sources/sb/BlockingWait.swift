@@ -55,7 +55,7 @@ final class BlockingWait: @unchecked Sendable {
       _ = try cursor.next(limit: 1)
       var request = args
       request["then"] = .string(Wait.Then.caller.rawValue)
-      let summary = try client.call("wait", request, as: SessionSummary.self)
+      let summary = try client.call("wait", request, as: SessionSummary.self, timeout: setTimeout(request))
       // sbd's `wait` request appends the new wait to the session's waits.
       guard let wait = summary.waits.last else { fail(APIError("sbd set no wait")) }
       waitId = wait.id

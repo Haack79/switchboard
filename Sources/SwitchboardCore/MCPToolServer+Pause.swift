@@ -4,11 +4,11 @@ extension MCPToolServer {
   static let pauseTools: [Tool] = [
     Tool(
       "pause",
-      "Pauses one session, or each session in a group that has started, isn't done, and isn't paused. A pause stops claude and keeps it stopped. Switchboard holds every message, notice, and wait outcome for the session until it resumes, and nothing else starts it. Give exactly one of `session` and `group`. `until` resumes the session on its own: at a time such as 2h or 2026-11-15 09:00, when a PR such as #123 or owner/name#123 merges, or when another session reaches a state, written session:<name>[=<state>] (Done by default). `remind_after` moves the session to Needs you at a time, and it stays paused. To free CPU or to hold work, pause a session instead of stopping it, because a stopped session moves to Needs you and wakes on the next message.",
+      "Pauses one session, or each session in a group that has started, isn't done, and isn't paused. A pause stops claude and keeps it stopped. Switchboard holds every message, notice, and wait outcome for the session until it resumes, and nothing else starts it. Give exactly one of `session` and `group`. `until` resumes the session on its own: at a time such as 2h or 2026-11-15 09:00, when a PR such as #123 or owner/name#123 merges, or when another session reaches a state, written session:<name>[=<state>] (Done by default). A Slack thread link as `until` never resumes the session: Switchboard checks at once that it can read the thread, and moves the session to Needs you with the link when someone other than the user or a bot replies. `remind_after` moves the session to Needs you at a time, and it stays paused. To free CPU or to hold work, pause a session instead of stopping it, because a stopped session moves to Needs you and wakes on the next message.",
       [
         "session": session, "group": group,
         "until": string(
-          "When the session resumes on its own: a duration or time such as 2h or 2026-11-15 09:00, a PR that merges, such as #123, owner/name#123, or a PR URL; or session:<name>[=<state>]. Omit it to stay paused until `resume`."
+          "When the session resumes on its own: a duration or time such as 2h or 2026-11-15 09:00, a PR that merges, such as #123, owner/name#123, or a PR URL; or session:<name>[=<state>]. A Slack thread link instead moves the session to Needs you when someone answers in the thread, and the session stays paused. Omit it to stay paused until `resume`."
         ),
         "reason": string(
           "Why the session is paused, in one line. Switchboard shows it to the user on the session's Paused line."),
@@ -28,7 +28,8 @@ extension MCPToolServer {
   func pause(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
     var request = try pauseTarget(args, scoped).merging(pick(args, ["until", "reason", "message"])) { $1 }
     request["remindAfter"] = args["remind_after"]
-    return try client.call("pause", request)
+    return try client.call(
+      "pause", request, timeout: request["until"]?.string.flatMap(SlackPoll.probeTimeout(until:)) ?? 30)
   }
 
   func resume(_ args: JSON, _ scoped: Scoped?) throws -> JSON {

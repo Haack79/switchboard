@@ -430,3 +430,321 @@ extension PauseCoreTests {
     }
   }
 }
+
+/// A pause condition on the fixture's Slack thread, as `parseUntil` builds it from the thread's link.
+private let slackCondition: Wait = {
+  var wait = Wait(id: "w9", kind: .reply, created: 0)
+  wait.url = LinkFixtures.slackRoot
+  return wait
+}()
+
+private let slackReason = "waiting on Slack"
+
+/// The answer of D3 of the plan under its wire keys.
+private func answerJSON(name: String = "Other", judged: Bool = true, note: String? = nil) -> JSON {
+  var o: [String: JSON] = [
+    "ts": .string(LinkFixtures.replyTs), "user": "U0OTHER", "name": .string(name),
+    "link": .string(LinkFixtures.slackReply),
+    "judged": .bool(judged),
+  ]
+  if let note { o["note"] = .string(note) }
+  return .object(o)
+}
+
+/// The pause with the answer, decoded from the answer's wire keys. The tests build the answer this way, so they
+/// name no initializer argument for it.
+private func answered(_ pause: Pause, _ answer: JSON = answerJSON()) throws -> Pause {
+  var o = try #require(try JSON(encoding: pause).object)
+  o["answer"] = answer
+  return try JSONCoding.convert(JSON.object(o), to: Pause.self)
+}
+
+/// The answer line of D5 for the fixture's answer by `name`.
+private func answerLine(name: String = "Other", pausedBy: String = "paused by you: \(slackReason)") -> String {
+  "\(name) answered in Slack: \(LinkFixtures.slackReply) (\(pausedBy))"
+}
+
+extension PauseCoreTests {
+  /// D1 of the plan: a Slack message link is a `reply` condition, and any other https link that isn't a PR is
+  /// still refused.
+  @Suite struct ParseUntilSlack {
+    func condition(_ text: String) throws -> Wait {
+      try Pause.parseUntil(text, now: parseNow).makeWait(id: "w1", waiter: "s1", now: parseNow) { ref in
+        Wait.SessionTarget(id: ref, name: ref)
+      }
+    }
+
+    @Test func aSlackThreadLinkIsAReplyCondition() throws {
+      let wait = try condition(LinkFixtures.slackRoot)
+
+      #expect(wait.kind == .reply)
+      #expect(wait.url == LinkFixtures.slackRoot)
+      #expect(wait.replyThread?.key == LinkFixtures.slackRootKey)
+    }
+
+    /// A reply's `thread_ts` names the thread, so the condition reads the root's thread.
+    @Test func aSlackReplyLinkIsAReplyConditionOnItsRootsThread() throws {
+      let wait = try condition(LinkFixtures.slackReply)
+
+      #expect(wait.kind == .reply)
+      #expect(wait.replyThread?.thread == LinkFixtures.rootTs)
+      #expect(wait.replyThread?.key == LinkFixtures.slackRootKey)
+    }
+
+    @Test func aSlackConditionIsNotAPR() throws {
+      #expect(try condition(LinkFixtures.slackRoot).pr == nil)
+    }
+
+    @Test(arguments: [
+      "https://example.slack.com/archives/C0EXAMPLE01", "https://example.slack.com/archives/",
+      "https://example.slack.com/",
+    ])
+    func aSlackLinkWithoutAMessageIsRefused(_ text: String) {
+      #expect(throws: (any Error).self, "\(text) was accepted") { try condition(text) }
+    }
+
+    @Test(arguments: ["https://example.com/x", LinkFixtures.linear, LinkFixtures.google])
+    func aLinkThatIsNeitherAPRNorASlackThreadIsRefused(_ text: String) {
+      #expect(throws: (any Error).self, "\(text) was accepted") { try condition(text) }
+    }
+
+    /// The refusal lists the forms, which now name a Slack thread link.
+    @Test func theRefusalOfAnotherLinkNamesTheSlackForm() {
+      do {
+        _ = try condition("https://example.com/x")
+        Issue.record("https://example.com/x was accepted")
+      } catch {
+        #expect("\(error)".contains("Slack"), "\(error)")
+      }
+    }
+
+    @Test func aPRLinkIsStillAMergeCondition() throws {
+      let wait = try condition(LinkFixtures.githubPR)
+
+      #expect(wait.kind == .merge)
+      #expect(wait.pr == Wait.PullRequest(repository: "example/widgets", number: 42))
+    }
+  }
+}
+
+extension PauseCoreTests {
+  /// D5 of the plan: the Waiting line of a Slack condition says that it waits for an answer, not that it resumes.
+  @Suite struct SlackConditionLine {
+    @Test func theLineSaysItWaitsForAnAnswerInTheThread() {
+      let pause = pauseOf(reason: slackReason, until: slackCondition)
+
+      #expect(pause.line == "Paused by you: waiting on Slack; waits for an answer in Slack thread in C0EXAMPLE01")
+    }
+
+    @Test func aReminderFollowsTheSlackCondition() {
+      let pause = pauseOf(
+        reason: slackReason, until: slackCondition, remindAt: reminderAt, remindAfter: 5 * reminderDayMs)
+
+      #expect(
+        pause.line
+          == "Paused by you: waiting on Slack; waits for an answer in Slack thread in C0EXAMPLE01; reminds you at "
+          + "2026-12-06 09:00")
+    }
+
+    @Test func aDueReminderOfASlackConditionSaysNoAnswerCame() {
+      let pause = pauseOf(
+        reason: slackReason, until: slackCondition, remindAt: reminderAt, remindAfter: 5 * reminderDayMs)
+
+      #expect(
+        pause.line(now: reminderAt)
+          == "Reminder: no answer after 5d: paused by you: waiting on Slack; waits for an answer in Slack thread in "
+          + "C0EXAMPLE01")
+    }
+
+    @Test func aDueReminderWithoutASlackConditionKeepsItsLine() {
+      let pause = pauseOf(reason: "waiting on the deploy", remindAt: reminderAt, remindAfter: 5 * reminderDayMs)
+
+      #expect(pause.line(now: reminderAt) == "Reminder: still paused after 5d: paused by you: waiting on the deploy")
+    }
+  }
+}
+
+extension PauseCoreTests {
+  /// D3, D4, D5, and D15 of the plan: an answer that sbd found in the thread makes the pause due, and outranks a
+  /// reminder. The session stays paused.
+  @Suite struct Answer {
+    /// `PauseDue` has a case for the reminder and one for the answer, so a due pause that isn't the reminder is the
+    /// answer.
+    static func isAnswer(_ due: PauseDue?) -> Bool { due != nil && due != .reminder }
+
+    @Test func anAnswerMakesThePauseDue() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
+
+      #expect(Self.isAnswer(pause.due(now: 0)), "\(String(describing: pause.due(now: 0)))")
+    }
+
+    @Test func anAnswerOutranksADueReminder() throws {
+      let pause = try answered(
+        pauseOf(reason: slackReason, until: slackCondition, remindAt: reminderAt, remindAfter: 5 * reminderDayMs))
+
+      #expect(Self.isAnswer(pause.due(now: reminderAt + 1)), "\(String(describing: pause.due(now: reminderAt + 1)))")
+    }
+
+    @Test func aSlackConditionWithoutAnAnswerOrAReminderIsNotDue() {
+      #expect(pauseOf(reason: slackReason, until: slackCondition).due(now: reminderAt) == nil)
+    }
+
+    @Test func theLineNamesWhoAnsweredAndTheAnswersLink() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
+
+      #expect(pause.line(now: 0) == answerLine())
+    }
+
+    @Test func theAnswerLineOutranksTheReminderLine() throws {
+      let pause = try answered(
+        pauseOf(reason: slackReason, until: slackCondition, remindAt: reminderAt, remindAfter: 5 * reminderDayMs))
+
+      #expect(pause.line(now: reminderAt + 1) == answerLine())
+    }
+
+    @Test func theAnswerLineOfAPauseWithoutAReasonNamesWhoPaused() throws {
+      let pause = try answered(pauseOf(until: slackCondition))
+
+      #expect(pause.line(now: 0) == answerLine(pausedBy: "paused by you"))
+    }
+
+    /// Slack users pick their names, so the line clips a long one as `SlackThreadStatus` does.
+    @Test func aLongNameIsClippedToEightyCharacters() throws {
+      let pause = try answered(
+        pauseOf(reason: slackReason, until: slackCondition), answerJSON(name: String(repeating: "n", count: 200)))
+
+      let line = pause.line(now: 0)
+
+      // The 80 characters end with an ellipsis.
+      #expect(line.contains(String(repeating: "n", count: 79) + "…"), "\(line)")
+      #expect(!line.contains(String(repeating: "n", count: 80)), "\(line)")
+    }
+
+    @Test func theVerdictNeedsYouWithTheAnswerLine() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
+
+      let v = Attention.evaluate(pausedSession(pause), facts([]), now: 10)
+
+      #expect(v.state == .needsYou)
+      #expect(v.reason == answerLine())
+      #expect(Self.isAnswer(v.pauseDue), "\(String(describing: v.pauseDue))")
+    }
+
+    @Test func theAnswerVerdictIsAnInfoRuleVerdict() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
+
+      let v = Attention.evaluate(pausedSession(pause), facts([]), now: 10)
+
+      try #require(v.state == .needsYou, "\(v.state): \(v.reason)")
+      #expect(v.kind == .info)
+      #expect(v.source == .rule)
+    }
+
+    @Test func theAnswerVerdictOutranksADueReminder() throws {
+      let pause = try answered(
+        pauseOf(reason: slackReason, until: slackCondition, remindAt: reminderAt, remindAfter: 5 * reminderDayMs))
+
+      let v = Attention.evaluate(pausedSession(pause), facts([]), now: reminderAt + reminderDayMs)
+
+      #expect(v.reason == answerLine())
+      #expect(Self.isAnswer(v.pauseDue), "\(String(describing: v.pauseDue))")
+    }
+
+    /// `Verdict ==` compares the reason, so the answer's reason must not change as time passes.
+    @Test(arguments: [1, reminderDayMs, 30 * reminderDayMs] as [Int64])
+    func theAnswerReasonStaysTheSameAsTimePasses(_ later: Int64) throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
+
+      let first = Attention.evaluate(pausedSession(pause), facts([]), now: 10)
+      let afterIt = Attention.evaluate(pausedSession(pause), facts([]), now: 10 + later)
+
+      try #require(first.state == .needsYou, "\(first.state): \(first.reason)")
+      #expect(afterIt == first)
+    }
+
+    @Test func doneOutranksAnAnswer() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
+      try #require(Self.isAnswer(pause.due(now: 10)), "the answer did not decode")
+      var s = pausedSession(pause)
+      s.done = true
+
+      let v = Attention.evaluate(s, facts([]), now: 10)
+
+      #expect(v.state == .done)
+      #expect(v.pauseDue == nil)
+    }
+
+    /// D15 of the plan: the default resume message says that the session resumes because of the answer.
+    @Test func theDefaultResumeTextNamesTheAnswer() throws {
+      let pause = try answered(pauseOf(until: slackCondition))
+
+      let text = pause.resumeText(outcome: nil, override: nil)
+
+      #expect(text.contains("You resume because Other answered in Slack: \(LinkFixtures.slackReply)"), "\(text)")
+      #expect(text.hasPrefix("Switchboard: You were paused by you"), "\(text)")
+    }
+
+    @Test func anOverrideStillWinsOverTheAnswer() throws {
+      let pause = try answered(pauseOf(until: slackCondition))
+      try #require(Self.isAnswer(pause.due(now: 10)), "the answer did not decode")
+
+      #expect(pause.resumeText(outcome: nil, override: "go on") == "go on")
+    }
+
+    @Test func theStoredMessageStillWinsOverTheAnswer() throws {
+      let pause = try answered(pauseOf(until: slackCondition, message: "Read the thread, then continue."))
+      try #require(Self.isAnswer(pause.due(now: 10)), "the answer did not decode")
+
+      #expect(pause.resumeText(outcome: nil, override: nil) == "Read the thread, then continue.")
+    }
+  }
+}
+
+extension PauseCoreTests {
+  /// D3 of the plan: the answer is stored on the session row under its wire keys. An older row has none.
+  @Suite struct AnswerStorage {
+    @Test func anAnswerRoundTripsUnderItsWireKeys() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
+
+      #expect(try JSON(encoding: pause)["answer"] == answerJSON())
+    }
+
+    @Test func anAnswerWithANoteRoundTrips() throws {
+      let answer = answerJSON(judged: false, note: "the judge timed out")
+      let pause = try answered(pauseOf(until: slackCondition), answer)
+
+      #expect(try JSON(encoding: pause)["answer"] == answer)
+    }
+
+    @Test func anAnsweredPauseRoundTripsOnTheSession() throws {
+      let s = pausedSession(try answered(pauseOf(reason: slackReason, until: slackCondition)))
+
+      let decoded = try JSONCoding.decode(Session.self, from: try JSONCoding.encode(s))
+
+      #expect(decoded == s)
+      #expect(try JSON(encoding: decoded)["pause"]?["answer"] == answerJSON())
+    }
+
+    @Test func aPauseWithoutAnAnswerEncodesNoAnswerKey() throws {
+      #expect(try JSON(encoding: pauseOf(reason: slackReason, until: slackCondition))["answer"] == nil)
+    }
+
+    @Test func aStoredPauseWithoutAnAnswerKeyHasNoAnswer() throws {
+      let stored: JSON = ["by": "you", "reason": "free CPU", "since": 42]
+
+      let pause = try JSONCoding.convert(stored, to: Pause.self)
+
+      #expect(pause.due(now: 42) == nil)
+      #expect(try JSON(encoding: pause)["answer"] == nil)
+    }
+
+    @Test func aSlackConditionRoundTripsAsAReplyWait() throws {
+      let s = pausedSession(pauseOf(reason: slackReason, until: slackCondition))
+
+      let decoded = try JSONCoding.decode(Session.self, from: try JSONCoding.encode(s))
+
+      #expect(decoded.pause?.until?.kind == .reply)
+      #expect(decoded.pause?.until?.url == LinkFixtures.slackRoot)
+    }
+  }
+}

@@ -103,7 +103,7 @@ enum HostScope {
       "slash-commands", "removed-ls", "manager-pin", "manager-model", "operator-model", "operator-judge",
       "item-context", "manager-mcp-request", "operator",
       "operator-report", "operator-reports", "wait-approve", "wait-check", "quick-ask", "ref-details", "pause",
-      "pause-reminder", "snooze", "unsnooze",
+      "pause-reminder", "pause-keep-waiting", "snooze", "unsnooze",
       "highlight",
       "schedule",
       "schedules", "remove-schedule", "pause-schedule", "edit-schedule", "run-schedule", "schedule-log",

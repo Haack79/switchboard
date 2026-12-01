@@ -195,14 +195,23 @@ let usage = """
                                   when a PR merges (#123, pr:owner/name#123, a PR
                                   URL), or when another session reaches a state
                                   (session:<name>[=<state>], Done by default).
-                                  --remind-after (5d, 2026-11-15 09:00) moves it
-                                  to Needs you at that time. It stays paused.
+                                  A Slack thread link never resumes it: sbd
+                                  checks at once that it can read the thread,
+                                  and moves the session to Needs you with the
+                                  link when someone other than you or a bot
+                                  replies. --remind-after (5d, 2026-11-15
+                                  09:00) moves it to Needs you at that time. It
+                                  stays paused.
                                   A group pauses each session in it that has
                                   started, isn't done, and isn't paused. A group
-                                  takes no --remind-after
+                                  takes no --remind-after and no Slack --until
     pause <session> --remind-again WHEN | --clear-reminder
                                   move a paused session's reminder to WHEN, or
                                   clear it. The pause stays as it was
+    pause <session> --keep-waiting
+                                  drop the Slack answer that moved a paused
+                                  session to Needs you, and wait for a later
+                                  reply. The pause stays as it was
     resume <session|group> [--message M]
                                   resume the session's claude. A paused session
                                   gets M, else the pause's message, else a note
@@ -1225,13 +1234,16 @@ case "open":
   }
 case "stop":
   sessionCommand("stop", a)
+case "pause" where a.switches.contains("--keep-waiting"):
+  pauseKeepWaitingCommand(a)
 case "pause" where a.values["--remind-again"] != nil || a.switches.contains("--clear-reminder"):
   pauseReminderCommand(a)
 case "pause":
   // The request names the flag `remindAfter`, apart from the CLI's spelling.
   targetCommand(
     "pause", a, flags: ["until", "reason", "message"],
-    extra: a.values["--remind-after"].map { ["remindAfter": .string($0)] } ?? [:])
+    extra: a.values["--remind-after"].map { ["remindAfter": .string($0)] } ?? [:],
+    timeout: a.values["--until"].flatMap(SlackPoll.probeTimeout(until:)) ?? 60)
 case "resume":
   targetCommand("resume", a, flags: ["message", "prompt"])
 case "done":

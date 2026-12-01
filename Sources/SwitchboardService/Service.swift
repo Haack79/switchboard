@@ -640,6 +640,8 @@ public final class Service {
           return try scheduleRequest(request.op, request.args, origin: origin, caller: caller)
         })
     case "wait", "clear-wait", "resolve-wait":
+      // A reply wait's Slack read can take minutes, so it runs before the state queue block.
+      let probe = try probeSlackThread(for: request)
       // An action's check reads the client's panes, so it takes a new snapshot.
       let arms =
         request.op == "wait" && (try? JSONCoding.convert(request.args, to: WaitRequest.self))?.actionKind != nil
@@ -647,7 +649,16 @@ public final class Service {
       return try .success(
         prepared(request, origin: origin) {
           install(fresh)
-          return try waitRequest(request.op, request.args, origin: origin, caller: caller)
+          if let probe { applySlackProbe(probe) }
+          return try waitRequest(request.op, request.args, origin: origin, caller: caller, probed: probe?.ref)
+        })
+    case "pause":
+      // A Slack condition's read can take minutes, so it runs before the state queue block.
+      let probe = try probeSlackThread(for: request)
+      return try .success(
+        prepared(request, origin: origin) {
+          if let probe { applySlackProbe(probe) }
+          return try pauseRequest(request.args, probed: probe?.ref)
         })
     // An advance runs a tick before the reply, so the stop rule sees the
     // new time. `tick` takes the state queue itself, so `clock` runs here
@@ -846,10 +857,10 @@ public final class Service {
       return try sendRequest(args, by: Service.author(args))
     case "dependency-resolved":
       return try dependencyResolved(args)
-    case "pause":
-      return try pauseRequest(args)
     case "pause-reminder":
       return try pauseReminderRequest(args)
+    case "pause-keep-waiting":
+      return try pauseKeepWaitingRequest(args)
     case "resume":
       return try resumeRequest(args, origin: origin)
     case "done":

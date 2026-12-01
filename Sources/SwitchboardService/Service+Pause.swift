@@ -15,9 +15,10 @@ extension Service {
   }
 
   /// Pauses the session or each session of the group that the request names. One session returns its summary.
-  /// A group returns a `PauseReport`. The condition is read once, before anything is paused. `remindAfter` works
-  /// on one session only, because each member of a group would raise its own reminder.
-  func pauseRequest(_ args: JSON) throws -> JSON {
+  /// A group returns a `PauseReport`. The condition is read once, before anything is paused. `remindAfter` and a
+  /// Slack condition work on one session only, because each member of a group would raise its own reminder or
+  /// answer. `probed` is the Slack thread that `route` read for a Slack condition.
+  func pauseRequest(_ args: JSON, probed: SlackThreadRef? = nil) throws -> JSON {
     let target = try pauseTarget(args)
     let (by, from) = try asker(args)
     let reason = try Pause.cleanReason(args["reason"]?.string)
@@ -30,14 +31,18 @@ extension Service {
     case .session(let id):
       try pause(
         id, by: by, from: from, reason: reason, message: message, condition: condition, remindAfter: remindAfter,
-        now: now)
+        probed: probed, now: now)
       return try JSON(encoding: summary(id))
     case .group(let group):
       if remindAfter != nil { throw APIError("--remind-after works on one session, not a group") }
+      if condition?.kind == Wait.Kind.reply.rawValue {
+        throw APIError("a Slack --until works on one session, not a group")
+      }
       return try JSON(
         encoding: pauseGroup(group, condition: condition, now: now) {
           try self.pause(
-            $0, by: by, from: from, reason: reason, message: message, condition: condition, remindAfter: nil, now: now)
+            $0, by: by, from: from, reason: reason, message: message, condition: condition, remindAfter: nil,
+            probed: nil, now: now)
         })
     }
   }
@@ -63,6 +68,42 @@ extension Service {
     setClaudeDeadMessage(id, Service.pausedPaneMessage(pause))
     record(id, "pause-reminder", .object(data))
     return try JSON(encoding: summary(id))
+  }
+
+  /// The `pause-keep-waiting` request, which drops the answer that sbd found for the Slack condition of a paused
+  /// session. The condition's cursor stays at that answer, so only a later reply sets a new one. It changes nothing
+  /// else about the pause.
+  func pauseKeepWaitingRequest(_ args: JSON) throws -> JSON {
+    let id = try lookup(args)
+    let by = try Author(parsing: args["by"]?.string)
+    let name = entries[id]!.session.name
+    guard var pause = entries[id]!.session.pause else { throw APIError("\(name) isn't paused") }
+    guard let answer = pause.answer else { throw APIError("\(name) has no answer from Slack to keep waiting past") }
+    pause.answer = nil
+    try update(id) { $0.pause = pause }
+    record(id, "pause-keep-waiting", ["by": .string(by.rawValue), "ts": .string(answer.ts)])
+    return try JSON(encoding: summary(id))
+  }
+
+  /// Sets the answer of the session's Slack condition from the newest reply in the thread's row that is neither yours
+  /// nor a bot's and came after the condition was set and after its cursor, which moves to that reply. It records
+  /// `pause-answer`. The session stays paused, and a pause that has an answer keeps it until Keep Waiting or a
+  /// resume. It runs on the state queue.
+  func considerSlackAnswer(_ id: String, _ condition: Wait) {
+    guard var pause = entries[id]?.session.pause, pause.answer == nil,
+      let reply = condition.newReply(thread: { slackThreads[$0] })
+    else { return }
+    let answer = Pause.Answer(
+      ts: reply.header.ts, user: reply.header.user, name: reply.header.name ?? reply.header.user, link: reply.link,
+      judged: true)
+    pause.answer = answer
+    pause.until?.judged = answer.ts
+    do {
+      try update(id) { $0.pause = pause }
+      record(id, "pause-answer", try JSON(encoding: answer))
+    } catch {
+      logLine("can't store the Slack answer of \(id): \(error)")
+    }
   }
 
   /// Pauses each work session of the group that has started, isn't marked done, and isn't paused. It refuses a
@@ -107,12 +148,12 @@ extension Service {
   }
 
   /// Pauses one session. It refuses a session that hasn't started, a session that pauses itself, Claude pausing
-  /// a Manager conversation or a group chat, a session on a host that sbd can't read, and a reminder that
-  /// `Pause.parseReminder` refuses. A second pause replaces who paused, the reason, the condition, the message, and
+  /// a Manager conversation or a group chat, a session on a host that sbd can't read, a reminder that
+  /// `Pause.parseReminder` refuses, and a Slack condition whose thread isn't `probed`. A second pause replaces who paused, the reason, the condition, the message, and
   /// the reminder, and keeps `since`.
   private func pause(
     _ id: String, by: Author, from: String?, reason: String?, message: String?, condition: WaitRequest?,
-    remindAfter: String?, now: Int64
+    remindAfter: String?, probed: SlackThreadRef?, now: Int64
   ) throws {
     let session = entries[id]!.session
     try refuseNotStarted(session)
@@ -126,6 +167,7 @@ extension Service {
     let until = try condition.map {
       try $0.makeWait(id: shortId("w", taken: waitIds(id)), waiter: id, now: now, findSession: waitTarget)
     }
+    if let until, until.kind == .reply { try requireProbed(until, probed) }
     let reminder = try remindAfter.map { try Pause.parseReminder($0, flag: "--remind-after", until: until, now: now) }
     let pause = Pause(
       by: by, from: from.map(pauser), reason: reason, since: session.pause?.since ?? now, until: until,
@@ -222,19 +264,24 @@ extension Service {
   }
 
   /// Resumes the session when `wait` is its pause condition, and returns whether it was. A met condition records
-  /// no `wait-resolved`, because the condition isn't one of the session's waits.
+  /// no `wait-resolved`, because the condition isn't one of the session's waits. It refuses a Slack condition, which
+  /// only sets the pause's answer.
   func resumeOnCondition(_ id: String, _ wait: Wait, outcome: String) throws -> Bool {
-    guard pauseCondition(id, wait.id) != nil else { return false }
+    guard let until = pauseCondition(id, wait.id) else { return false }
+    if until.kind == .reply {
+      throw APIError(
+        "\(until.id) is the Slack condition of \(id), which never resumes it. Resume it with: sb resume \(id)")
+    }
     try unpause(id, outcome: outcome, message: nil, trigger: .wait, by: nil, from: nil)
     return true
   }
 
   /// Refuses a request that names the pause condition as a wait to clear. Only a resume or the condition ends it.
   func refuseCondition(_ id: String, _ waitId: String) throws {
-    guard pauseCondition(id, waitId) != nil else { return }
+    guard let until = pauseCondition(id, waitId) else { return }
+    let what = until.kind == .reply ? "the Slack condition of \(id)" : "the condition that resumes \(id)"
     throw APIError(
-      "\(waitId) is the condition that resumes \(id), not a wait. Resume it with: sb resume \(id), or pause it again without --until"
-    )
+      "\(waitId) is \(what), not a wait. Resume it with: sb resume \(id), or pause it again without --until")
   }
 
   /// Stops the paused session's running claude, at most once every `pauseStopMs`. A claude that reported

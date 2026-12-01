@@ -45,20 +45,6 @@ import Testing
     try sbd.events(session).filter { $0.kind == "wait-resolved" }
   }
 
-  /// Moves the clock by `ms` so a scan is due, waits until the scan stored a read of the thread, then moves the clock
-  /// one second so a tick runs after the poll applied. A reply wait resolves on that tick.
-  func pollThenTick(
-    _ sbd: Instance, channel: String = SlackExample.channel, thread: String = SlackExample.rootTs,
-    by ms: Int64 = SlackFixtures.step
-  ) throws {
-    let due = try sbd.advanceToPoll(by: ms)
-    _ = try sbd.waitFor(
-      "a read of \(channel)/\(thread) at or after \(due)", timeout: 30,
-      fetch: { try sbd.slackThreadRow(channel: channel, thread: thread) },
-      until: { Int64($0["read"]?.int ?? 0) >= due })
-    try sbd.advanceClock(1000)
-  }
-
   @discardableResult
   func waitForResolve(_ sbd: Instance, _ session: String) throws -> Event {
     try sbd.waitFor(
@@ -90,7 +76,7 @@ import Testing
     let alice = SlackFixtures.ts(try created(wait) + 60_000)
     try sbd.writeSlackThread([SlackReply(ts: alice, user: SlackFixtures.other, name: "Alice")])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
     let resolved = try waitForResolve(sbd, s.id)
     let outcome = "Alice replied: \(Self.replyLink(alice))"
@@ -111,7 +97,7 @@ import Testing
     let alice = SlackFixtures.ts(try created(wait) + 60_000)
     try sbd.writeSlackThread([SlackReply(ts: alice, user: SlackFixtures.other, name: "Alice")])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
     let resolved = try waitForResolve(sbd, s.id)
     #expect(resolved.data["outcome"]?.string == "Alice replied: \(Self.replyLink(alice))")
@@ -130,7 +116,7 @@ import Testing
       SlackReply(ts: SlackFixtures.ts(try created(wait) + 60_000), user: SlackFixtures.selfId, name: "Me")
     ])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
     _ = try sbd.waitFor(
       "the wait's status after the poll", timeout: 30, fetch: { try openWaits(sbd, s.id).first?["threadStatus"] },
       until: { $0["replies"]?.int == 1 })
@@ -149,7 +135,7 @@ import Testing
     let alice = SlackFixtures.ts(try created(wait) - 60_000)
     try sbd.writeSlackThread([SlackReply(ts: alice, user: SlackFixtures.other, name: "Alice")])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
     try sbd.advanceClock(1000)
 
     let row = try #require(try sbd.slackThreadRow())
@@ -169,7 +155,7 @@ import Testing
       SlackReply(ts: SlackFixtures.ts(t), user: SlackFixtures.selfId, name: "Me"),
     ])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
     try sbd.advanceClock(1000)
 
     let row = try #require(try sbd.slackThreadRow())
@@ -191,7 +177,7 @@ import Testing
       SlackReply(ts: SlackFixtures.ts(try created(wait) + 120_000), user: SlackFixtures.selfId, name: "Me"),
     ])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
     let resolved = try waitForResolve(sbd, s.id)
     #expect(resolved.data["outcome"]?.string == "Alice replied: \(Self.replyLink(alice))")
@@ -210,7 +196,7 @@ import Testing
     let alice = SlackFixtures.ts(max(try created(firstWait), try created(secondWait)) + 60_000)
     try sbd.writeSlackThread([SlackReply(ts: alice, user: SlackFixtures.other, name: "Alice")])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
     let outcome = "Alice replied: \(Self.replyLink(alice))"
     #expect(try waitForResolve(sbd, first.id).data["outcome"]?.string == outcome)
@@ -227,7 +213,7 @@ import Testing
     let alice = SlackFixtures.ts(try created(wait) + 60_000)
     try sbd.writeSlackThread([SlackReply(ts: alice, user: SlackFixtures.other, name: "Alice")])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
     try sbd.advanceClock(1000)
 
     let row = try #require(try sbd.slackThreadRow())
@@ -361,7 +347,7 @@ import Testing
       channel: SlackFixtures.secondChannel, ts: SlackFixtures.secondTs,
       [SlackReply(ts: alice, user: SlackFixtures.other, name: "Alice")])
 
-    try pollThenTick(sbd, channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
+    try sbd.pollThenTick(channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
 
     #expect(sbd.slackAsks().last?.contains { $0["message_ts"]?.string == SlackFixtures.secondTs } == true)
     let resolved = try waitForResolve(sbd, s.id)
@@ -392,9 +378,9 @@ import Testing
     let s = try sbd.idleSession(name: "flags-cache")
     _ = try sbd.addLink(s.id, SlackExample.root)
     try setReplyWait(sbd, s.id)
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
-    try pollThenTick(sbd, by: SlackWatch.windowMs)
+    try sbd.pollThenTick(by: SlackWatch.windowMs)
 
     #expect(sbd.slackAsks().last?.contains { $0["message_ts"]?.string == SlackExample.rootTs } == true)
     let status = try sbd.sessionLinks(s.id)?.first { $0["url"]?.string == SlackExample.root }?["status"]
@@ -406,11 +392,11 @@ import Testing
     let s = try sbd.idleSession(name: "flags-cache")
     let link = try sbd.addLink(s.id, SlackExample.root)
     try setReplyWait(sbd, s.id)
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
     try sbd.sb("link", "rm", s.id, try #require(link["id"]?.string))
     let asks = sbd.slackAsks().count
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
     #expect(sbd.slackAsks().count > asks)
     #expect(sbd.slackAsks().last?.contains { $0["message_ts"]?.string == SlackExample.rootTs } == true)
@@ -426,14 +412,14 @@ import Testing
     let s = try sbd.idleSession(name: "flags-cache")
     _ = try sbd.addLink(s.id, SlackExample.root)
     let wait = try setReplyWait(sbd, s.id, ["--target", SlackFixtures.secondThread])
-    try pollThenTick(sbd, channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
-    try pollThenTick(sbd, channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
+    try sbd.pollThenTick(channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
+    try sbd.pollThenTick(channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
     let before = try #require(sbd.slackAsks().last)
     try #require(before.first?["message_ts"]?.string == SlackExample.rootTs, "\(before)")
 
     _ = try sbd.client.call(
       "wait-check", ["session": .string(s.id), "wait": .string(try waitId(wait)), "by": "you"])
-    try pollThenTick(sbd, channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
+    try sbd.pollThenTick(channel: SlackFixtures.secondChannel, thread: SlackFixtures.secondTs)
 
     let after = try #require(sbd.slackAsks().last)
     #expect(after.first?["message_ts"]?.string == SlackFixtures.secondTs, "\(after)")
@@ -445,7 +431,7 @@ import Testing
     let s = try sbd.idleSession(name: "flags-cache")
     _ = try sbd.addLink(s.id, SlackExample.root)
     let wait = try setReplyWait(sbd, s.id)
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
     let runs = sbd.slackRuns("slack-calls.log").count
 
     _ = try sbd.client.call(
@@ -500,7 +486,7 @@ import Testing
     try sbd.writeSlackThread([
       SlackReply(ts: SlackFixtures.ts(try created(wait) + 60_000), user: SlackFixtures.selfId, name: "Me")
     ])
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
     let status = try sbd.waitFor(
       "the wait's status", timeout: 30, fetch: { try openWaits(sbd, s.id).first?["threadStatus"] },
@@ -532,7 +518,7 @@ import Testing
     let t = Int64(try #require(link["t"]?.int))
     try sbd.writeSlackThread([SlackReply(ts: SlackFixtures.ts(t + 60_000), user: SlackFixtures.other, name: "Alice")])
 
-    try pollThenTick(sbd)
+    try sbd.pollThenTick()
 
     let status = try sbd.waitFor(
       "the mark", timeout: 30,

@@ -710,8 +710,9 @@ public enum Attention {
     return readyForReview(verdict, facts) ?? verdict
   }
 
-  /// The verdict of a paused session that isn't marked done: Needs you once the pause is due, else Waiting. Only
-  /// Done outranks it, so no other rule, the user's request hold, or `readyForReview` changes it.
+  /// The verdict of a paused session that isn't marked done: Needs you once the pause is due, with an answer or a
+  /// reminder, else Waiting. Only Done outranks it, so no other rule, the user's request hold, or `readyForReview`
+  /// changes it.
   static func pausedVerdict(_ session: Session, now: Int64) -> Verdict? {
     guard !session.done, let pause = session.pause else { return nil }
     let due = pause.due(now: now)

@@ -190,7 +190,9 @@
 # arguments, each with a NUL after it, to $SB_HOME/slack-self-calls.log or
 # $SB_HOME/slack-calls.log, and the poll appends its prompt to
 # $SB_HOME/slack-inputs.log. While $SB_HOME/slack-fail exists, both print
-# "slack poll failed" to stderr and exit 1 before the init message.
+# "slack poll failed" to stderr and exit 1 before the init message. While
+# $SB_HOME/slack-hold exists, a <slack-threads> run waits after it logged its
+# arguments and its prompt, as a slow connector read does.
 # `claude agents ...` prints $CLAUDE_CONFIG_DIR/agents.json, a fixture that
 # the test writes, or [] when it can't be read. It adds a row for each session
 # that is in the middle of an interrupt or a slow tool call, which are the
@@ -331,9 +333,12 @@ slack_self() {
   envelope "$(jq -nc --arg id "$id" '{user_id: $id}')"
 }
 # The <slack-threads> poll. For each asked thread, unless $SB_HOME/slack-skip lists its channel/ts, it reads
-# $SB_HOME/slack-thread-<channel>-<ts>.json ({"replies":[{"ts","user","name"}]}, no file meaning no replies) and
-# keeps the replies after the asked oldest. It prints a slack_read_thread call with the asked input, a result as the
-# connector gives it, and an answer with the kept replies' count and the last one's ts, user, and name.
+# $SB_HOME/slack-thread-<channel>-<ts>.json ({"replies":[{"ts","user","name","text"?}]}, no file meaning no replies)
+# and keeps the replies after the asked oldest. It prints a slack_read_thread call with the asked input, a result as
+# the connector gives it, and an answer with the kept replies' count and the last one's ts, user, and name. A reply's
+# body is its text, or "Looks good." without one. When $SB_HOME/slack-deny lists the thread's channel/ts, the read's
+# result is an is_error result "channel_not_found", as for a channel that the account can't see, and the answer has
+# ok: false.
 slack_threads() {
   local list i ask channel ts thread answers='[]'
   list=${input#<slack-threads>}
@@ -344,6 +349,15 @@ slack_threads() {
     channel=$(jq -r .channel_id <<<"$ask")
     ts=$(jq -r .message_ts <<<"$ask")
     grep -qxF "$channel/$ts" "$SB_HOME/slack-skip" 2>/dev/null && continue
+    if grep -qxF "$channel/$ts" "$SB_HOME/slack-deny" 2>/dev/null; then
+      jq -nc --argjson ask "$ask" --arg id "toolu_$i" '{type: "assistant", message: {content: [{type: "tool_use",
+        id: $id, name: "mcp__claude_ai_Slack__slack_read_thread", input: $ask}]}}'
+      jq -nc --arg id "toolu_$i" '{type: "user", message: {content: [{type: "tool_result", tool_use_id: $id,
+        is_error: true, content: [{type: "text", text: "channel_not_found"}]}]}}'
+      answers=$(jq -c --argjson ask "$ask" '. + [{channel_id: $ask.channel_id, message_ts: $ask.message_ts,
+        ok: false}]' <<<"$answers")
+      continue
+    fi
     thread=$(cat "$SB_HOME/slack-thread-$channel-$ts.json" 2>/dev/null) || thread='{"replies":[]}'
     thread=$(jq -c --argjson ask "$ask" '[.replies[] | select(.ts > ($ask.oldest // ""))] | sort_by(.ts)' <<<"$thread")
     jq -nc --argjson ask "$ask" --arg id "toolu_$i" '{type: "assistant", message: {content: [{type: "tool_use",
@@ -352,7 +366,8 @@ slack_threads() {
       ("=== THREAD PARENT MESSAGE ===\nFrom: Bob (U0ROOT)\nMessage TS: \($ask.message_ts)\nCan someone review this?\n\n"
         + if ($kept | length) == 0 then "No thread messsages"
           else "=== THREAD REPLIES (\($kept | length) total) ===\n\n"
-            + ([$kept[] | "From: \(.name) (\(.user))\nMessage TS: \(.ts)\nLooks good.\n"] | join("\n")) end) as $text
+            + ([$kept[] | "From: \(.name) (\(.user))\nMessage TS: \(.ts)\n\(.text // "Looks good.")\n"] | join("\n")) end)
+        as $text
       | {type: "user", message: {content: [{type: "tool_result", tool_use_id: $id,
         content: [{type: "text", text: ({messages: $text,
           pagination_info: "There are no more messages in this thread.\n"} | tojson)}]}]}}'
@@ -381,6 +396,7 @@ if [ "${1-}" = -p ]; then
   if [[ $input == "<slack-threads>"* ]]; then
     printf '%s\0' "$@" >>"$SB_HOME/slack-calls.log"
     printf '%s\n' "$input" >>"$SB_HOME/slack-inputs.log"
+    while [ -e "$SB_HOME/slack-hold" ]; do sleep 0.1; done
     [ -e "$SB_HOME/slack-fail" ] && echo "slack poll failed" >&2 && exit 1
     slack_threads
     exit 0

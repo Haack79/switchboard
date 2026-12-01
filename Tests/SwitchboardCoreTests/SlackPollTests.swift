@@ -2467,3 +2467,69 @@ extension SlackPollTests {
     }
   }
 }
+
+// MARK: - A refused read keeps the connector's text
+
+extension SlackPollTests {
+  /// Stage 3 of the pause-until-slack-reply plan: a read whose only result is an error says why the connector
+  /// refused it, so that setting a Slack condition or a reply wait can fail with that reason.
+  @Suite struct ParseThreadsRefusedRead {
+    static let prefix = "the connector refused the read: "
+
+    /// Thread B's read with an error result of the text, and an answer of `ok`.
+    fileprivate static func refused(_ text: String, ok: Bool = false) -> PollFx.Part {
+      var b = PollFx.goodB()
+      b.resultError = true
+      b.resultText = text
+      b.setAnswer("ok", .bool(ok))
+      return b
+    }
+
+    fileprivate static func failure(_ part: PollFx.Part) throws -> String {
+      let outcome = try PollFx.outcomeOfB(part)
+      guard case .failed(let text) = outcome else {
+        Issue.record("thread B was read: \(outcome)")
+        return ""
+      }
+      return text
+    }
+
+    @Test func aDeniedChannelFailsWithTheConnectorsText() throws {
+      let text = try Self.failure(Self.refused("channel_not_found"))
+
+      #expect(text.contains(Self.prefix + "channel_not_found"), "\(text)")
+    }
+
+    /// The error result decides before the answer and the whole-thread check, so an answer that claims `ok` still
+    /// gives the connector's reason.
+    @Test func anErrorResultWithAnOkAnswerStillGivesTheConnectorsText() throws {
+      let text = try Self.failure(Self.refused("channel_not_found", ok: true))
+
+      #expect(text.contains(Self.prefix + "channel_not_found"), "\(text)")
+    }
+
+    @Test func theTextOfAPlainStringErrorResultIsKept() throws {
+      var b = Self.refused("thread_not_found")
+      b.plainResult = true
+
+      let text = try Self.failure(b)
+
+      #expect(text.contains(Self.prefix + "thread_not_found"), "\(text)")
+    }
+
+    /// The text comes from the connector, so it reaches `sb` and the app only with its control characters escaped.
+    @Test func controlCharactersInTheTextAreEscaped() throws {
+      let text = try Self.failure(Self.refused("not_in_channel\n\u{1B}[2Jgone\u{07}"))
+
+      #expect(text.contains(Self.prefix + "not_in_channel"), "\(text)")
+      #expect(!text.unicodeScalars.contains { $0.properties.generalCategory == .control }, "\(text.debugDescription)")
+    }
+
+    @Test func aLongTextIsClippedToTwoHundredCharacters() throws {
+      let text = try Self.failure(Self.refused(String(repeating: "x", count: 500)))
+
+      #expect(text.contains(Self.prefix + String(repeating: "x", count: 150)), "\(text)")
+      #expect(!text.contains(String(repeating: "x", count: 201)), "\(text.count)")
+    }
+  }
+}

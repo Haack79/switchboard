@@ -195,6 +195,8 @@ public struct Wait: Codable, Equatable, Sendable {
   /// The status of a `reply` wait's thread. Only a session summary sets it, so a stored wait and an event's wait
   /// have none.
   public var threadStatus: SlackThreadStatus?
+  /// A Slack pause condition's cursor: the ts of the newest reply that no longer counts as a new answer.
+  public var judged: String?
 
   /// The Slack thread that `url` names, or nil when the URL doesn't parse to a Slack thread.
   public var replyThread: LinkTarget? {
@@ -509,17 +511,25 @@ public struct Wait: Codable, Equatable, Sendable {
   }
 
   /// What happened, when this `reply` wait resolves from its thread's row, or nil while it stays open. `thread`
-  /// gives the row of a thread key, or nil when sbd has none. It resolves when the newest reply that isn't yours came
-  /// after `countsAfter`, compared in whole ms. The outcome names the reply's author on one line, escaped and cut to
-  /// 80 characters, and links the reply with the wait URL's workspace and the row's channel, root, and reply ts,
-  /// which sbd checked when it parsed them.
+  /// gives the row of a thread key, or nil when sbd has none. It resolves on `newReply`. The outcome names the
+  /// reply's author on one line, escaped and cut to 80 characters, and links the reply.
   public func settlement(thread: (String) -> SlackThread?) -> Settlement? {
-    guard kind == .reply, let target = replyThread, let workspace = target.workspace, let row = thread(target.key),
-      let other = row.lastOther, let at = SlackPoll.tsValue(other.ts).map({ $0 / 1000 }), at > countsAfter
-    else { return nil }
-    let link = LinkTarget.slackReplyURL(workspace: workspace, channel: row.channel, thread: row.thread, ts: other.ts)
+    guard let reply = newReply(thread: thread) else { return nil }
     return Settlement(
-      Wait.slackReplyLine(name: other.name ?? other.user, action: "replied", link: link), changedAt: at, met: true)
+      Wait.slackReplyLine(name: reply.header.name ?? reply.header.user, action: "replied", link: reply.link),
+      changedAt: reply.at, met: true)
+  }
+
+  /// The newest reply in this `reply` wait's thread whose author is neither you nor a bot, when it came after
+  /// `countsAfter`, compared in whole ms, and after `judged`, compared in µs. `at` is its time in ms. The link uses
+  /// the wait URL's workspace and the row's channel, root, and reply ts, which sbd checked when it parsed them.
+  public func newReply(thread: (String) -> SlackThread?) -> (header: SlackPoll.Header, link: String, at: Int64)? {
+    guard kind == .reply, let target = replyThread, let workspace = target.workspace, let row = thread(target.key),
+      let other = row.lastOther, let value = SlackPoll.tsValue(other.ts), value / 1000 > countsAfter
+    else { return nil }
+    if let judged, let cursor = SlackPoll.tsValue(judged), value <= cursor { return nil }
+    let link = LinkTarget.slackReplyURL(workspace: workspace, channel: row.channel, thread: row.thread, ts: other.ts)
+    return (other, link, value / 1000)
   }
 
   /// "<name> <action>: <link>" for a Slack reply, with the author's name on one line, escaped and cut to 80

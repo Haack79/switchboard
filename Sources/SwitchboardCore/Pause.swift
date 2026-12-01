@@ -34,6 +34,33 @@ public struct Pause: Codable, Equatable, Sendable {
   public var remindAt: Int64?
   /// The duration that the user gave for the reminder, in ms. It is nil when the user gave a time.
   public var remindAfter: Int64?
+  /// The reply that sbd found in the thread of a Slack condition. The session stays paused.
+  public var answer: Answer?
+
+  /// A reply in a Slack condition's thread, from someone who is neither you nor a bot.
+  public struct Answer: Codable, Equatable, Sendable {
+    public var ts: String
+    public var user: String
+    public var name: String
+    /// The reply's link, which only `LinkTarget.slackReplyURL` builds.
+    public var link: String
+    /// False when sbd surfaced the reply without a judgment that it answers the question.
+    public var judged: Bool
+    /// Why the reply counts as the answer, in one line.
+    public var note: String?
+
+    public init(ts: String, user: String, name: String, link: String, judged: Bool, note: String? = nil) {
+      self.ts = ts
+      self.user = user
+      self.name = name
+      self.link = link
+      self.judged = judged
+      self.note = note
+    }
+
+    /// "<name> answered in Slack: <link>".
+    public var line: String { Wait.slackReplyLine(name: name, action: "answered in Slack", link: link) }
+  }
 
   /// The longest reason, in characters.
   public static let reasonLimit = 280
@@ -75,22 +102,35 @@ public struct Pause: Codable, Equatable, Sendable {
   }
 
   private var reasonAndCondition: String {
-    (reason.map { ": \($0)" } ?? "") + (until.map { "; resumes when \(Pause.condition($0))" } ?? "")
+    let condition = until.map { until in
+      until.kind == .reply
+        ? "; waits for an answer in \(until.replyThread?.title ?? "a Slack thread")"
+        : "; resumes when \(Pause.condition(until))"
+    }
+    return (reason.map { ": \($0)" } ?? "") + (condition ?? "")
   }
 
-  /// Why the pause needs you at `now`, or nil while it waits.
+  /// Why the pause needs you at `now`, or nil while it waits. An answer outranks the reminder.
   public func due(now: Int64) -> PauseDue? {
+    if answer != nil { return .answer }
     guard let remindAt, remindAt <= now else { return nil }
     return .reminder
   }
 
-  /// The line that the verdict and the Board card show at `now`: the reminder once it is due, else `line`. The
-  /// reminder names only fixed values, because `Verdict ==` compares the reason, and a reason that changed on each
-  /// tick would read as a new verdict.
+  /// The line that the verdict and the Board card show at `now`: the answer or the reminder once the pause is due,
+  /// else `line`. Each names only fixed values, because `Verdict ==` compares the reason, and a reason that changed
+  /// on each tick would read as a new verdict.
   public func line(now: Int64) -> String {
-    guard due(now: now) != nil, let remindAt else { return line }
-    let when = remindAfter.map { "after \(Pause.interval($0))" } ?? "at \(Wait.formatTime(remindAt))"
-    return "Reminder: still paused \(when): paused by \(byText)\(reasonAndCondition)"
+    switch due(now: now) {
+    case .answer:
+      return "\(answer?.line ?? "") (paused by \(byText)\(reason.map { ": \($0)" } ?? ""))"
+    case .reminder:
+      let when = remindAfter.map { "after \(Pause.interval($0))" } ?? "at \(Wait.formatTime(remindAt ?? 0))"
+      let what = until?.kind == .reply ? "no answer" : "still paused"
+      return "Reminder: \(what) \(when): paused by \(byText)\(reasonAndCondition)"
+    case nil:
+      return line
+    }
   }
 
   /// `ms` in the largest unit that holds it whole, such as "5d" or "36h". `Wait.durationMs` reads one unit, so a
@@ -138,9 +178,10 @@ public struct Pause: Codable, Equatable, Sendable {
   }
 
   /// The message that the resume sends: `override` verbatim, else the stored message verbatim, else
-  /// `defaultMessage`. `outcome` says why the session resumes, such as "#123 merged".
+  /// `defaultMessage`. `outcome` says why the session resumes, such as "#123 merged". Without one, the answer that
+  /// sbd found in Slack says why.
   public func resumeText(outcome: String?, override: String?) -> String {
-    override ?? message ?? defaultMessage(outcome: outcome)
+    override ?? message ?? defaultMessage(outcome: outcome ?? answer?.line)
   }
 
   private func defaultMessage(outcome: String?) -> String {
@@ -150,12 +191,13 @@ public struct Pause: Codable, Equatable, Sendable {
   }
 
   /// Reads the `--until` condition as the `wait` request that builds it: `session:<ref>[=<state>]` is a
-  /// `session` wait, a PR (`pr:123`, `#123`, `owner/name#123`, or a PR URL) is a `merge` wait, and a time that
-  /// `Wait.parseTime` reads is a `date` wait. `makeWait` then checks the state, the session, and that the time
-  /// hasn't passed.
+  /// `session` wait, a Slack message link of a thread or a reply is a `reply` wait, a PR (`pr:123`, `#123`,
+  /// `owner/name#123`, or a PR URL) is a `merge` wait, and a time that `Wait.parseTime` reads is a `date` wait.
+  /// `makeWait` then checks the state, the session, and that the time hasn't passed.
   public static func parseUntil(_ text: String, now: Int64) throws -> WaitRequest {
     let text = text.trimmingCharacters(in: .whitespaces)
-    let forms = "Use a time such as 2h or 2026-11-15 09:00, a PR such as #123, or session:<name>[=<state>]"
+    let forms =
+      "Use a time such as 2h or 2026-11-15 09:00, a PR such as #123, a Slack thread link, or session:<name>[=<state>]"
     guard !text.isEmpty else { throw APIError("--until needs a condition. \(forms)") }
     // Wait.PullRequest reads a bare number as a PR, so this refusal comes first.
     if text.allSatisfy({ $0.isASCII && $0.isNumber }) {
@@ -169,6 +211,10 @@ public struct Pause: Codable, Equatable, Sendable {
       }
       return WaitRequest(
         kind: Wait.Kind.session.rawValue, target: String(ref), state: parts.dropFirst().first.map(String.init))
+    }
+    if let link = try? ExternalLink.cleanURL(text), LinkTarget.parse(link).flatMap(SlackThreadRef.init(target:)) != nil
+    {
+      return WaitRequest(kind: Wait.Kind.reply.rawValue, target: text)
     }
     let url = URL(string: text).flatMap(\.scheme).map { ["http", "https"].contains($0.lowercased()) } ?? false
     if text.hasPrefix("pr:") || text.contains("#") || url {
@@ -189,6 +235,8 @@ public struct Pause: Codable, Equatable, Sendable {
 public enum PauseDue: Equatable, Sendable {
   /// The reminder's time came.
   case reminder
+  /// sbd found an answer in the thread of the Slack condition.
+  case answer
 }
 
 extension Session {
