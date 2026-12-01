@@ -150,6 +150,23 @@ extension Instance {
     #expect(try sbd.get(b.id).state == .waiting)
   }
 
+  /// A queued start whose claude dies before its SessionStart leaves its message for the next launch, so the
+  /// session comes back to the Inbox.
+  @Test func aQueuedStartThatDiesBeforeSessionStartComesBackToTheInbox() throws {
+    let sbd = try instance(cap: 1)
+    let a = try busySession(sbd, name: "a")
+    let b = try sbd.new(prompt: "hello", name: "b")
+    try waitForQueued(sbd, b.id, cap: 1)
+    sbd.hold("hold-start")
+
+    try sbd.sb("stop", a.id)
+
+    let started = try sbd.waitFor(b.id, "b's claude before its SessionStart") { $0.claudePid != nil }
+    #expect(started.state == .waiting)
+    kill(pid_t(try #require(started.claudePid)), SIGKILL)
+    try sbd.waitFor(b.id, "b back in the Inbox") { $0.claudePid == nil && $0.state == .needsYou }
+  }
+
   @Test(arguments: ["ls", "get"])
   func theCLIShowsTheQueuedReason(_ command: String) throws {
     let sbd = try instance(cap: 2)

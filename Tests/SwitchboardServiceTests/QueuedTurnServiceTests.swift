@@ -58,12 +58,21 @@ import Testing
     #expect(try !Self.startsTurn(e))
   }
 
-  /// After a queued start runs, the message leaves `pending` and only `inFlight` shows it.
-  @Test func theMessageOfAStartThatRanIsHeldWhileItIsInFlight() throws {
+  /// After a queued start runs, the pasted message leaves `pending`, and `promptOnItsWaySince` shows it.
+  @Test func theMessageOfAStartThatRanIsHeldWhileItIsOnItsWay() throws {
+    var e = Self.entry([], queued: false, startedFromQueue: true, launch: Self.now - 1_000)
+    e.inFlight = Service.InFlight(Self.now - 500)
+    e.facts.promptOnItsWaySince = Self.now - 500
+
+    #expect(try Self.startsTurn(e))
+  }
+
+  /// A pasted built-in command sets `inFlight` but starts no turn.
+  @Test func aBuiltInCommandInFlightStartsNoTurn() throws {
     var e = Self.entry([], queued: false, startedFromQueue: true, launch: Self.now - 1_000)
     e.inFlight = Service.InFlight(Self.now - 500)
 
-    #expect(try Self.startsTurn(e))
+    #expect(try !Self.startsTurn(e))
   }
 
   @Test(arguments: [
