@@ -217,6 +217,27 @@ extension BoardColumnTests {
       #expect(try place(.waiting, pr: pr(approvedPR()) { $0.inMergeQueue = true }).column == .merging)
     }
 
+    /// Trunk adds a submitted PR to its queue only once GitHub's rules pass. A
+    /// submitted PR that still needs a review therefore waits on its reviewers.
+    @Test func trunkSubmittedPRThatAwaitsAReviewIsInReview() throws {
+      let p = try place(.waiting, pr: pr(awaitingReviewPR()) { $0.queue = .submitted })
+
+      #expect(p.column == .inReview)
+      #expect(p.line == "waits on alice")
+    }
+
+    @Test func trunkSubmittedPRWithAChangeRequestIsWaiting() throws {
+      let p = try place(.waiting, pr: pr(changesRequestedPR()) { $0.queue = .submitted })
+
+      #expect(p.column == .waiting)
+      #expect(p.line == "changes requested by alex")
+    }
+
+    /// Without GitHub's review decision, sbd can't tell that a review holds the PR.
+    @Test func trunkSubmittedPRWhoseReviewDecisionIsUnreadIsMerging() throws {
+      #expect(try place(.waiting, pr: samplePR(checks: "SUCCESS", queue: .submitted)).column == .merging)
+    }
+
     @Test(arguments: [TrunkQueueState.merged, .removed, .unknown])
     func prThatTrunkDoesNotHoldIsNotMerging(_ queue: TrunkQueueState) throws {
       #expect(try place(.waiting, pr: approvedPR(queue: queue)).column == .approved)
@@ -825,6 +846,18 @@ extension BoardColumnTests {
       #expect(note == BoardMove(from: .merging, reason: "left the merge queue", at: 20))
     }
 
+    @Test func trunkSubmittedPRThatLosesItsApprovalNotesTheDismissal() throws {
+      let dismissed = pr(approvedPR(queue: .submitted)) {
+        $0.reviewDecision = .reviewRequired
+        $0.verdicts = []
+        $0.reviewRequests = ["alice"]
+      }
+
+      let note = try back(after: [(10, approvedPR(queue: .submitted)), (20, dismissed)])
+
+      #expect(note == BoardMove(from: .merging, reason: "approval dismissed", at: 20))
+    }
+
     @Test func newHeadCommitThatRestartsChecksIsNewCommits() throws {
       let note = try back(after: [
         (10, approvedPR(headSha: "head1")), (20, approvedPR(headSha: "head2", checks: "PENDING")),
@@ -907,6 +940,10 @@ extension BoardColumnTests {
         ),
         ("Trunk merged it before GitHub shows the merge", [(10, trunkPR(.testing)), (20, trunkPR(.merged))]),
         ("Trunk's state became unreadable", [(10, trunkPR(.testing)), (20, trunkPR(.unknown))]),
+        (
+          "Trunk's state became unreadable after a push",
+          [(10, trunkPR(.testing)), (20, pr(trunkPR(.unknown)) { $0.headSha = "head2" })]
+        ),
         (
           "the poll did not read GitHub's queue",
           [(10, pr(approvedPR()) { $0.inMergeQueue = true }), (20, pr(approvedPR()) { $0.inMergeQueue = nil })]

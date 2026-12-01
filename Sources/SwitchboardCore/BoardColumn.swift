@@ -95,7 +95,7 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     if pr.state == .merged { return .done }
     // Trunk drops a draft from its queue, and GitHub's queue holds no draft.
     guard pr.ready else { return nil }
-    if pr.queue?.isHeld == true || pr.inMergeQueue == true { return .merging }
+    if pr.waitsOnTrunk || pr.inMergeQueue == true { return .merging }
     guard !pr.ciFailed, pr.mergeable != .conflicting else { return nil }
     if pr.reviewSatisfied && !pr.checksRunning { return .approved }
     // A branch that requires no review still waits on a reviewer whom someone asked.
@@ -181,7 +181,9 @@ public struct BoardMove: Codable, Equatable, Sendable {
         guard let label = new.queueLabel else { return "removed from the queue" }
         return "removed from the queue (\(label))" + (new.queueText.map { ": \($0)" } ?? "")
       }
-      return old.inMergeQueue == true && new.inMergeQueue == false ? "left the merge queue" : nil
+      if old.inMergeQueue == true && new.inMergeQueue == false { return "left the merge queue" }
+      // A submitted PR that needs a review again leaves Merging for the usual reasons.
+      guard new.trunkWaitsOnReview else { return nil }
     }
     if new.draft { return "back to draft" }
     if new.headSha != old.headSha { return "new commits" }

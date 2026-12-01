@@ -383,3 +383,67 @@ extension ReadyForReviewTests {
     }
   }
 }
+
+extension ReadyForReviewTests {
+  /// PostHog/posthog#141718 on 2026-12-01. Trunk holds the PR as submitted
+  /// until Team Feature Flags reviews it. A bot requested changes on an older
+  /// commit. The last reply passes on another session's claim about another PR.
+  @Suite struct TrunkSubmittedAwaitingReview {
+    static let reply = """
+      The new commit is the snapshot bot regenerating the snapshot against the new base.
+
+      [cohort-property-access](switchboard://session/swb_4e3jz) reports #144914 is approved by stamphog and \
+      ready to merge; enqueueing it is your call.
+      """
+
+    static func facts() throws -> SessionFacts {
+      let bot = Review(
+        author: "posthog-security-review-bot", state: "CHANGES_REQUESTED", submittedAt: "2026-11-25T02:42:25Z",
+        commit: "older", bot: true)
+      var pr = reviewPR(verdicts: [bot], queue: .submitted, reviewRequests: ["team-feature-flags"])
+      pr.reviews = [sampleVerdict("stamphog", "COMMENTED"), bot]
+      pr.codeOwnerRequests = ["@PostHog/team-feature-flags"]
+      pr.queueLabel = "Not Ready"
+      pr.queueText = "Pull request has been submitted to Merge by alex."
+      return try prFacts(pr, reply: reply)
+    }
+
+    @Test func sessionIsReadyForReviewAndNamesTheReviewers() throws {
+      let v = verdict(try Self.facts())
+
+      #expect(
+        v
+          == Verdict(
+            state: .readyForReview,
+            reason: "#42 Fix; review required; changes requested by posthog-security-review-bot; "
+              + "review requested from team-feature-flags, checks success"))
+    }
+
+    @Test func inboxShowsNoItemForTheReply() throws {
+      let f = try Self.facts()
+
+      #expect(Triage.item(f, verdict(f), kind: .work) == nil)
+    }
+
+    /// The card leaves Merging. `prColumn` counts every change request. The
+    /// bot's request on an older commit therefore keeps the card out of In review.
+    @Test func boardShowsTheChangeRequestAndNotTheQueue() throws {
+      let f = try Self.facts()
+
+      let p = BoardColumn.place(state: verdict(f).state, stateSince: now, waits: [], facts: f, created: 0)
+
+      #expect(p.column == .waiting)
+      #expect(p.line == "changes requested by posthog-security-review-bot")
+    }
+
+    @Test func boardShowsInReviewWaitingOnTheTeamWithoutTheChangeRequest() throws {
+      var f = try Self.facts()
+      f.pr?.verdicts = []
+
+      let p = BoardColumn.place(state: verdict(f).state, stateSince: now, waits: [], facts: f, created: 0)
+
+      #expect(p.column == .inReview)
+      #expect(p.line == "waits on @PostHog/team-feature-flags")
+    }
+  }
+}

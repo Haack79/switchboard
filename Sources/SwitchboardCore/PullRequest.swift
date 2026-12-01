@@ -279,6 +279,19 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// Open and not a draft.
   public var ready: Bool { state == .open && !draft }
 
+  /// Whether the PR is submitted to Trunk while GitHub's rules still ask
+  /// for a review. Trunk adds a submitted PR to its queue only once the base
+  /// branch's rules pass. Such a PR therefore waits on its reviewers and not on Trunk.
+  var trunkWaitsOnReview: Bool { queue == .submitted && needsReview == true }
+
+  /// Whether the PR waits on Trunk: Trunk queued it, or it is submitted and
+  /// a missing review does not keep it out of Trunk's queue.
+  var waitsOnTrunk: Bool { queue?.isHeld == true && !trunkWaitsOnReview }
+
+  /// Whether the next step is a reviewer's and not Trunk's: Trunk shows no
+  /// state for the PR, or it waits on the PR's review.
+  var queueLeavesItToReview: Bool { queue == nil || trunkWaitsOnReview }
+
   /// Whether review lets the PR merge: nobody's last verdict requests
   /// changes, GitHub needs no review, and GitHub approved the PR or no review
   /// request is open. GitHub's approval already counts the required reviews,
