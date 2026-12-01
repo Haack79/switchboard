@@ -47,8 +47,8 @@ private final class TabBox {
 
   /// What the fake sbd answers.
   struct Sbd: Sendable {
-    /// The cap that `live` answers, with or without a set.
-    var cap = 7
+    /// The cap that `live` answers, with or without a set. Nil answers no cap.
+    var cap: Int? = 7
     /// The setting that `auto-mode` answers, with or without a set.
     var autoMode = false
     /// The setting that `open-shell` answers, with or without a set.
@@ -105,11 +105,11 @@ private final class TabBox {
 
     model.loadSettings()
     await settle {
-      model.liveCap != nil && model.defaultAutoMode != nil && model.openShellByDefault != nil
+      model.liveLimit != nil && model.defaultAutoMode != nil && model.openShellByDefault != nil
         && model.autoRemove != nil
     }
 
-    #expect(model.liveCap == 7)
+    #expect(model.liveLimit == .cap(7))
     #expect(model.defaultAutoMode == false)
     #expect(model.openShellByDefault == false)
     #expect(model.autoRemove?.days == 3)
@@ -117,17 +117,49 @@ private final class TabBox {
     #expect(sent.value.allSatisfy { $0.args.isEmpty })
   }
 
+  @Test func loadSettingsReadsNoCap() async {
+    let (model, _) = model(Sbd(cap: nil))
+
+    model.loadSettings()
+    await settle { model.liveLimit != nil }
+
+    #expect(model.liveLimit == .unlimited)
+  }
+
   // MARK: - Writing
+
+  @Test func removeLiveCapSendsUnlimitedAndShowsSbdsAnswer() async {
+    let (model, sent) = model(Sbd(cap: nil))
+    model.liveLimit = .cap(3)
+
+    model.removeLiveCap()
+    await sent.wait(for: "live")
+    await settle { model.pendingSettingWrites["live"] == 0 }
+
+    #expect(sent.value.first { $0.op == "live" }?.args == ["unlimited": true])
+    #expect(model.liveLimit == .unlimited)
+  }
+
+  /// sbd answers with the cap it keeps, so a refused removal shows the cap again.
+  @Test func removeLiveCapShowsTheCapThatSbdKeeps() async {
+    let (model, _) = model(Sbd(cap: 7, refusing: "live"))
+    model.liveLimit = .cap(7)
+
+    model.removeLiveCap()
+    await settle { model.settingsError != nil && model.liveLimit == .cap(7) }
+
+    #expect(model.liveLimit == .cap(7))
+  }
 
   /// sbd answers with the cap it keeps. The model shows that, not the number it sent.
   @Test func setLiveCapSendsTheCapAndShowsSbdsAnswer() async {
     let (model, sent) = model(Sbd(cap: 9))
 
     model.setLiveCap(4)
-    await settle { model.liveCap == 9 }
+    await settle { model.liveLimit == .cap(9) }
 
     #expect(sent.value.first { $0.op == "live" }?.args == ["cap": 4])
-    #expect(model.liveCap == 9)
+    #expect(model.liveLimit == .cap(9))
   }
 
   /// sbd answers writes in order. The answer to the first click must not undo the second click while the second is
@@ -142,16 +174,16 @@ private final class TabBox {
       if cap == 5 { release.wait() }
       return try JSON(encoding: LiveStatus(cap: cap, live: [], queued: []))
     }
-    model.liveCap = 3
+    model.liveLimit = .cap(3)
 
     model.setLiveCap(4)
     model.setLiveCap(5)
     await settle { model.pendingSettingWrites["live"] == 1 }
 
-    #expect(model.liveCap == 5)
+    #expect(model.liveLimit == .cap(5))
     release.signal()
     await settle { model.pendingSettingWrites["live"] == 0 }
-    #expect(model.liveCap == 5)
+    #expect(model.liveLimit == .cap(5))
   }
 
   /// sbd's answer wins over the value that the toggle sent.
@@ -230,7 +262,7 @@ private final class TabBox {
 
     write.run(model)
     await settle {
-      model.settingsError != nil && rereads(sent, after: write.op) && model.liveCap == 7
+      model.settingsError != nil && rereads(sent, after: write.op) && model.liveLimit == .cap(7)
         && model.defaultAutoMode == false && model.openShellByDefault == true
     }
     await pause()
@@ -238,7 +270,7 @@ private final class TabBox {
     #expect(model.settingsError?.contains(Self.refusal) == true)
     #expect(model.actionError == nil)
     #expect(rereads(sent, after: write.op))
-    #expect(model.liveCap == 7)
+    #expect(model.liveLimit == .cap(7))
     #expect(model.defaultAutoMode == false)
     #expect(model.openShellByDefault == true)
   }

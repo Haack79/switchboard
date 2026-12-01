@@ -78,6 +78,9 @@ public final class Service {
     var queuedSince: Int64?
     /// What caused the queued start. It is set and cleared with `queuedSince`.
     var queuedTrigger: LaunchTrigger?
+    /// Whether the last start of claude ran from the live cap's queue. While that start's message waits for its
+    /// paste, the session stays in Waiting.
+    var startedFromQueue = false
     /// When the user opened the stopped session, which starts it ahead of
     /// every queued start. A start of claude clears it.
     var jumpedAt: Int64?
@@ -124,7 +127,6 @@ public final class Service {
 
   /// How long a message counts as in flight without its UserPromptSubmit.
   static let inFlightMs: Int64 = 10_000
-
   /// A message that sbd pasted or launched claude with, which claude has not confirmed.
   struct InFlight: Equatable {
     /// When sbd started the paste or the launch. A paste's callback finds its own message by it.
@@ -132,10 +134,13 @@ public final class Service {
     /// When the message's in-flight window started. SessionStart moves it, because claude reads a launch's prompt
     /// after SessionStart.
     var since: Int64
+    /// False for a built-in command such as `/compact`, which starts no turn.
+    let startsTurn: Bool
 
-    init(_ t: Int64) {
+    init(_ t: Int64, startsTurn: Bool = true) {
       sent = t
       since = t
+      self.startsTurn = startsTurn
     }
   }
 
@@ -349,8 +354,9 @@ public final class Service {
   /// True from the start of `load` until its trailing state-queue block runs. Events that `load` records off the
   /// state queue start no turn summary, because that block starts the summaries itself.
   var loading = false
-  /// The most claude processes that may run at once. `sb live --set` changes it.
-  var liveCap: Int
+  /// The most claude processes that may run at once on this Mac, or nil for no limit. `sb live --set` and
+  /// `sb live --unlimited` change it.
+  var liveCap: Int?
   /// Whether new sessions start in auto mode. `sb auto-mode` changes it.
   var defaultAutoMode: Bool
   /// Whether new work sessions open their shell pane. `sb open-shell` changes it.
@@ -458,7 +464,7 @@ public final class Service {
       var e = Entry(session: session)
       e.facts = replay.facts
       e.pending = replay.pending.map { QueuedMessage(text: $0) }
-      e.inFlight = replay.facts.promptOnItsWaySince.map(InFlight.init)
+      e.inFlight = replay.facts.promptOnItsWaySince.map { InFlight($0) }
       e.events = replay.events
       entries[session.id] = e
       if !replay.uncertain.isEmpty { uncertain[session.id] = replay.uncertain }
@@ -1626,6 +1632,7 @@ public final class Service {
     // through the host's wrapper. This Mac's trust file and groups do not apply.
     let local = try requireStartable(id).host == nil
     entries[id]?.jumpedAt = nil
+    entries[id]?.startedFromQueue = false
     if local {
       moveToGroupAccount(id)
       trustOwnFolder(id)
@@ -1683,7 +1690,8 @@ public final class Service {
     entries[id]?.unreportedSince = nil
     // A claude that exits before SessionStart records no exit event. So only the next start can clear its armed bypass.
     entries[id]?.skillBypass = nil
-    entries[id]?.inFlight = prompt?.isEmpty == false ? InFlight(nowMs()) : nil
+    entries[id]?.inFlight =
+      prompt.flatMap { $0.isEmpty ? nil : InFlight(nowMs(), startsTurn: !SlashCommand.isBuiltIn(prompt: $0)) }
     record(
       id, resume ? "resumed" : "started",
       [
@@ -1978,7 +1986,7 @@ public final class Service {
     let name = paneName(id, .claude)
     let parts = Attachments.split(text, folder: home.attachmentsFolder(id))
     let pastedAt = nowMs()
-    entries[id]?.inFlight = InFlight(pastedAt)
+    entries[id]?.inFlight = InFlight(pastedAt, startsTurn: !SlashCommand.isBuiltIn(prompt: text))
     let site = try? site(of: id)
     let terminals = try? site?.terminals()
     pasteQueue.async { [self] in
@@ -2945,6 +2953,8 @@ public final class Service {
           // sbd records `exited` for a claude that dies before its SessionStart while its launch prompt is pending.
           // Without the event, the session reads Working until `launchPromptWindowMs` passes.
           if live || entries[id]?.facts.launchPromptPending(now: now) == true { record(id, "exited") }
+          // Once claude is gone, a queued start's message waits for the next launch. The hold ends here.
+          entries[id]?.startedFromQueue = false
           // A message sent while claude exited waits in `pending` for a launch.
           // A claude that dies before its SessionStart isn't launched again,
           // unless a resume came while it ran. These launches come at most
@@ -3118,8 +3128,10 @@ public final class Service {
     out.pr?.mergeMethod = facts.mergeMethod
     if verdict.state == .readyToMerge, let since = facts.readyToMergeSince { out.since = since }
     if e.queuedSince != nil {
-      out.reason = queuedReason(onHost: e.session.host)
+      out.reason = queuedReason(id, onHost: e.session.host)
       out.queued = true
+    } else if verdict.queuedTurn {
+      out.reason = "starting with its queued message"
     }
     if let host = s.host {
       out.host = host

@@ -92,6 +92,7 @@ extension Service {
   func shown(_ id: String, _ verdict: Verdict, now: Int64, facts: SessionFacts? = nil) -> Verdict {
     let e = entries[id]!
     return Attention.shown(
-      verdict, facts ?? e.facts, now: now, acknowledgedMs: config.recheck.acknowledgedMs, kind: e.session.kind)
+      verdict, facts ?? e.facts, now: now, acknowledgedMs: config.recheck.acknowledgedMs, kind: e.session.kind,
+      messageStartsTurn: messageStartsTurn(e, now: now))
   }
 }
