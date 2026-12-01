@@ -65,8 +65,8 @@
 # popover on the Board lists the group link and the session link but not the artifact link.
 # The header check selects a session with a long name in a window 1024 pt wide and checks through the app's
 # ShellSelfTest commands that the session's header is at most 80 pt tall, that the window toolbar shows the view
-# picker and the filter outside its overflow menu, and that the toolbar or its overflow menu holds the session's
-# actions and New Session. It checks that the view picker starts right of Recent Places at 1024 pt and at the
+# picker and the filter outside its overflow menu with their labels, and that the toolbar holds the session's actions
+# and New Session. On macOS 26 and earlier it accepts those actions in the overflow menu. It checks that the view picker starts right of Recent Places at 1024 pt and at the
 # window's minimum width. It stops claude with sb and checks that the toolbar offers Resume Claude, then shows the
 # session's terminal in the Inbox and checks the toolbar's items again. Last it shows the Board and checks the view
 # picker's place at both widths, after a session view, and in the Inbox.
@@ -1195,12 +1195,10 @@ check_header() {
   toolbar_has() { toolbar_matches ":in," "$@"; }
   # On macOS 26 at 1024 pt the overflow menu can hold some of a session's actions. This match accepts an item there.
   # Later macOS versions must keep every item in the toolbar.
-  if [ "$(sw_vers -productVersion | cut -d. -f1)" -le 26 ]; then
-    toolbar_lists() { toolbar_matches ":" "$@"; }
-  else
-    toolbar_lists() { toolbar_has "$@"; }
-  fi
-  # The click anchors name the view picker and the filter, which have no label.
+  lists_suffix=":in,"
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -gt 26 ] || lists_suffix=":"
+  toolbar_lists() { toolbar_matches "$lists_suffix" "$@"; }
+  # The click anchors name the view picker and the filter, whose toolbar items have no label.
   main_items=("view-picker" "session-filter")
   session_items=("Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
   # Fails when the view picker starts left of the Recent Places button's right edge. Each span is "minX maxX".
