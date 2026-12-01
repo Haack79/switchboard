@@ -67,6 +67,20 @@ import Testing
     #expect(pause["message"] == "check the dashboard")
   }
 
+  /// D18 of the plan: `remind_after` maps to the request's `remindAfter`.
+  @Test func pauseStoresTheReminder() throws {
+    let sbd = try Instance()
+    let s = try sbd.liveIdle()
+    let mcp = try MCPClient(sbd, env: inside(try managerID(sbd)))
+
+    let result = try mcp.call("pause", ["session": .string(s.id), "remind_after": "5d"])
+
+    #expect(!result.isError, "\(result.text)")
+    let pause = try #require(try sbd.pauseField(s.id))
+    #expect(pause["remindAfter"]?.int == 5 * 24 * 3_600_000, "\(pause.text)")
+    #expect(pause["remindAt"]?.int != nil, "\(pause.text)")
+  }
+
   @Test func pauseWithAGroupPausesItsMembers() throws {
     let sbd = try Instance()
     let a = try sbd.liveIdle("alpha")
@@ -157,7 +171,8 @@ import Testing
     let resume = try #require(tools.first { $0["name"] == "resume" })
     let pauseKeys = Set((pause["inputSchema"]?["properties"]?.object ?? [:]).keys)
     let resumeKeys = Set((resume["inputSchema"]?["properties"]?.object ?? [:]).keys)
-    #expect(pauseKeys.isSuperset(of: ["session", "group", "until", "reason", "message"]), "\(pauseKeys)")
+    #expect(
+      pauseKeys.isSuperset(of: ["session", "group", "until", "reason", "message", "remind_after"]), "\(pauseKeys)")
     #expect(resumeKeys.isSuperset(of: ["session", "group", "message"]), "\(resumeKeys)")
   }
 

@@ -6,9 +6,11 @@ import Testing
 /// The one place that builds a `Pause`, so that the tests follow its initializer.
 func pauseOf(
   by: Author = .you, from: Pause.Pauser? = nil, reason: String? = nil, since: Int64 = 1_000, until: Wait? = nil,
-  message: String? = nil
+  message: String? = nil, remindAt: Int64? = nil, remindAfter: Int64? = nil
 ) -> Pause {
-  Pause(by: by, from: from, reason: reason, since: since, until: until, message: message)
+  Pause(
+    by: by, from: from, reason: reason, since: since, until: until, message: message, remindAt: remindAt,
+    remindAfter: remindAfter)
 }
 
 let managerPauser = Pause.Pauser(id: "m1", name: "Manager", kind: .manager)
@@ -194,6 +196,8 @@ extension PauseCoreTests {
       pauseOf(by: .claude, from: flagsChatPauser, reason: "free CPU", since: 42, until: mergeCondition, message: "go"),
       pauseOf(by: .claude, from: workPauser, until: sessionCondition),
       pauseOf(by: .claude, until: dateCondition),
+      pauseOf(reason: "waiting on the deploy", remindAt: reminderAt, remindAfter: 5 * reminderDayMs),
+      pauseOf(by: .claude, from: managerPauser, until: mergeCondition, remindAt: reminderAt),
     ])
     func aPausedSessionRoundTrips(_ pause: Pause) throws {
       let s = pausedSession(pause)
@@ -206,6 +210,31 @@ extension PauseCoreTests {
 
     @Test func aSessionThatIsNotPausedEncodesNoPauseKey() throws {
       #expect(try JSON(encoding: session())["pause"] == nil)
+    }
+
+    /// A pause that an sbd from before reminders stored has no `remindAt` or `remindAfter` key.
+    @Test func aStoredPauseWithoutReminderKeysHasNoReminder() throws {
+      let stored: JSON = ["by": "you", "reason": "free CPU", "since": 42]
+
+      let pause = try JSONCoding.convert(stored, to: Pause.self)
+
+      #expect(pause.remindAt == nil)
+      #expect(pause.remindAfter == nil)
+      #expect(pause.reason == "free CPU")
+    }
+
+    @Test func aPauseWithoutAReminderEncodesNoReminderKeys() throws {
+      let json = try JSON(encoding: pauseOf(reason: "free CPU"))
+
+      #expect(json["remindAt"] == nil)
+      #expect(json["remindAfter"] == nil)
+    }
+
+    @Test func aReminderEncodesUnderItsWireNamesInMilliseconds() throws {
+      let json = try JSON(encoding: pauseOf(remindAt: reminderAt, remindAfter: 5 * reminderDayMs))
+
+      #expect(json["remindAt"]?.int == Int(reminderAt))
+      #expect(json["remindAfter"]?.int == Int(5 * reminderDayMs))
     }
 
     @Test func aPauseEncodesWhoPausedByTheirWireNames() throws {
@@ -339,6 +368,65 @@ extension PauseCoreTests {
       let pause = pauseOf(until: try condition(text))
 
       #expect(pause.line == "Paused by you; resumes when \(phrase)")
+    }
+  }
+}
+
+/// The time that the reminder tests set their reminders for.
+let reminderAt = epochMs(2026, 12, 6, 9, 0, zone: .current)
+let reminderDayMs: Int64 = 24 * 3_600_000
+
+extension PauseCoreTests {
+  /// `Pause.due(now:)` is the one rule for "the pause needs you", which the verdict and the Board card share.
+  @Suite struct Due {
+    @Test(arguments: [0, 1, reminderDayMs, 365 * reminderDayMs] as [Int64])
+    func aPauseWithoutAReminderIsNeverDue(_ after: Int64) {
+      #expect(pauseOf(reason: "free CPU").due(now: reminderAt + after) == nil)
+    }
+
+    @Test func aReminderIsNotDueBeforeItsTime() {
+      #expect(pauseOf(remindAt: reminderAt, remindAfter: 5 * reminderDayMs).due(now: reminderAt - 1) == nil)
+    }
+
+    @Test(arguments: [0, 1, reminderDayMs, 30 * reminderDayMs] as [Int64])
+    func aReminderIsDueFromItsTimeOn(_ after: Int64) {
+      #expect(pauseOf(remindAt: reminderAt, remindAfter: 5 * reminderDayMs).due(now: reminderAt + after) == .reminder)
+    }
+
+    /// A reminder without the interval, as `--remind-again` with a time can leave it, is due all the same.
+    @Test func aReminderWithoutAnIntervalIsDueAtItsTime() {
+      #expect(pauseOf(remindAt: reminderAt).due(now: reminderAt) == .reminder)
+    }
+
+    @Test func aReminderWithAConditionIsDueAtItsTime() {
+      #expect(pauseOf(until: mergeCondition, remindAt: reminderAt).due(now: reminderAt) == .reminder)
+    }
+  }
+}
+
+extension PauseCoreTests {
+  /// The Waiting line of a pause with a reminder says when the reminder comes.
+  @Suite struct ReminderLine {
+    @Test func aReminderFollowsTheReason() {
+      let pause = pauseOf(reason: "waiting on the deploy", remindAt: reminderAt, remindAfter: 5 * reminderDayMs)
+
+      #expect(pause.line == "Paused by you: waiting on the deploy; reminds you at 2026-12-06 09:00")
+    }
+
+    @Test func aReminderWithoutAReasonFollowsWhoPaused() {
+      #expect(pauseOf(remindAt: reminderAt).line == "Paused by you; reminds you at 2026-12-06 09:00")
+    }
+
+    @Test func aReminderComesAfterTheCondition() {
+      let pause = pauseOf(reason: "wait for the fix", until: mergeCondition, remindAt: reminderAt)
+
+      #expect(
+        pause.line == "Paused by you: wait for the fix; resumes when #123 merges; reminds you at 2026-12-06 09:00")
+    }
+
+    @Test func aPauseWithoutAReminderKeepsItsLine() {
+      #expect(
+        pauseOf(reason: "free CPU", until: mergeCondition).line == "Paused by you: free CPU; resumes when #123 merges")
     }
   }
 }

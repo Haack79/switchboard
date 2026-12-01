@@ -30,12 +30,17 @@ public struct Pause: Codable, Equatable, Sendable {
   public var until: Wait?
   /// The message that the resume sends, verbatim, unless the resume names its own.
   public var message: String?
+  /// When the pause moves the session to Needs you, in ms since the epoch. The session stays paused.
+  public var remindAt: Int64?
+  /// The duration that the user gave for the reminder, in ms. It is nil when the user gave a time.
+  public var remindAfter: Int64?
 
   /// The longest reason, in characters.
   public static let reasonLimit = 280
 
   public init(
-    by: Author, from: Pauser? = nil, reason: String? = nil, since: Int64, until: Wait? = nil, message: String? = nil
+    by: Author, from: Pauser? = nil, reason: String? = nil, since: Int64, until: Wait? = nil, message: String? = nil,
+    remindAt: Int64? = nil, remindAfter: Int64? = nil
   ) {
     self.by = by
     self.from = from
@@ -43,6 +48,8 @@ public struct Pause: Codable, Equatable, Sendable {
     self.since = since
     self.until = until
     self.message = message
+    self.remindAt = remindAt
+    self.remindAfter = remindAfter
   }
 
   /// "you", "Manager", "Operator", "the <group> chat" with the chat's own name after it, a work session's name, or
@@ -58,12 +65,60 @@ public struct Pause: Codable, Equatable, Sendable {
     }
   }
 
-  /// "Paused by <who>", then the reason and the condition.
+  /// "Paused by <who>", then the reason, the condition, and the reminder.
   public var line: String { "Paused by \(byText)\(detail)" }
 
-  /// The part of `line` after who paused: ": <reason>" and "; resumes when <condition>", each when set.
+  /// The part of `line` after who paused: ": <reason>", "; resumes when <condition>", and "; reminds you at
+  /// <time>", each when set.
   public var detail: String {
+    reasonAndCondition + (remindAt.map { "; reminds you at \(Wait.formatTime($0))" } ?? "")
+  }
+
+  private var reasonAndCondition: String {
     (reason.map { ": \($0)" } ?? "") + (until.map { "; resumes when \(Pause.condition($0))" } ?? "")
+  }
+
+  /// Why the pause needs you at `now`, or nil while it waits.
+  public func due(now: Int64) -> PauseDue? {
+    guard let remindAt, remindAt <= now else { return nil }
+    return .reminder
+  }
+
+  /// The line that the verdict and the Board card show at `now`: the reminder once it is due, else `line`. The
+  /// reminder names only fixed values, because `Verdict ==` compares the reason, and a reason that changed on each
+  /// tick would read as a new verdict.
+  public func line(now: Int64) -> String {
+    guard due(now: now) != nil, let remindAt else { return line }
+    let when = remindAfter.map { "after \(Pause.interval($0))" } ?? "at \(Wait.formatTime(remindAt))"
+    return "Reminder: still paused \(when): paused by \(byText)\(reasonAndCondition)"
+  }
+
+  /// `ms` in the largest unit that holds it whole, such as "5d" or "36h". `Wait.durationMs` reads one unit, so a
+  /// duration that the user gave comes back as it was written, or in a larger unit.
+  static func interval(_ ms: Int64) -> String {
+    let units: [(String, Int64)] = [("d", Attention.dayMs), ("h", 3_600_000), ("m", 60_000)]
+    guard let (unit, size) = units.first(where: { ms >= $0.1 && ms % $0.1 == 0 }) else { return compactDuration(ms) }
+    return "\(ms / size)\(unit)"
+  }
+
+  /// Reads the reminder time that `flag` gives, as `Wait.parseTime` reads it on sbd's clock: the time, and the
+  /// duration when the text is one. It refuses a time that has passed, and a time at or after the time that
+  /// `until` resumes the session.
+  public static func parseReminder(_ text: String, flag: String, until: Wait?, now: Int64) throws -> (
+    at: Int64, after: Int64?
+  ) {
+    guard let at = Wait.parseTime(text, now: now) else {
+      throw APIError("can't read \(flag) \(text). Use a duration such as 5d or a time such as 2026-11-15 09:00")
+    }
+    guard at > now else { throw APIError("\(flag) \(text) has passed") }
+    // The `paused` event stores the pause as JSON, whose numbers are Doubles. A Double holds every integer only up
+    // to 2^53.
+    guard at <= 1 << 53 else { throw APIError("\(flag) \(text) is too far away") }
+    if let until, until.kind == .date, let resume = until.until, resume <= at {
+      throw APIError(
+        "the pause resumes at \(Wait.formatTime(resume)), before the reminder at \(Wait.formatTime(at))")
+    }
+    return (at, Wait.durationMs(text.trimmingCharacters(in: .whitespaces)))
   }
 
   /// "#123 merges", "<name> reaches <State>", or "at 2026-11-15 09:00".
@@ -128,6 +183,12 @@ public struct Pause: Codable, Equatable, Sendable {
   public static func cleanReason(_ text: String?) throws -> String? {
     try SessionGroup.cleanLine(text, limit: reasonLimit, noun: "a pause reason")
   }
+}
+
+/// Why a paused session needs you while it stays paused.
+public enum PauseDue: Equatable, Sendable {
+  /// The reminder's time came.
+  case reminder
 }
 
 extension Session {

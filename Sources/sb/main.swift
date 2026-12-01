@@ -186,6 +186,7 @@ let usage = """
     stop <session>                stop the session's claude and wait up to 5 s
                                   for it to exit
     pause <session|group> [--until WHEN] [--reason R] [--message M]
+          [--remind-after WHEN]
                                   stop the session's claude and keep it stopped.
                                   Nothing starts it or types into it, and every
                                   message waits until the resume. --message sets
@@ -194,8 +195,14 @@ let usage = """
                                   when a PR merges (#123, pr:owner/name#123, a PR
                                   URL), or when another session reaches a state
                                   (session:<name>[=<state>], Done by default).
+                                  --remind-after (5d, 2026-11-15 09:00) moves it
+                                  to Needs you at that time. It stays paused.
                                   A group pauses each session in it that has
-                                  started, isn't done, and isn't paused
+                                  started, isn't done, and isn't paused. A group
+                                  takes no --remind-after
+    pause <session> --remind-again WHEN | --clear-reminder
+                                  move a paused session's reminder to WHEN, or
+                                  clear it. The pause stays as it was
     resume <session|group> [--message M]
                                   resume the session's claude. A paused session
                                   gets M, else the pause's message, else a note
@@ -715,7 +722,7 @@ struct Args {
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
       "--reason", "--message", "--drop", "--end", "--template-file", "--rubric-file", "--input", "--agent", "--run",
-      "--mcp",
+      "--mcp", "--remind-after", "--remind-again",
     ]).union(waitFlags.keys)
     var rest = argv
     while let arg = rest.popFirst() {
@@ -1218,8 +1225,13 @@ case "open":
   }
 case "stop":
   sessionCommand("stop", a)
+case "pause" where a.values["--remind-again"] != nil || a.switches.contains("--clear-reminder"):
+  pauseReminderCommand(a)
 case "pause":
-  targetCommand("pause", a, flags: ["until", "reason", "message"])
+  // The request names the flag `remindAfter`, apart from the CLI's spelling.
+  targetCommand(
+    "pause", a, flags: ["until", "reason", "message"],
+    extra: a.values["--remind-after"].map { ["remindAfter": .string($0)] } ?? [:])
 case "resume":
   targetCommand("resume", a, flags: ["message", "prompt"])
 case "done":

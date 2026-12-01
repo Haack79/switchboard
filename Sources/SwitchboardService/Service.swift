@@ -848,6 +848,8 @@ public final class Service {
       return try dependencyResolved(args)
     case "pause":
       return try pauseRequest(args)
+    case "pause-reminder":
+      return try pauseReminderRequest(args)
     case "resume":
       return try resumeRequest(args, origin: origin)
     case "done":
@@ -3154,7 +3156,7 @@ public final class Service {
     if s.kind == .work && s.docket == nil {
       out.board = BoardColumn.place(
         state: verdict.state, setAside: verdict.setAside, stateSince: out.since, waits: s.waits ?? [],
-        facts: facts, created: s.created, pause: s.pause)
+        facts: facts, created: s.created, pause: s.pause, now: now)
       if s.runsClaude { out.issues = Issues.shown(set: s.issue, pr: facts.pr, branch: e.branch) }
     }
     if s.kind.isUserConversation { addConversationFields(to: &out, e, facts) }

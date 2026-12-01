@@ -4,7 +4,7 @@ extension MCPToolServer {
   static let pauseTools: [Tool] = [
     Tool(
       "pause",
-      "Pauses one session, or each session in a group that has started, isn't done, and isn't paused. A pause stops claude and keeps it stopped. Switchboard holds every message, notice, and wait outcome for the session until it resumes, and nothing else starts it. Give exactly one of `session` and `group`. `until` resumes the session on its own: at a time such as 2h or 2026-11-15 09:00, when a PR such as #123 or owner/name#123 merges, or when another session reaches a state, written session:<name>[=<state>] (Done by default). To free CPU or to hold work, pause a session instead of stopping it, because a stopped session moves to Needs you and wakes on the next message.",
+      "Pauses one session, or each session in a group that has started, isn't done, and isn't paused. A pause stops claude and keeps it stopped. Switchboard holds every message, notice, and wait outcome for the session until it resumes, and nothing else starts it. Give exactly one of `session` and `group`. `until` resumes the session on its own: at a time such as 2h or 2026-11-15 09:00, when a PR such as #123 or owner/name#123 merges, or when another session reaches a state, written session:<name>[=<state>] (Done by default). `remind_after` moves the session to Needs you at a time, and it stays paused. To free CPU or to hold work, pause a session instead of stopping it, because a stopped session moves to Needs you and wakes on the next message.",
       [
         "session": session, "group": group,
         "until": string(
@@ -15,6 +15,9 @@ extension MCPToolServer {
         "message": string(
           "The message that the session gets when it resumes, before the messages that were held. Default: a note that it was paused."
         ),
+        "remind_after": string(
+          "When the user gets a reminder about the paused session: a duration or time such as 5d or 2026-11-15 09:00. The session moves to Needs you and stays paused. Only for one session, not a group."
+        ),
       ]),
     Tool(
       "resume",
@@ -23,7 +26,9 @@ extension MCPToolServer {
   ]
 
   func pause(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
-    try client.call("pause", pauseTarget(args, scoped).merging(pick(args, ["until", "reason", "message"])) { $1 })
+    var request = try pauseTarget(args, scoped).merging(pick(args, ["until", "reason", "message"])) { $1 }
+    request["remindAfter"] = args["remind_after"]
+    return try client.call("pause", request)
   }
 
   func resume(_ args: JSON, _ scoped: Scoped?) throws -> JSON {

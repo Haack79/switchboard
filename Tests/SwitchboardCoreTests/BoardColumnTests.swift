@@ -75,7 +75,7 @@ private func place(
 ) -> BoardPlacement {
   BoardColumn.place(
     state: state, setAside: setAside, stateSince: stateSince, waits: waits, facts: facts(events),
-    created: created)
+    created: created, now: 100)
 }
 
 /// The placement that sbd shows for a session with `waits` after `events`,
@@ -87,7 +87,7 @@ private func shownPlace(_ events: [Event], waits: [Wait] = []) -> BoardPlacement
   let v = Attention.shown(
     Attention.evaluate(s, f, now: 100), f, now: 100, acknowledgedMs: RecheckSettings().acknowledgedMs)
   return BoardColumn.place(
-    state: v.state, setAside: v.setAside, stateSince: 50, waits: waits, facts: f, created: 0)
+    state: v.state, setAside: v.setAside, stateSince: 50, waits: waits, facts: f, created: 0, now: 100)
 }
 
 /// The `ack` event at `t` for the Inbox item in `state` that a session shows after `events`.
@@ -1296,7 +1296,40 @@ extension BoardColumnTests {
 private func pausedPlace(_ pause: Pause, pr: PullRequest? = nil, waits: [Wait] = []) throws -> BoardPlacement {
   let events = try pr.map { [try prEvent(10, $0)] } ?? []
   return BoardColumn.place(
-    state: .waiting, stateSince: pause.since, waits: waits, facts: facts(events), created: 0, pause: pause)
+    state: .waiting, stateSince: pause.since, waits: waits, facts: facts(events), created: 0, pause: pause,
+    now: pause.since)
+}
+
+/// The placement of a paused session at `now`, from the verdict that sbd gives it then, as `Service` places it.
+private func pausedPlace(_ pause: Pause, now: Int64) -> (placement: BoardPlacement, verdict: Verdict) {
+  let f = facts([])
+  let v = Attention.evaluate(pausedSession(pause), f, now: now)
+  let p = BoardColumn.place(
+    state: v.state, stateSince: pause.since, waits: [], facts: f, created: 0, pause: pause, now: now)
+  return (p, v)
+}
+
+/// The pauses with a reminder whose Board card must show the verdict's line.
+enum ReminderCardShape: String, CaseIterable, Sendable {
+  case byYou, byTheManager, withACondition, withoutAnInterval, byTheManagerWithAConditionAndNoInterval
+
+  static let remindAt: Int64 = 50_000_000
+
+  var byYou: Bool { self == .byYou || self == .withACondition || self == .withoutAnInterval }
+
+  var pause: Pause {
+    let merge = Wait(id: "w9", kind: .merge, pr: Wait.PullRequest(number: 123), created: 0)
+    let fiveDays = 5 * Attention.dayMs
+    switch self {
+    case .byYou: return pauseOf(reason: "waiting on the deploy", remindAt: Self.remindAt, remindAfter: fiveDays)
+    case .byTheManager:
+      return pauseOf(by: .claude, from: managerPauser, remindAt: Self.remindAt, remindAfter: fiveDays)
+    case .withACondition: return pauseOf(until: merge, remindAt: Self.remindAt, remindAfter: fiveDays)
+    case .withoutAnInterval: return pauseOf(reason: "waiting on the deploy", remindAt: Self.remindAt)
+    case .byTheManagerWithAConditionAndNoInterval:
+      return pauseOf(by: .claude, from: managerPauser, until: merge, remindAt: Self.remindAt)
+    }
+  }
 }
 
 extension BoardColumnTests {
@@ -1346,6 +1379,38 @@ extension BoardColumnTests {
     ])
     func aPRColumnStillWins(_ label: String, _ pr: PullRequest, _ column: BoardColumn) throws {
       #expect(try pausedPlace(pauseOf(), pr: pr).column == column, "\(label)")
+    }
+
+    /// The card and the verdict read the same rule, `Pause.due(now:)`, so their lines agree before and after the
+    /// reminder.
+    @Test(arguments: ReminderCardShape.allCases, [-1, 0, Attention.dayMs] as [Int64])
+    func theCardLineIsTheVerdictReason(_ shape: ReminderCardShape, _ offset: Int64) {
+      let (p, v) = pausedPlace(shape.pause, now: ReminderCardShape.remindAt + offset)
+
+      #expect(p.line == v.reason)
+    }
+
+    @Test(arguments: ReminderCardShape.allCases, [0, Attention.dayMs] as [Int64])
+    func aDueReminderIsInWaitingAndHeldByYou(_ shape: ReminderCardShape, _ offset: Int64) {
+      let (p, v) = pausedPlace(shape.pause, now: ReminderCardShape.remindAt + offset)
+
+      #expect(v.state == .needsYou)
+      #expect(p.column == .waiting)
+      #expect(p.holder == .you)
+    }
+
+    @Test(arguments: ReminderCardShape.allCases)
+    func beforeTheReminderTheCardIsHeldByWhoPaused(_ shape: ReminderCardShape) {
+      let (p, v) = pausedPlace(shape.pause, now: ReminderCardShape.remindAt - 1)
+
+      #expect(v.state == .waiting)
+      #expect(p.holder == (shape.byYou ? .you : .session))
+    }
+
+    @Test func aDueReminderCardShowsTheReminderLine() {
+      let (p, _) = pausedPlace(ReminderCardShape.byYou.pause, now: ReminderCardShape.remindAt)
+
+      #expect(p.line == "Reminder: still paused after 5d: paused by you: waiting on the deploy")
     }
   }
 }

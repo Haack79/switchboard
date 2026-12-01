@@ -510,7 +510,7 @@ public enum Triage {
     guard var item = live else { return nil }
     if let list = facts.decisionList, item.source != .card { item.decisions = list.decisions }
     // The last reply of a held item comes from the clarifying turn, which the hold hides.
-    if !verdict.removalFailed, !verdict.savedAtAsk { addReplyAsk(facts, to: &item) }
+    if !verdict.removalFailed, !verdict.savedAtAsk, verdict.pauseDue == nil { addReplyAsk(facts, to: &item) }
     for i in item.drafts.indices {
       // Only the session's own card names a target. The model's summary reads text that can quote PR comments.
       if item.source == .session {

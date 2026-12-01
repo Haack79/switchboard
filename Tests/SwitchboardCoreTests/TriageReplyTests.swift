@@ -614,6 +614,28 @@ private let decision = PendingDecision(
     #expect(!hasAsk(built))
     #expect(built.options == v.options)
   }
+
+  /// A due pause's item is about the pause, so claude's last reply before the pause adds no question to it.
+  @Test func aDuePauseGetsNoQuestion() throws {
+    let s = pausedSession(pauseOf(reason: "waiting on the deploy", remindAt: 5, remindAfter: 5 * Attention.dayMs))
+    let f = try depotFacts(try replyFixture("rule-hides-question"))
+    let v = Attention.evaluate(s, f, now: 10)
+    try #require(v.pauseDue == .reminder, "\(v.state) \(v.reason)")
+
+    let built = try #require(Triage.item(f, v, kind: .work))
+
+    #expect(!hasAsk(built))
+  }
+
+  /// Risk 4 of the plan: a due pause must not start a triage summary, which would call a model.
+  @Test func aDuePauseNeedsNoSummary() throws {
+    let s = pausedSession(pauseOf(reason: "waiting on the deploy", remindAt: 5, remindAfter: 5 * Attention.dayMs))
+    let f = try depotFacts(try replyFixture("rule-hides-question"))
+    let v = Attention.evaluate(s, f, now: 10)
+    try #require(v.pauseDue == .reminder, "\(v.state) \(v.reason)")
+
+    #expect(!Triage.needsSummary(f, v))
+  }
 }
 
 // MARK: Options that the rule already has

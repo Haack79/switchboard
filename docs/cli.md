@@ -45,6 +45,8 @@ sb issue <session> --clear
 sb done <session>
 sb pause <session> --reason "free CPU" --until "#1190"   # stops claude and holds its messages until #1190 merges or you resume it
 sb pause <group> --until 2h  # pauses each session in the group; --group <group> when a session has the same name
+sb pause <session> --reason "waiting on the deploy" --remind-after 5d   # moves it to Needs you in 5 days; it stays paused and its messages stay held
+sb pause <session> --remind-again 1d   # moves a paused session's reminder; --clear-reminder clears it
 sb resume <session>          # starts it again with the pause's message, then the messages that waited
 sb rm <session>              # stops claude and forgets the session; the folder and transcript stay
 sb rm <session> --worktree   # also deletes its worktree

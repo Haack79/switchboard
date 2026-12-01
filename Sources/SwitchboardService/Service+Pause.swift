@@ -15,25 +15,54 @@ extension Service {
   }
 
   /// Pauses the session or each session of the group that the request names. One session returns its summary.
-  /// A group returns a `PauseReport`. The condition is read once, before anything is paused.
+  /// A group returns a `PauseReport`. The condition is read once, before anything is paused. `remindAfter` works
+  /// on one session only, because each member of a group would raise its own reminder.
   func pauseRequest(_ args: JSON) throws -> JSON {
     let target = try pauseTarget(args)
     let (by, from) = try asker(args)
     let reason = try Pause.cleanReason(args["reason"]?.string)
     let message = args["message"]?.string.flatMap(nonBlank)
+    let remindAfter = args["remindAfter"]?.string
     let now = nowMs()
     let condition = try args["until"]?.string.map { try Pause.parseUntil($0, now: now) }
     if let condition { try requireConditionInScope(condition, args) }
-    let pauseOne = { (id: String) in
-      try self.pause(id, by: by, from: from, reason: reason, message: message, condition: condition, now: now)
-    }
     switch target {
     case .session(let id):
-      try pauseOne(id)
+      try pause(
+        id, by: by, from: from, reason: reason, message: message, condition: condition, remindAfter: remindAfter,
+        now: now)
       return try JSON(encoding: summary(id))
     case .group(let group):
-      return try JSON(encoding: pauseGroup(group, condition: condition, now: now, pauseOne))
+      if remindAfter != nil { throw APIError("--remind-after works on one session, not a group") }
+      return try JSON(
+        encoding: pauseGroup(group, condition: condition, now: now) {
+          try self.pause(
+            $0, by: by, from: from, reason: reason, message: message, condition: condition, remindAfter: nil, now: now)
+        })
     }
+  }
+
+  /// The `pause-reminder` request, which sets the reminder of a paused session to `at`, a time that
+  /// `Wait.parseTime` reads, or clears it with `clear`. It changes nothing else about the pause.
+  func pauseReminderRequest(_ args: JSON) throws -> JSON {
+    let id = try lookup(args)
+    guard var pause = entries[id]!.session.pause else { throw APIError("\(entries[id]!.session.name) isn't paused") }
+    let at = args["at"]?.string
+    let clear = args["clear"]?.bool == true
+    guard (at == nil) == clear else { throw APIError("pause-reminder takes at or clear, and not both") }
+    var data: [String: JSON] = ["by": .string(try Author(parsing: args["by"]?.string).rawValue)]
+    if let at {
+      let reminder = try Pause.parseReminder(at, flag: "--remind-again", until: pause.until, now: nowMs())
+      (pause.remindAt, pause.remindAfter) = (reminder.at, reminder.after)
+      data["at"] = .number(Double(reminder.at))
+    } else {
+      (pause.remindAt, pause.remindAfter) = (nil, nil)
+      data["clear"] = true
+    }
+    try update(id) { $0.pause = pause }
+    setClaudeDeadMessage(id, Service.pausedPaneMessage(pause))
+    record(id, "pause-reminder", .object(data))
+    return try JSON(encoding: summary(id))
   }
 
   /// Pauses each work session of the group that has started, isn't marked done, and isn't paused. It refuses a
@@ -78,10 +107,12 @@ extension Service {
   }
 
   /// Pauses one session. It refuses a session that hasn't started, a session that pauses itself, Claude pausing
-  /// a Manager conversation or a group chat, and a session on a host that sbd can't read. A second pause replaces
-  /// who paused, the reason, the condition, and the message, and keeps `since`.
+  /// a Manager conversation or a group chat, a session on a host that sbd can't read, and a reminder that
+  /// `Pause.parseReminder` refuses. A second pause replaces who paused, the reason, the condition, the message, and
+  /// the reminder, and keeps `since`.
   private func pause(
-    _ id: String, by: Author, from: String?, reason: String?, message: String?, condition: WaitRequest?, now: Int64
+    _ id: String, by: Author, from: String?, reason: String?, message: String?, condition: WaitRequest?,
+    remindAfter: String?, now: Int64
   ) throws {
     let session = entries[id]!.session
     try refuseNotStarted(session)
@@ -95,9 +126,10 @@ extension Service {
     let until = try condition.map {
       try $0.makeWait(id: shortId("w", taken: waitIds(id)), waiter: id, now: now, findSession: waitTarget)
     }
+    let reminder = try remindAfter.map { try Pause.parseReminder($0, flag: "--remind-after", until: until, now: now) }
     let pause = Pause(
       by: by, from: from.map(pauser), reason: reason, since: session.pause?.since ?? now, until: until,
-      message: message)
+      message: message, remindAt: reminder?.at, remindAfter: reminder?.after)
     try update(id) { $0.pause = pause }
     entries[id]?.queuedSince = nil
     entries[id]?.queuedTrigger = nil
