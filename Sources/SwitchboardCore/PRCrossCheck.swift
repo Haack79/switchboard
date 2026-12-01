@@ -71,21 +71,31 @@ public enum PRCrossCheck {
       note(prs)
       return prs
     }
-    /// The blocked PRs that an option's text asks to merge, or the question's when the text names no PR. Empty when
-    /// the text says no.
-    func acting(_ text: String, question: [KnownPR]) -> [KnownPR] {
-      let own = refs(in: text)
-      let prs = own.isEmpty ? question : known(own, in: text)
+    /// The blocked PRs that an option asks to merge, or the question's when the option names no PR. An option that
+    /// names only PRs from the question takes those. Empty when the label says no. The PRs get a callout either way.
+    func acting(_ label: String, _ message: String?, question: [KnownPR]) -> [KnownPR] {
+      let text = [label, message ?? ""].joined(separator: "\n")
+      let named = refs(in: text)
+      let prs: [KnownPR]
+      if named.isEmpty {
+        prs = question
+      } else if matches(mergeVerb, text) {
+        prs = known(named, in: text)
+      } else {
+        prs = question.filter { q in
+          named.contains { r in (r.repository ?? repo).map { q.same(repo: $0, number: r.number) } ?? false }
+        }
+      }
       note(prs)
-      return matches(negation, text) ? [] : prs
+      return matches(negation, label) ? [] : prs
     }
     func note(_ prs: [KnownPR]) {
       for pr in prs where !blocked.contains(where: { $0.same(repo: pr.repo, number: pr.number) }) { blocked.append(pr) }
     }
-    let title = asked(item.title)
+    let titlePRs = asked(item.title)
     for i in item.options.indices {
       let option = item.options[i]
-      var prs = acting([option.label, option.message ?? ""].joined(separator: "\n"), question: title)
+      var prs = acting(option.label, option.message, question: titlePRs)
       if option.action == .merge, let own, !own.blockers.isEmpty,
         !prs.contains(where: { $0.same(repo: own.repo, number: own.number) })
       {
@@ -94,19 +104,19 @@ public enum PRCrossCheck {
       }
       guard !prs.isEmpty else { continue }
       item.options[i].recommended = false
-      item.options[i].caution = prs.map { Self.title($0, repo: repo) }.joined(separator: "; ")
+      item.options[i].caution = prs.map { title($0, repo: repo) }.joined(separator: "; ")
     }
     for d in item.decisions.indices {
       let question = asked(item.decisions[d].question)
       for o in item.decisions[d].options.indices
-      where !acting(item.decisions[d].options[o].label, question: question).isEmpty {
+      where !acting(item.decisions[d].options[o].label, nil, question: question).isEmpty {
         item.decisions[d].options[o].recommended = false
       }
     }
     item.callouts += blocked.map { pr in
       var body = "GitHub showed this at Switchboard's last check. It can differ from what the reply says."
       if let owner = pr.owner { body += " It is \(owner)'s PR." }
-      return Callout(kind: .warning, title: Self.title(pr, repo: repo), body: body)
+      return Callout(kind: .warning, title: title(pr, repo: repo), body: body)
     }
   }
 

@@ -203,6 +203,25 @@ private func mergeDecision(_ question: String, options: [PendingDecision.Option]
     #expect(result.options[1] == no)
   }
 
+  @Test func anOptionThatNamesOnlyTheTitlesPRWithoutAVerbTakesTheTitlesMerge() {
+    let item = crossItem(title: "Enqueue #144914?", options: [choice("Yes, go ahead with #144914")])
+
+    let result = checked(item, others: [known()])
+
+    #expect(result.options[0].recommended == false)
+    #expect(result.options[0].caution == reviewAndConflictCaution)
+  }
+
+  @Test(arguments: ["Yes, enqueue #144914 and wait for it to land", "Yes, merge #144914, it has no conflicts"])
+  func aNegationWordInTheMessageDoesNotKeepAYesRecommended(message: String) {
+    let item = crossItem(options: [choice("Yes", message: message)])
+
+    let result = checked(item, others: [known()])
+
+    #expect(result.options[0].recommended == false)
+    #expect(result.options[0].caution == reviewAndConflictCaution)
+  }
+
   @Test func aTitleWithoutAMergeVerbLendsNothing() {
     let item = crossItem(title: "Look at #144914?", options: [choice("Yes")])
 
