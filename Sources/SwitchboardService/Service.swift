@@ -75,8 +75,8 @@ public final class Service {
     var queuedSince: Int64?
     /// What caused the queued start. It is set and cleared with `queuedSince`.
     var queuedTrigger: LaunchTrigger?
-    /// Set when a queued start runs, until claude's next turn starts or claude exits. While the start's message
-    /// waits for its paste, the session keeps the queued start's place in Waiting.
+    /// Whether the last start of claude ran from the live cap's queue. While that start's message waits for its
+    /// paste, the session stays in Waiting.
     var startedFromQueue = false
     /// When the user opened the stopped session, which starts it ahead of
     /// every queued start. A start of claude clears it.
@@ -124,10 +124,6 @@ public final class Service {
 
   /// How long a message counts as in flight without its UserPromptSubmit.
   static let inFlightMs: Int64 = 10_000
-
-  /// The events that say claude exited.
-  static let exitEvents: Set<String> = ["SessionEnd", "stopped", "exited"]
-
   /// A message that sbd pasted or launched claude with, which claude has not confirmed.
   struct InFlight: Equatable {
     /// When sbd started the paste or the launch. A paste's callback finds its own message by it.
@@ -1125,7 +1121,6 @@ public final class Service {
       e.facts.apply(event)
       if e.skillBypass == .turn, Service.endsSkillBypass(event) { e.skillBypass = nil }
       let verdict = Attention.track(e.session, &e.facts, now: event.t, stateOf: lastState)
-      if e.facts.turnRunning || Service.exitEvents.contains(event.kind) { e.startedFromQueue = false }
       e.events += 1
       entries[id] = e
       // A reply can decide the state after its turn ended, as when a
@@ -1612,6 +1607,7 @@ public final class Service {
     // through the host's wrapper. This Mac's trust file and groups do not apply.
     let local = try requireStartable(id).host == nil
     entries[id]?.jumpedAt = nil
+    entries[id]?.startedFromQueue = false
     if local {
       moveToGroupAccount(id)
       trustOwnFolder(id)

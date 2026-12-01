@@ -28,7 +28,7 @@ struct SettingsView: View {
 struct GeneralSettings: View {
   @EnvironmentObject var model: BoardModel
   /// The number in the cap field. It reaches sbd on Return or when the field loses focus, not on each keystroke.
-  @State private var capDraft = Config().liveCap ?? 1
+  @State private var capDraft = Config.defaultLiveCap
   @FocusState private var capFocused: Bool
 
   var body: some View {

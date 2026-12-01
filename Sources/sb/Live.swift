@@ -35,9 +35,9 @@ private func printCap(
   _ host: String?, cap: Int?, live: [LiveStatus.LiveSession], queued: [LiveStatus.QueuedStart]
 ) {
   let site = host.map { "\($0): " } ?? ""
-  let count = cap.map { "\(live.count) of \($0)" } ?? "\(live.count)"
   let limit = cap == nil ? ", no cap" : ""
-  print("\(site)\(count) claude processes live\(limit), \(queued.count) queued".printable)
+  print(
+    "\(site)\(LiveStatus.count(live.count, of: cap)) claude processes live\(limit), \(queued.count) queued".printable)
   for s in live {
     let process = s.stopping == true ? "stopping" : s.pid.map { "pid \($0)" } ?? "starting"
     print("  \(s.name)  \(process)  \(s.state.title)\(entry(s.priority))".printable)

@@ -50,6 +50,14 @@ import Testing
     #expect(try !Self.startsTurn(Self.entry(["hello"], queued: false, startedFromQueue: true, launch: launch)))
   }
 
+  /// The message of a claude that exited waits for the next launch, which a hold would hide.
+  @Test func theMessageOfAStartThatExitedStopsCounting() throws {
+    var e = Self.entry(["hello"], queued: false, startedFromQueue: true, launch: Self.now - 2_000)
+    e.facts.lastExit = Self.now - 1_000
+
+    #expect(try !Self.startsTurn(e))
+  }
+
   @Test func aMessageToASessionThatDidNotQueueStartsNoHold() throws {
     #expect(try !Self.startsTurn(Self.entry(["hello"], queued: false, launch: Self.now - 1_000)))
   }

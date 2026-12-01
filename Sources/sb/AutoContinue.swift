@@ -17,7 +17,7 @@ func autoContinue(_ a: Args) {
   }
   let status = decode(result, as: AutoContinueStatus.self)
   print("auto-continue is \(status.enabled ? "on" : "off")")
-  let running = status.liveCap.map { "\(status.live) of \($0)" } ?? "\(status.live)"
+  let running = LiveStatus.count(status.live, of: status.liveCap)
   print(
     "sends \"\(status.message)\" after \(status.quietSeconds) s untouched, at most \(status.perHour) times an hour per session, with \(running) claude processes running"
       .printable)

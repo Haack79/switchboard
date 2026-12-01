@@ -35,8 +35,7 @@ extension Service {
   func queuedReason(_ id: String, onHost host: String?) -> String {
     let site = host.map { " on \($0)" } ?? ""
     let place = queuedOrder(onHost: host).firstIndex(of: id).map { ", \(Service.ordinal($0 + 1)) in line" } ?? ""
-    let cap = liveCap(onHost: host).map { " of \($0)" } ?? ""
-    return "queued: \(liveCount(onHost: host))\(cap) live\(site)\(place)"
+    return "queued: \(LiveStatus.count(liveCount(onHost: host), of: liveCap(onHost: host))) live\(site)\(place)"
   }
 
   static func ordinal(_ n: Int) -> String {
@@ -48,10 +47,12 @@ extension Service {
   /// for the paste after that start ran. A built-in command such as `/compact` starts no turn. A claude that hangs
   /// before it takes the message stops counting after `launchPromptWindowMs`, so the session does not hide.
   func messageStartsTurn(_ e: Entry, now: Int64) -> Bool {
-    let turnMessage = e.pending.contains { !SlashCommand.isBuiltIn(prompt: $0.text) }
-    if e.queuedSince != nil { return turnMessage }
-    guard e.startedFromQueue, now - (e.facts.lastLaunch ?? 0) < SessionFacts.launchPromptWindowMs else { return false }
-    return turnMessage || e.inFlight != nil
+    func turnMessage() -> Bool { e.pending.contains { !SlashCommand.isBuiltIn(prompt: $0.text) } }
+    if e.queuedSince != nil { return turnMessage() }
+    guard e.startedFromQueue, let launch = e.facts.lastLaunch, now - launch < SessionFacts.launchPromptWindowMs,
+      (e.facts.lastExit ?? 0) < launch
+    else { return false }
+    return e.inFlight != nil || turnMessage()
   }
 
   /// The session, when its folder exists, its claude is stopped, it isn't paused, no `rm` is removing it,
@@ -145,11 +146,12 @@ extension Service {
   }
 
   /// The site's queued starts in the order in which they get a slot. A start on a host that sbd can't read isn't
-  /// in the plan, so it waits after the others.
-  func queuedOrder(onHost host: String?) -> [String] {
-    let planned = LivePlan.order(plannedStarts(onHost: host)).map(\.session)
+  /// in the plan. It waits after the others. `planned` is the live plan's order when the caller has it.
+  func queuedOrder(onHost host: String?, planned: [String]? = nil) -> [String] {
+    let planned = planned ?? LivePlan.order(plannedStarts(onHost: host)).map(\.session)
+    let inPlan = Set(planned)
     let rest = entries.values.filter {
-      $0.queuedSince != nil && $0.session.host == host && !planned.contains($0.session.id)
+      $0.queuedSince != nil && $0.session.host == host && !inPlan.contains($0.session.id)
     }.sorted { ($0.queuedSince!, $0.session.id) < ($1.queuedSince!, $1.session.id) }.map(\.session.id)
     return planned + rest
   }
@@ -240,7 +242,7 @@ extension Service {
     }
     func queued(_ host: String?) -> [LiveStatus.QueuedStart] {
       let plan = livePlan(onHost: host, now: now)
-      return queuedOrder(onHost: host).map { id in
+      return queuedOrder(onHost: host, planned: plan.order).map { id in
         let e = entries[id]!
         var s = LiveStatus.QueuedStart(session: id, name: e.session.name, since: e.queuedSince!)
         s.priority = livePriorityEntry(e)

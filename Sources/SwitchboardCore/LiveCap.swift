@@ -56,6 +56,9 @@ public struct LiveStatus: Codable, Equatable, Sendable {
     self.queued = queued
     self.hosts = hosts
   }
+
+  /// The live count against the cap, such as `2 of 3`, or the count alone without a cap.
+  public static func count(_ live: Int, of cap: Int?) -> String { cap.map { "\(live) of \($0)" } ?? "\(live)" }
 }
 
 /// A remote host's cap, its sessions whose claude runs or is starting, and its starts that wait.
