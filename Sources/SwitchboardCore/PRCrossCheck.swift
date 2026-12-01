@@ -45,12 +45,16 @@ public enum PRCrossCheck {
     options: [.caseInsensitive])
   static let negation = try! NSRegularExpression(
     pattern: #"\b(?:no|not|never|hold|wait|skip|cancel|don['’]?t|won['’]?t)\b"#, options: [.caseInsensitive])
-  static let deferral = try! NSRegularExpression(pattern: #"\b(?:later|yet)\b"#, options: [.caseInsensitive])
+  static let deferral = try! NSRegularExpression(
+    pattern: #"\b(?:later|yet|can\s+wait)\b"#, options: [.caseInsensitive])
+  /// A label that answers yes to its question, such as "Yes, go ahead with #5".
+  static let affirmation = try! NSRegularExpression(
+    pattern: #"^\s*(?:yes|yeah|yep|ok|okay|sure|go ahead|do it)\b"#, options: [.caseInsensitive])
 
   /// Adds a warning callout for each PR that an option, a decision, or the title asks to merge while sbd's facts
   /// show a blocker. Each such option, unless it says no before its merge verb, loses its recommendation, and an
-  /// option of the item also gets a caution, so it is never the main option. An option that names no PR answers its
-  /// question, so it takes the question's PRs. A merge action acts on `own`. A bare `#N` names a PR in `repo`.
+  /// option of the item also gets a caution, so it is never the main option. An option that names no PR, or starts with
+  /// yes, answers its question, so it takes the question's PRs. A merge action acts on `own`. A bare `#N` names a PR in `repo`.
   /// `lookup` gives what sbd knows of any other PR, or nil when it knows nothing. `list` is the stored copy of an
   /// open decision list, which the app shows in place of the item's decisions.
   public static func apply(
@@ -65,18 +69,23 @@ public enum PRCrossCheck {
     /// The blocked PRs that `refs` name, when `text` asks to merge.
     func known(_ refs: [Wait.PullRequest], in text: String) -> [KnownPR] {
       guard !refs.isEmpty, matches(mergeVerb, text) else { return [] }
-      return refs.compactMap { ref -> KnownPR? in
-        guard let target = ref.repository ?? repo else { return nil }
-        if let own, own.same(repo: target, number: ref.number) { return own }
-        return lookup(target, ref.number)
-      }.filter { !$0.blockers.isEmpty }
+      var prs: [KnownPR] = []
+      for ref in refs {
+        guard let target = ref.repository ?? repo, !prs.contains(where: { $0.same(repo: target, number: ref.number) })
+        else { continue }
+        let pr = own.flatMap { $0.same(repo: target, number: ref.number) ? $0 : nil } ?? lookup(target, ref.number)
+        if let pr { prs.append(pr) }
+      }
+      return prs.filter { !$0.blockers.isEmpty }
     }
     /// The blocked PRs that an option asks to merge. All of them get a callout. The result is empty when the label
     /// says no.
     func acting(_ label: String, _ message: String?, question: String) -> [KnownPR] {
       let text = [label, message ?? ""].joined(separator: "\n")
       let named = refs(in: text)
-      let prs = named.isEmpty ? known(refs(in: question), in: question + "\n" + text) : known(named, in: text)
+      // A yes answers the question, so it takes the question's PRs and verb even when it repeats a PR.
+      let answers = named.isEmpty || matches(affirmation, label)
+      let prs = answers ? known(refs(in: question) + named, in: question + "\n" + text) : known(named, in: text)
       note(prs)
       return declines(label) ? [] : prs
     }

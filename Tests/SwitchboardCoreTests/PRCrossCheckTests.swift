@@ -214,6 +214,24 @@ private func mergeDecision(_ question: String, options: [PendingDecision.Option]
     #expect(result.callouts.map(\.title) == [reviewAndConflictCaution])
   }
 
+  @Test func aYesThatRepeatsTheTitlesPRTakesTheTitlesMerge() {
+    let item = crossItem(title: "Enqueue #144914?", options: [choice("Yes, go ahead with #144914")])
+
+    let result = checked(item, others: [known()])
+
+    #expect(result.options[0].recommended == false)
+    #expect(result.options[0].caution == reviewAndConflictCaution)
+  }
+
+  @Test func aLabelThatPutsTheMergeOffKeepsItsRecommendation() {
+    let item = crossItem(options: [choice("Merging #144914 can wait")])
+
+    let result = checked(item, others: [known()])
+
+    #expect(result.options[0].recommended == true)
+    #expect(result.options[0].caution == nil)
+  }
+
   @Test func anOptionThatAsksToMergeTakesThePRFromATitleWithoutAVerb() {
     let item = crossItem(title: "Next step for #144914?", options: [choice("Enqueue it")])
 
