@@ -463,6 +463,13 @@ extension BoardColumnTests {
       #expect(try place(.waiting, pr: pr).column == .waiting)
     }
 
+    @Test(arguments: [nil, ReviewDecision.approved])
+    func headChangeRequestAskedAgainIsInReviewWhateverTheDecision(_ decision: ReviewDecision?) throws {
+      let pr = pr(rerequestedPR()) { $0.reviewDecision = decision }
+
+      #expect(try place(.waiting, pr: pr).column == .inReview)
+    }
+
     @Test func workingSessionWithARerequestedPRIsInProgress() throws {
       #expect(try place(.working, pr: rerequestedPR()).column == .inProgress)
     }
@@ -1701,8 +1708,9 @@ extension BoardColumnTests {
 
 extension BoardColumnTests {
   /// `Attention.openPR` asks the user to address a change request exactly when the Board holds the card for
-  /// it, and both name the same requesters. Each path runs for real on the same PR and is checked against
-  /// the case's holders, so the two agree.
+  /// it, and both name the same requesters. The exception is a PR that asks each head requester to review
+  /// again: the Board puts it In review, and `openPR` still asks. Each path runs for real on the same PR and
+  /// is checked against the case's holders, so the two agree.
   @Suite struct ChangeRequestHoldParity {
     private func openPRReason(_ pr: PullRequest) throws -> String? {
       Attention.openPR(facts([try prEvent(10, pr)]))?.reason
@@ -1733,6 +1741,13 @@ extension BoardColumnTests {
       } else {
         #expect(p.column == .inReview, "\(p)")
       }
+    }
+
+    @Test func aPRWhoseRequestersAreAskedAgainIsInReviewWhileOpenPRStillAsks() throws {
+      let pr = rerequestedPR()
+
+      #expect(try place(.waiting, pr: pr).column == .inReview)
+      #expect(try openPRReason(pr)?.hasPrefix("address") == true)
     }
 
     /// Guards against a table in which every case lands on the same side.

@@ -366,10 +366,10 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// Whether the PR asks again for a review from each reviewer whose change
   /// request is on the head commit. GitHub removes a reviewer from
   /// `reviewRequests` when they submit a review. A requester in the list was
-  /// therefore asked after their newest review. Logins match as
-  /// `Wait.sameLogin` matches them. False when no verdict on the head commit
-  /// requests changes or when the poll did not read the review requests.
-  var changesRerequested: Bool {
+  /// therefore asked after their newest review. False when no verdict on the
+  /// head commit requests changes or when the poll did not read the review
+  /// requests.
+  var changeRequestersAskedAgain: Bool {
     let requested = changesRequestedOnHead
     guard !requested.isEmpty, let asked = reviewRequests else { return false }
     return requested.allSatisfy { r in asked.contains { Wait.sameLogin($0, r) } }
