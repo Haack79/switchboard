@@ -35,11 +35,11 @@ private func summaryText(_ item: TriageItem) -> String {
 @Suite struct InboxDivergenceTests {
   @Test func theSessionsOfferLeadsTheItemOverAFailedDepotRun() throws {
     let f = try reviewDoneOnAFailedStackedPR()
-    let item = try #require(item(f, now: 10))
-    #expect(summaryText(item).contains("Want me to start on the fixes?"))
+    let built = try #require(item(f, now: 10))
+    #expect(summaryText(built).contains("Want me to start on the fixes?"))
     withKnownIssue("D1, D4: Stage 2 builds the item from the reply") {
-      #expect(item.source != .rule)
-      #expect(item.kind == .approval)
+      #expect(built.source != .rule)
+      #expect(built.kind == .approval)
     }
     withKnownIssue("D3: Stage 2 gives the item one set of buttons") {
       #expect(!auditChecks(f).contains(.mixedButtons))
@@ -115,9 +115,9 @@ private func summaryText(_ item: TriageItem) -> String {
       event("UserPromptSubmit", 2, ["prompt": "<task-notification>the job ended</task-notification>"]),
       stop(3, 3, "The tests passed."),
     ])
-    let item = try #require(item(f, now: 10))
+    let built = try #require(item(f, now: 10))
     withKnownIssue("D10: Stage 5 keeps the ask across a job-report turn") {
-      #expect(summaryText(item).contains("Which database should I use"))
+      #expect(summaryText(built).contains("Which database should I use"))
     }
   }
 
@@ -127,10 +127,10 @@ private func summaryText(_ item: TriageItem) -> String {
       stop(1, 2, "Pushed. CI is running.\n\nWant me to merge it when CI is green?"), triageEvent(1),
       try prEvent(101, samplePR(checks: "FAILURE")),
     ])
-    let item = try #require(item(f, now: 200))
-    try #require(item.source == .summary)
+    let built = try #require(item(f, now: 200))
+    try #require(built.source == .summary)
     withKnownIssue("D11: Stage 5 records the PR line that a summary saw") {
-      #expect(item.callouts.contains { $0.title.hasPrefix("PR changed since this summary") })
+      #expect(built.callouts.contains { $0.title.hasPrefix("PR changed since this summary") })
     }
   }
 
@@ -139,9 +139,9 @@ private func summaryText(_ item: TriageItem) -> String {
       event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, proseQuestion), triageEvent(1),
       try prEvent(101, depotPR()),
     ])
-    let item = try #require(item(f, now: 200))
+    let built = try #require(item(f, now: 200))
     withKnownIssue("D12: Stage 2 keeps the summary under a rule") {
-      #expect(item.summary == "It asks which one.")
+      #expect(built.summary == "It asks which one.")
     }
   }
 
