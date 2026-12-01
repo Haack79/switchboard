@@ -27,8 +27,8 @@ func sampleReadyForReview(
   Verdict(state: .readyForReview, reason: "#42; \(review), \(checks)" + (waiting.map { "; \($0)" } ?? ""))
 }
 
-func sampleVerdict(_ author: String, _ state: String, on commit: String? = nil) -> Review {
-  Review(author: author, state: state, submittedAt: "2026-10-25T00:00:00Z", commit: commit)
+func sampleVerdict(_ author: String, _ state: String, on commit: String? = nil, bot: Bool? = nil) -> Review {
+  Review(author: author, state: state, submittedAt: "2026-10-25T00:00:00Z", commit: commit, bot: bot)
 }
 
 @Suite struct PullRequestTests {
@@ -292,5 +292,140 @@ func sampleVerdict(_ author: String, _ state: String, on commit: String? = nil) 
   @Test func oneRunningCheckRunsAListThatOtherwisePasses() {
     let contexts = [Self.run("COMPLETED", "SUCCESS"), Self.status("pending")]
     #expect(ChecksRollup(contexts: contexts) == .running)
+  }
+}
+
+// MARK: Change requests on the head and on older commits
+
+extension PullRequestTests {
+  /// A verdict is on the head when its commit is nil or the head. A change request on another commit is stale.
+  @Suite struct ChangeRequestCommits {
+    @Test(arguments: [
+      ("the head commit", samplePRHead as String?, true), ("no commit", nil, true), ("an older commit", "older", false),
+      ("an empty commit", "", false),
+    ])
+    func aRequestIsOnTheHeadOrStaleByItsCommit(_ label: String, _ commit: String?, _ onHead: Bool) {
+      let pr = samplePR(verdicts: [sampleVerdict("bob", "CHANGES_REQUESTED", on: commit)])
+
+      #expect(pr.changesRequestedOnHead == (onHead ? ["bob"] : []), "\(label)")
+      #expect(pr.staleChangeRequesters == (onHead ? [] : ["bob"]), "\(label)")
+    }
+
+    @Test func everyRequesterIsOnTheHeadOrStaleOrABot() {
+      let pr = samplePR(verdicts: [
+        sampleVerdict("alex", "CHANGES_REQUESTED", on: samplePRHead),
+        sampleVerdict("bob", "CHANGES_REQUESTED", on: "older"),
+        sampleVerdict("codex", "CHANGES_REQUESTED", on: "older", bot: true),
+      ])
+
+      #expect(Set(pr.changesRequestedBy) == Set(pr.changesRequestedOnHead + pr.staleChangeRequesters + ["codex"]))
+    }
+
+    @Test func headRequestersComeOutSorted() {
+      let pr = samplePR(verdicts: [
+        sampleVerdict("zoe", "CHANGES_REQUESTED", on: samplePRHead),
+        sampleVerdict("alex", "CHANGES_REQUESTED", on: nil),
+      ])
+
+      #expect(pr.changesRequestedOnHead == ["alex", "zoe"])
+    }
+
+    @Test func staleRequestersComeOutSorted() {
+      let pr = samplePR(verdicts: [
+        sampleVerdict("zoe", "CHANGES_REQUESTED", on: "older"),
+        sampleVerdict("alex", "CHANGES_REQUESTED", on: "older2"),
+      ])
+
+      #expect(pr.staleChangeRequesters == ["alex", "zoe"])
+    }
+
+    /// Nobody can ask a bot to review again.
+    @Test func aStaleBotIsNotAStaleRequester() {
+      let pr = samplePR(verdicts: [
+        sampleVerdict("posthog-security-review-bot", "CHANGES_REQUESTED", on: "older", bot: true)
+      ])
+
+      #expect(pr.staleChangeRequesters.isEmpty)
+    }
+
+    /// A bot's request on the head still holds the PR, as `Attention.openPR` counts it.
+    @Test func aBotOnTheHeadIsAHeadRequester() {
+      let pr = samplePR(verdicts: [sampleVerdict("codex", "CHANGES_REQUESTED", on: samplePRHead, bot: true)])
+
+      #expect(pr.changesRequestedOnHead == ["codex"])
+    }
+
+    @Test func anApprovalOnAnOlderCommitIsNotAStaleRequest() {
+      let pr = samplePR(verdicts: [sampleVerdict("alice", "APPROVED", on: "older")])
+
+      #expect(pr.staleChangeRequesters.isEmpty)
+    }
+
+    @Test(
+      arguments: [
+        (
+          "a head request", [sampleVerdict("alex", "CHANGES_REQUESTED", on: samplePRHead)],
+          ReviewDecision.changesRequested,
+          "changes requested by alex"
+        ),
+        (
+          "a request without a commit", [sampleVerdict("alex", "CHANGES_REQUESTED", on: nil)], .reviewRequired,
+          "changes requested by alex"
+        ),
+        (
+          "a head request and a stale one",
+          [
+            sampleVerdict("alex", "CHANGES_REQUESTED", on: samplePRHead),
+            sampleVerdict("bob", "CHANGES_REQUESTED", on: "older"),
+          ],
+          .changesRequested, "changes requested by alex"
+        ),
+        ("no verdict under CHANGES_REQUESTED", [], .changesRequested, "changes requested"),
+      ] as [(String, [Review], ReviewDecision, String)])
+    func theChangesRequestedLineNamesOnlyHeadRequesters(
+      _ label: String, _ verdicts: [Review], _ decision: ReviewDecision, _ line: String
+    ) {
+      #expect(samplePR(reviewDecision: decision, verdicts: verdicts).changesRequestedLine == line, "\(label)")
+    }
+
+    /// GitHub keeps CHANGES_REQUESTED after a push, so a stale request under it does not hold the PR.
+    @Test(arguments: [ReviewDecision.changesRequested, .reviewRequired])
+    func aStaleRequestAloneGivesNoChangesRequestedLine(_ decision: ReviewDecision) {
+      let pr = samplePR(reviewDecision: decision, verdicts: [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")])
+
+      #expect(pr.changesRequestedLine == nil)
+    }
+
+    /// A change-requesting verdict on any commit names the request, so the decision is not unnamed.
+    @Test(
+      arguments: [
+        ("no verdict under CHANGES_REQUESTED", [], ReviewDecision.changesRequested, true),
+        ("no verdict under REVIEW_REQUIRED", [], .reviewRequired, false),
+        (
+          "a stale request under CHANGES_REQUESTED", [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")],
+          .changesRequested, false
+        ),
+        (
+          "a head request under CHANGES_REQUESTED", [sampleVerdict("bob", "CHANGES_REQUESTED", on: samplePRHead)],
+          .changesRequested, false
+        ),
+        (
+          "only an approval under CHANGES_REQUESTED", [sampleVerdict("alice", "APPROVED", on: samplePRHead)],
+          .changesRequested, true
+        ),
+      ] as [(String, [Review], ReviewDecision, Bool)])
+    func changesRequestedIsUnnamedOnlyWhenNoVerdictRequestsChanges(
+      _ label: String, _ verdicts: [Review], _ decision: ReviewDecision, _ unnamed: Bool
+    ) {
+      #expect(samplePR(reviewDecision: decision, verdicts: verdicts).changesRequestedUnnamed == unnamed, "\(label)")
+    }
+
+    @Test func aStaleRequestAloneGivesNoHoldLine() {
+      let pr = samplePR(
+        reviewDecision: .changesRequested, verdicts: [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")],
+        checks: "SUCCESS")
+
+      #expect(pr.holdLine == nil)
+    }
   }
 }
