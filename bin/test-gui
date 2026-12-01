@@ -1268,12 +1268,13 @@ check_header() {
     [[ "$segments" == Inbox*,Board,Issues*,Loops* ]] || fail "the view picker's segments are not labeled $1: $segments"
     [ "${filter%x*}" -ge 60 ] || fail "the filter shows no label $1: it is $filter"
   }
-  # CI's macOS 26 build uses Liquid Glass, where DetailToolbarBackground draws nothing.
+  # CI's macOS 26 build uses Liquid Glass, where DetailToolbarBackground draws nothing. Every other macOS version
+  # draws the old design.
   toolbar_lines_up() {
     local bar header bar_x bar_y header_x header_top
     bar=$(app rect toolbar-background)
     result="the toolbar background spans $bar"
-    if [ "$macos_major" -le 26 ]; then [ "$bar" = none ]; return; fi
+    if [ "$bar" = none ]; then [ "$macos_major" -eq 26 ]; return; fi
     header=$(app rect session-header)
     result="$result, the session header spans $header"
     read -r bar_x bar_y _ _ <<<"$bar"
