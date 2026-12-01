@@ -98,25 +98,30 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     if (pr.queue?.isHeld == true && !pr.trunkWaitsOnReview) || pr.inMergeQueue == true { return .merging }
     guard !pr.ciFailed, pr.mergeable != .conflicting else { return nil }
     if pr.reviewSatisfied && !pr.checksRunning { return .approved }
-    // A branch that requires no review still waits on a reviewer whom someone asked.
+    // A branch that requires no review still waits on a reviewer whom someone
+    // asked, and on a person whose change request is on an older commit.
     let awaits =
       pr.needsReview == true
-      || (pr.needsReview == false && pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)
+      || (pr.needsReview == false && pr.reviewDecision == nil
+        && (pr.reviewRequests?.isEmpty == false || !pr.staleChangeRequesters.isEmpty))
     return awaits && pr.changesRequestedLine == nil ? .inReview : nil
   }
 
   /// Whether a review nudge quotes the PR's details, which it does for a PR
   /// In review. A re-review nudge quotes none.
   public static func wantsNudgeDetails(_ pr: PullRequest) -> Bool {
-    prColumn(pr) == .inReview
+    prColumn(pr) == .inReview && pr.rereview == nil
   }
 
-  /// The reviewers that the PR asks, as its code owner requests and
-  /// `requestedReviewers` name them, once each. A reviewer that both name keeps
-  /// the code owner form, which carries the `@` and a team's org.
+  /// The reviewers that the PR waits on, once each: its code owner requests,
+  /// `requestedReviewers`, and the people whose change request is on an older
+  /// commit. GitHub drops a reviewer from the requests once they review, so
+  /// only the change request names them. A reviewer that two sources name
+  /// keeps the first form, so a code owner request keeps the `@` and a team's org.
   static func reviewers(_ facts: SessionFacts) -> [String] {
     var seen = Set<String>()
-    return ((facts.pr?.codeOwnerRequests ?? []) + (facts.requestedReviewers ?? [])).filter { name in
+    let stale = facts.pr?.staleChangeRequesters ?? []
+    return ((facts.pr?.codeOwnerRequests ?? []) + (facts.requestedReviewers ?? []) + stale).filter { name in
       let bare = name.lowercased().drop { $0 == "@" }.split(separator: "/").last.map(String.init) ?? ""
       return seen.insert(bare).inserted
     }
@@ -125,8 +130,8 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
   /// What a Waiting card waits on and who holds it, from the first of these
   /// that applies: the oldest open wait, a dependency that holds the PR, a
   /// running background job, and the open PR's failed checks, conflict,
-  /// change request, or running checks. A `review`, `approval`, or `reply`
-  /// wait waits on a person, so it gives no holder.
+  /// change request on the head commit, or running checks. A `review`,
+  /// `approval`, or `reply` wait waits on a person, so it gives no holder.
   static func waitingOn(_ oldest: Wait?, _ facts: SessionFacts) -> (holder: BoardHolder?, line: String)? {
     if let wait = oldest {
       let holder: BoardHolder? =

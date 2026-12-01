@@ -39,19 +39,22 @@ private func placed(
   return s
 }
 
-/// A Waiting card whose change request the author answered at `repliedAt`. `reviewers` sets the
+/// A card in `column` whose change request the author answered at `repliedAt`. sbd puts it in Waiting
+/// when the request is on the head commit and In review when it is on an older one. `reviewers` sets the
 /// placement's reviewers, which sbd leaves nil in Waiting, so a test can show they are not what decides.
 private func rereviewCard(
-  repliedAt: Int64, rereviewers: [String] = ["mariusandra"], since: Int64 = now - 3 * day,
-  reviewers: [String]? = nil, pr: PRSummary = nudgePR(), state: AttentionState = .waiting, id: String = "s1"
+  repliedAt: Int64, rereviewers: [String] = ["mariusandra"], column: BoardColumn = .waiting,
+  since: Int64 = now - 3 * day, reviewers: [String]? = nil, pr: PRSummary = nudgePR(),
+  state: AttentionState = .waiting, id: String = "s1"
 ) -> SessionSummary {
   var withRereview = pr
   withRereview.rereview = Rereview(reviewers: rereviewers, repliedAt: repliedAt)
   var s = needsItem(id, state: state)
   s.pr = withRereview
+  let waiting = column == .waiting
   s.board = BoardPlacement(
-    column: .waiting, since: since, line: "changes requested by \(englishList(rereviewers))", holder: .you,
-    reviewers: reviewers)
+    column: column, since: since, line: waiting ? "changes requested by \(englishList(rereviewers))" : nil,
+    holder: waiting ? .you : nil, reviewers: reviewers)
   return s
 }
 
@@ -455,7 +458,7 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
     }
 
     @Test(arguments: [BoardColumn.inProgress, .approved, .merging, .done])
-    func neverShowsOutsideWaiting(_ column: BoardColumn) {
+    func neverShowsOutsideWaitingAndInReview(_ column: BoardColumn) {
       var s = rereviewCard(repliedAt: now - 5 * hour)
       s.board?.column = column
 
@@ -473,6 +476,18 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
 
     @Test func theSessionsNudgeIsNilBeforeTheDelay() {
       #expect(Nudge.text(for: rereviewCard(repliedAt: now - 3 * hour), now: now) == nil)
+    }
+
+    @Test func showsOnAnInReviewCardFromFourHoursAfterTheReply() {
+      #expect(Nudge.shows(rereviewCard(repliedAt: now - 4 * hour, column: .inReview, since: now - minute), now: now))
+    }
+
+    /// The reply, not the time in review, starts the delay.
+    @Test func hidesOnAnInReviewCardBeforeFourHoursAfterTheReplyHoweverLongItWasInReview() {
+      #expect(!Nudge.shows(rereviewCard(repliedAt: now - 3 * hour, column: .inReview, since: now - 3 * day), now: now))
+      #expect(
+        !Nudge.shows(
+          rereviewCard(repliedAt: now - 4 * hour + minute, column: .inReview, since: now - 3 * day), now: now))
     }
   }
 
@@ -816,10 +831,12 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
       #expect(Nudge.teams(cards, now: now).first?.sessions.map(\.id) == ["a", "b"])
     }
 
-    /// A re-review card addresses people, even when its placement names the team.
+    /// A re-review card addresses people, even when its placement names the team. `teams` reads only In
+    /// review cards, so the card is In review.
     @Test func aReReviewCardIsLeftOut() {
       let rereview = rereviewCard(
-        repliedAt: now - 9 * hour, reviewers: ["@PostHog/team-hogql"], pr: nudgePR(number: 3), id: "rereview")
+        repliedAt: now - 9 * hour, column: .inReview, reviewers: ["@PostHog/team-hogql"], pr: nudgePR(number: 3),
+        id: "rereview")
       let cards = [
         reviewCard("a", number: 1, since: now - 2 * day), reviewCard("b", number: 2, since: now - day), rereview,
       ]
@@ -891,6 +908,9 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
       reviewCard("flags-done", number: 6, since: now - 3 * day, reviewers: ["@PostHog/team-flags"], state: .done),
       rereviewCard(
         repliedAt: now - 2 * day, reviewers: ["@PostHog/team-flags"], pr: nudgePR(number: 7), id: "flags-rereview"),
+      rereviewCard(
+        repliedAt: now - 2 * day, column: .inReview, reviewers: ["@PostHog/team-hogql", "mariusandra"],
+        pr: nudgePR(number: 12), id: "hogql-rereview"),
       reviewCard(
         "two-teams", number: 8, since: now - 3 * day, reviewers: ["@PostHog/team-hogql", "@PostHog/team-flags"]),
       reviewCard("hogql", number: 9, since: now - 2 * day, reviewers: ["@PostHog/team-hogql"]),
@@ -979,6 +999,102 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
     ])
     func showsOnlyWhileTheTextDiffersFromTheGenerated(_ text: String, _ generated: String, _ shows: Bool) {
       #expect(NudgeDraftView.showsReset(text: text, generated: generated) == shows)
+    }
+  }
+}
+
+// MARK: From sbd's placement of a real PR
+
+/// The PR author's login, and the times of a change request and the author's reply to it.
+private let prAuthor = "jzhu13"
+private let requestTime = "2026-11-14T08:53:58Z"
+private let replyTime = "2026-11-14T18:07:49Z"
+
+/// PR #1234, whose head moved past the commit that `login`'s change request is on. GitHub dropped the
+/// requester from the review requests when they reviewed. `replied` adds the author's thread reply.
+private func stalePR(
+  _ login: String = "mariusandra", bot: Bool? = nil, replied: Bool, codeOwners: [String]? = nil,
+  decision: ReviewDecision = .reviewRequired
+) -> PullRequest {
+  let request = Review(
+    author: login, state: "CHANGES_REQUESTED", submittedAt: requestTime, commit: "head1", bot: bot)
+  return PullRequest(
+    id: "PR_1234", number: 1234, url: url1234, repo: "PostHog/posthog", title: "Cache flag reads", headSha: "head2",
+    reviewDecision: decision, verdicts: [request],
+    reviews: [request] + (replied ? [Review(author: prAuthor, state: "COMMENTED", submittedAt: replyTime)] : []),
+    checks: "SUCCESS", reviewRequests: [], reviewDecisionRead: true, author: prAuthor, codeOwnerRequests: codeOwners)
+}
+
+/// The session as the app gets it: sbd's real placement of `pr`, and the summary of `pr`.
+private func boardSession(_ pr: PullRequest, id: String = "s1") -> SessionSummary {
+  var facts = SessionFacts()
+  facts.pr = pr
+  var s = needsItem(id, state: .waiting)
+  s.pr = PRSummary(pr)
+  s.board = BoardColumn.place(state: .waiting, stateSince: 0, waits: [], facts: facts, created: 0)
+  return s
+}
+
+extension NudgeTests {
+  /// The Board's placement and the nudge run for real on the same PR, so the re-review that `PRSummary`
+  /// carries and the card's column come from the code under test, not from a hand-built card.
+  @Suite struct FromThePlacement {
+    @Test(arguments: [ReviewDecision.reviewRequired, .changesRequested])
+    func anAnsweredStaleRequestIsInReviewAndDraftsTheReReview(_ decision: ReviewDecision) throws {
+      let s = boardSession(stalePR(replied: true, decision: decision))
+      let replied = try #require(s.pr?.rereview?.repliedAt)
+
+      #expect(s.board?.column == .inReview)
+      #expect(
+        Nudge.text(for: s, now: replied + 5 * hour)
+          == "@mariusandra could you take another look at #1234? Ready for a re-review (I replied to the feedback). \(url1234)"
+      )
+    }
+
+    @Test func anAnsweredStaleRequestHidesNudgeUntilFourHoursAfterTheReply() throws {
+      let s = boardSession(stalePR(replied: true))
+      let replied = try #require(s.pr?.rereview?.repliedAt)
+
+      #expect(!Nudge.shows(s, now: replied + 3 * hour))
+      #expect(Nudge.shows(s, now: replied + 4 * hour))
+    }
+
+    /// The code owner team is on the card, but the re-review addresses the requester alone.
+    @Test func anAnsweredStaleRequestBesideACodeOwnerTeamStillDraftsTheReReview() throws {
+      let s = boardSession(stalePR(replied: true, codeOwners: ["@PostHog/team-flags"]))
+      let replied = try #require(s.pr?.rereview?.repliedAt)
+
+      let text = try #require(Nudge.text(for: s, now: replied + 5 * hour))
+
+      #expect(text.hasPrefix("@mariusandra could you take another look at #1234?"), "\(text)")
+      #expect(!text.contains("team-flags"), "\(text)")
+    }
+
+    @Test func twoAnsweredStaleRequestsOnOneTeamGiveNoTeamNudge() throws {
+      let a = boardSession(stalePR(replied: true, codeOwners: ["@PostHog/team-flags"]), id: "a")
+      let b = boardSession(stalePR(replied: true, codeOwners: ["@PostHog/team-flags"]), id: "b")
+      let replied = try #require(a.pr?.rereview?.repliedAt)
+
+      #expect(Nudge.teams([a, b], now: replied + 5 * hour).isEmpty)
+    }
+
+    /// GitHub dropped the requester from the review requests, so only the card's stale requesters name them.
+    @Test func anUnansweredStaleRequestAsksTheRequesterToReview() throws {
+      let s = boardSession(stalePR(replied: false))
+
+      #expect(s.board?.column == .inReview)
+      #expect(Nudge.text(for: s, now: now) == "@mariusandra could you review #1234 (Cache flag reads)? \(url1234)")
+    }
+
+    /// PostHog/posthog#141718: the stale request is a bot's, so the nudge asks the code owner team alone.
+    @Test func aStaleBotRequestAsksTheCodeOwnerTeam() throws {
+      let s = boardSession(
+        stalePR("posthog-security-review-bot", bot: true, replied: true, codeOwners: ["@PostHog/team-feature-flags"]))
+
+      #expect(s.board?.column == .inReview)
+      #expect(
+        Nudge.text(for: s, now: now)
+          == "Could someone from @PostHog/team-feature-flags review #1234 (Cache flag reads)? \(url1234)")
     }
   }
 }

@@ -78,7 +78,7 @@ extension Attention {
         state: .needsYou, reason: oneLine("address the changes that \(names(current)) requested on \(n)"),
         options: [ask("Address the review", "Address the changes that \(names(current)) requested on \(n).")])
     }
-    if pr.changesRequestedBy.isEmpty && pr.reviewDecision == .changesRequested {
+    if pr.changesRequestedUnnamed {
       return Verdict(
         state: .needsYou, reason: "address the requested changes on \(n)",
         options: [ask("Address the review", "Address the requested changes on \(n).")])
