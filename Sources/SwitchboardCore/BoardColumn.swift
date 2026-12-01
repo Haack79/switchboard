@@ -98,12 +98,14 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     if pr.waitsOnTrunk || pr.inMergeQueue == true { return .merging }
     guard !pr.ciFailed, pr.mergeable != .conflicting else { return nil }
     if pr.reviewSatisfied && !pr.checksRunning { return .approved }
-    // A branch that requires no review still waits on a reviewer whom someone
-    // asked, and on a person whose change request is on an older commit.
+    // A PR whose rules need no more review still waits on a person whose
+    // change request is on an older commit. A branch that requires no review
+    // also waits on a reviewer whom someone asked.
     let awaits =
       pr.needsReview == true
-      || (pr.needsReview == false && pr.reviewDecision == nil
-        && (pr.reviewRequests?.isEmpty == false || !pr.staleChangeRequesters.isEmpty))
+      || (pr.needsReview == false
+        && (!pr.staleChangeRequesters.isEmpty
+          || (pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)))
     return awaits && pr.changesRequestedLine == nil ? .inReview : nil
   }
 

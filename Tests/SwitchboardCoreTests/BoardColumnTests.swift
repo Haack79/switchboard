@@ -1451,7 +1451,9 @@ extension BoardColumnTests {
     @Test func aStaleRequestKeepsAnApprovedPROutOfApproved() throws {
       let withStale = pr(approvedPR()) { $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")) }
 
-      #expect(try place(.waiting, pr: withStale).column != .approved)
+      let p = try place(.waiting, pr: withStale)
+
+      #expect(p.column == .inReview && p.line == "waits on bob" && p.holder == nil, "\(p)")
     }
 
     /// A branch that requires no review still waits on a person whose change request is on an older commit.

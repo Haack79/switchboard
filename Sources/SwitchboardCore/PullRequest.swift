@@ -319,9 +319,12 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// commit, or "changes requested" when GitHub's decision requests changes
   /// that no verdict names. nil when only requests on older commits remain,
   /// because the PR then waits for those reviewers.
-  var changesRequestedLine: String? {
-    let onHead = changesRequestedOnHead
-    if !onHead.isEmpty { return "changes requested by \(Attention.names(onHead))" }
+  var changesRequestedLine: String? { changesRequestedText(by: changesRequestedOnHead) }
+
+  /// "changes requested by X and Y" for a non-empty `requesters`, or "changes
+  /// requested" when GitHub's decision requests changes that no verdict names.
+  func changesRequestedText(by requesters: [String]) -> String? {
+    if !requesters.isEmpty { return "changes requested by \(Attention.names(requesters))" }
     return changesRequestedUnnamed ? "changes requested" : nil
   }
 
