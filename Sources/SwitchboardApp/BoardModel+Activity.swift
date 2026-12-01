@@ -58,13 +58,11 @@ extension BoardModel {
   /// A place counts once it stays on screen this long, so arrowing through the sidebar records only where the
   /// user stopped.
   static let settleMs: Int64 = 1000
-  /// The longest that a terminal wait polls sbd for claude to go live.
-  static let terminalWaitLimitMs: Int64 = 30_000
 
   func recordActivity(_ kind: String, session: String? = nil, at t: Int64 = nowMs(), _ data: [String: JSON]) {
     guard activity.enabled != false else { return }
     activity.buffer.append(ActivityEvent(t: t, kind: kind, session: session, data: .object(data)))
-    activity.buffer = Array(activity.buffer.suffix(ActivityState.bufferCap))
+    if activity.buffer.count > ActivityState.bufferCap { activity.buffer.removeFirst() }
   }
 
   /// Applies the switch that sbd reported. Turning off drops the events that waited for it.
@@ -142,7 +140,7 @@ extension BoardModel {
 
   // MARK: Navigation
 
-  /// Called each time `navigate` records a location. A push is the user's navigation. A replace counts only
+  /// `navigate` calls this each time it records a location. A push is the user's navigation. A replace counts only
   /// when a user entry point named it, because a refresh replaces the location too. The place counts once it
   /// stays on screen for `settleMs`.
   func noteNavigation(_ mode: NavRecord) {
@@ -196,7 +194,7 @@ extension BoardModel {
 
   /// Starts timing how long the session's terminals take to become usable: the terminals have attached and
   /// claude is live. The connection calls it once the selection rests. While claude isn't live, it asks sbd for the
-  /// session every 200 ms, for at most `terminalWaitLimitMs`.
+  /// session every 200 ms, for at most `ActivityKinds.terminalWaitLimitMs`.
   func beginTerminalWait(_ id: String) {
     guard activity.enabled == true, activity.terminalWaits[id] == nil else { return }
     let live = summary(id)?.live ?? false
@@ -205,7 +203,7 @@ extension BoardModel {
     if !live {
       let send = send
       wait.poll = Task { @MainActor in
-        while !Task.isCancelled, nowMs() - start < Self.terminalWaitLimitMs {
+        while !Task.isCancelled, nowMs() - start < ActivityKinds.terminalWaitLimitMs {
           try? await Task.sleep(nanoseconds: 200_000_000)
           let live = await Task.detached { (try? send("get", ["session": .string(id)]))?["live"]?.bool ?? false }
             .value
@@ -236,7 +234,7 @@ extension BoardModel {
     recordTerminalReady(id, wait, left: true)
   }
 
-  /// Records a wait whose claude didn't go live within `terminalWaitLimitMs`, and stops timing it.
+  /// Records a wait whose claude didn't go live within `ActivityKinds.terminalWaitLimitMs`, and stops timing it.
   func timeOutTerminalWait(_ id: String) {
     guard let wait = activity.terminalWaits.removeValue(forKey: id) else { return }
     recordTerminalReady(id, wait, left: false, timedOut: true)

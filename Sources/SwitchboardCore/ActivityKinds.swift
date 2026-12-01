@@ -32,6 +32,8 @@ public enum ActivityKinds {
   public static let inputs: Set<String> = ["key", "click", "mouse-button", "swipe", "launch", "other"]
   public static let commands = Set(ActivityCommand.allCases.map(\.rawValue))
   public static let appEvents: Set<String> = ["launch", "activate", "deactivate", "quit"]
+  /// The longest that the app waits for claude to go live before it records a terminal wait as timed out.
+  public static let terminalWaitLimitMs: Int64 = 30_000
 
   public static let fields: [String: [String: ActivityField]] = [
     "app": ["event": .oneOf(appEvents)],

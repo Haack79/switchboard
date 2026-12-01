@@ -62,11 +62,10 @@ extension Service {
   }
 
   /// Logs a message that the user wrote, while the log is on. The row holds a keyed hash of the normalized
-  /// text, so the report can count repeats without the text.
+  /// text, so the report can count repeats without the text. `text` leaves out the paths of attached images, which
+  /// differ on each send.
   func recordSendActivity(_ session: String?, _ text: String, via: String, _ delivery: Delivery?, targets: Int? = nil) {
     guard activityOn else { return }
-    // A message with images ends with the paths of their copies, which differ each time.
-    let text = session.flatMap { Attachments.split(text, folder: home.attachmentsFolder($0))?.text } ?? text
     do {
       var data: [String: JSON] = [
         "via": .string(via), "length": .number(Double(text.count)), "textHash": .string(try textHash(text)),
@@ -82,7 +81,7 @@ extension Service {
   /// Where a `send` request came from: the app's message field, the Inbox's reply, an Inbox option's canned
   /// text, or else the CLI.
   static func sendVia(_ via: String?) -> String {
-    ["field", "inbox", "option"].contains(via ?? "") ? via! : "cli"
+    via.flatMap { ["field", "inbox", "option"].contains($0) ? $0 : nil } ?? "cli"
   }
 
   /// The first 16 hex digits of an HMAC-SHA256 of the text, after the text is lowercased and each run of white

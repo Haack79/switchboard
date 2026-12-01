@@ -1763,7 +1763,7 @@ public final class Service {
       if author == .you, id == operatorID() { extra["reports"] = .array(list) }
     }
     let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
-    if author == .you { recordSendActivity(id, text, via: Self.sendVia(args["via"]?.string), delivery) }
+    if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
     if let session = entries[id]?.session, let pause = session.pause {

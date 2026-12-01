@@ -231,7 +231,7 @@ public struct ActivityReport: Codable, Equatable, Sendable {
       guard case .number(let ms)? = e.data["ms"] else { continue }
       let name =
         e.data["timedOut"]?.bool == true
-        ? "not ready after 30 s"
+        ? "not ready after \(ActivityKinds.terminalWaitLimitMs / 1000) s"
         : e.data["left"]?.bool == true ? "left before ready" : e.data["wasLive"]?.bool == true ? "live" : "stopped"
       groups[name, default: []].append(Int64(ms))
     }

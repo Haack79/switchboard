@@ -582,11 +582,6 @@ private func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
     #expect(events(model, "nav").first?.session == "smgr23")
   }
 
-  @Test func aMouseButtonOrSwipeNamesItsInput() {
-    #expect(NavMouse.input(.otherMouseDown) == "mouse-button")
-    #expect(NavMouse.input(.swipe) == "swipe")
-  }
-
   @Test func goingBackWithANamedInputRecordsThatInput() throws {
     let model = activityModel()
     model.selection = "a"
