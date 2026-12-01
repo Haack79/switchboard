@@ -182,13 +182,13 @@ private func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
     #expect(during == command.rawValue)
   }
 
-  @Test func aCommandThatDoesNotNavigateLeavesTheNavigationUnmarked() {
+  @Test func anyCommandMarksTheNavigationItStarts() {
     let model = activityModel()
-    var during: String? = "unset"
+    var during: String?
 
-    model.track(.stop) { during = model.activity.navVia }
+    model.track(.focusTerminal) { during = model.activity.navVia }
 
-    #expect(during == nil)
+    #expect(during == "command")
   }
 
   @Test func aNavCommandInsideAnotherNavigationKeepsTheOuterVia() {
@@ -292,18 +292,63 @@ private func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
     #expect(events(model, "nav").count == 1)
   }
 
-  @Test func aReplaceWithoutAViaRecordsNothing() {
+  @Test func aReplaceThatChangesThePlaceRecordsAuto() throws {
     let model = activityModel()
 
     model.navigate(.replace) { model.selection = "a" }
+    try settlePending(model)
+
+    #expect(events(model, "nav").last?.data["via"] == "auto")
+    #expect(events(model, "nav").last?.session == "a")
+  }
+
+  @Test func aReplaceThatKeepsTheRecordedPlaceRecordsNothing() throws {
+    let model = activityModel()
+    model.selection = "a"
+    try settlePending(model)
+
+    model.navigate(.replace) {}
 
     #expect(model.activity.pendingNav == nil)
-    #expect(events(model, "nav").isEmpty)
+    #expect(events(model, "nav").count == 1)
+  }
+
+  @Test func aRefreshWhileAPlaceSettlesKeepsItsVia() throws {
+    let model = activityModel()
+    model.withNavVia("search") { model.selection = "a" }
+    let pending = try #require(model.activity.pendingNav)
+
+    model.navigate(.replace) {}
+
+    #expect(model.activity.pendingNav?.token == pending.token)
+    try settlePending(model)
+    #expect(events(model, "nav").last?.data["via"] == "search")
+  }
+
+  @Test func turningTheLogOnRecordsThePlaceOnScreen() throws {
+    let model = activityModel()
+    model.activityEnabled(false)
+    model.selection = "a"
+
+    model.activityEnabled(true)
+    try settlePending(model)
+
+    #expect(events(model, "nav").map(\.session) == ["a"])
+    #expect(events(model, "nav").last?.data["via"] == "auto")
+  }
+
+  @Test func aCommandThatNavigatesRecordsCommand() throws {
+    let model = activityModel()
+
+    model.track(.newGroup, input: "key") { model.show(.board) }
+    try settlePending(model)
+
+    #expect(events(model, "nav").last?.data["via"] == "command")
   }
 
   @Test func navigationWhileTheLogIsOffRecordsNothing() {
     let model = appliedModel(["a"].map { needsItem($0) })
-    model.activity.enabled = false
+    model.activityEnabled(false)
 
     model.selection = "a"
 

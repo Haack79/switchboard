@@ -52,7 +52,10 @@ extension Service {
   func activityRecord(_ args: JSON) throws -> JSON {
     let events = try JSONCoding.convert(args["events"] ?? .array([]), to: [ActivityEvent].self)
     guard activityOn else { return ["stored": 0, "refused": .number(Double(events.count))] }
-    let accepted = events.filter { ActivityKinds.accepts($0) && $0.session.map { entries[$0] != nil } != false }
+    let now = nowMs()
+    let accepted = events.filter {
+      ActivityKinds.accepts($0, now: now) && $0.session.map { entries[$0] != nil } != false
+    }
     try store.transaction {
       for e in accepted {
         try store.append(activity: e)

@@ -168,7 +168,7 @@ public struct ActivityReport: Codable, Equatable, Sendable {
   private static func resumes(_ events: [ActivityEvent]) -> [ResumeTiming] {
     var byTrigger: [String: [Int64]] = [:]
     for e in events where e.kind == "resume.ready" {
-      guard let trigger = e.data["trigger"]?.string, case .number(let ms)? = e.data["ms"] else { continue }
+      guard let trigger = e.data["trigger"]?.string, let ms = e.data["ms"]?.int else { continue }
       byTrigger[trigger, default: []].append(Int64(ms))
     }
     return byTrigger.map { trigger, values in
@@ -228,7 +228,7 @@ public struct ActivityReport: Codable, Equatable, Sendable {
   private static func terminalReady(_ events: [ActivityEvent]) -> [ActivityTiming] {
     var groups: [String: [Int64]] = [:]
     for e in events where e.kind == "terminal.ready" {
-      guard case .number(let ms)? = e.data["ms"] else { continue }
+      guard let ms = e.data["ms"]?.int else { continue }
       let name =
         e.data["timedOut"]?.bool == true
         ? "not ready after \(ActivityKinds.terminalWaitLimitMs / 1000) s"

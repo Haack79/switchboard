@@ -65,9 +65,12 @@ extension BoardModel {
     if activity.buffer.count > ActivityState.bufferCap { activity.buffer.removeFirst() }
   }
 
-  /// Applies the switch that sbd reported. Turning off drops the events that waited for it.
+  /// Applies the switch that sbd reported. Turning off drops the events that waited for it. Turning on starts a
+  /// visit to the place on screen.
   func activityEnabled(_ enabled: Bool) {
+    let wasOff = activity.enabled == false
     activity.enabled = enabled
+    if enabled, wasOff { noteNavigation(.replace) }
     guard !enabled else { return }
     activity.settleTimer?.cancel()
     for wait in activity.terminalWaits.values { wait.poll?.cancel() }
@@ -114,8 +117,7 @@ extension BoardModel {
   func track(_ command: ActivityCommand, input: String? = nil, _ action: () -> Void) {
     let via = input ?? Self.input(NSApp?.currentEvent)
     recordActivity("command", ["name": .string(command.rawValue), "via": .string(via)])
-    guard let via = command.navVia else { return action() }
-    withNavVia(via, action)
+    withNavVia(command.navVia, action)
   }
 
   /// The input that an event came from. A launch hook runs with no current event.
@@ -140,21 +142,24 @@ extension BoardModel {
 
   // MARK: Navigation
 
-  /// `navigate` calls this each time it records a location. A push is the user's navigation. A replace counts only
-  /// when a user entry point named it, because a refresh replaces the location too. The place counts once it
-  /// stays on screen for `settleMs`.
+  /// `navigate` calls this each time it records a location. A push is the user's navigation. A replace that no
+  /// user entry point named is the app's own, such as a refresh that drops the selected session, and records
+  /// `auto`. The place counts once it stays on screen for `settleMs`.
   func noteNavigation(_ mode: NavRecord) {
     guard activity.enabled != false else { return }
-    let via = activity.navVia
-    guard mode == .push || via != nil else { return }
+    let via = activity.navVia ?? (mode == .push ? "list" : "auto")
     let place = activityPlace(location)
+    // A refresh replaces the location every second, and it must not restart a place that is still settling.
+    if mode == .replace, activity.navVia == nil, let pending = activity.pendingNav, place.isSame(as: pending.place) {
+      return
+    }
     if let recorded = activity.place, place.isSame(as: recorded) {
       activity.pendingNav = nil
       return
     }
     activity.navTokens += 1
     let token = activity.navTokens
-    activity.pendingNav = ActivityState.PendingNav(place: place, via: via ?? "list", t: nowMs(), token: token)
+    activity.pendingNav = ActivityState.PendingNav(place: place, via: via, t: nowMs(), token: token)
     activity.settleTimer?.cancel()
     activity.settleTimer = Task { @MainActor in
       try? await Task.sleep(nanoseconds: UInt64(Self.settleMs) * 1_000_000)

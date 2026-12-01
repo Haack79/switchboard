@@ -4,7 +4,7 @@ import Testing
 @testable import SwitchboardCore
 
 private func event(_ kind: String, session: String? = nil, _ data: JSON) -> ActivityEvent {
-  ActivityEvent(t: 1, kind: kind, session: session, data: data)
+  ActivityEvent(t: nowMs(), kind: kind, session: session, data: data)
 }
 
 @Suite struct ActivityKindsTests {
@@ -30,10 +30,6 @@ private func event(_ kind: String, session: String? = nil, _ data: JSON) -> Acti
 
   @Test func acceptsAKnownKindWithNoFields() {
     #expect(ActivityKinds.accepts(event("nav", [:])))
-  }
-
-  @Test func acceptsAFractionalNumber() {
-    #expect(ActivityKinds.accepts(event("terminal.ready", ["ms": 12.5])))
   }
 
   @Test func acceptsEveryNavState() {
@@ -88,7 +84,8 @@ private func event(_ kind: String, session: String? = nil, _ data: JSON) -> Acti
   }
 
   @Test(arguments: [
-    JSON.number(.nan), .number(.infinity), .number(-.infinity), .string("1500"), .bool(true), .null, .array([1]),
+    JSON.number(.nan), .number(.infinity), .number(-.infinity), .number(1e20), .number(-1e20), .number(1.5),
+    .string("1500"), .bool(true), .null, .array([1]),
   ])
   func refusesANonFiniteOrNonNumberForANumberField(_ value: JSON) {
     #expect(!ActivityKinds.accepts(event("terminal.ready", ["ms": value])))
@@ -97,6 +94,23 @@ private func event(_ kind: String, session: String? = nil, _ data: JSON) -> Acti
   @Test(arguments: [JSON.number(1), .number(0), .string("true"), .null])
   func refusesANonBoolForABoolField(_ value: JSON) {
     #expect(!ActivityKinds.accepts(event("terminal.ready", ["wasLive": value])))
+  }
+
+  @Test(arguments: [Int64.min, -1, 0, Int64.max])
+  func refusesAnEventFromOutsideTheRetentionWindow(_ t: Int64) {
+    let now: Int64 = 1_800_000_000_000
+    #expect(!ActivityKinds.accepts(ActivityEvent(t: t, kind: "nav", data: ["to": "board"]), now: now))
+  }
+
+  @Test(arguments: [-ActivityLog.retentionMs, 0, ActivityLog.retentionMs])
+  func acceptsAnEventFromInsideTheRetentionWindow(_ offset: Int64) {
+    let now: Int64 = 1_800_000_000_000
+    #expect(ActivityKinds.accepts(ActivityEvent(t: now + offset, kind: "nav", data: ["to": "board"]), now: now))
+  }
+
+  @Test(arguments: ActivityCommand.allCases)
+  func everyCommandNamesTheNavigationItStarts(_ command: ActivityCommand) {
+    #expect(ActivityKinds.navVias.contains(command.navVia))
   }
 
   // MARK: Errors

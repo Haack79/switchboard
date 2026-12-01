@@ -8,7 +8,8 @@ public enum ActivityField: Sendable {
 
   func accepts(_ value: JSON) -> Bool {
     switch (self, value) {
-    case (.number, .number(let n)): return n.isFinite
+    // The report reads each number as a whole number in Int's range.
+    case (.number, .number(let n)): return Int(exactly: n) != nil
     case (.bool, .bool): return true
     case (.oneOf(let values), .string(let s)): return values.contains(s)
     default: return false
@@ -24,9 +25,10 @@ public enum ActivityKinds {
     "session", "manager", "chat", "operator", "inbox", "board", "issues", "loops",
   ]
   /// How the user reached a place. `list` is a sidebar, Inbox, or Board selection by mouse or arrow key.
-  /// `launch` is a launch hook such as SB_SELECT.
+  /// `launch` is a launch hook such as SB_SELECT. `auto` is a place that the app showed on its own, as when the
+  /// selected session goes away or the log turns on.
   public static let navVias: Set<String> = [
-    "list", "command", "back", "forward", "recent", "search", "notification", "launch",
+    "list", "command", "back", "forward", "recent", "search", "notification", "launch", "auto",
   ]
   /// Where the user wrote a message that sbd sent: the app's message field, an Inbox reply, or an Inbox option's
   /// canned text. Any other send counts as `cli`.
@@ -50,8 +52,10 @@ public enum ActivityKinds {
     "error": ["where": .oneOf(requests.union(["other"])), "code": .oneOf(errorCodes)],
   ]
 
-  /// Whether sbd may store the event that the app sent.
-  public static func accepts(_ event: ActivityEvent) -> Bool {
+  /// Whether sbd may store the event that the app sent at `now`. The event's time must fall within the log's
+  /// retention of `now`, so the report's time arithmetic cannot overflow.
+  public static func accepts(_ event: ActivityEvent, now: Int64 = nowMs()) -> Bool {
+    guard event.t >= now - ActivityLog.retentionMs, event.t <= now + ActivityLog.retentionMs else { return false }
     guard let rules = fields[event.kind], case .object(let data) = event.data else { return false }
     if let session = event.session, !SessionID.isValid(session) { return false }
     return data.allSatisfy { key, value in rules[key]?.accepts(value) == true }
@@ -83,14 +87,11 @@ public enum ActivityCommand: String, CaseIterable, Sendable {
     askSwitchboard, focusList, focusTerminal
   case messageClaude, stop, resume, toggleShell, toggleDone, acknowledge
 
-  /// How a navigation that the command starts is named, or nil for a command that doesn't navigate.
-  public var navVia: String? {
+  /// How a navigation that the command starts is named. A command that doesn't navigate never reads it.
+  public var navVia: String {
     switch self {
-    case .back, .forward: return rawValue
-    case .newConversation, .showInbox, .showBoard, .showIssues, .showLoops, .nextNeedingYou, .nextSession,
-      .previousSession, .openManager:
-      return "command"
-    default: return nil
+    case .back, .forward: rawValue
+    default: "command"
     }
   }
 }

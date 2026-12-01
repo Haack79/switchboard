@@ -34,12 +34,14 @@ enum Snapshot {
   static func start(_ model: BoardModel) {
     let env = ProcessInfo.processInfo.environment
     // A launch hook chooses the first place, so it records no history of its own.
-    model.navigate(.replace) {
-      if let id = env["SB_SELECT"] { model.selection = id }
-      if let id = env["SB_INBOX"] { model.inboxFocus = id }
-      if env["SB_BOARD_CLICK"] != nil || env["SB_BOARD_SELECT"] != nil || hoverSession != nil { model.show(.board) }
-      if env["SB_ISSUES"] != nil { model.show(.issues) }
-      if env["SB_LOOPS"] != nil { model.show(.loops) }
+    model.withNavVia("launch") {
+      model.navigate(.replace) {
+        if let id = env["SB_SELECT"] { model.selection = id }
+        if let id = env["SB_INBOX"] { model.inboxFocus = id }
+        if env["SB_BOARD_CLICK"] != nil || env["SB_BOARD_SELECT"] != nil || hoverSession != nil { model.show(.board) }
+        if env["SB_ISSUES"] != nil { model.show(.issues) }
+        if env["SB_LOOPS"] != nil { model.show(.loops) }
+      }
     }
     if let tab = env["SB_SETTINGS"].flatMap(SettingsTab.init(rawValue:)) {
       whenListed(model) { model.openSettings(tab) }

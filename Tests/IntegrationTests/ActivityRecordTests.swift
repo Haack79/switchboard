@@ -15,7 +15,8 @@ extension Instance {
 }
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct ActivityRecordTests {
-  static let nav = ActivityEvent(t: 1000, kind: "nav", data: ["to": "board", "via": "list"])
+  static let t = nowMs()
+  static let nav = ActivityEvent(t: t, kind: "nav", data: ["to": "board", "via": "list"])
 
   @Test func storesNothingWhileTheLogIsOff() throws {
     let sbd = try Instance()
@@ -29,17 +30,31 @@ extension Instance {
   @Test func storesOnlyTheEventsThatPassEveryRule() throws {
     let sbd = try Instance()
     try sbd.sb("activity", "on")
-    let extraField = ActivityEvent(t: 2, kind: "nav", data: ["to": "board", "query": "secret"])
-    let unknownKind = ActivityEvent(t: 3, kind: "search", data: ["query": "secret"])
-    let messageAsCode = ActivityEvent(t: 4, kind: "error", data: ["where": "send", "code": "can't reach /tmp/x"])
-    let wordAsPlace = ActivityEvent(t: 5, kind: "error", data: ["where": "rebase-onto-main-please"])
-    let unknownSession = ActivityEvent(t: 6, kind: "nav", session: "sabcde", data: ["to": "session"])
+    let extraField = ActivityEvent(t: Self.t + 2, kind: "nav", data: ["to": "board", "query": "secret"])
+    let unknownKind = ActivityEvent(t: Self.t + 3, kind: "search", data: ["query": "secret"])
+    let messageAsCode = ActivityEvent(
+      t: Self.t + 4, kind: "error", data: ["where": "send", "code": "can't reach /tmp/x"])
+    let wordAsPlace = ActivityEvent(t: Self.t + 5, kind: "error", data: ["where": "rebase-onto-main-please"])
+    let unknownSession = ActivityEvent(t: Self.t + 6, kind: "nav", session: "sabcde", data: ["to": "session"])
 
     let result = try sbd.recordActivity([Self.nav, extraField, unknownKind, messageAsCode, wordAsPlace, unknownSession])
 
     #expect(result["stored"]?.int == 1)
     #expect(result["refused"]?.int == 5)
-    #expect(try sbd.activityRows() == [ActivityEvent(id: 1, t: 1000, kind: "nav", data: Self.nav.data)])
+    #expect(try sbd.activityRows() == [ActivityEvent(id: 1, t: Self.t, kind: "nav", data: Self.nav.data)])
+  }
+
+  @Test func refusesANumberOrATimeThatTheReportCannotUse() throws {
+    let sbd = try Instance()
+    try sbd.sb("activity", "on")
+    let hugeWait = ActivityEvent(t: nowMs(), kind: "terminal.ready", data: ["ms": .number(1e20)])
+    let farFuture = ActivityEvent(t: 9_000_000_000_000_000_000, kind: "nav", data: ["to": "board"])
+    let farPast = ActivityEvent(t: -9_000_000_000_000_000_000, kind: "app", data: ["event": "deactivate"])
+
+    let result = try sbd.recordActivity([hugeWait, farFuture, farPast])
+
+    #expect(result["refused"]?.int == 3)
+    try sbd.sb("activity", "report")
   }
 
   @Test func storesAnEventForASessionThatSbdKnows() throws {
@@ -47,7 +62,7 @@ extension Instance {
     let s = try sbd.new(name: "t")
     try sbd.sb("activity", "on")
 
-    try sbd.recordActivity([ActivityEvent(t: 1, kind: "nav", session: s.id, data: ["to": "session"])])
+    try sbd.recordActivity([ActivityEvent(t: nowMs(), kind: "nav", session: s.id, data: ["to": "session"])])
 
     #expect(try sbd.activityRows().map(\.session) == [s.id])
   }
