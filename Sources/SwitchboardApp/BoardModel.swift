@@ -356,7 +356,7 @@ final class BoardModel: ObservableObject {
   /// Whether the Settings window is on screen. The GUI checks read it.
   var settingsShown = false
   /// This Mac's live cap, as sbd last answered it, or nil before the Settings window reads it.
-  @Published var liveCap: Int?
+  @Published var liveLimit: LiveLimit?
   /// Whether new sessions start in auto mode, as sbd last answered it, or nil before the Settings window reads it.
   @Published var defaultAutoMode: Bool?
   /// Whether new sessions open a shell, as sbd last answered it, or nil before the Settings window reads it.

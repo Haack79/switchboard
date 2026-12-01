@@ -347,8 +347,9 @@ public final class Service {
   /// True once a SessionStart showed that claude names its project folders in a way `ClaudeFolder.name` doesn't
   /// reproduce. Launches then leave out `autoMemoryDirectory` until sbd restarts.
   var memoryPinOff = false
-  /// The most claude processes that may run at once. `sb live --set` changes it.
-  var liveCap: Int
+  /// The most claude processes that may run at once on this Mac, or nil for no limit. `sb live --set` and
+  /// `sb live --unlimited` change it.
+  var liveCap: Int?
   /// Whether new sessions start in auto mode. `sb auto-mode` changes it.
   var defaultAutoMode: Bool
   /// Whether new work sessions open their shell pane. `sb open-shell` changes it.

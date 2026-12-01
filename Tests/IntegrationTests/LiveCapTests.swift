@@ -570,6 +570,36 @@ extension Instance {
     #expect(try sbd.liveStatus()["cap"]?.int == 5)
   }
 
+  // MARK: sb live --unlimited
+
+  /// With no cap, the queued start runs at once, and the config keeps `liveCap: null` across a restart.
+  @Test func unlimitedStartsTheQueuedStartAndSurvivesARestart() throws {
+    let sbd = try instance(cap: 1)
+    _ = try busySession(sbd, name: "a")
+    let b = try sbd.new(prompt: "hello", name: "b")
+    try waitForQueued(sbd, b.id, cap: 1)
+
+    let result = JSON.parse(try sbd.sb("live", "--unlimited", "--json"))
+
+    #expect(result?["cap"] == nil)
+    try sbd.waitFor(b.id, "the start after the cap went") { $0.lastReply == "Done: hello" }
+    #expect(try sbd.config()["liveCap"] == .null)
+    #expect(try sbd.autoContinueStatus().liveCap == nil)
+    #expect(try sbd.sb("live").contains("2 claude processes live, no cap, 0 queued"))
+    sbd.stopSbd()
+    try sbd.startSbd()
+    #expect(try sbd.liveStatus()["cap"] == nil)
+  }
+
+  @Test func unlimitedRefusesASetInTheSameCommand() throws {
+    let sbd = try instance(cap: 2)
+
+    let r = try sbd.run("live", "--set", "3", "--unlimited")
+
+    #expect(r.status != 0)
+    #expect(try sbd.liveStatus()["cap"]?.int == 2)
+  }
+
   @Test(arguments: ["0", "-1", "1.5", "two"])
   func setRefusesAnythingButAWholeNumberOfAtLeastOne(_ value: String) throws {
     let sbd = try instance(cap: 2)

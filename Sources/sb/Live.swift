@@ -1,16 +1,19 @@
 import Foundation
 import SwitchboardCore
 
-/// `sb live [--set N | --next <session>]`. It prints this Mac's cap, then a line for each remote host that has a session.
+/// `sb live [--set N | --unlimited | --next <session>]`. It prints this Mac's cap, then a line for each remote host that has a session.
 func live(_ a: Args) {
   var args: [String: JSON] = [:]
-  if let value = a.values["--set"] {
+  if a.switches.contains("--unlimited") {
+    guard a.values["--set"] == nil else { die("--set and --unlimited go in separate commands") }
+    args["unlimited"] = true
+  } else if let value = a.values["--set"] {
     guard let cap = Int(value), cap >= 1 else { die("--set takes a whole number of at least 1") }
     args["cap"] = .number(Double(cap))
   }
   let result: JSON
   if let session = a.values["--next"] {
-    guard args.isEmpty else { die("--next and --set go in separate commands") }
+    guard args.isEmpty else { die("--next goes in a command of its own") }
     result = call("live-next", ["session": .string(session)])
   } else {
     result = call("live", args)
@@ -29,10 +32,12 @@ func live(_ a: Args) {
 
 /// The line of one site's cap, this Mac's when `host` is nil, and a line for each of its sessions.
 private func printCap(
-  _ host: String?, cap: Int, live: [LiveStatus.LiveSession], queued: [LiveStatus.QueuedStart]
+  _ host: String?, cap: Int?, live: [LiveStatus.LiveSession], queued: [LiveStatus.QueuedStart]
 ) {
   let site = host.map { "\($0): " } ?? ""
-  print("\(site)\(live.count) of \(cap) claude processes live, \(queued.count) queued".printable)
+  let count = cap.map { "\(live.count) of \($0)" } ?? "\(live.count)"
+  let limit = cap == nil ? ", no cap" : ""
+  print("\(site)\(count) claude processes live\(limit), \(queued.count) queued".printable)
   for s in live {
     let process = s.stopping == true ? "stopping" : s.pid.map { "pid \($0)" } ?? "starting"
     print("  \(s.name)  \(process)  \(s.state.title)\(entry(s.priority))".printable)

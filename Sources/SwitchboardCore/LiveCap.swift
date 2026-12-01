@@ -40,8 +40,8 @@ public struct LiveStatus: Codable, Equatable, Sendable {
     }
   }
 
-  /// This Mac's cap and sessions.
-  public var cap: Int
+  /// This Mac's cap, or nil for no limit, and its sessions.
+  public var cap: Int?
   /// The `livePriority` setting, highest first. An sbd that predates it sends nil.
   public var priority: [String]?
   public var live: [LiveSession]
@@ -50,7 +50,7 @@ public struct LiveStatus: Codable, Equatable, Sendable {
   /// One row per host that has a session, by name. Nil when no session is on a host.
   public var hosts: [HostLive]?
 
-  public init(cap: Int, live: [LiveSession], queued: [QueuedStart], hosts: [HostLive]? = nil) {
+  public init(cap: Int?, live: [LiveSession], queued: [QueuedStart], hosts: [HostLive]? = nil) {
     self.cap = cap
     self.live = live
     self.queued = queued
@@ -61,12 +61,13 @@ public struct LiveStatus: Codable, Equatable, Sendable {
 /// A remote host's cap, its sessions whose claude runs or is starting, and its starts that wait.
 public struct HostLive: Codable, Equatable, Sendable {
   public var host: String
-  public var cap: Int
+  /// Nil for no limit.
+  public var cap: Int?
   public var live: [LiveStatus.LiveSession]
   /// Oldest first, the order in which they start.
   public var queued: [LiveStatus.QueuedStart]
 
-  public init(host: String, cap: Int, live: [LiveStatus.LiveSession], queued: [LiveStatus.QueuedStart]) {
+  public init(host: String, cap: Int?, live: [LiveStatus.LiveSession], queued: [LiveStatus.QueuedStart]) {
     self.host = host
     self.cap = cap
     self.live = live
