@@ -12,17 +12,20 @@ struct SessionFilterMenu: View {
     let orgEntries = model.orgEntries
     let groupEntries = model.groupEntries
     let on = !model.filter.isAll
+    let label = model.filter.label(orgEntries: orgEntries, groupEntries: groupEntries)
     Button {
       model.showingFilter.toggle()
     } label: {
       HStack(spacing: 4) {
         Image(systemName: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        Text(model.filter.label(orgEntries: orgEntries, groupEntries: groupEntries))
+        Text(label)
           .lineLimit(1).truncationMode(.tail).frame(maxWidth: 140)
         Image(systemName: "chevron.down").imageScale(.small)
       }
       .foregroundStyle(on ? Color.accentColor : .primary)
     }
+    .accessibilityLabel("Filter")
+    .accessibilityValue(label)
     .help(AppShortcut.filterSessions.help("Show sessions from some GitHub orgs or groups only"))
     .accessibilityIdentifier("session-filter")
     .clickAnchor("session-filter")

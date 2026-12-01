@@ -1194,7 +1194,12 @@ check_header() {
   }
   toolbar_has() { toolbar_matches ":in," "$@"; }
   # On macOS 26 at 1024 pt the overflow menu can hold some of a session's actions. This match accepts an item there.
-  toolbar_lists() { toolbar_matches ":" "$@"; }
+  # Later macOS versions must keep every item in the toolbar.
+  if [ "$(sw_vers -productVersion | cut -d. -f1)" -le 26 ]; then
+    toolbar_lists() { toolbar_matches ":" "$@"; }
+  else
+    toolbar_lists() { toolbar_has "$@"; }
+  fi
   # The click anchors name the view picker and the filter, which have no label.
   main_items=("view-picker" "session-filter")
   session_items=("Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
@@ -1216,6 +1221,15 @@ check_header() {
     app snapshot "$shots/$1-narrow.png" >/dev/null
     pinned
   }
+  # Fails unless the view picker's segments show their titles and the filter shows its label beside its icon.
+  labeled() { # <where>
+    local segments filter
+    segments=$(app toolbar-segments)
+    filter=$(app frame session-filter)
+    echo "header: $1: the view picker's segments read $segments, the filter is $filter"
+    [[ "$segments" == Inbox*,Board,Issues*,Loops* ]] || fail "the view picker's segments are not labeled $1: $segments"
+    [ "${filter%x*}" -ge 60 ] || fail "the filter shows no label $1: it is $filter"
+  }
   show_view() { # <menu view> <where>
     app menu View "Show $1" >/dev/null
     wait_for 10 shows "$2" || fail "Show $1 did not show it: $(app where)"
@@ -1236,6 +1250,7 @@ check_header() {
   [ "${size#*x}" -le 80 ] || fail "the header is ${size#*x} pt tall, more than 80 pt: $size"
   wait_for 10 toolbar_has "${main_items[@]}" || fail "the toolbar does not show the view picker and the filter: $result"
   wait_for 10 toolbar_lists "${session_items[@]}" || fail "the toolbar does not hold every session item: $result"
+  labeled "in the session view"
   nav_clear_at_widths session
   sb stop "$s" >/dev/null
   # A key or a click in a stopped terminal starts claude again, so the check sends neither.
@@ -1258,11 +1273,12 @@ check_header() {
     fail "the toolbar does not show the view picker and the filter beside the Inbox's terminal: $result"
   wait_for 10 toolbar_lists "${session_items[@]}" ||
     fail "the toolbar does not hold the session items beside the Inbox's terminal: $result"
+  labeled "beside the Inbox's terminal"
   echo "header: the toolbar beside the Inbox's terminal: $result"
   app width restore >/dev/null
   end_app
 
-  SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  SB_INBOX="$s" SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
   app_pid=$!
   wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
   pinned
@@ -1281,7 +1297,7 @@ check_header() {
   app width restore >/dev/null
   end_app
   save_shots
-  echo "ok: header (height, toolbar items, Resume after a stop, the Inbox's terminal, 1024 pt)"
+  echo "ok: header (height, toolbar items, Resume after a stop, the Inbox's terminal, the picker clear of Recent Places at 1024 pt and the minimum width, on the Board and in the Inbox)"
 }
 
 if wants header; then check_header; fi

@@ -241,6 +241,10 @@ enum ShellSelfTest {
       let visible = Set((toolbar.visibleItems ?? []).map(ObjectIdentifier.init))
       return toolbarReport(
         toolbar.items.map { (title: title(of: $0), visible: visible.contains(ObjectIdentifier($0))) })
+    case "toolbar-segments":
+      guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
+      else { return "none" }
+      return (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }.joined(separator: ",")
     case "frame":
       guard let anchor = windowAnchor(rest) else { return "none" }
       return size(anchor.bounds)
@@ -471,6 +475,10 @@ enum ShellSelfTest {
     if !item.label.isEmpty { return item.label }
     if let label = item.view?.accessibilityLabel(), !label.isEmpty { return label }
     return item.view.flatMap { ClickAnchorView.all(prefix: "", in: $0).first?.name }
+  }
+
+  private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
+    (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(segmentedControl(in:)).first
   }
 
   /// The theme frame holds the toolbar's views as well as the content view.
