@@ -3074,26 +3074,6 @@ public final class Service {
     out.kind = s.kind
     out.chat = s.chat
     if s.kind.isConversation { out.activity = ChatActivity(facts) }
-    let shown = Triage.itemAndDecisions(facts, verdict, kind: s.kind)
-    out.triage = shown.item
-    if out.triage != nil {
-      let details = Triage.details(for: out)
-      out.triage?.details = details
-      if let callout = Triage.branchCallout(for: out) { out.triage?.callouts.append(callout) }
-    }
-    out.decisions = shown.decisions
-    if shown.decisionsSent { out.decisionsSent = true }
-    out.decisionsDelivery = facts.decisionsDelivery
-    out.followup = s.followup
-    out.created = s.created
-    out.account = s.claudeConfigDir
-    out.cleanup = facts.cleanup
-    out.group = s.group
-    if let group = s.group.flatMap({ groups[$0] }) {
-      out.groupName = group.name
-      out.groupDescription = group.description
-    }
-    if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
     if let pr = facts.pr, var stack = github?.stack(of: pr.id) {
       for i in stack.entries.indices {
         let entry = stack.entries[i]
@@ -3107,6 +3087,27 @@ public final class Service {
       }
       out.stack = stack
     }
+    let shown = Triage.itemAndDecisions(facts, verdict, kind: s.kind)
+    out.triage = shown.item
+    out.decisions = shown.decisions
+    if out.triage != nil {
+      let details = Triage.details(for: out)
+      out.triage?.details = details
+      if let callout = Triage.branchCallout(for: out) { out.triage?.callouts.append(callout) }
+      checkPRs(&out, of: id, host: s.host, for: origin)
+    }
+    if shown.decisionsSent { out.decisionsSent = true }
+    out.decisionsDelivery = facts.decisionsDelivery
+    out.followup = s.followup
+    out.created = s.created
+    out.account = s.claudeConfigDir
+    out.cleanup = facts.cleanup
+    out.group = s.group
+    if let group = s.group.flatMap({ groups[$0] }) {
+      out.groupName = group.name
+      out.groupDescription = group.description
+    }
+    if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
     out.plans = planSummaries(session: s, rowFollowups: rowFollowups)
     if !facts.artifacts.isEmpty { out.artifacts = facts.artifacts }
     let listed = s.links(found: facts.links)

@@ -218,6 +218,29 @@ extension Service {
     }
   }
 
+  /// Checks the options of `out`'s item against what sbd knows of the PRs that they ask to merge: the session's own
+  /// PR, another session's PR as `origin` may read it, and a PR of the stack that no session owns. It reads only
+  /// memory, because the app asks for every summary each second. It runs on the state queue.
+  func checkPRs(_ out: inout SessionSummary, of id: String, host: String?, for origin: RequestOrigin) {
+    guard var item = out.triage else { return }
+    PRCrossCheck.apply(
+      to: &item, list: &out.decisions, repo: out.pr?.repo ?? out.repository, own: out.pr.map(PRCrossCheck.KnownPR.init)
+    ) {
+      repo, number in
+      if let owner = prOwner(
+        besides: id, onHost: host, where: { $0.number == number && Dependencies.sameRepo($0.repo, repo) })
+      {
+        guard showsGitHub(owner, to: origin), let e = entries[owner], let pr = e.facts.pr else { return nil }
+        return PRCrossCheck.KnownPR(pr, owner: e.session.name)
+      }
+      return out.stack?.entries.first {
+        $0.session == nil && $0.number == number && Dependencies.sameRepo($0.repo, repo)
+      }
+      .map(PRCrossCheck.KnownPR.init)
+    }
+    out.triage = item
+  }
+
   // MARK: Summaries
 
   /// The account of a one-shot call that sbd makes for the session `id`: `triage.account` when it is set, or else
