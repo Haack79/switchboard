@@ -443,17 +443,15 @@ final class CodexPane {
   /// Writes the payloads, with run-specific values as placeholders, to
   /// Fixtures/codex/<step>.jsonl.
   func record(_ step: String, _ payloads: [JSON], prompts: [String] = [], commands: [String] = []) throws {
-    var keys = Recording.keyPlaceholders
-    keys["turn_id"] = "turn_id"
+    var context = recordingContext(prompts: prompts)
+    context.commands = commands
+    context.keys["turn_id"] = "turn_id"
+    context.fixed.merge(["description": "description", "model": "model"]) { $1 }
     // The rollout's name holds the time that the thread started.
-    let transcripts = Set(payloads.compactMap { $0["transcript_path"]?.string }).map { ($0, "{{transcript_path}}") }
-    let fixed = ["description": "description", "model": "model"]
-    try save(
-      step,
-      Recording.normalize(
-        payloads,
-        recordingContext(
-          prompts: prompts, commands: commands, keys: keys, substitutions: transcripts, fixed: fixed)))
+    context.substitutions += Set(payloads.compactMap { $0["transcript_path"]?.string }).map {
+      ($0, "{{transcript_path}}")
+    }
+    try save(step, Recording.normalize(payloads, context))
   }
 
   /// Writes the rollout's turn lines that sbd reads, with run-specific values
@@ -475,23 +473,18 @@ final class CodexPane {
       default: return false
       }
     }
-    var keys = Recording.keyPlaceholders
-    for key in ["id", "call_id", "client_id", "turn_id", "root_turn_id", "message_id"] { keys[key] = key }
-    keys["thread_id"] = "session_id"
-    let fixed = ["revision": "revision", "timestamp": "timestamp", "last_agent_message": "reply"]
-    try save(step, Recording.normalize(kept, recordingContext(prompts: prompts, keys: keys, fixed: fixed)))
+    var context = recordingContext(prompts: prompts)
+    for key in ["id", "call_id", "client_id", "turn_id", "root_turn_id", "message_id"] { context.keys[key] = key }
+    context.keys["thread_id"] = "session_id"
+    context.fixed.merge(["revision": "revision", "timestamp": "timestamp", "last_agent_message": "reply"]) { $1 }
+    try save(step, Recording.normalize(kept, context))
   }
 
-  private func recordingContext(
-    prompts: [String], commands: [String] = [], keys: [String: String], substitutions: [(String, String)] = [],
-    fixed: [String: String]
-  ) -> Recording.Context {
+  /// The values that every recording of this pane replaces.
+  private func recordingContext(prompts: [String]) -> Recording.Context {
     Recording.Context(
-      cwd: [repo], home: NSHomeDirectory(), nonce: nonce, prompts: prompts, commands: commands,
-      substitutions: substitutions + [
-        (home, "{{codex_home}}"), (base, "{{scratch}}"), (nonce.lowercased(), "{{nonce}}"),
-      ],
-      keys: keys, fixed: Recording.fixedPlaceholders.merging(fixed) { $1 })
+      cwd: [repo], home: NSHomeDirectory(), nonce: nonce, prompts: prompts,
+      substitutions: [(home, "{{codex_home}}"), (base, "{{scratch}}"), (nonce.lowercased(), "{{nonce}}")])
   }
 
   private func save(_ step: String, _ lines: [JSON]) throws {

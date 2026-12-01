@@ -120,13 +120,13 @@ import Testing
     #expect(try Recording.read("\(dir)/turn.jsonl") == payloads)
   }
 
-  /// The codex tier gives some keys one placeholder for every value and
-  /// numbers its own keys.
+  /// A fixed placeholder takes the place of every value of its key, and a
+  /// context can number keys and replace values of its own.
   @Test func appliesTheContextsOwnKeysFixedPlaceholdersAndSubstitutions() {
-    var codex = context
-    codex.keys = Recording.keyPlaceholders.merging(["turn_id": "turn_id"]) { $1 }
-    codex.fixed = Recording.fixedPlaceholders.merging(["description": "description", "model": "model"]) { $1 }
-    codex.substitutions = [("/Users/me/.codex-test", "{{codex_home}}")]
+    var custom = context
+    custom.keys = Recording.keyPlaceholders.merging(["turn_id": "turn_id"]) { $1 }
+    custom.fixed = Recording.fixedPlaceholders.merging(["description": "description", "model": "model"]) { $1 }
+    custom.substitutions = [("/Users/me/.codex-test", "{{codex_home}}")]
     let out = Recording.normalize(
       [
         payload([
@@ -141,7 +141,7 @@ import Testing
           "hook_event_name": "Stop", "turn_id": "t-2", "last_assistant_message": "Done.",
           "transcript_path": "/Users/me/.codex-test/sessions/uuid-1.jsonl",
         ]),
-      ], codex)
+      ], custom)
     #expect(out.map { $0["turn_id"] } == ["{{turn_id_1}}", "{{turn_id_2}}", "{{turn_id_2}}"])
     #expect(out[0]["tool_input"] == ["description": "{{description}}"])
     #expect(out[1]["tool_input"] == ["description": "{{description}}"])
