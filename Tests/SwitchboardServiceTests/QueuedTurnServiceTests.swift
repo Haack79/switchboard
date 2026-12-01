@@ -58,11 +58,11 @@ import Testing
     #expect(try !Self.startsTurn(e))
   }
 
-  /// After a queued start runs, the pasted message leaves `pending`, and `promptOnItsWaySince` shows it.
+  /// After a queued start runs, the pasted message leaves `pending`, and `inFlight` shows it before the paste
+  /// worker records `pasting`.
   @Test func theMessageOfAStartThatRanIsHeldWhileItIsOnItsWay() throws {
     var e = Self.entry([], queued: false, startedFromQueue: true, launch: Self.now - 1_000)
     e.inFlight = Service.InFlight(Self.now - 500)
-    e.facts.promptOnItsWaySince = Self.now - 500
 
     #expect(try Self.startsTurn(e))
   }
@@ -70,7 +70,7 @@ import Testing
   /// A pasted built-in command sets `inFlight` but starts no turn.
   @Test func aBuiltInCommandInFlightStartsNoTurn() throws {
     var e = Self.entry([], queued: false, startedFromQueue: true, launch: Self.now - 1_000)
-    e.inFlight = Service.InFlight(Self.now - 500)
+    e.inFlight = Service.InFlight(Self.now - 500, startsTurn: false)
 
     #expect(try !Self.startsTurn(e))
   }

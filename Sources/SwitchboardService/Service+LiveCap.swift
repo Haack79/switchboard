@@ -52,7 +52,7 @@ extension Service {
     guard e.startedFromQueue, let launch = e.facts.lastLaunch, now - launch < SessionFacts.launchPromptWindowMs,
       (e.facts.lastExit ?? 0) < launch
     else { return false }
-    return e.facts.promptOnItsWaySince != nil || turnMessage()
+    return e.inFlight?.startsTurn == true || turnMessage()
   }
 
   /// The session, when its folder exists, its claude is stopped, it isn't paused, no `rm` is removing it,

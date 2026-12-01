@@ -131,10 +131,13 @@ public final class Service {
     /// When the message's in-flight window started. SessionStart moves it, because claude reads a launch's prompt
     /// after SessionStart.
     var since: Int64
+    /// False for a built-in command such as `/compact`, which starts no turn.
+    let startsTurn: Bool
 
-    init(_ t: Int64) {
+    init(_ t: Int64, startsTurn: Bool = true) {
       sent = t
       since = t
+      self.startsTurn = startsTurn
     }
   }
 
@@ -446,7 +449,7 @@ public final class Service {
       var e = Entry(session: session)
       e.facts = replay.facts
       e.pending = replay.pending.map { QueuedMessage(text: $0) }
-      e.inFlight = replay.facts.promptOnItsWaySince.map(InFlight.init)
+      e.inFlight = replay.facts.promptOnItsWaySince.map { InFlight($0) }
       e.events = replay.events
       entries[session.id] = e
       if !replay.uncertain.isEmpty { uncertain[session.id] = replay.uncertain }
@@ -1665,7 +1668,8 @@ public final class Service {
     entries[id]?.unreportedSince = nil
     // A claude that exits before SessionStart records no exit event. So only the next start can clear its armed bypass.
     entries[id]?.skillBypass = nil
-    entries[id]?.inFlight = prompt?.isEmpty == false ? InFlight(nowMs()) : nil
+    entries[id]?.inFlight =
+      prompt.flatMap { $0.isEmpty ? nil : InFlight(nowMs(), startsTurn: !SlashCommand.isBuiltIn(prompt: $0)) }
     record(
       id, resume ? "resumed" : "started",
       [
@@ -1959,7 +1963,7 @@ public final class Service {
     let name = paneName(id, .claude)
     let parts = Attachments.split(text, folder: home.attachmentsFolder(id))
     let pastedAt = nowMs()
-    entries[id]?.inFlight = InFlight(pastedAt)
+    entries[id]?.inFlight = InFlight(pastedAt, startsTurn: !SlashCommand.isBuiltIn(prompt: text))
     let site = try? site(of: id)
     let terminals = try? site?.terminals()
     pasteQueue.async { [self] in
