@@ -45,9 +45,13 @@ extension Service {
   }
 
   /// Whether a message waits to start the session's next turn: it waits for a start that the live cap queued, or
-  /// for the paste after that start ran.
+  /// for the paste after that start ran. A built-in command such as `/compact` starts no turn. A claude that hangs
+  /// before it takes the message stops counting after `launchPromptWindowMs`, so the session does not hide.
   func messageStartsTurn(_ e: Entry, now: Int64) -> Bool {
-    (e.queuedSince != nil && !e.pending.isEmpty) || (e.startedFromQueue && messageWaiting(e, now: now))
+    let turnMessage = e.pending.contains { !SlashCommand.isBuiltIn(prompt: $0.text) }
+    if e.queuedSince != nil { return turnMessage }
+    guard e.startedFromQueue, now - (e.facts.lastLaunch ?? 0) < SessionFacts.launchPromptWindowMs else { return false }
+    return turnMessage || e.inFlight != nil
   }
 
   /// The session, when its folder exists, its claude is stopped, it isn't paused, no `rm` is removing it,

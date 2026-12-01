@@ -1,0 +1,56 @@
+import Foundation
+import SwitchboardCore
+import Testing
+
+@testable import SwitchboardService
+
+/// Which queued messages hold a session's turn-replaced verdict in Waiting.
+@Suite struct QueuedTurnServiceTests {
+  static let now: Int64 = 10 * 60_000
+
+  static func entry(_ texts: [String], queued: Bool, startedFromQueue: Bool = false, launch: Int64? = nil)
+    -> Service.Entry
+  {
+    var e = Service.Entry(
+      session: Session(id: "s1", name: "t", cwd: "/tmp", branch: nil, claudeSessionId: "c", model: nil, created: 0))
+    e.pending = texts.map { Service.QueuedMessage(text: $0, sent: nil) }
+    e.queuedSince = queued ? 1 : nil
+    e.startedFromQueue = startedFromQueue
+    e.facts.lastLaunch = launch
+    return e
+  }
+
+  static func startsTurn(_ e: Service.Entry) throws -> Bool {
+    var result = false
+    try withService { service, _ in result = service.queue.sync { service.messageStartsTurn(e, now: now) } }
+    return result
+  }
+
+  @Test func aQueuedPromptStartsATurn() throws {
+    #expect(try Self.startsTurn(Self.entry(["hello"], queued: true)))
+  }
+
+  @Test func aQueuedStartWithoutAMessageStartsNoTurn() throws {
+    #expect(try !Self.startsTurn(Self.entry([], queued: true)))
+  }
+
+  @Test(arguments: ["/compact", "/clear"])
+  func aQueuedBuiltInCommandStartsNoTurn(_ command: String) throws {
+    #expect(try !Self.startsTurn(Self.entry([command], queued: true)))
+  }
+
+  @Test func theMessageOfAStartThatRanStillStartsATurn() throws {
+    #expect(try Self.startsTurn(Self.entry(["hello"], queued: false, startedFromQueue: true, launch: Self.now - 1_000)))
+  }
+
+  /// A claude that hangs before it takes the message must not keep the session out of the Inbox.
+  @Test func theMessageOfAStartThatRanLongAgoStopsCounting() throws {
+    let launch = Self.now - SessionFacts.launchPromptWindowMs
+
+    #expect(try !Self.startsTurn(Self.entry(["hello"], queued: false, startedFromQueue: true, launch: launch)))
+  }
+
+  @Test func aMessageToASessionThatDidNotQueueStartsNoHold() throws {
+    #expect(try !Self.startsTurn(Self.entry(["hello"], queued: false, launch: Self.now - 1_000)))
+  }
+}
