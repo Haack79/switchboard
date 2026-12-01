@@ -101,14 +101,15 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     // A PR whose rules need no more review still waits on a person whose
     // change request is on an older commit. A branch that requires no review
     // also waits on a reviewer whom someone asked.
+    let askedAgain = pr.changeRequestersAskedAgain
     let awaits =
       pr.needsReview == true
       || (pr.needsReview == false
-        && (!pr.staleChangeRequesters.isEmpty || pr.changeRequestersAskedAgain
+        && (!pr.staleChangeRequesters.isEmpty || askedAgain
           || (pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)))
     guard awaits else { return nil }
     // A change request on the head commit holds the PR until the author asks each of its requesters to review again.
-    return pr.changesRequestedLine == nil || pr.changeRequestersAskedAgain ? .inReview : nil
+    return pr.changesRequestedLine == nil || askedAgain ? .inReview : nil
   }
 
   /// Whether a review nudge quotes the PR's details, which it does for a PR

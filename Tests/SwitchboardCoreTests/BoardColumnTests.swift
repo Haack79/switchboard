@@ -433,6 +433,8 @@ extension BoardColumnTests {
           "the head requester, beside a request on an older commit",
           pr(rerequestedPR()) { $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "head0")) }
         ),
+        ("the requester, with no review decision", pr(rerequestedPR()) { $0.reviewDecision = nil }),
+        ("the requester, with an approving decision", pr(rerequestedPR()) { $0.reviewDecision = .approved }),
       ] as [(String, PullRequest)])
     func changeRequestWhoseRequestersAreAskedAgainIsInReview(_ state: AttentionState, _ c: (String, PullRequest)) throws
     {
@@ -461,13 +463,6 @@ extension BoardColumnTests {
     ])
     func changeRequestThatIsNotAskedAgainOrCannotBeReviewedIsWaiting(_ label: String, _ pr: PullRequest) throws {
       #expect(try place(.waiting, pr: pr).column == .waiting)
-    }
-
-    @Test(arguments: [nil, ReviewDecision.approved])
-    func headChangeRequestAskedAgainIsInReviewWhateverTheDecision(_ decision: ReviewDecision?) throws {
-      let pr = pr(rerequestedPR()) { $0.reviewDecision = decision }
-
-      #expect(try place(.waiting, pr: pr).column == .inReview)
     }
 
     @Test func workingSessionWithARerequestedPRIsInProgress() throws {
