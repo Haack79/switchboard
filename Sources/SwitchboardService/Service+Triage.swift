@@ -278,7 +278,8 @@ extension Service {
     // stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. The block below runs
     // them later on a state-queue thread, whose stack holds only that block.
     queue.async { [self] in
-      guard entries[id] != nil else { return }
+      // A turn that ended after this one gets its own summary.
+      guard entries[id]?.facts.lastStop == stop else { return }
       var session = summary(id)
       // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
       session.state = state

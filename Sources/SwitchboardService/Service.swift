@@ -486,7 +486,8 @@ public final class Service {
     quota = reader
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
-      // A summary that was running when sbd stopped never finished. The summary reads `github`, so it starts here.
+      // A summary that was running when sbd stopped never finished. `summarizeTurn` builds the summary on the state
+      // queue, so it starts after load's own changes.
       for (id, e) in entries {
         afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
       }
