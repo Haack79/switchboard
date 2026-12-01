@@ -82,7 +82,7 @@ A message that answers a PR rule's item holds the session in Waiting while it wo
 
 `sb audit` checks each session's summary and prints one line for each finding, as `<name> (<id>): <check>: <what it found>`. `sb audit --json` prints the sessions that have findings, each with its `id`, `name`, `url`, and `findings`. The checks are:
 
-- `unanswered-question`: the last reply ends in a question, the session is Waiting or Ready for review without an item, you didn't acknowledge, snooze, or pause it, no request hold covers it, and its start doesn't wait behind the live cap. A reply that ends in an offer, such as "Want me to push?", doesn't count.
+- `unanswered-question`: the last reply ends in a question that no later prompt answered, the session is Waiting or Ready for review without an item, you didn't acknowledge, snooze, or pause it, no request hold covers it, and its start doesn't wait behind the live cap. A reply that ends in an offer, such as "Want me to push?", doesn't count.
 - `summary-repeats-title`: a rule's item has its title as its summary, while the session has a last reply to summarize.
 - `mixed-buttons`: a rule's item also carries the session's question, with the buttons for both.
 - `send-while-busy`: a rule's item offers to message the session while its background job or subagent runs.
@@ -90,7 +90,7 @@ A message that answers a PR rule's item holds the session in Waiting while it wo
 - `item-state`: the session has an item outside Needs you, Ready to merge, and Claude can continue, or is in one of them without an item.
 - `paused-column`: a paused session's Board column comes from its PR.
 
-`sb get --json` and `sb ls --json` set `backgroundJobs` and `subagents` to the counts that run, and leave each out at zero.
+`sb get --json` and `sb ls --json` set `backgroundJobs` and `subagents` to the counts that run, and leave each out at zero. They set `replyAnswered` to true when a prompt arrived after the last reply.
 
 ## Decision lists
 

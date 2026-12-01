@@ -88,6 +88,16 @@ private func summaryText(_ item: TriageItem) -> String {
     #expect(Attention.evaluate(s, offered, now: 10).state == .waiting)
   }
 
+  @Test func aQuestionThatAPromptAnsweredIsNotAFinding() {
+    let s = session(wait: "the deploy")
+    let interrupted = facts([
+      event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, proseQuestion),
+      event("UserPromptSubmit", 2, ["prompt": "Postgres"]), event("idle", 3),
+    ])
+    #expect(auditSummary(interrupted, session: s).state == .waiting)
+    #expect(auditChecks(interrupted, session: s).isEmpty)
+  }
+
   @Test func aJobReportTurnKeepsTheQuestionBeforeIt() throws {
     let f = facts([
       event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, proseQuestion),

@@ -16,6 +16,7 @@ func auditSummary(_ f: SessionFacts, session s: Session = session(), now: Int64 
   if !f.dependencies.isEmpty { out.dependencies = f.dependencies }
   if verdict.acknowledged { out.acknowledged = true }
   if verdict.requested { out.requested = true }
+  if f.promptSinceReply { out.replyAnswered = true }
   if f.jobs > 0 { out.backgroundJobs = f.jobs }
   if f.subagentsRunning(now: now) { out.subagents = f.subagents.count }
   out.pause = s.pause
@@ -62,6 +63,7 @@ private func checks(_ s: SessionSummary) -> [InboxAudit.Check] { InboxAudit.chec
     #expect(checks(summary(state: .waiting, reply: question) { $0.snoozedUntil = 5 }).isEmpty)
     #expect(checks(summary(state: .waiting, reply: question) { $0.pause = pauseOf() }).isEmpty)
     #expect(checks(summary(state: .waiting, reply: question) { $0.requested = true }).isEmpty)
+    #expect(checks(summary(state: .waiting, reply: question) { $0.replyAnswered = true }).isEmpty)
     #expect(checks(summary(state: .working, reply: question)).isEmpty)
     #expect(checks(summary(state: .done, reply: question)).isEmpty)
   }

@@ -4,7 +4,8 @@ import Foundation
 /// placement. `sb audit` runs it over every session.
 public enum InboxAudit {
   public enum Check: String, Codable, CaseIterable, Sendable {
-    /// The last reply ends in a question, and the session has no item and the user did not set it aside.
+    /// The last reply ends in a question that no prompt answered, and the session has no item and the user did not
+    /// set it aside.
     case unansweredQuestion = "unanswered-question"
     /// A rule item's summary is its title again, while the session has a last reply to summarize.
     case summaryRepeatsTitle = "summary-repeats-title"
@@ -37,7 +38,8 @@ public enum InboxAudit {
   }
 
   private static func questionFindings(_ s: SessionSummary, setAside: Bool) -> [Finding] {
-    guard Triage.summarizes(s.kind), s.triage == nil, !setAside, [.waiting, .readyForReview].contains(s.state),
+    guard Triage.summarizes(s.kind), s.triage == nil, !setAside, s.replyAnswered != true,
+      [.waiting, .readyForReview].contains(s.state),
       case .question(let question) = Attention.classify(s.lastReply ?? "")
     else { return [] }
     return [
