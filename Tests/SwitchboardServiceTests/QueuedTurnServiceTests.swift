@@ -58,6 +58,22 @@ import Testing
     #expect(try !Self.startsTurn(e))
   }
 
+  /// After a queued start runs, the message leaves `pending` and only `inFlight` shows it.
+  @Test func theMessageOfAStartThatRanIsHeldWhileItIsInFlight() throws {
+    var e = Self.entry([], queued: false, startedFromQueue: true, launch: Self.now - 1_000)
+    e.inFlight = Service.InFlight(Self.now - 500)
+
+    #expect(try Self.startsTurn(e))
+  }
+
+  @Test(arguments: [
+    (1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (12, "12th"), (13, "13th"), (21, "21st"),
+    (111, "111th"),
+  ])
+  func anOrdinalTakesTheRightSuffix(_ n: Int, _ text: String) {
+    #expect(Service.ordinal(n) == text)
+  }
+
   @Test func aMessageToASessionThatDidNotQueueStartsNoHold() throws {
     #expect(try !Self.startsTurn(Self.entry(["hello"], queued: false, launch: Self.now - 1_000)))
   }

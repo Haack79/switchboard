@@ -611,7 +611,7 @@ public struct Verdict: Equatable, Sendable {
   public var replacedByTurn = false
   /// True when `Attention.shown` moved an Inbox verdict to Waiting because a queued message will start the
   /// session's next turn.
-  public var queued = false
+  public var queuedTurn = false
   /// True when a layer of `Attention.shown` moved an Inbox verdict to Waiting because the user set it aside.
   public var setAside: Bool { acknowledged || snoozed }
   /// What the session's card offers for a rule that knows the next step.

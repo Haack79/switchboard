@@ -3087,7 +3087,7 @@ public final class Service {
     if e.queuedSince != nil {
       out.reason = queuedReason(id, onHost: e.session.host)
       out.queued = true
-    } else if verdict.queued {
+    } else if verdict.queuedTurn {
       out.reason = "starting with its queued message"
     }
     if let host = s.host {

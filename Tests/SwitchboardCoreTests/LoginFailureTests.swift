@@ -166,7 +166,7 @@ extension LoginFailureTests {
         verdict, f, now: 5, acknowledgedMs: RecheckSettings().acknowledgedMs, messageStartsTurn: true)
 
       #expect(shown.state == .needsYou)
-      #expect(!shown.queued)
+      #expect(!shown.queuedTurn)
     }
 
     @Test func theReasonSaysTheLoginExpiredAndToRunLogin() {
@@ -445,6 +445,15 @@ extension LoginFailureTests {
       i.liveCap = 12
 
       #expect(LoginResume.blocker(i) == "the live cap of 12 is full")
+    }
+
+    @Test func aStoppedClaudeGoesWithNoLiveCap() {
+      var i = input()
+      i.process = .stopped
+      i.live = 500
+      i.liveCap = nil
+
+      #expect(LoginResume.blocker(i) == nil)
     }
 
     /// A login that still fails after a continue fails the next turn too. The hourly cap ends that loop.

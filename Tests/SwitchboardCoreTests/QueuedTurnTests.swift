@@ -22,7 +22,7 @@ import Testing
     let v = shown(facts([event("sent", 1, ["text": "hello", "delivery": "queued"])]))
 
     #expect(v.state == .waiting)
-    #expect(v.queued)
+    #expect(v.queuedTurn)
   }
 
   @Test(arguments: ["Should I push?", "Want me to open the PR?"])
@@ -30,14 +30,14 @@ import Testing
     let v = shown(facts(turn(reply)))
 
     #expect(v.state == .waiting)
-    #expect(v.queued)
+    #expect(v.queuedTurn)
   }
 
   @Test func withoutAQueuedMessageTheVerdictStays() {
     let f = facts(turn("Should I push?"))
 
     #expect(shown(f, messageStartsTurn: false) == Attention.evaluate(session(), f, now: 10))
-    #expect(!shown(f, messageStartsTurn: false).queued)
+    #expect(!shown(f, messageStartsTurn: false).queuedTurn)
   }
 
   @Test func aPermissionPromptStaysInTheInbox() {
@@ -48,7 +48,7 @@ import Testing
     ])
 
     #expect(shown(f).state == .needsYou)
-    #expect(!shown(f).queued)
+    #expect(!shown(f).queuedTurn)
   }
 
   @Test func anOpenQuestionStaysInTheInbox() {
@@ -66,14 +66,14 @@ import Testing
     f.exitedAtTrust = true
 
     #expect(shown(f).state == .needsYou)
-    #expect(!shown(f).queued)
+    #expect(!shown(f).queuedTurn)
   }
 
   @Test func aFailedRemovalStaysInTheInbox() throws {
     let s = try RemovalAttentionTests.session(removal: "failed")
 
     #expect(shown(facts(turn("Done.")), session: s).state == .needsYou)
-    #expect(!shown(facts(turn("Done.")), session: s).queued)
+    #expect(!shown(facts(turn("Done.")), session: s).queuedTurn)
   }
 
   @Test func aSessionMarkedDoneStaysDone() {
@@ -84,6 +84,6 @@ import Testing
     let f = facts([event("UserPromptSubmit", 0, ["prompt": "go"])])
 
     #expect(shown(f).state == .working)
-    #expect(!shown(f).queued)
+    #expect(!shown(f).queuedTurn)
   }
 }

@@ -257,11 +257,7 @@ public struct Config: Codable, Equatable, Sendable {
     codex = try c.decodeIfPresent(String.self, forKey: .codex) ?? d.codex
     idleStopSeconds = try c.decodeIfPresent(Int.self, forKey: .idleStopSeconds) ?? d.idleStopSeconds
     tickSeconds = try c.decodeIfPresent(Double.self, forKey: .tickSeconds) ?? d.tickSeconds
-    if try c.contains(.liveCap) && c.decodeNil(forKey: .liveCap) {
-      liveCap = nil
-    } else {
-      liveCap = try c.decodeIfPresent(Int.self, forKey: .liveCap) ?? d.liveCap
-    }
+    liveCap = try c.contains(.liveCap) ? c.decodeIfPresent(Int.self, forKey: .liveCap) : d.liveCap
     // A bad entry is skipped. Throwing would make sbd ignore all of config.json.
     let priority = LivePriority.parse(try c.decodeIfPresent(JSON.self, forKey: .livePriority))
     livePriority = priority.entries

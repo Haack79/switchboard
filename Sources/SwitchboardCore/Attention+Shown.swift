@@ -16,14 +16,15 @@ extension Attention {
 
   /// The queued-turn layer of `shown`. The queued message will start the session's next turn, and that turn
   /// replaces an idle verdict, so such an Inbox verdict shows in Waiting until the turn starts. A verdict that
-  /// outlasts a turn, such as an open card, a question, or a decision list, stays in the Inbox.
+  /// outlasts a turn stays in the Inbox, such as an open card, an open question, or a decision list that waits
+  /// for a clarifying answer.
   static func queuedTurn(_ verdict: Verdict, messageStartsTurn: Bool) -> Verdict {
     guard messageStartsTurn, verdict.replacedByTurn, AttentionState.inbox.contains(verdict.state) else {
       return verdict
     }
     var out = verdict
     out.state = .waiting
-    out.queued = true
+    out.queuedTurn = true
     return out
   }
 }

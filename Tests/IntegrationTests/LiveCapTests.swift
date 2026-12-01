@@ -581,6 +581,7 @@ extension Instance {
 
     let result = JSON.parse(try sbd.sb("live", "--unlimited", "--json"))
 
+    #expect(result != nil)
     #expect(result?["cap"] == nil)
     try sbd.waitFor(b.id, "the start after the cap went") { $0.lastReply == "Done: hello" }
     #expect(try sbd.config()["liveCap"] == .null)
@@ -618,6 +619,15 @@ extension Instance {
     let before = try sbd.config()
 
     #expect(throws: (any Error).self) { try sbd.client.call("live", ["cap": cap]) }
+    #expect(try sbd.config() == before)
+    #expect(try sbd.liveStatus()["cap"]?.int == 2)
+  }
+
+  @Test func theServiceRefusesACapTogetherWithUnlimited() throws {
+    let sbd = try instance(cap: 2)
+    let before = try sbd.config()
+
+    #expect(throws: (any Error).self) { try sbd.client.call("live", ["cap": 3, "unlimited": true]) }
     #expect(try sbd.config() == before)
     #expect(try sbd.liveStatus()["cap"]?.int == 2)
   }
