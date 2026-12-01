@@ -150,6 +150,14 @@ import Testing
     #expect(section.contains("sb manager mcp $SB_SESSION_ID"), "\(section)")
   }
 
+  /// config.json's `manager.mcp` can give a new conversation more servers, so the guide doesn't promise switchboard only.
+  @Test func theGuideSaysTheUserChoosesTheServers() throws {
+    let section = try Self.guideSection("## MCP servers")
+
+    #expect(section.contains("the MCP servers that the user chose"), "\(section)")
+    #expect(!section.contains("loads no MCP server other than"), "\(section)")
+  }
+
   @Test func theGuideSaysAConnectorNeedsAll() throws {
     let section = try Self.guideSection("## MCP servers")
 

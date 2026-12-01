@@ -29,6 +29,14 @@ public enum Manager {
     return servers.isEmpty ? "switchboard only" : "switchboard, " + servers.joined(separator: ", ")
   }
 
+  /// The servers of a list that a conversation can load, in order, without duplicates, empty names, or
+  /// `switchboard`, which every conversation loads already.
+  public static func serverList(_ names: [String]) -> [String] {
+    var out: [String] = []
+    for name in names where !name.isEmpty && name != "switchboard" && !out.contains(name) { out.append(name) }
+    return out
+  }
+
   /// The fixed name of the operator, which no prompt renames.
   public static let operatorName = "Operator"
 

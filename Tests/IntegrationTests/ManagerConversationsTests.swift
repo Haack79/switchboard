@@ -4,7 +4,8 @@ import Testing
 
 /// Several Manager conversations, each a session of kind `manager` in the
 /// Manager folder. A new conversation starts with a digest of the board and
-/// launches with only the switchboard MCP server. `sb manager mcp` changes
+/// launches with the switchboard MCP server and the servers that config.json's
+/// `manager.mcp` or `sb manager new --mcp` names. `sb manager mcp` changes
 /// its servers, and each change relaunches claude with `--resume`.
 @Suite(.blocking(timeLimit: .seconds(120))) struct ManagerConversationsTests {
   /// The key of a `sent` event's data that names the session that sent it.
@@ -760,6 +761,111 @@ import Testing
     #expect(serverNames(try scriptArgs(sbd, c.id)) == ["switchboard"])
     let missing = try sbd.events(c.id).last { $0.kind == "mcp-missing" }
     #expect(missing?.data["servers"] == ["notes"])
+  }
+
+  // MARK: Default MCP servers
+
+  /// The shared servers, with config.json's `manager.mcp` set to `servers`.
+  static func defaultServers(_ servers: JSON) -> [String: JSON] {
+    sharedServers.merging(["manager": ["mcp": servers]]) { $1 }
+  }
+
+  @Test func aNewConversationLoadsTheServersThatManagerMCPLists() throws {
+    let sbd = try Instance(config: Self.defaultServers(["grafana"]))
+    _ = try sbd.waitForRunning("grafana")
+
+    let c = try idleConversation(sbd)
+
+    let args = try scriptArgs(sbd, c.id)
+    #expect(args.contains("--strict-mcp-config"))
+    #expect(!args.contains(sbd.home.mcpConfig))
+    #expect(serverNames(args) == ["grafana", "switchboard"])
+    #expect(entry(args, "grafana") == (try sharedEntry(sbd, "grafana")))
+  }
+
+  @Test func managerMCPAllGivesANewConversationTheFullSetup() throws {
+    let sbd = try Instance(config: Self.defaultServers("all"))
+
+    let c = try idleConversation(sbd)
+
+    let args = try scriptArgs(sbd, c.id)
+    #expect(!args.contains("--strict-mcp-config"))
+    #expect(args.contains(sbd.home.mcpConfig))
+  }
+
+  @Test func anEditToManagerMCPAppliesToTheNextConversationWithoutARestart() throws {
+    let sbd = try Instance(config: Self.sharedServers)
+    let first = try idleConversation(sbd, name: "first")
+    try requireSwitchboardOnly(sbd, first.id)
+
+    try sbd.set("manager", to: ["mcp": ["posthog-db"]])
+    let second = try idleConversation(sbd, name: "second")
+
+    #expect(serverNames(try scriptArgs(sbd, second.id)) == ["posthog-db", "switchboard"])
+    #expect(serverNames(try scriptArgs(sbd, first.id)) == ["switchboard"])
+  }
+
+  @Test func aDefaultServerNoConfigHoldsIsLeftOutAndRecorded() throws {
+    let sbd = try Instance(config: Self.defaultServers(["nosuch"]))
+
+    let c = try idleConversation(sbd)
+
+    #expect(serverNames(try scriptArgs(sbd, c.id)) == ["switchboard"])
+    let missing = try sbd.events(c.id).last { $0.kind == "mcp-missing" }
+    #expect(missing?.data["servers"] == ["nosuch"])
+  }
+
+  @Test func theOperatorIgnoresManagerMCP() throws {
+    let sbd = try Instance(config: Self.defaultServers(["grafana"]))
+
+    let op = try OperatorTests().idleOperator(sbd)
+
+    try requireSwitchboardOnly(sbd, op.id)
+  }
+
+  /// A value of `sb manager new --mcp`.
+  enum NewServers: String, CaseIterable {
+    case list = "posthog-db"
+    case none, all
+  }
+
+  @Test(arguments: NewServers.allCases) func mcpOnNewReplacesManagerMCP(_ choice: NewServers) throws {
+    let sbd = try Instance(config: Self.defaultServers(["grafana"]))
+
+    let c = try decode(SessionSummary.self, sbd.sb("manager", "new", "--mcp", choice.rawValue, "--json"))
+    try sbd.waitFor(c.id, "the stub") { $0.live }
+
+    let args = try scriptArgs(sbd, c.id)
+    switch choice {
+    case .list:
+      #expect(args.contains("--strict-mcp-config"))
+      #expect(serverNames(args) == ["posthog-db", "switchboard"])
+    case .none:
+      try requireSwitchboardOnly(sbd, c.id)
+    case .all:
+      #expect(!args.contains("--strict-mcp-config"))
+      #expect(args.contains(sbd.home.mcpConfig))
+    }
+  }
+
+  @Test func mcpOnNewRefusesAnUnknownNameAndStartsNothing() throws {
+    let sbd = try Instance(config: Self.sharedServers)
+
+    let refused = try sbd.run(["manager", "new", "--mcp", "grafana,nosuch"])
+
+    #expect(refused.status != 0)
+    for name in ["nosuch", "grafana", "posthog-db"] { #expect(refused.stderr.contains(name), "\(refused.stderr)") }
+    #expect(try conversations(sbd).isEmpty)
+  }
+
+  @Test func mcpOnNewIsRefusedInsideClaudeCode() throws {
+    let sbd = try Instance(config: Self.sharedServers)
+
+    let refused = try sbd.run(["manager", "new", "--mcp", "grafana"], env: ["CLAUDECODE": "1"])
+
+    #expect(refused.status != 0)
+    #expect(refused.stderr.contains("request_mcp_server"), "\(refused.stderr)")
+    #expect(try conversations(sbd).isEmpty)
   }
 
   // MARK: Auto-compact window
