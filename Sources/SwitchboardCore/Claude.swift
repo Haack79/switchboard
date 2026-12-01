@@ -5,64 +5,66 @@ import Foundation
 /// is ~/.claude. It runs with CLAUDE_CONFIG_DIR unset. With
 /// CLAUDE_CONFIG_DIR=~/.claude, claude reads ~/.claude/.claude.json instead of
 /// ~/.claude.json, so that is a different account.
-public enum ClaudeAccount {
+public struct ClaudeAccount: Hashable, Sendable {
+  /// The normalized config folder.
+  public let folder: String
+
+  public init(folder: String) { self.folder = Self.normalize(folder) }
+
   public static var defaultFolder: String { normalize("~/.claude") }
 
   public static func normalize(_ folder: String) -> String {
     (folder.expandingTilde as NSString).standardizingPath
   }
 
-  public static func isDefault(_ folder: String) -> Bool { normalize(folder) == defaultFolder }
+  public var isDefault: Bool { folder == Self.defaultFolder }
 
   /// Whether a Claude account lives in the folder. The default account keeps
   /// its .claude.json in the home folder. Every other account keeps it in its
   /// own folder.
-  public static func holdsAccount(_ folder: String) -> Bool {
-    isDefault(folder) || FileManager.default.fileExists(atPath: configFile(folder))
+  public var holdsAccount: Bool {
+    isDefault || FileManager.default.fileExists(atPath: configFile)
   }
 
   /// The account's .claude.json, which holds its login. The default account
   /// keeps it in the home folder.
-  public static func configFile(_ folder: String) -> String {
-    isDefault(folder) ? "~/.claude.json".expandingTilde : "\(normalize(folder))/.claude.json"
+  public var configFile: String {
+    isDefault ? "~/.claude.json".expandingTilde : "\(folder)/.claude.json"
   }
 
   /// Sets CLAUDE_CONFIG_DIR to the folder, or removes it for the default account.
-  public static func apply(_ folder: String, to env: inout [String: String]) {
-    env["CLAUDE_CONFIG_DIR"] = isDefault(folder) ? nil : normalize(folder)
+  public func apply(to env: inout [String: String]) {
+    env["CLAUDE_CONFIG_DIR"] = isDefault ? nil : folder
   }
 
   /// A command line that runs `command` under the account, for the user to copy.
-  public static func command(_ command: String, in folder: String) -> String {
-    isDefault(folder) ? command : "CLAUDE_CONFIG_DIR=\(shellQuote(normalize(folder))) \(command)"
+  public func command(_ command: String) -> String {
+    isDefault ? command : "CLAUDE_CONFIG_DIR=\(shellQuote(folder)) \(command)"
   }
 
   /// A short name for the account: "default" for ~/.claude, else the folder
   /// name without its ".claude-" prefix.
-  public static func name(_ folder: String) -> String {
-    let last = (normalize(folder) as NSString).lastPathComponent
-    if isDefault(folder) { return "default" }
+  public var name: String {
+    if isDefault { return "default" }
+    let last = (folder as NSString).lastPathComponent
     return last.hasPrefix(".claude-") ? String(last.dropFirst(".claude-".count)) : last
   }
 
-  /// The account folder that `ref` names: a short name from `name`, or a
-  /// folder. Throws when no known account matches, or when the folder holds no
-  /// account.
-  public static func resolve(_ ref: String, among known: [String]) throws -> String {
-    if let match = known.first(where: { name($0) == ref }) { return normalize(match) }
-    let folder = normalize(ref)
-    guard holdsAccount(folder) else {
-      let names = known.map(name).joined(separator: ", ")
-      throw APIError("\(ref) is no Claude account (no .claude.json in \(folder)). Known accounts: \(names)")
-    }
-    return folder
+  /// Whether the folder is named ~/.claude or ~/.claude-<something>.
+  public static func isNamedLikeClaude(_ folder: String) -> Bool {
+    let last = (normalize(folder) as NSString).lastPathComponent
+    return last == ".claude" || last.hasPrefix(".claude-")
   }
 
   /// The default account, then each ~/.claude-* folder that holds a .claude.json, by name.
-  public static func discover(home: String = NSHomeDirectory()) -> [String] {
-    let names = (try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []
-    let others = names.filter { $0.hasPrefix(".claude-") }.sorted().map { "\(home)/\($0)" }.filter(holdsAccount)
-    return (["\(home)/.claude"] + others).map(normalize)
+  public static func discover(home: String = NSHomeDirectory()) -> [ClaudeAccount] {
+    discover((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? [], in: home)
+  }
+
+  /// As `discover(home:)`, but it takes the home folder's entries from `names`.
+  static func discover(_ names: [String], in home: String) -> [ClaudeAccount] {
+    let others = names.filter { $0.hasPrefix(".claude-") }.sorted().map { ClaudeAccount(folder: "\(home)/\($0)") }
+    return [ClaudeAccount(folder: "\(home)/.claude")] + others.filter(\.holdsAccount)
   }
 }
 
@@ -171,7 +173,7 @@ public struct ClaudeSession: Codable, Equatable, Sendable, Identifiable {
       let stop = stoppable ? " Or import it with --stop to exit that claude." : ""
       return "\(label) runs in another terminal, in \(cwd) (pid \(pid)). Exit claude there, then import it.\(stop)"
     }
-    let stop = ClaudeAccount.command("claude stop \(job)", in: account)
+    let stop = ClaudeAccount(folder: account).command("claude stop \(job)")
     return "\(label) runs as background job \(job). Stop it with `\(stop)`, then import it."
   }
 
@@ -224,45 +226,163 @@ public struct TranscriptTail: Equatable, Sendable {
   }
 }
 
+/// The names of the folders in <account>/projects. Claude doesn't document
+/// the rule. This copy comes from claude 2.1.322. Its tests use folder names
+/// that claude created.
+public enum ClaudeFolder {
+  private static let maxLength = 200
+
+  /// The folder that Claude names after `path`. Claude counts UTF-16 units,
+  /// because it runs in JavaScript. It replaces each unit other than an ASCII
+  /// letter or digit with "-". It cuts a longer name to 200 units and appends
+  /// "-" and a hash of the whole path. It reads the path in NFC, as claude
+  /// does, so a decomposed accent gives the same name as a precomposed one.
+  public static func name(_ path: String) -> String {
+    let units = Array(path.precomposedStringWithCanonicalMapping.utf16)
+    let dash = UInt16(UInt8(ascii: "-"))
+    let name = String(decoding: units.map { isLetterOrDigit($0) ? $0 : dash }.prefix(maxLength), as: UTF16.self)
+    guard units.count > maxLength else { return name }
+    return "\(name)-\(String(javaHash(units).magnitude, radix: 36))"
+  }
+
+  /// The auto-memory folder of the repository or folder at `base`. It keeps `~/` for claude to expand on the
+  /// machine where it runs.
+  public static func memoryDirectory(_ base: String) -> String { "~/.claude/projects/\(name(base))/memory" }
+
+  /// Whether `transcript` sits in the folder that `name` gives for `cwd` or for its real path. claude
+  /// names the folder of a conversation that it starts after the cwd it starts in.
+  public static func holds(_ transcript: String, startedIn cwd: String, realPath: String?) -> Bool {
+    let folder = ((transcript as NSString).deletingLastPathComponent as NSString).lastPathComponent
+    return [cwd, realPath].compactMap { $0 }.contains { name($0) == folder }
+  }
+
+  private static func isLetterOrDigit(_ unit: UInt16) -> Bool {
+    (0x30...0x39).contains(unit) || (0x41...0x5A).contains(unit) || (0x61...0x7A).contains(unit)
+  }
+
+  /// Java's String.hashCode, with 32-bit wrapping.
+  private static func javaHash(_ units: [UInt16]) -> Int32 {
+    units.reduce(Int32(0)) { $0 &* 31 &+ Int32($1) }
+  }
+}
+
 public enum Transcript {
   /// The transcript of a session: <account>/projects/<folder>/<id>.jsonl.
-  /// Claude names the folder after the session's cwd, with each character
-  /// other than an ASCII letter or digit replaced by "-". Claude shortens a
-  /// long path in a way that this doesn't reproduce. A symlink can also change
-  /// the cwd. So when that folder lacks the transcript, this looks in every
-  /// folder.
-  public static func find(_ sessionId: String, account: String, cwd: String) -> String? {
+  /// Claude names the folder after the session's cwd, as `ClaudeFolder.name`
+  /// does. A symlink can change the cwd. So when that folder lacks the
+  /// transcript, this looks in every folder in <account>/projects.
+  /// The account, the cwd, and the transcript are on `machine`.
+  public static func find(
+    _ sessionId: String, account: String, cwd: String, on machine: any Machine
+  ) -> String? {
+    find(sessionId, account: account, cwd: cwd, on: machine, folders: machine.list)
+  }
+
+  /// As `find` above, but when the cwd's folder lacks the transcript, this
+  /// looks in the folders that `folders` names. `folders` gets the path of
+  /// <account>/projects and returns folder names, not paths. It runs only
+  /// when the cwd's folder lacks the transcript.
+  public static func find(
+    _ sessionId: String, account: String, cwd: String, on machine: any Machine,
+    folders: (String) -> [String]
+  ) -> String? {
     let projects = "\(account)/projects"
-    let folder = String(cwd.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
-    let named = "\(projects)/\(folder)/\(sessionId).jsonl"
-    if FileManager.default.fileExists(atPath: named) { return named }
-    let folders = (try? FileManager.default.contentsOfDirectory(atPath: projects)) ?? []
-    return folders.map { "\(projects)/\($0)/\(sessionId).jsonl" }.first { FileManager.default.fileExists(atPath: $0) }
+    let named = "\(projects)/\(ClaudeFolder.name(cwd))/\(sessionId).jsonl"
+    if machine.exists(named) { return named }
+    return folders(projects).map { "\(projects)/\($0)/\(sessionId).jsonl" }.first(
+      where: machine.exists)
+  }
+
+  /// Whether the transcript at `path` is the one of the claude conversation `conversation`.
+  public static func isFile(_ path: String, of conversation: String) -> Bool {
+    (path as NSString).lastPathComponent == "\(conversation).jsonl"
   }
 
   /// Reads the transcript from the end, because transcripts reach 24 MB.
-  public static func tail(_ path: String) -> TranscriptTail {
+  public static func tail(_ path: String, on machine: any Machine) -> TranscriptTail {
     var tail = TranscriptTail()
-    eachLineFromEnd(path) { fold($0, into: &tail) }
+    eachLineFromEnd(path, on: machine) { fold($0, into: &tail) }
     return tail
   }
 
-  /// The main conversation's last `limit` messages that have text, oldest first.
-  public static func messages(_ path: String, limit: Int) -> [ChatMessage] {
-    var messages: [ChatMessage] = []
-    eachLineFromEnd(path) { line in
-      if let message = message(line) { messages.append(message) }
-      return messages.count >= limit
+  /// How far from the end of a transcript `messages` looks for a mark.
+  public static let markSearchBytes: UInt64 = 8 << 20
+
+  /// The main conversation's last `limit` messages that have text, oldest first. With `mark`, it also reads
+  /// back to the mark's start and sets `sent` on the marked message. That message is the one user message of the
+  /// main conversation that starts inside the mark and records the mark's text. When the mark holds no such
+  /// message, or more than one, nothing is marked.
+  /// When the walk passes `markSearchBytes` before it reaches the mark's start, nothing is marked. The answer is
+  /// the newest `limit` messages, or more when the marked message is older, back to and including it.
+  public static func messages(
+    _ path: String, limit: Int, mark: SentMark? = nil, on machine: any Machine
+  ) -> [ChatMessage] {
+    // `prefix` traps on a negative length, and a client can send any limit.
+    let limit = max(1, limit)
+    guard let end = machine.size(path) else { return [] }
+    var found: [(message: ChatMessage, offset: UInt64)] = []
+    var reached = mark == nil
+    var gaveUp = false
+    var stopped = false
+    let complete = eachLineFromEnd(path, before: end, on: machine) { line, offset in
+      if let message = message(line) { found.append((message, offset)) }
+      if let mark, !reached {
+        if offset < mark.from {
+          reached = true
+        } else if offset + markSearchBytes < end {
+          gaveUp = true
+        }
+      }
+      stopped = found.count >= limit && (reached || gaveUp)
+      return stopped
     }
-    return messages.reversed()
+    var messages = found.map(\.message)
+    // A walk that read to the start of the file read every line of the mark.
+    if let mark, !gaveUp, reached || (complete && !stopped) {
+      let before = mark.before ?? .max
+      let matches = found.indices.filter { i in
+        found[i].offset >= mark.from && found[i].offset < before && found[i].message.records(mark.text)
+      }
+      if matches.count == 1 {
+        messages[matches[0]].sent = mark.sent
+        return messages.prefix(max(limit, matches[0] + 1)).reversed()
+      }
+    }
+    return messages.prefix(limit).reversed()
+  }
+
+  /// Whether a user message of the main conversation that holds `text` starts
+  /// at byte `offset` or later. It is false when the file is shorter than
+  /// `offset`, because then it is not the file that `offset` measured.
+  public static func hasUserMessage(
+    _ path: String, holding text: String, from offset: UInt64, on machine: any Machine
+  ) -> Bool {
+    guard let data = machine.read(path, from: offset, count: nil) else { return false }
+    let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return data.split(separator: UInt8(ascii: "\n")).contains {
+      guard let m = message(Data($0)), m.role == .user else { return false }
+      return m.text.contains(wanted)
+    }
   }
 
   /// Calls `body` with each non-empty line, last line first, until it returns
   /// true. Each read is twice the size of the one before, up to 4 MB, so a
-  /// long line costs few reads.
-  static func eachLineFromEnd(_ path: String, _ body: (Data) -> Bool) {
-    guard let file = FileHandle(forReadingAtPath: path), var offset = try? file.seekToEnd() else { return }
-    defer { try? file.close() }
+  /// long line costs few reads. With `end`, it reads only the bytes before `end`.
+  /// It returns false when a read of the machine failed before `body` returned
+  /// true or the walk reached the start of the file.
+  @discardableResult
+  static func eachLineFromEnd(
+    _ path: String, before end: UInt64? = nil, on machine: any Machine, _ body: (Data) -> Bool
+  ) -> Bool {
+    eachLineFromEnd(path, before: end, on: machine) { line, _ in body(line) }
+  }
+
+  /// As `eachLineFromEnd` above, but `body` also gets the byte offset in the file where the line starts.
+  @discardableResult
+  static func eachLineFromEnd(
+    _ path: String, before end: UInt64? = nil, on machine: any Machine, _ body: (Data, UInt64) -> Bool
+  ) -> Bool {
+    guard var offset = end ?? machine.size(path) else { return false }
     var size: UInt64 = 1 << 16
     // The start of the chunk after the current one, up to its first newline.
     // It ends a line that starts in the current chunk. It is empty when that
@@ -272,13 +392,15 @@ public enum Transcript {
       let count = min(size, offset)
       offset -= count
       size = min(size * 2, 1 << 22)
-      guard (try? file.seek(toOffset: offset)) != nil, let chunk = try? file.read(upToCount: Int(count)) else { return }
-      var lines = (chunk + rest).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+      guard let chunk = machine.read(path, from: offset, count: Int(count)) else { return false }
+      let joined = chunk + rest
+      var lines = joined.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
       rest = offset > 0 ? Data(lines.removeFirst()) : Data()
       for line in lines.reversed() where !line.isEmpty {
-        if body(Data(line)) { return }
+        if body(Data(line), offset + UInt64(line.startIndex - joined.startIndex)) { return true }
       }
     }
+    return true
   }
 
   /// Folds one line into the tail, and returns true at the last reply. The
@@ -286,39 +408,41 @@ public enum Transcript {
   /// sidechains, which hold subagents. An api-request-blob line also carries
   /// an assistant message, and its type leaves it out.
   static func fold(_ line: Data, into tail: inout TranscriptTail) -> Bool {
-    guard let object = try? JSONCoding.decoder.decode(JSON.self, from: line) else { return false }
-    if tail.lastActivity == nil, let t = object["timestamp"]?.string.flatMap(milliseconds) { tail.lastActivity = t }
-    guard object["type"]?.string == "assistant", object["isSidechain"]?.bool != true else { return false }
+    guard let line = TranscriptLine(line) else { return false }
+    if tail.lastActivity == nil, let t = line.timestamp { tail.lastActivity = t }
+    guard line.type == "assistant", !line.isSidechain else { return false }
     tail.hasReplies = true
-    let text = text(of: object)
+    let text = line.text
     guard !text.isEmpty else { return false }
     tail.lastReply = text
     return true
   }
 
-  /// A user or assistant line of the main conversation that has text. A
-  /// user line that holds only tool results has none. A meta line is one
-  /// that claude adds, such as a command's output. Claude Code writes the
-  /// summary of a compacted conversation as a user line that only its
-  /// transcript view shows.
-  static func message(_ line: Data) -> ChatMessage? {
-    guard let object = try? JSONCoding.decoder.decode(JSON.self, from: line),
-      let role = object["type"]?.string.flatMap(ChatMessage.Role.init(rawValue:)),
-      object["isSidechain"]?.bool != true, object["isMeta"]?.bool != true,
-      object["isCompactSummary"]?.bool != true, object["isVisibleInTranscriptOnly"]?.bool != true
-    else { return nil }
-    let text = text(of: object)
-    guard !text.isEmpty else { return nil }
-    return ChatMessage(role: role, text: text, t: object["timestamp"]?.string.flatMap(milliseconds))
+  /// The input context of the main conversation's latest API call since the last compaction, or nil when there
+  /// is none. Claude Code writes a synthetic assistant line for an API error, which no call produced.
+  public static func contextTokens(_ path: String, on machine: any Machine) -> Int? {
+    var tokens: Int?
+    eachLineFromEnd(path, on: machine) { data in
+      guard let line = TranscriptLine(data) else { return false }
+      if line.type == "system", line.subtype == "compact_boundary" { return true }
+      guard line.type == "assistant", line.isMainConversation, line.model != "<synthetic>",
+        let sum = line.contextTokens, sum > 0
+      else { return false }
+      tokens = sum
+      return true
+    }
+    return tokens
   }
 
-  /// The text of a line's message: its string content, or its text blocks.
-  private static func text(of object: JSON) -> String {
-    let content = object["message"]?["content"]
-    let texts =
-      content?.string.map { [$0] }
-      ?? (content?.array ?? []).filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }
-    return texts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+  /// A user or assistant line of the main conversation that has text. A
+  /// user line that holds only tool results has none.
+  static func message(_ line: Data) -> ChatMessage? {
+    guard let line = TranscriptLine(line), line.isMainConversation,
+      let role = line.type.flatMap(ChatMessage.Role.init(rawValue:))
+    else { return nil }
+    let text = line.text
+    guard !text.isEmpty else { return nil }
+    return ChatMessage(role: role, text: text, t: line.timestamp)
   }
 
   private static let fractional: ISO8601DateFormatter = {
@@ -328,9 +452,74 @@ public enum Transcript {
   }()
   private static let whole = ISO8601DateFormatter()
 
-  static func milliseconds(_ timestamp: String) -> Int64? {
+  /// The time in ms of an ISO 8601 timestamp, with or without fractional seconds.
+  public static func milliseconds(_ timestamp: String) -> Int64? {
     (fractional.date(from: timestamp) ?? whole.date(from: timestamp)).map {
       Int64(($0.timeIntervalSince1970 * 1000).rounded())
     }
+  }
+}
+
+/// One line of a transcript, parsed once for every reader.
+struct TranscriptLine {
+  enum Block: Equatable {
+    case text(String)
+    case toolUse(id: String?, name: String, input: JSON)
+  }
+
+  let type: String?
+  let subtype: String?
+  let isSidechain: Bool
+  /// A line of the main conversation that a chat shows. Sidechains hold
+  /// subagents. A meta line is one that claude adds, such as a command's
+  /// output. Claude Code writes the summary of a compacted conversation as a
+  /// user line that only its transcript view shows.
+  let isMainConversation: Bool
+  private let rawTimestamp: String?
+  /// The message's text and tool_use blocks in order. A string content is
+  /// one text block. Other block types, such as thinking, are left out.
+  let blocks: [Block]
+  let model: String?
+  /// The input tokens of the API call that wrote the line, or nil when the line has no usage. The nested
+  /// `iterations` and `cache_creation` repeat these numbers, so the sum leaves them out.
+  let contextTokens: Int?
+
+  init?(_ line: Data) {
+    guard let object = try? JSONCoding.decoder.decode(JSON.self, from: line) else { return nil }
+    type = object["type"]?.string
+    subtype = object["subtype"]?.string
+    isSidechain = object["isSidechain"]?.bool == true
+    isMainConversation =
+      !isSidechain
+      && !["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"].contains { object[$0]?.bool == true }
+    rawTimestamp = object["timestamp"]?.string
+    model = object["message"]?["model"]?.string
+    // A sum of Doubles turns a number too large for Int into nil instead of an overflow.
+    contextTokens = object["message"]?["usage"]?.object.flatMap { usage in
+      Int(
+        exactly: ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].reduce(0.0) {
+          $0 + (usage[$1]?.double ?? 0)
+        })
+    }
+    let content = object["message"]?["content"]
+    blocks =
+      content?.string.map { [.text($0)] }
+      ?? (content?.array ?? []).compactMap { block in
+        switch block["type"]?.string {
+        case "text": block["text"]?.string.map(Block.text)
+        case "tool_use":
+          block["name"]?.string.map { .toolUse(id: block["id"]?.string, name: $0, input: block["input"] ?? .null) }
+        default: nil
+        }
+      }
+  }
+
+  /// The time in ms. It parses only when a reader asks, because most lines go unread.
+  var timestamp: Int64? { rawTimestamp.flatMap(Transcript.milliseconds) }
+
+  /// The text blocks joined by a blank line, trimmed.
+  var text: String {
+    blocks.compactMap { if case .text(let t) = $0 { t } else { nil } }
+      .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

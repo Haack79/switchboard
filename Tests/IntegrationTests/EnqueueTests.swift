@@ -209,8 +209,8 @@ extension FakeGitHub {
 
     let got = try sbd.get(s.id)
 
-    #expect(got.reason == "rebase; #18303 conflicts with main")
-    #expect(got.triage?.options.map(\.label) == ["Rebase"])
+    #expect(got.reason == "merge main in; #18303 conflicts with main")
+    #expect(got.triage?.options.map(\.label) == ["Merge main"])
   }
 
   // Merge
@@ -433,7 +433,8 @@ extension FakeGitHub {
     let github = try FakeGitHub()
     let sbd = try Instance.withMergeStub(github)
     let ready = try readySession(github, sbd, .trunk)
-    let enqueued = try sbd.session(in: MergeTests.charts, branch: MergeTests.branch, folder: "enqueued")
+    github.addPR(copying: MergeTests.number, number: 18400, branch: "haacked/second-pr", head: FakeGitHub.sha(400))
+    let enqueued = try sbd.session(in: MergeTests.charts, branch: "haacked/second-pr", folder: "enqueued")
     try sbd.poll(all: true)
     try sbd.sb("merge", enqueued.id)
     let plain = try sbd.new(prompt: "hello", name: "plain")

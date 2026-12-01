@@ -76,15 +76,6 @@ import Testing
     #expect(first.description?.contains("flags") == true)
   }
 
-  @Test func aNewGroupFromASharedWordNamesTheWord() throws {
-    let found = GroupSuggestions.make(
-      candidates: [session("a", branch: "haacked/cache"), session("b", branch: "haacked/cache-warmup")], groups: [])
-
-    let first = try #require(found.first)
-    #expect(first.id == "word:cache")
-    #expect(first.description?.contains("cache") == true)
-  }
-
   /// Accepting a join leaves the group's own description alone, so the
   /// suggestion carries none.
   @Test func aJoinCarriesNoDescription() throws {
@@ -103,6 +94,7 @@ import Testing
     let merged = group("g1", "mcp-tools").absorbing(group("g2", "flag-evals"), now: 30)
 
     #expect(merged.description == "Merged from mcp-tools and flag-evals")
+    #expect(merged.descriptionBy == .claude)
   }
 
   // MARK: Absorbing

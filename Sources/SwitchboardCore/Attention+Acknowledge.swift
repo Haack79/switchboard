@@ -1,16 +1,36 @@
 import Foundation
 
+/// An Inbox verdict that the user acted on, as the state, the reason, and the
+/// PR's head commit that the user saw.
+public protocol SeenVerdict {
+  var state: AttentionState { get }
+  var reason: String { get }
+  /// The PR's head commit when the user acted, or nil without a PR.
+  var head: String? { get }
+}
+
+extension SeenVerdict {
+  /// Whether the user saw this verdict for a session with these facts: the
+  /// state, the reason, and the PR's head commit are the ones that the user saw.
+  public func covers(_ verdict: Verdict, _ facts: SessionFacts) -> Bool {
+    state == verdict.state && reason == verdict.reason && head == facts.pr?.headSha
+  }
+}
+
 /// The Inbox item that the user marked as seen, as an `ack` event recorded it.
-public struct Acknowledgment: Codable, Equatable, Sendable {
+public struct Acknowledgment: Codable, Equatable, Sendable, SeenVerdict {
   public var state: AttentionState
   public var reason: String
-  /// The PR's head commit when the user acknowledged, or nil without a PR.
   public var head: String?
+  /// When the `ack` event was recorded. The event's time sets it, so the
+  /// event's data leaves it out.
+  public var at: Int64?
 
-  public init(state: AttentionState, reason: String, head: String?) {
+  public init(state: AttentionState, reason: String, head: String?, at: Int64? = nil) {
     self.state = state
     self.reason = reason
     self.head = head
+    self.at = at
   }
 
   /// The acknowledgment of the verdict for a session with these facts.
@@ -45,37 +65,43 @@ extension SessionFacts {
   /// `before` is nil when no acknowledgment was set before the event.
   mutating func applyAcknowledgment(_ event: Event, promptsBefore before: OpenPrompts?) {
     switch event.kind {
-    case "ack": acknowledgment = try? JSONCoding.convert(event.data, to: Acknowledgment.self)
-    case "unack": acknowledgment = nil
+    case "ack":
+      acknowledgment = try? JSONCoding.convert(event.data, to: Acknowledgment.self)
+      acknowledgment?.at = event.t
+      ackBeforeLast = lastAcknowledged
+      lastAcknowledged = event.t
+    case "unack":
+      // sbd also records `unack` to undo a request hold. That `unack` undoes no ack, so it keeps the time.
+      // `applyReports` runs after this, so `acknowledgedReports` still holds what the last ack closed.
+      if acknowledgment != nil || !acknowledgedReports.isEmpty {
+        lastAcknowledged = ackBeforeLast
+        ackBeforeLast = nil
+      }
+      acknowledgment = nil
     default: if let before, openPrompts.opened(since: before) { acknowledgment = nil }
     }
   }
 }
 
 extension Attention {
-  /// The verdict that the app and `sb` show. An Inbox verdict that the user
+  /// The Acknowledge layer of `shown`. An Inbox verdict that the user
   /// acknowledged moves to Waiting while its state, its reason, and the PR's
-  /// head commit are the ones that the user saw. sbd's own rules, such as
-  /// waits, parent notices, and auto-continue, read `evaluate`'s verdict. An
-  /// acknowledgment therefore changes nothing that sbd does.
-  public static func shown(_ verdict: Verdict, _ facts: SessionFacts, held: Bool = false) -> Verdict {
+  /// head commit are the ones that the user saw, for `acknowledgedMs` after
+  /// the acknowledgment. After that the verdict stays in the Inbox, and its
+  /// reason says when the user acknowledged it. A failed login's verdict
+  /// never moves, because the turn can't go on until the login works.
+  static func acknowledged(_ verdict: Verdict, _ facts: SessionFacts, now: Int64, acknowledgedMs: Int64) -> Verdict {
+    guard AttentionState.inbox.contains(verdict.state), !verdict.loginFailed, let ack = facts.acknowledgment,
+      ack.covers(verdict, facts)
+    else { return verdict }
     var out = verdict
-    if held, mayHold(verdict, facts) {
-      out.state = .waiting
-      out.held = true
-    }
-    guard AttentionState.inbox.contains(verdict.state), facts.acknowledgment == Acknowledgment(verdict, facts) else {
+    let at = ack.at ?? now
+    if now >= at + acknowledgedMs {
+      out.reason = "\(verdict.reason) (acknowledged \(Wait.formatTime(at)), time to recheck)"
       return out
     }
     out.state = .waiting
     out.acknowledged = true
     return out
-  }
-
-  /// Whether a session whose start is held shows in Waiting. A session with
-  /// an open card, prompt, or question keeps its state, so that a held start
-  /// never hides a decision from the user. A running turn can't be held.
-  private static func mayHold(_ verdict: Verdict, _ facts: SessionFacts) -> Bool {
-    verdict.state != .working && facts.cards.isEmpty && facts.openPermission == nil && facts.openQuestion == nil
   }
 }

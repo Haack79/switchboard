@@ -1,6 +1,29 @@
 import Foundation
 import SQLite3
 
+/// What `Store.delete(session:)` writes when it removes a session.
+public struct SessionRemoval: Equatable, Sendable {
+  public var id: String
+  /// The name that `removed_sessions` records.
+  public var name: String
+  /// The open to-dos that the delete resolves.
+  public var todos: [ResolvedTodo]
+  /// The host of a session on a remote host, which `removed_host_sessions` records.
+  public var host: String?
+  /// The group to save in the same transaction, with the session's artifacts added to its kept rows.
+  public var group: SessionGroup?
+
+  public init(
+    id: String, name: String, todos: [ResolvedTodo] = [], host: String? = nil, group: SessionGroup? = nil
+  ) {
+    self.id = id
+    self.name = name
+    self.todos = todos
+    self.host = host
+    self.group = group
+  }
+}
+
 /// sbd's SQLite database: the sessions and their event log. Each session is a
 /// JSON row, so a new field needs no table migration.
 public final class Store {
@@ -22,7 +45,30 @@ public final class Store {
     try exec("CREATE TABLE IF NOT EXISTS snapshots (session TEXT PRIMARY KEY, json TEXT NOT NULL)")
     try exec("CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
     try exec("CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
+    try exec("CREATE TABLE IF NOT EXISTS slack_threads (key TEXT PRIMARY KEY, json TEXT NOT NULL)")
     try exec("CREATE TABLE IF NOT EXISTS declined_suggestions (id TEXT PRIMARY KEY)")
+    try exec("CREATE TABLE IF NOT EXISTS known_repos (path TEXT PRIMARY KEY, used INTEGER NOT NULL)")
+    // `delete(session:)` leaves a session's activity rows, so the log outlives the session.
+    try exec(
+      "CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, data TEXT NOT NULL)"
+    )
+    try exec("CREATE INDEX IF NOT EXISTS activity_t ON activity (t)")
+    // `delete(session:)` leaves a session's headless calls, so the counts outlive the session.
+    try exec(
+      "CREATE TABLE IF NOT EXISTS headless_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, error TEXT)"
+    )
+    try exec("CREATE INDEX IF NOT EXISTS headless_calls_t ON headless_calls (t)")
+    try exec(
+      "CREATE TABLE IF NOT EXISTS resolved_todos (id INTEGER PRIMARY KEY, session TEXT, name TEXT, repo TEXT, branch TEXT, pr INTEGER, note TEXT, text TEXT, by TEXT, added INTEGER, resolved INTEGER, how TEXT)"
+    )
+    try exec("CREATE TABLE IF NOT EXISTS host_events (id TEXT PRIMARY KEY, host TEXT, session TEXT)")
+    try exec(
+      "CREATE TABLE IF NOT EXISTS removed_host_sessions (id TEXT NOT NULL, host TEXT NOT NULL, PRIMARY KEY (id, host))")
+    try exec(
+      "CREATE TABLE IF NOT EXISTS removal_notices (id INTEGER PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, message TEXT NOT NULL)"
+    )
+    try exec(
+      "CREATE TABLE IF NOT EXISTS removed_sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, removed INTEGER NOT NULL)")
   }
 
   deinit { sqlite3_close(db) }
@@ -31,20 +77,108 @@ public final class Store {
     try run("INSERT OR REPLACE INTO sessions (id, json) VALUES (?, ?)", [session.id, try JSONCoding.encode(session)])
   }
 
-  public func delete(session id: String) throws {
-    try run("DELETE FROM sessions WHERE id = ?", [id])
-    try run("DELETE FROM events WHERE session = ?", [id])
-    try run("DELETE FROM snapshots WHERE session = ?", [id])
+  /// Deletes the session's record, events, and snapshot, records the resolved
+  /// to-dos, and records the session's `name` and the time in
+  /// `removed_sessions`, in one transaction. A failure leaves all of it as it
+  /// was. For a session on `host`, the same transaction records it in
+  /// `removed_host_sessions`. The same transaction saves `group` when the
+  /// removal has one. It refuses, and changes nothing, when the stored session
+  /// has an open to-do that `removal.todos` does not resolve.
+  public func delete(session removal: SessionRemoval) throws {
+    try transaction { try deleteRows(removal) }
   }
 
-  /// Throws when `delete(session:)` hits an abort or a constraint, a read-only
-  /// connection, or a write lock held past the busy timeout. It runs the deletes
-  /// in a transaction that it rolls back, so it doesn't see a failure that only
-  /// the commit causes.
-  public func checkDeletable(session id: String) throws {
+  /// Throws when `delete(session:)` refuses an open to-do or hits an abort or
+  /// a constraint, a read-only connection, or a write lock held past the busy
+  /// timeout. It runs the same statements in a transaction that it rolls back.
+  /// It does not see a failure that only the commit causes.
+  public func checkDeletable(session removal: SessionRemoval) throws {
     try exec("BEGIN IMMEDIATE")
     defer { try? exec("ROLLBACK") }
-    try delete(session: id)
+    try deleteRows(removal)
+  }
+
+  private func deleteRows(_ removal: SessionRemoval) throws {
+    try refuseUnresolvedTodos(removal)
+    if let group = removal.group { try save(group: group) }
+    for todo in removal.todos { try insert(todo) }
+    try run("DELETE FROM sessions WHERE id = ?", [removal.id])
+    try run("DELETE FROM events WHERE session = ?", [removal.id])
+    try run("DELETE FROM snapshots WHERE session = ?", [removal.id])
+    try run(
+      "INSERT OR REPLACE INTO removed_sessions (id, name, removed) VALUES (?, ?, ?)",
+      [removal.id, removal.name, nowMs()])
+    if let host = removal.host { try recordRemovedHostSession(removal.id, host: host) }
+  }
+
+  /// It reads the session's row inside the caller's transaction. No write can
+  /// land between the check and the delete. A row that does not decode throws.
+  private func refuseUnresolvedTodos(_ removal: SessionRemoval) throws {
+    let rows = try query("SELECT json FROM sessions WHERE id = ?", [removal.id]) { row in
+      try JSONCoding.decode(Session.self, from: row.text(0))
+    }
+    let resolved = Set(removal.todos.map(\.note))
+    let unresolved = rows.flatMap { $0.unresolvedTodos(resolving: resolved) }
+    guard unresolved.isEmpty else {
+      throw APIError(
+        "\(removal.id) has an open to-do that the delete does not resolve: \(unresolved.map(\.id).joined(separator: ", "))."
+      )
+    }
+  }
+
+  /// The sessions that sbd removed, newest first. A second removal of an id replaces its row.
+  public func removedSessions() throws -> [RemovedSession] {
+    // REPLACE gives the row a new rowid, so the rowid orders removals within one millisecond.
+    try query("SELECT id, name, removed FROM removed_sessions ORDER BY removed DESC, rowid DESC", []) {
+      RemovedSession(id: $0.text(0), name: $0.text(1), removed: $0.int(2))
+    }
+  }
+
+  /// Saves the session and records the resolved to-do, in one transaction.
+  public func save(_ session: Session, resolving todo: ResolvedTodo) throws {
+    try transaction {
+      try insert(todo)
+      try save(session)
+    }
+  }
+
+  private func insert(_ todo: ResolvedTodo) throws {
+    try run(
+      "INSERT INTO resolved_todos (session, name, repo, branch, pr, note, text, by, added, resolved, how) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [
+        todo.session, todo.name, todo.repo as Any, todo.branch as Any, todo.pr as Any, todo.note, todo.text,
+        todo.by.rawValue, todo.added, todo.resolved, todo.how,
+      ])
+  }
+
+  /// The resolved to-dos, newest first.
+  public func resolvedTodos(limit: Int) throws -> [ResolvedTodo] {
+    try query(
+      "SELECT id, session, name, repo, branch, pr, note, text, by, added, resolved, how FROM resolved_todos ORDER BY id DESC LIMIT ?",
+      [limit]
+    ) { row in
+      ResolvedTodo(
+        id: row.int(0), session: row.text(1), name: row.text(2), repo: row.optionalText(3),
+        branch: row.optionalText(4), pr: row.optionalInt(5), note: row.text(6), text: row.text(7),
+        by: Author(rawValue: row.text(8)) ?? .you, added: row.int(9), resolved: row.int(10), how: row.text(11))
+    }
+  }
+
+  @discardableResult
+  public func addRemovalNotice(session: String, name: String, message: String) throws -> RemovalNotice {
+    try run("INSERT INTO removal_notices (session, name, message) VALUES (?, ?, ?)", [session, name, message])
+    return RemovalNotice(id: sqlite3_last_insert_rowid(db), session: session, name: name, message: message)
+  }
+
+  /// The removal notices, oldest first.
+  public func removalNotices() throws -> [RemovalNotice] {
+    try query("SELECT id, session, name, message FROM removal_notices ORDER BY id", []) { row in
+      RemovalNotice(id: row.int(0), session: row.text(1), name: row.text(2), message: row.text(3))
+    }
+  }
+
+  public func deleteRemovalNotice(id: Int64) throws {
+    try run("DELETE FROM removal_notices WHERE id = ?", [id])
   }
 
   /// The snapshot that `Snapshots` saved for the session, as JSON text.
@@ -102,8 +236,38 @@ public final class Store {
     }
   }
 
+  /// The stored Slack threads by key. It skips and logs a row that fails to decode. That thread's next read then
+  /// reads the whole thread.
+  public func slackThreads() throws -> [String: SlackThread] {
+    let rows = try query("SELECT key, json FROM slack_threads", []) { row in (row.text(0), row.text(1)) }
+    var threads: [String: SlackThread] = [:]
+    for (key, json) in rows {
+      do { threads[key] = try JSONCoding.decode(SlackThread.self, from: json) } catch {
+        logLine("skipping the stored Slack thread \(key): \(error)")
+      }
+    }
+    return threads
+  }
+
+  /// Saves the threads and deletes the keys in one transaction.
+  public func save(slackThreads: [String: SlackThread], deleting: [String]) throws {
+    try transaction {
+      for (key, thread) in slackThreads {
+        try run("INSERT OR REPLACE INTO slack_threads (key, json) VALUES (?, ?)", [key, try JSONCoding.encode(thread)])
+      }
+      for key in deleting { try run("DELETE FROM slack_threads WHERE key = ?", [key]) }
+    }
+  }
+
   public func decline(suggestion id: String) throws {
     try run("INSERT OR IGNORE INTO declined_suggestions (id) VALUES (?)", [id])
+  }
+
+  /// Deletes the rows in one statement, so it needs no transaction of its own.
+  public func removeDeclined(_ ids: Set<String>) throws {
+    guard !ids.isEmpty else { return }
+    let marks = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+    try run("DELETE FROM declined_suggestions WHERE id IN (\(marks))", Array(ids))
   }
 
   /// The ids of the group suggestions and the plan row suggestions that the
@@ -147,18 +311,85 @@ public final class Store {
     return stored
   }
 
+  /// Appends a hook event that a host's shim made, and records its id for the host, in one transaction. It
+  /// returns nil, and stores nothing, when the id is already recorded, whatever host or session recorded it.
+  public func append(_ event: Event, hostEvent id: HostEventID, host: String) throws -> Event? {
+    try transaction {
+      guard try !hasHostEvent(id) else { return nil }
+      try run("INSERT INTO host_events (id, host, session) VALUES (?, ?, ?)", [id.text, host, event.session])
+      return try append(event)
+    }
+  }
+
+  public func hasHostEvent(_ id: HostEventID) throws -> Bool {
+    !(try query("SELECT 1 FROM host_events WHERE id = ?", [id.text]) { $0.int(0) }).isEmpty
+  }
+
+  /// Whether the id is recorded for exactly this host and this session. The spool cut asks this, so a line
+  /// that carries an id recorded for another host or another session is not one that sbd recorded.
+  public func hasHostEvent(_ id: HostEventID, host: String, session: String) throws -> Bool {
+    !(try query(
+      "SELECT 1 FROM host_events WHERE id = ? AND host = ? AND session = ?", [id.text, host, session]
+    ) { $0.int(0) }).isEmpty
+  }
+
+  /// Records that sbd removed the session `id` of `host`, so the spool cut may remove its leftover lines.
+  public func recordRemovedHostSession(_ id: String, host: String) throws {
+    try run("INSERT OR IGNORE INTO removed_host_sessions (id, host) VALUES (?, ?)", [id, host])
+  }
+
+  /// The ids of the sessions of `host` that sbd removed.
+  public func removedHostSessions(host: String) throws -> Set<String> {
+    Set(try query("SELECT id FROM removed_host_sessions WHERE host = ?", [host]) { $0.text(0) })
+  }
+
+  /// How far behind a host's newest id a recorded id is kept. It is far past the longest time an event can be
+  /// in flight after its spool line is cut.
+  public static let hostEventKeepNs: UInt64 = 24 * 3_600 * 1_000_000_000
+
+  /// Removes the host's recorded ids whose clock is more than `hostEventKeepNs` behind the host's newest id.
+  /// It also keeps every id whose clock is within that time of `nowNs`, so one id with a clock far ahead
+  /// removes nothing that is recent. It removes no id at or above `floor`, the lowest recorded id whose line may
+  /// still be in the host's spool: a line that stays in the spool is read again on each reconnect, and only its
+  /// recorded id stops sbd from recording it twice.
+  public func pruneHostEvents(host: String, nowNs: UInt64, keeping floor: HostEventID? = nil) throws {
+    let newest = try query("SELECT id FROM host_events WHERE host = ? ORDER BY id DESC LIMIT 1", [host]) {
+      HostEventID($0.text(0))?.ns
+    }.first
+    guard let newest = newest ?? nil else { return }
+    let end = min(newest, nowNs)
+    guard end > Store.hostEventKeepNs else { return }
+    // Ids start with their clock as 20 digits, so ids below this text are the ids with an earlier clock.
+    let cutoff = String(format: "%020llu", end - Store.hostEventKeepNs)
+    try run("DELETE FROM host_events WHERE host = ? AND id < ?", [host, floor.map { min($0.text, cutoff) } ?? cutoff])
+  }
+
+  /// The time of the session's last event, or nil for a session with none.
+  public func lastEventTime(session: String) throws -> Int64? {
+    try query("SELECT t FROM events WHERE session = ? ORDER BY id DESC LIMIT 1", [session]) { $0.int(0) }.first
+  }
+
   /// Events with an id above `since`, oldest first, for one session or for
   /// all. It returns at most `limit` events: the oldest ones, or with
   /// `newest`, the newest ones.
-  /// `sessions` limits the events to those sessions. `session` limits them to one.
+  /// `sessions` limits the events to those sessions. `session` limits them to one. `kinds` limits them to those kinds.
+  /// An empty `sessions` or `kinds` matches no events.
   public func events(
-    since: Int64 = 0, session: String? = nil, sessions: [String]? = nil, limit: Int = Int.max, newest: Bool = false
+    since: Int64 = 0, session: String? = nil, sessions: [String]? = nil, kinds: [String]? = nil, limit: Int = Int.max,
+    newest: Bool = false
   ) throws -> [Event] {
     let ids = sessions ?? session.map { [$0] }
-    if ids?.isEmpty == true { return [] }
-    let filter = ids.map { " AND session IN (\(Array(repeating: "?", count: $0.count).joined(separator: ",")))" } ?? ""
+    if ids?.isEmpty == true || kinds?.isEmpty == true { return [] }
+    func among(_ column: String, _ values: [String]) -> String {
+      " AND \(column) IN (\(Array(repeating: "?", count: values.count).joined(separator: ",")))"
+    }
+    var filter = ids.map { among("session", $0) } ?? ""
     var args: [Any] = [since]
     args += ids ?? []
+    if let kinds {
+      filter += among("kind", kinds)
+      args += kinds
+    }
     args.append(limit)
     let order = newest ? "DESC" : "ASC"
     let rows = try query(
@@ -177,11 +408,19 @@ public final class Store {
     try query("\(Store.eventColumns) WHERE id = ?", [id], Store.event).first
   }
 
-  /// The `send_decided` event that closed the session's group message card with this id.
-  public func decision(card: Int64, session: String) throws -> Event? {
+  /// The event of `kind`, such as `send_decided`, that closed the session's card with this id.
+  public func decision(card: Int64, session: String, kind: String) throws -> Event? {
     try query(
-      "\(Store.eventColumns) WHERE session = ? AND id > ? AND kind = 'send_decided' AND json_extract(data, '$.card') = ? LIMIT 1",
-      [session, card, card], Store.event
+      "\(Store.eventColumns) WHERE session = ? AND id > ? AND kind = ? AND json_extract(data, '$.card') = ? LIMIT 1",
+      [session, card, kind, card], Store.event
+    ).first
+  }
+
+  /// The operator report on the session that the action of the wait with this id recorded, or nil.
+  public func operatorReport(wait: String, session: String) throws -> Event? {
+    try query(
+      "\(Store.eventColumns) WHERE session = ? AND kind = ? AND json_extract(data, '$.wait') = ? LIMIT 1",
+      [session, OperatorReport.event, wait], Store.event
     ).first
   }
 
@@ -195,12 +434,108 @@ public final class Store {
     Set(try query("SELECT line FROM followup_imports", []) { $0.text(0) })
   }
 
+  /// Records that the repository whose main checkout is at `path` was used at `used`. An earlier time
+  /// than the stored one changes nothing.
+  public func remember(repo path: String, used: Int64) throws {
+    try run(
+      "INSERT INTO known_repos (path, used) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET used = max(used, excluded.used)",
+      [path, used])
+  }
+
+  public func knownRepos() throws -> [(path: String, used: Int64)] {
+    try query("SELECT path, used FROM known_repos", []) { ($0.text(0), $0.int(1)) }
+  }
+
+  // MARK: Headless calls
+
+  @discardableResult
+  public func append(headlessCall call: HeadlessCall) throws -> HeadlessCall {
+    try run(
+      "INSERT INTO headless_calls (t, kind, session, model, input, output, cache_read, cache_write, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [
+        call.t, call.kind, call.session as Any, call.model as Any, call.usage?.input as Any, call.usage?.output as Any,
+        call.usage?.cacheRead as Any, call.usage?.cacheWrite as Any, call.error as Any,
+      ])
+    var stored = call
+    stored.id = sqlite3_last_insert_rowid(db)
+    return stored
+  }
+
+  /// The headless calls at or after `since`, oldest first.
+  public func headlessCalls(since: Int64 = 0) throws -> [HeadlessCall] {
+    try query(
+      "SELECT id, t, kind, session, model, input, output, cache_read, cache_write, error FROM headless_calls WHERE t >= ? ORDER BY id",
+      [since]
+    ) { row in
+      HeadlessCall(
+        id: row.int(0), t: row.int(1), kind: row.text(2), session: row.optionalText(3), model: row.optionalText(4),
+        usage: row.optionalInt(5).map {
+          HeadlessUsage(
+            input: $0, output: row.optionalInt(6) ?? 0, cacheRead: row.optionalInt(7) ?? 0,
+            cacheWrite: row.optionalInt(8) ?? 0)
+        }, error: row.optionalText(9))
+    }
+  }
+
+  // MARK: Activity log
+
+  @discardableResult
+  public func append(activity: ActivityEvent) throws -> ActivityEvent {
+    try run(
+      "INSERT INTO activity (t, kind, session, data) VALUES (?, ?, ?, ?)",
+      [activity.t, activity.kind, activity.session as Any, activity.data.text])
+    var stored = activity
+    stored.id = sqlite3_last_insert_rowid(db)
+    return stored
+  }
+
+  /// The activity rows at or after `since`, oldest first.
+  public func activity(since: Int64 = 0) throws -> [ActivityEvent] {
+    try query("SELECT id, t, kind, session, data FROM activity WHERE t >= ? ORDER BY id", [since]) { row in
+      ActivityEvent(
+        id: row.int(0), t: row.int(1), kind: row.text(2), session: row.optionalText(3),
+        data: JSON.parse(row.text(4)) ?? .null)
+    }
+  }
+
+  /// The number of activity rows and the time of the oldest one.
+  public func activitySummary() throws -> (count: Int, oldest: Int64?) {
+    try query("SELECT count(*), min(t) FROM activity", []) { (Int($0.int(0)), $0.optionalInt(1).map(Int64.init)) }
+      .first ?? (0, nil)
+  }
+
+  public func pruneActivity(before t: Int64) throws {
+    try run("DELETE FROM activity WHERE t < ?", [t])
+  }
+
+  public func clearActivity() throws {
+    try run("DELETE FROM activity", [])
+  }
+
   // MARK: SQLite
 
   struct Row {
     let statement: OpaquePointer?
     func text(_ i: Int32) -> String { String(cString: sqlite3_column_text(statement, i)) }
     func int(_ i: Int32) -> Int64 { sqlite3_column_int64(statement, i) }
+    func optionalText(_ i: Int32) -> String? { sqlite3_column_type(statement, i) == SQLITE_NULL ? nil : text(i) }
+    func optionalInt(_ i: Int32) -> Int? { sqlite3_column_type(statement, i) == SQLITE_NULL ? nil : Int(int(i)) }
+  }
+
+  /// Runs `body` in one transaction, so that a crash keeps all of its
+  /// writes or none. It rolls them back and throws when `body` throws or the
+  /// commit fails. It throws before `body` runs when the transaction can't
+  /// start.
+  public func transaction<T>(_ body: () throws -> T) throws -> T {
+    try exec("BEGIN IMMEDIATE")
+    do {
+      let result = try body()
+      try exec("COMMIT")
+      return result
+    } catch {
+      try? exec("ROLLBACK")
+      throw error
+    }
   }
 
   private func exec(_ sql: String) throws {

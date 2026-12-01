@@ -21,11 +21,14 @@ final class DocketHome {
   deinit { try? FileManager.default.removeItem(atPath: path) }
 
   /// The config that points sbd at the stub, with this folder as the stub's DOCKET_HOME.
-  var config: [String: JSON] {
-    [
-      "docket": ["path": .string(Instance.docketStub), "pollSeconds": .number(Double(DocketHome.pollMs / 1000))],
-      "env": ["DOCKET_HOME": .string(path)],
+  var config: [String: JSON] { config(docket: [:]) }
+
+  /// The config, with `extra` added to its `docket` settings.
+  func config(docket extra: [String: JSON]) -> [String: JSON] {
+    let docket: [String: JSON] = [
+      "path": .string(Instance.docketStub), "pollSeconds": .number(Double(DocketHome.pollMs / 1000)),
     ]
+    return ["docket": .object(docket.merging(extra) { $1 }), "env": ["DOCKET_HOME": .string(path)]]
   }
 
   /// The reviews that the stub's `list_reviews` returns from now on.
@@ -120,6 +123,19 @@ private func docketLog(_ sbd: Instance, _ id: String) throws -> [String] {
     #expect(polled.reason == "preparing the review")
     #expect(try sbd.sb("get", s.id).contains("docket:  preparing  o/r#1"))
     #expect(sbd.stubArgs().isEmpty)
+  }
+
+  @Test func docketRowHasNoBoard() throws {
+    let docket = try DocketHome()
+    let sbd = try Instance(config: docket.config)
+    let work = try sbd.new(prompt: "hello")
+    try #require(try sbd.listed(work.id)["board"]?.object != nil)
+
+    let s = try startDocket(sbd, "o/r#1")
+
+    #expect(try sbd.listed(s.id).object?["board"] == nil)
+    #expect(try sbd.getJSON(s.id).object?["board"] == nil)
+    #expect(try !sbd.sb("get", s.id).contains("column:"))
   }
 
   @Test func eachChangeToTheReviewMovesTheRowAndLogsOneEvent() throws {
@@ -240,6 +256,59 @@ private func docketLog(_ sbd: Instance, _ id: String) throws -> [String] {
     #expect(sbd.stubArgs().isEmpty)
   }
 
+  /// The digest lines that the parent's next prompt brings.
+  private func digestLines(_ sbd: Instance, _ parent: SessionSummary, prompt text: String) throws -> [String] {
+    let digests = DigestTests()
+    let before = digests.contexts(sbd, parent).count
+    try digests.prompt(sbd, parent, text)
+    let given = digests.contexts(sbd, parent).dropFirst(before)
+    return given.joined(separator: "\n").split(separator: "\n").map(String.init).filter { $0.hasPrefix("- ") }
+  }
+
+  @Test func theParentsDigestHasEachNeedOfTheReviewAndWhenItIsDone() throws {
+    let docket = try DocketHome()
+    let sbd = try Instance(config: docket.config)
+    let parent = try ManagerTests().idle(sbd, name: "p")
+    let s = try startDocket(sbd, "--parent", parent.id, "--name", "review", "o/r#9")
+    #expect(s.parent == parent.id)
+    let prefix = "- review (\(s.id)):"
+    let needs = "needs you in its own Inbox item (switchboard://session/\(s.id))"
+
+    try poll(sbd, s.id, "the first poll") { $0.docket?.review?.state == "preparing" }
+    let asking: JSON = ["detail": "reading", "waiting": true, "needs": "approve git push"]
+    try docket.setReviews([listed("o/r#9", "reviewing", progress: asking)])
+    try poll(sbd, s.id, "the review to wait on the user") { $0.state == .needsYou }
+    #expect(
+      try digestLines(sbd, parent, prompt: "one") == ["\(prefix) \(needs): review needs you: approve git push"])
+
+    // The row stays in Needs you from the question to the draft.
+    try docket.setReviews([listed("o/r#9", "drafted", prState: "OPEN")])
+    try poll(sbd, s.id, "the draft") { $0.docket?.review?.state == "drafted" }
+    #expect(try digestLines(sbd, parent, prompt: "two") == ["\(prefix) \(needs): draft ready to submit"])
+
+    try docket.setReviews([listed("o/r#9", "submitted")])
+    try poll(sbd, s.id, "the submitted review") { $0.state == .done }
+    #expect(try digestLines(sbd, parent, prompt: "three") == ["\(prefix) done"])
+  }
+
+  @Test func aRestartedSbdDoesNotRepeatTheNeedThatTheParentHeard() throws {
+    let docket = try DocketHome()
+    let sbd = try Instance(config: docket.config)
+    let parent = try ManagerTests().idle(sbd, name: "p")
+    let s = try startDocket(sbd, "--parent", parent.id, "--name", "review", "o/r#9")
+    try docket.setReviews([listed("o/r#9", "drafted", prState: "OPEN")])
+    try poll(sbd, s.id, "the draft") { $0.docket?.review?.state == "drafted" }
+    let first = try digestLines(sbd, parent, prompt: "one")
+    try #require(first.contains { $0.contains("draft ready") }, "\(first)")
+
+    sbd.stopSbd()
+    try sbd.startSbd()
+
+    try docket.setReviews([listed("o/r#9", "submitted")])
+    try poll(sbd, s.id, "the submitted review") { $0.state == .done }
+    #expect(try digestLines(sbd, parent, prompt: "two") == ["- review (\(s.id)): done"])
+  }
+
   @Test func aBrokenDocketPutsTheRowInNeedsYouUntilAPollSucceeds() throws {
     let docket = try DocketHome()
     let sbd = try Instance(config: docket.config)
@@ -327,11 +396,11 @@ private func docketLog(_ sbd: Instance, _ id: String) throws -> [String] {
     #expect(try docketRows(sbd).map(\.id) == [s.id])
   }
 
-  @Test func refusesABadParentOrGroupBeforeDocketRuns() throws {
+  @Test func refusesABadParentGroupOrNameBeforeDocketRuns() throws {
     let docket = try DocketHome()
     let sbd = try Instance(config: docket.config)
 
-    for args in [["--parent", "nosuch"], ["--group", "nosuch"]] {
+    for args in [["--parent", "nosuch"], ["--group", "nosuch"], ["--name", Manager.operatorName]] {
       let refused = try sbd.run(["docket", "--json"] + args + ["o/r#1"])
       #expect(refused.status != 0, "\(args)")
     }
@@ -342,9 +411,7 @@ private func docketLog(_ sbd: Instance, _ id: String) throws -> [String] {
 
   @Test func aPollSecondsOfZeroNeverPolls() throws {
     let docket = try DocketHome()
-    var config = docket.config
-    config["docket"] = ["path": .string(Instance.docketStub), "pollSeconds": 0]
-    let sbd = try Instance(config: config)
+    let sbd = try Instance(config: docket.config(docket: ["pollSeconds": 0]))
     _ = try startDocket(sbd, "o/r#1")
     let calls = docket.calls().count
 
@@ -357,12 +424,7 @@ private func docketLog(_ sbd: Instance, _ id: String) throws -> [String] {
 
   @Test func aDocketThatHangsTimesOutAndTheRowRecovers() throws {
     let docket = try DocketHome()
-    var config = docket.config
-    config["docket"] = [
-      "path": .string(Instance.docketStub), "pollSeconds": .number(Double(DocketHome.pollMs / 1000)),
-      "timeoutSeconds": 1,
-    ]
-    let sbd = try Instance(config: config)
+    let sbd = try Instance(config: docket.config(docket: ["timeoutSeconds": 1]))
     let s = try startDocket(sbd, "o/r#12")
     try docket.write("stub-list-delay", "5")
 
@@ -372,6 +434,31 @@ private func docketLog(_ sbd: Instance, _ id: String) throws -> [String] {
     try docket.remove("stub-list-delay")
     let restored = try poll(sbd, s.id, "a good poll") { $0.state == .working }
     #expect(restored.reason == "preparing the review")
+  }
+
+  @Test func aStartGetsItsOwnLimitAndThePollKeepsTheShortOne() throws {
+    let docket = try DocketHome()
+    let sbd = try Instance(config: docket.config(docket: ["timeoutSeconds": 1, "startTimeoutSeconds": 20]))
+    try docket.write("stub-start-delay", "2")
+
+    let s = try startDocket(sbd, "o/r#13")
+    #expect(s.docket?.review?.state == "preparing")
+
+    try docket.write("stub-list-delay", "3")
+    let hung = try poll(sbd, s.id, "the poll to time out") { $0.state == .needsYou }
+    #expect(hung.reason.hasPrefix("can't read docket"))
+  }
+
+  @Test func aStartThatOutlastsItsLimitFails() throws {
+    let docket = try DocketHome()
+    // The start limit leaves room for python3 to start under load. The poll limit outlasts the delay.
+    let sbd = try Instance(config: docket.config(docket: ["timeoutSeconds": 30, "startTimeoutSeconds": 3]))
+    try docket.write("stub-start-delay", "10")
+
+    let refused = try sbd.run(["docket", "--json", "o/r#14"])
+    #expect(refused.status != 0)
+    #expect(docket.calls("start_review").count == 1)
+    #expect(try docketRows(sbd).isEmpty)
   }
 
   @Test func aPollThatStartedBeforeARowWasAddedLeavesThatRowOpen() throws {

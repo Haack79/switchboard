@@ -4,7 +4,7 @@ import SwitchboardService
 
 // sbd: the Switchboard service. It keeps session state in $SB_HOME, runs the
 // terminals, takes hook events from `sb hook`, and stops idle sessions.
-// Usage: sbd [--home <folder>]
+// Usage: sbd [--home <folder>] [--check-prompts]
 
 func fail(_ message: String) -> Never {
   FileHandle.standardError.write(Data("sbd: \(message)\n".utf8))
@@ -19,9 +19,16 @@ while let arg = args.popFirst() {
   case "--version":
     print("sbd \(Version.text)")
     exit(0)
-  default: fail("unknown argument \(arg). Usage: sbd [--home <folder>]")
+  case "--check-prompts":
+    // bin/bundle runs this on the finished app, so a bundle that lacks its prompts fails the build.
+    do { print("prompts ok: \(try Prompts.load().directory.path)") } catch { fail("\(error)") }
+    exit(0)
+  default: fail("unknown argument \(arg). Usage: sbd [--home <folder>] [--check-prompts]")
   }
 }
+
+// A missing or broken prompt file stops sbd here, before it takes the lock or serves a client.
+do { try Prompts.load() } catch { fail("\(error). Reinstall Switchboard with bin/install.") }
 
 let home = Home(path: homePath)
 do { try home.create() } catch { fail("can't create \(home.path): \(error)") }
@@ -34,18 +41,24 @@ if flock(lockFile, LOCK_EX | LOCK_NB) != 0 {
   fail("can't lock \(home.lock): \(UnixSocket.errnoText())")
 }
 
+// A client that disconnects mid-reply raises SIGPIPE, which would end sbd. A host's shim does that for most
+// hooks, and the hosts' sockets take requests from the moment they listen.
+signal(SIGPIPE, SIG_IGN)
+
 let service: Service
 let server: Server
 do {
   service = try Service(home: home, sbPath: siblingExecutable("sb"))
+  let loadStart = Date()
   try service.load()
+  logLine(String(format: "loaded the sessions in %.1f s", Date().timeIntervalSince(loadStart)))
+  // The hosts' sockets listen before sbd's own, so a client that reaches sbd finds them.
+  HostServer.start(service: service)
   server = try Server(service: service)
 } catch {
   fail("\(error)")
 }
 
-// A client that disconnects mid-reply raises SIGPIPE, which would end sbd.
-signal(SIGPIPE, SIG_IGN)
 var signals: [DispatchSourceSignal] = []
 for sig in [SIGTERM, SIGINT] {
   signal(sig, SIG_IGN)

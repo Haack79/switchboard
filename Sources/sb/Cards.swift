@@ -14,31 +14,60 @@ func cards(_ a: Args) {
     return
   }
   if cards.isEmpty {
-    print("No permission prompts, questions, or group messages are open.")
+    print(
+      "No permission prompts, questions, group messages, folder trust prompts, MCP server requests, or script proposals are open."
+    )
     return
   }
   // Claude chose this text, so control characters print as escapes.
   func out(_ line: String) { print(line.printable) }
   for (name, card) in cards {
     let head =
-      "\(card.id)  \(name) (\(card.session))  \(ago(card.since))\(card.deferred ? ", deferred" : "")\(card.hookClosed ? ", hook closed" : "")"
-    if card.kind == .permission {
+      "\(card.id)  \(sessionMention(name: name, id: card.session))  \(ago(card.since))\(card.deferred ? ", deferred" : "")\(card.hookClosed ? ", hook closed" : "")"
+    switch card.kind {
+    case .permission:
       // `allow` approves the whole call, so the whole call prints.
-      out("\(head)  approve \(card.tool)\(card.offersAutoMode ? ", --auto offered" : "")")
+      let extras = card.offeredExtras
+      out("\(head)  approve \(card.tool)\(extras.map { ", \($0.flag) offered" }.joined())")
       for line in card.details.split(separator: "\n", omittingEmptySubsequences: false) { out("      \(line)") }
-      continue
-    }
-    if let message = card.send {
+      for extra in extras {
+        if let note = card.note(extra) { out("      \(extra.flag): \(note)") }
+      }
+    case .trust:
+      out("\(head)  trust \(card.summary)")
+      out("      allow trusts the folder, deny exits claude")
+    case .send:
       // `allow` sends exactly this text to exactly these sessions, so both print in full.
-      out("\(head)  send \(message.summary)")
-      for t in message.targets { out("      to \(t.id)  \(t.name)") }
-      for line in message.text.split(separator: "\n", omittingEmptySubsequences: false) { out("      | \(line)") }
-      continue
-    }
-    out("\(head)  question")
-    for q in card.questions {
-      out("      \(q.header.map { "\($0): " } ?? "")\(q.question)\(q.multiSelect ? " (pick any)" : "")")
-      for o in q.options { out("        \(o.label)\(o.description.map { ": \($0)" } ?? "")") }
+      out("\(head)  send \(card.summary)")
+      for t in card.send?.targets ?? [] { out("      to \(t.id)  \(t.name)") }
+      for line in (card.send?.text ?? "").split(separator: "\n", omittingEmptySubsequences: false) {
+        out("      | \(line)")
+      }
+    case .mcp:
+      out("\(head)  \(card.summary)")
+      out("      reason: \(card.mcpRequest?.reason ?? "")")
+      out("      allow restarts claude with it, deny leaves the servers as they are")
+    case .script:
+      // `allow` stores exactly this command for exactly this session, so both print in full.
+      guard let p = card.scriptProposal?.value else { break }
+      out("\(head)  \(p.whatText)")
+      out("      in \(p.targetName) (\(p.target))  \(p.folder)")
+      out("      \(p.timingText)")
+      for line in p.command.split(separator: "\n", omittingEmptySubsequences: false) { out("      $ \(line)") }
+      if let before = p.before {
+        for line in before.command.split(separator: "\n", omittingEmptySubsequences: false) {
+          out("      was: \(line)")
+        }
+      }
+      if !p.reason.isEmpty { out("      reason: \(p.reason)") }
+      out("      \(ScriptProposal.worktreeNote)")
+      out("      allow stores the schedule, deny drops it")
+    case .question:
+      out("\(head)  question")
+      for q in card.questions {
+        out("      \(q.header.map { "\($0): " } ?? "")\(q.question)\(q.multiSelect ? " (pick any)" : "")")
+        for o in q.options { out("        \(o.label)\(o.description.map { ": \($0)" } ?? "")") }
+      }
     }
   }
 }
@@ -59,7 +88,7 @@ func answer(_ command: String, _ a: Args) {
   switch command {
   case "allow":
     args["behavior"] = "allow"
-    if a.switches.contains("--auto") { args["autoMode"] = true }
+    for extra in AllowExtra.allCases where a.switches.contains(extra.flag) { args[extra.argument] = true }
   case "deny":
     args["behavior"] = "deny"
     if !words.isEmpty { args["message"] = .string(words.joined(separator: " ")) }
@@ -69,10 +98,18 @@ func answer(_ command: String, _ a: Args) {
   }
   let result = call("answer", args)
   if a.json { return printJSON(result) }
-  if result["decision"] != nil {
+  if result["targets"] != nil {
     let sent = decode(result, as: GroupSend.self)
     print(sent.decision?.rawValue ?? "")
     return printDeliveries(sent)
+  }
+  if result["reason"] != nil {
+    let status = decode(result, as: MCPServerRequestStatus.self)
+    return print("\(status.decision.rawValue). \(status.name): \(Manager.serversText(status.loaded))".printable)
+  }
+  if result["pending"] != nil {
+    let status = decode(result, as: ScriptProposalStatus.self)
+    return print("\(status.decision.rawValue)\(status.schedule.map { ": schedule \($0)" } ?? "")")
   }
   print(result["delivery"]?.string ?? "answered")
 }

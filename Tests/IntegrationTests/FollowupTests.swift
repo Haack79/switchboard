@@ -18,7 +18,12 @@ func failure(_ sbd: Instance, _ op: String, _ args: [String: JSON]) -> String {
 
 /// What a request on another thread returned.
 final class Outcome<T>: @unchecked Sendable {
-  var result: Result<T, Error>?
+  private let lock = NSLock()
+  private var stored: Result<T, Error>?
+  var result: Result<T, Error>? {
+    get { lock.withLock { stored } }
+    set { lock.withLock { stored = newValue } }
+  }
   let done = DispatchSemaphore(value: 0)
 
   /// Runs the body on a thread of its own, because the global queue gets no
@@ -96,7 +101,9 @@ final class Outcome<T>: @unchecked Sendable {
     try sbd.waitFor(f.id, "the follow-up's first turn") { $0.lastReply == "Done: Fix the cache. It reads twice." }
     #expect(
       sbd.stubArgs()
-        == ["--session-id \(f.claudeSessionId) --settings \(sbd.home.claudeSettings) -- Fix the cache. It reads twice."]
+        == [
+          "--session-id \(f.claudeSessionId) --settings \(sbd.home.claudeSettings(f.id)) --model opus -- Fix the cache. It reads twice."
+        ]
     )
     #expect(try sbd.events(f.id).prefix(3).map(\.kind) == ["followup", "followup-started", "started"])
     #expect(failure(sbd, "followup-start", ["session": .string(f.id)]).contains("isn't a follow-up"))
@@ -148,7 +155,7 @@ final class Outcome<T>: @unchecked Sendable {
     }
     let restarted = try sbd.restartServer(slow, behind: gate)
     try FileManager.default.removeItem(atPath: hold)
-    _ = try gate.open(sbd, after: started, sentAt: Date())
+    _ = try gate.open(sbd, after: started)
     try sbd.waitFor(f.id, "the call to slow") { $0.lastReply == "MCP slow: slow \(restarted.pid!)" }
     #expect(try sbd.events(f.id).first { $0.kind == "started" }?.data["mcp"] == ["slow"])
   }
@@ -171,7 +178,8 @@ final class Outcome<T>: @unchecked Sendable {
     }
 
     for op in ["followup-start", "followup-rm", "rm"] {
-      #expect(failure(sbd, op, ["session": .string(f.id)]).contains("is starting"))
+      let message = failure(sbd, op, ["session": .string(f.id)])
+      #expect(message.contains("\(f.name) (\(f.id)) is starting"), "\(op): \(message)")
     }
     #expect(try sbd.client.call("followup-ls", as: [SessionSummary].self).map(\.state) == [.notStarted])
     #expect(try sbd.client.sessions().isEmpty)
@@ -265,17 +273,9 @@ final class Outcome<T>: @unchecked Sendable {
     #expect(try sbd.client.call("followup-ls", as: [SessionSummary].self).isEmpty)
   }
 
-  @Test func aMergeTriggerFiresWhenThePollerReportsTheMerge() throws {
+  @Test func refusesPrMergedAsAnUnknownRequest() throws {
     let sbd = try Instance()
-    let f = try add(sbd, ["prompt": "Retarget the stack.", "repository": "acme/widgets", "after": "#12"])
-    #expect(f.reason == "acme/widgets · ready when acme/widgets#12 merges")
-    #expect(try sbd.client.call("pr-merged", ["pr": "acme/widgets#13"], as: [SessionSummary].self).isEmpty)
-    let fired = try sbd.client.call(
-      "pr-merged", ["pr": "https://github.com/ACME/widgets/pull/12"], as: [SessionSummary].self)
-    #expect(fired.map(\.id) == [f.id])
-    #expect(fired.first?.reason == "ready to start: acme/widgets#12 merged")
-    #expect(try sbd.client.call("pr-merged", ["pr": "acme/widgets#12"], as: [SessionSummary].self).isEmpty)
-    #expect(try sbd.get(f.id).state == .needsYou)
+    #expect(failure(sbd, "pr-merged", ["pr": "acme/widgets#12"]).contains("unknown request pr-merged"))
   }
 
   @Test func importsOpenItemsOnceAndKeepsThemAcrossARestart() throws {
@@ -333,5 +333,83 @@ final class Outcome<T>: @unchecked Sendable {
     let after = try sbd.client.call("followup-ls", as: [SessionSummary].self)
     #expect(after == before)
     #expect(after.count == 3)
+  }
+
+  // MARK: To-dos
+
+  private func followupIds(_ sbd: Instance) throws -> [String] {
+    try sbd.client.call("followup-ls", as: [SessionSummary].self).map(\.id)
+  }
+
+  @Test func followupRmRefusesAnUnstartedFollowupThatHoldsAnOpenToDo() throws {
+    let sbd = try Instance()
+    let f = try add(sbd, ["prompt": "Fix the cache.", "repository": "acme/widgets"])
+    let todo = try sbd.addTodo(f.id, "tell Alex in #flags that the fix shipped")
+    // shortId never uses 0. Therefore n00000 names no note.
+    let lists: [(String, JSON?)] = [
+      ("no resolve", nil),
+      ("an unknown id", ["n00000"]),
+      ("the open id and an unknown id", [.string(todo.id), "n00000"]),
+      ("a boolean", true),
+    ]
+
+    for (what, resolve) in lists {
+      var args: [String: JSON] = ["session": .string(f.id)]
+      args["resolve"] = resolve
+
+      let message = failure(sbd, "followup-rm", args)
+
+      #expect(message != "no error", "\(what)")
+      #expect(try followupIds(sbd) == [f.id], "\(what)")
+      #expect(try sbd.isOpenTodo(f.id, todo.id), "\(what)")
+      #expect(try sbd.resolvedTodos().isEmpty, "\(what)")
+    }
+    let message = failure(sbd, "followup-rm", ["session": .string(f.id)])
+    #expect(message.contains("has an open to-do"), Comment(rawValue: message))
+    #expect(message.contains(todo.id), Comment(rawValue: message))
+  }
+
+  @Test func followupRmWithResolveRemovesTheFollowupAndKeepsTheRecord() throws {
+    let sbd = try Instance()
+    let f = try add(sbd, ["prompt": "Fix the cache.", "repository": "acme/widgets"])
+    let todo = try sbd.addTodo(f.id, "tell Alex in #flags that the fix shipped")
+
+    try sbd.sb("followup", "rm", f.id, "--resolve", todo.id)
+
+    #expect(try followupIds(sbd).isEmpty)
+    let rows = try sbd.resolvedTodos()
+    #expect(rows.map { $0["note"]?.string } == [todo.id])
+    #expect(rows.first?["session"]?.string == f.id)
+    #expect(rows.first?["text"]?.string == todo.text)
+    #expect(rows.first?["how"]?.string == "resolved and deleted the session")
+  }
+
+  /// `followup-rm` has no store check before `forgetSession`. The failed delete happens there. The follow-up
+  /// stays in sbd, and its to-do stays open.
+  @Test func followupRmThatTheStoreCannotDeleteKeepsTheFollowupAndItsToDo() throws {
+    let sbd = try Instance()
+    let f = try add(sbd, ["prompt": "Fix the cache.", "repository": "acme/widgets"])
+    let todo = try sbd.addTodo(f.id, "tell Alex in #flags that the fix shipped")
+    try sbd.block("DELETE", on: "sessions")
+
+    let message = failure(sbd, "followup-rm", ["session": .string(f.id), "resolve": [.string(todo.id)]])
+
+    #expect(message.contains("store is read-only"), Comment(rawValue: message))
+    #expect(try followupIds(sbd) == [f.id])
+    #expect(try sbd.isOpenTodo(f.id, todo.id))
+    #expect(try sbd.resolvedTodos().isEmpty)
+  }
+
+  @Test func followupRmResolveInsideClaudeCodeExitsWithAnError() throws {
+    let sbd = try Instance()
+    let f = try add(sbd, ["prompt": "Fix the cache.", "repository": "acme/widgets"])
+    let todo = try sbd.addTodo(f.id, "tell Alex in #flags that the fix shipped")
+
+    let r = try sbd.run(["followup", "rm", f.id, "--resolve", todo.id], env: ["CLAUDECODE": "1"])
+
+    #expect(r.status != 0)
+    #expect(try followupIds(sbd) == [f.id])
+    #expect(try sbd.isOpenTodo(f.id, todo.id))
+    #expect(try sbd.resolvedTodos().isEmpty)
   }
 }

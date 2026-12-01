@@ -8,7 +8,15 @@
 # prompt. It answers each prompt:
 #   ask ...          replies with a question
 #   offer ...        replies with an offer of a next step
-#   slow <n>         runs a Bash tool call of n seconds
+#   mode <name>      switches the permission mode to <name>, as Shift+Tab or
+#                    an approved plan does, and replies "Mode: <name>". The
+#                    turn's hooks report the new mode
+#   slow <n>         runs a Bash tool call of n seconds, which SIGTERM ends.
+#                    slow held runs one that lasts until $SB_HOME/report
+#                    exists
+#   run <name>       runs sh $SB_HOME/<name>.sh as a Bash tool call, a child
+#                    of the stub, and replies "Ran <name>.". Without that
+#                    file, it replies as to anything else
 #   background <n> [held] [two]
 #                    starts a background job of n seconds and ends the turn.
 #                    With two, it starts a second job, whose pid goes to
@@ -17,22 +25,39 @@
 #                    job's process exits. With held, the report also waits
 #                    until $SB_HOME/report exists. The job's pid goes to
 #                    $SB_HOME/job.pid
+#   background <n> free
+#                    starts the job as background does, but reports it from
+#                    a subshell, so the stub reads the next prompt while the
+#                    job runs, as claude does
 #   interrupt ...    starts a tool call and stops, as Escape does. Claude
 #                    Code sends no hook after Escape
-#   fail ...         ends the turn with StopFailure, as an API error does
+#   fail ...         ends the turn with StopFailure, as an API error does.
+#                    fail authentication_failed sends that error with the
+#                    message of an expired login. Any other fail sends
+#                    rate_limit
 #   clear <uuid>     switches to another conversation, as /clear does
+#   context <n>      writes an assistant line of model claude-test whose
+#                    usage gives an input context of n tokens, as an API
+#                    call does, then replies "Context: <n>". The reply's line
+#                    carries no usage
 #   linger <n>       waits n s after SIGTERM before it exits. A second
 #                    SIGTERM does not restart the wait
 #   lag ...          waits 1 s before it reports the prompt, which keeps the
 #                    message in flight. lag held waits until
-#                    $SB_HOME/report exists instead
+#                    $SB_HOME/report exists instead. While $SB_HOME/hold
+#                    exists, every prompt waits as lag held does
 #   onterm <file>    writes <file> in its folder first when SIGTERM arrives
 #   perm <command>   asks permission to run a Bash command
+#   edit <file> <old> <new>
+#                    asks permission to replace <old> with <new> in <file>
+#                    with the Edit tool, and replaces it after an allow
+#   fetch <url>      asks permission to fetch <url> with the WebFetch tool.
+#                    Its dialog offers only Yes and No
 #   pick             asks two questions with AskUserQuestion, the second
 #                    one multi-select
 #   pick colors      asks only the multi-select question
 #   pick fruit       asks only the single-choice question
-#   For perm and pick, the PermissionRequest hook runs while a stand-in for
+#   For perm, edit, fetch, and pick, the PermissionRequest hook runs while a stand-in for
 #   Claude Code's dialog shows on the terminal and reads keys: Enter on the
 #   first item or y allows, and Escape, Enter on No, or esc refuses and kills
 #   the hook, as Claude Code closes the request. timeout kills the hook and
@@ -42,7 +67,7 @@
 #   auto mode", as Claude Code 2.1.318 does. Picking it, or a hook's allow
 #   with a setMode, switches the mode. Each payload carries the mode, from
 #   --permission-mode or `default`.
-#   perm and pick build their tool payloads by hand. The stub does not play
+#   perm, edit, fetch, and pick build their tool payloads by hand. The stub does not play
 #   permission.jsonl or question.jsonl yet.
 #   mcp <name>       fetches that server's URL from the --mcp-config file and
 #                    replies "MCP <name>: <answer>"
@@ -51,12 +76,34 @@
 #                    turn. sb's output goes to $SB_HOME/summary-set.log
 #   a prompt that holds "Switchboard plan artifact task." plays the chat's
 #                    side of the task with a fake Artifact tool. See artifact
+#   reply <name>     replies with the text of $SB_HOME/<name>.md
+#   /compact ...     sends only SessionStart with source compact, as Claude
+#                    Code runs a built-in command with no UserPromptSubmit
+#                    and no turn
+#   /<command> ...   replies "Done: <prompt>". Its UserPromptSubmit goes
+#                    first, as Claude Code runs the hook before it writes the
+#                    prompt to the transcript. A hook answer whose decision is
+#                    block ends the turn there: no transcript line, no reply,
+#                    and no Stop, as Claude Code 2.1.318 does. A prompt that
+#                    holds " skill <name>" also calls the Skill tool for
+#                    the text after its last " skill " in its turn, as a skill
+#                    that loads another skill does, and replies "Denied:
+#                    <reason>" when its PreToolUse hook denies the call
+#   skill <name>     calls the Skill tool with {skill: <name>} and replies
+#                    "Skill <name>", or "Denied: <reason>" when the
+#                    PreToolUse hook answers a permissionDecision of deny. A
+#                    deny sends no PostToolUse. A block of its
+#                    UserPromptSubmit ends the turn as for /<command>
+#   subskill <name>  does the same from a subagent, whose PreToolUse carries
+#                    agent_id
 #   anything else    replies "Done: <prompt>"
 # `claude -p ...` is the summary call. It reads the prompt on stdin and prints
-# the JSON that claude prints with --output-format json: a decision with two
+# the JSON that claude prints with --output-format json, with 100 input, 20
+# output, 300 cache read, and 40 cache write tokens under the --model it got: a decision with two
 # options for a reply that holds "Postgres or SQLite", an approval with one for
-# "Want me to", and info otherwise. A reply that holds FAIL-SUMMARY makes it
-# exit 1, and SLOW-SUMMARY makes it hang. It appends the arguments to
+# "Want me to", and info otherwise. $SB_HOME/summary-answer.json, a fixture
+# that the test writes, replaces that answer. A reply that holds FAIL-SUMMARY
+# makes it exit 1, and SLOW-SUMMARY makes it hang. It appends the arguments to
 # $SB_HOME/summary-calls.log, and keeps the last prompt in
 # $SB_HOME/summary-input.txt.
 # A `claude -p` prompt that holds <rows> is the plan update call instead. It
@@ -64,6 +111,86 @@
 # structured output in the same envelope, or {"rows":[]} when the file is
 # missing. It appends the arguments to $SB_HOME/plan-calls.log and not to
 # summary-calls.log, and keeps the last prompt in $SB_HOME/plan-input.txt.
+# A `claude -p` prompt that holds <pr-body> is the merge brief call. It
+# prints $SB_HOME/pr-brief-answer.json, a fixture that the test writes, or
+# {"summary":"It changes the code."} when the file is missing, in the same
+# envelope. A prompt that holds FAIL-BRIEF makes it exit 1. It appends the
+# arguments to $SB_HOME/pr-brief-calls.log and not to summary-calls.log, and
+# keeps the last prompt in $SB_HOME/pr-brief-input.txt.
+# A `claude -p` prompt whose first line is <session-name-request> is the
+# session name call. It is checked first, because the prompt it carries can
+# hold any tag below, but it can't come before that line. It writes each
+# argument with a NUL after it to $SB_HOME/session-name-args, replacing that
+# file, appends one line per call to $SB_HOME/session-name-calls.log, and
+# keeps the last prompt in $SB_HOME/session-name-input.txt. A prompt that
+# holds FAIL-NAME makes it exit 1, SLOW-NAME makes it exec sleep 30, and
+# BAD-NAME answers {"name":"Fix The Bug!"}. Anything else answers with
+# $SB_HOME/session-name-answer.json, else {"name":"stub-session-name"}, in
+# the same envelope.
+# A `claude -p` prompt in which <ci-log comes before any <session-reply> is
+# the CI reader's judge call. It is checked first. Each judge's prompt escapes
+# both tags in its data and names its own tag before the data, so the tag that
+# comes first names the judge. It appends the --model it
+# got as one line per call to $SB_HOME/ci-judge-calls.log, and keeps the last
+# prompt in $SB_HOME/ci-judge-input.txt. A prompt that holds FAIL-CI-JUDGE
+# makes it exit 1. Otherwise it prints $SB_HOME/ci-judge-answer.json, a
+# fixture that the test writes, or
+# {"cause":"real","message":"The tests failed."} when the file is missing, in
+# the same envelope.
+# A `claude -p` prompt that holds <session-reply> is the reply gate judge
+# call. It is checked next, because a session's reply can hold any other
+# tag. It appends the --model it got as one line per call to
+# $SB_HOME/judge-calls.log, and keeps the last prompt in
+# $SB_HOME/judge-input.txt. A prompt that holds FAIL-JUDGE makes it exit 1,
+# and SLOW-JUDGE makes it exec sleep 30. Otherwise it prints
+# $SB_HOME/judge-answer.json, a fixture that the test writes, or
+# {"answer":"unsure","question":"","reason":"stub"} when the file is missing,
+# in the same envelope. The default answer sends every merge question to the
+# Operator, as it does without the judge.
+# A `claude -p` prompt that holds <skill-file> is the skill classification
+# call. It is checked next, because a skill file can hold any tag below. It
+# writes each argument with a NUL after it to $SB_HOME/skill-classify-args,
+# replacing that file, and writes $CLAUDE_CONFIG_DIR, or nothing when that
+# variable is unset, to $SB_HOME/skill-classify-account. It appends the
+# skill's name, the text between <skill-name> and </skill-name>, as one line
+# per call to $SB_HOME/skill-classify-calls.log. It keeps the last prompt in
+# $SB_HOME/skill-classify-input.txt, and writes $SB_SESSION_ID, or unset when
+# that variable is unset, to $SB_HOME/skill-classify-session. A prompt that
+# holds FAIL-SKILL makes it exit 1, and SLOW-SKILL makes it exec sleep 30.
+# BAD-SKILL answers {"label":"maybe","reason":"x"}, LABEL-SAFE answers
+# {"label":"safe","reason":"It reads notes."}, and anything else answers
+# {"label":"work","reason":"It runs a pipeline."}, in the same envelope.
+# A `claude -p` prompt that holds <switchboard-state> is the quick ask call.
+# It is checked next, because the snapshot can hold <rows> or <pr-body>. It
+# writes each argument with a NUL after it to $SB_HOME/quick-ask-args,
+# replacing that file, so a test can split the last call's arguments exactly.
+# It writes $CLAUDE_CONFIG_DIR to $SB_HOME/quick-ask-account. It appends one
+# line per call to $SB_HOME/quick-ask-calls.log, keeps the last prompt in
+# $SB_HOME/quick-ask-input.txt, and writes its pid to
+# $SB_HOME/quick-ask.pid. A prompt that holds FAIL-ASK makes it exit 1, and
+# SLOW-ASK makes it exec sleep 30, which keeps the pid. A prompt that holds
+# ERROR-ASK makes it print an error envelope with the same token counts and
+# exit 1, as claude does when the turn fails. Otherwise it prints
+# $SB_HOME/quick-ask-answer.json, a fixture that the test writes, or
+# {"answer":"Nothing needs you."} when the file is missing, in the same
+# envelope.
+# A `claude -p` prompt that holds <candidate ref=" is the top-up pick call.
+# It is checked after the quick ask and before <rows> and <pr-body>, because
+# an issue body can hold those tags. It appends the arguments to
+# $SB_HOME/topup-calls.log and keeps the last prompt in
+# $SB_HOME/topup-input.txt. A prompt that holds SLOW-TOPUP makes it exec
+# sleep 30. Otherwise it prints $SB_HOME/topup-answer.json, a fixture that the
+# test writes, or {"picks":[],"skips":[]} when the file is missing, in the
+# same envelope.
+# A `claude -p` prompt that starts with <slack-self> or <slack-threads> is the
+# Slack profile call or the Slack thread poll. The stub checks them first. They
+# print stream-json as claude does with --output-format stream-json --verbose:
+# an init message, the tool call and tool result of each read, and the
+# envelope. See slack_init, slack_self, and slack_threads. Each run appends its
+# arguments, each with a NUL after it, to $SB_HOME/slack-self-calls.log or
+# $SB_HOME/slack-calls.log, and the poll appends its prompt to
+# $SB_HOME/slack-inputs.log. While $SB_HOME/slack-fail exists, both print
+# "slack poll failed" to stderr and exit 1 before the init message.
 # `claude agents ...` prints $CLAUDE_CONFIG_DIR/agents.json, a fixture that
 # the test writes, or [] when it can't be read. It adds a row for each session
 # that is in the middle of an interrupt or a slow tool call, which are the
@@ -74,25 +201,288 @@
 # same folder. It prints nothing and exits 0.
 # Like claude, it writes a line to the conversation's transcript for each
 # prompt and for clear, at the transcript_path that the hook payloads name.
+# Before the first prompt of each launch, it appends the lines of
+# $SB_HOME/skill-listing.jsonl, a fixture that the test writes, as claude
+# writes its initial skill listing then.
 # --resume fails when no transcript exists, and --session-id fails when one
 # does. Without CLAUDE_CONFIG_DIR, claude would use the user's ~/.claude, so
 # the stub uses $SB_HOME/claude instead.
+# While $SB_HOME/hold-start exists, it waits before SessionStart, as a claude
+# that starts slowly does. SIGTERM then ends it with no hook.
+# When $SB_HOME/start-linger holds n, SIGTERM before SessionStart ends it n s
+# later with no hook, and it ignores a second SIGTERM.
+# While $SB_HOME/ask-trust exists, it shows Claude Code's workspace trust
+# dialog before SessionStart, unless the account's .claude.json trusts the
+# folder. See trust_dialog.
 # With STUB_HOOKS=off it runs no hooks, as when every hook fails.
+# A `claude -p` run whose environment holds SB_SCHEDULE_RUN is a headless
+# schedule's run. sbd passes its prompt after `--` and nothing on stdin, so the
+# stub checks it before it reads stdin. It writes its arguments, each with a
+# NUL after it, to $SB_HOME/schedule-runs/<run>.args, and its
+# CLAUDE_CONFIG_DIR, SB_SESSION_ID, SB_SCHEDULE_RUN, and physical working
+# folder, each with a NUL after it, to $SB_HOME/schedule-runs/<run>.env.
+# <run> is SB_SCHEDULE_RUN with each character other than a letter, a digit,
+# _, or - turned into _. When $SB_HOME/schedule-run.sh exists, it runs that
+# file as a Bash tool call would, a child of the stub, before it answers. A
+# prompt that holds SLOW-SCHEDULE writes the stub's pid to
+# $SB_HOME/schedule-run.pid and becomes sleep 600. FAIL-SCHEDULE exits 1 with
+# no envelope. ERROR-SCHEDULE prints an error envelope whose result is "The
+# run failed." and a second line, and exits 1. Anything else prints an
+# envelope whose result is "Done: <prompt>" and a second line "It ran
+# headless.". Each envelope reports the token counts of the other calls
+# under the --model it got.
+# Each `claude -p` run appends its CLAUDE_CONFIG_DIR, empty when unset, with a
+# NUL after it to $SB_HOME/headless-accounts.log before it reads the prompt's
+# kind. A -p run does not go to stub-calls.log.
 # Each run appends one record to $SB_HOME/stub-calls.log in one write:
-# CLAUDE_CONFIG_DIR, SSH_AUTH_SOCK and the arguments, split by tabs. A NUL
-# ends the record, because a prompt can hold a newline.
+# CLAUDE_CONFIG_DIR, SSH_AUTH_SOCK, CLAUDE_CODE_AUTO_COMPACT_WINDOW and the
+# arguments, split by tabs. A NUL ends the record, because a prompt can hold
+# a newline.
 # What the hooks print goes to $SB_HOME/hook-output.log. See answer.
+# Each decision that a PermissionRequest hook answers with goes to
+# $SB_HOME/permission-answers.log. See answered.
 # Each line it reads from the terminal goes to $SB_HOME/stub-input.log as it
 # arrived, with the paste markers.
 
 args=("$@")
+# Prints the JSON that claude -p --output-format json prints for the structured output $1, with fixed token counts
+# under the model that --model named, as claude reports them.
+# Prints the --model that the call got, or haiku without one.
+model() {
+  local model=haiku i
+  for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = --model ] && model=${args[i + 1]}; done
+  echo "$model"
+}
+envelope() {
+  jq -nc --argjson o "$1" --arg m "$(model)" '{type: "result", subtype: "success", is_error: false, result: ($o | tojson),
+    structured_output: $o, usage: {input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 300,
+    cache_creation_input_tokens: 40}, modelUsage: {($m): {inputTokens: 100, outputTokens: 20,
+    cacheReadInputTokens: 300, cacheCreationInputTokens: 40}}}'
+}
+# Prints the JSON that claude -p --output-format json prints for a turn whose reply is the text $1, with the token
+# counts of `envelope`.
+text_envelope() {
+  jq -nc --arg r "$1" --arg m "$(model)" '{type: "result", subtype: "success", is_error: false, result: $r,
+    usage: {input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 40},
+    modelUsage: {($m): {inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 300, cacheCreationInputTokens: 40}}}'
+}
+# A headless schedule's run. See the header.
+schedule_run() {
+  local prompt='' i dir="$SB_HOME/schedule-runs" name
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    [ "${args[i]}" = -- ] && prompt=${args[i + 1]-} && break
+  done
+  name=${SB_SCHEDULE_RUN//[^A-Za-z0-9_-]/_}
+  mkdir -p "$dir"
+  printf '%s\0' "${args[@]}" >"$dir/$name.args"
+  printf '%s\0' "${CLAUDE_CONFIG_DIR-}" "${SB_SESSION_ID-}" "$SB_SCHEDULE_RUN" "$(pwd -P)" >"$dir/$name.env"
+  [ -f "$SB_HOME/schedule-run.sh" ] && sh "$SB_HOME/schedule-run.sh" </dev/null >/dev/null 2>&1
+  case $prompt in
+  *SLOW-SCHEDULE*)
+    echo $$ >"$SB_HOME/schedule-run.pid"
+    exec sleep 600
+    ;;
+  *FAIL-SCHEDULE*)
+    echo "schedule run failed" >&2
+    return 1
+    ;;
+  *ERROR-SCHEDULE*)
+    text_envelope $'The run failed.\nIt hit an error.' | jq -c '.subtype = "error_during_execution" | .is_error = true'
+    return 1
+    ;;
+  esac
+  text_envelope "Done: $prompt"$'\nIt ran headless.'
+}
+# Prints the init message of a Slack call. Like claude, it lists StructuredOutput, three Slack tools, and each
+# name in $SB_HOME/slack-extra-tools, then drops the names that a --disallowedTools entry names in full or as their
+# mcp__<server> prefix. A connector whose status in $SB_HOME/slack-status is not connected lists no Slack tools.
+slack_init() {
+  local status deny=() i v
+  status=$(cat "$SB_HOME/slack-status" 2>/dev/null) || status=connected
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    [ "${args[i]}" = --disallowedTools ] || continue
+    for v in "${args[@]:i+1}"; do
+      [[ $v == --* ]] && break
+      IFS=', ' read -ra parts <<<"$v"
+      deny+=("${parts[@]}")
+    done
+  done
+  {
+    printf '%s\n' StructuredOutput mcp__claude_ai_Slack__slack_read_thread \
+      mcp__claude_ai_Slack__slack_read_user_profile mcp__claude_ai_Slack__slack_send_message
+    cat "$SB_HOME/slack-extra-tools" 2>/dev/null
+  } | jq -Rnc --arg status "$status" --args '[inputs | select(. != "")] as $all
+    | ($ARGS.positional) as $deny
+    | [$all[] | . as $t | select([$deny[] | . as $d | select($t == $d or ($t | startswith($d + "__")))] | length == 0)
+      | select($status == "connected" or (startswith("mcp__claude_ai_Slack__") | not))]
+    | {type: "system", subtype: "init", tools: ., permissionMode: "dontAsk",
+      mcp_servers: [{name: "claude.ai Slack", status: $status, source: "claudeai"}]}' "${deny[@]}"
+}
+# The <slack-self> profile call: the init message, a slack_read_user_profile call with no user_id, its result as the
+# connector gives it, and the envelope. The id is $SB_HOME/slack-self-id, or U0EXAMPLESELF.
+slack_self() {
+  local id
+  id=$(cat "$SB_HOME/slack-self-id" 2>/dev/null) || id=U0EXAMPLESELF
+  slack_init
+  jq -nc '{type: "assistant", message: {content: [{type: "tool_use", id: "toolu_self",
+    name: "mcp__claude_ai_Slack__slack_read_user_profile", input: {}}]}}'
+  jq -nc --arg id "$id" '{type: "user", message: {content: [{type: "tool_result", tool_use_id: "toolu_self",
+    content: [{type: "text", text: ({result: "User ID: \($id)\nDisplay Name: You"} | tojson)}]}]}}'
+  envelope "$(jq -nc --arg id "$id" '{user_id: $id}')"
+}
+# The <slack-threads> poll. For each asked thread, unless $SB_HOME/slack-skip lists its channel/ts, it reads
+# $SB_HOME/slack-thread-<channel>-<ts>.json ({"replies":[{"ts","user","name"}]}, no file meaning no replies) and
+# keeps the replies after the asked oldest. It prints a slack_read_thread call with the asked input, a result as the
+# connector gives it, and an answer with the kept replies' count and the last one's ts, user, and name.
+slack_threads() {
+  local list i ask channel ts thread answers='[]'
+  list=${input#<slack-threads>}
+  list=${list%</slack-threads>*}
+  slack_init
+  for ((i = 0; i < $(jq length <<<"$list"); i++)); do
+    ask=$(jq -c ".[$i]" <<<"$list")
+    channel=$(jq -r .channel_id <<<"$ask")
+    ts=$(jq -r .message_ts <<<"$ask")
+    grep -qxF "$channel/$ts" "$SB_HOME/slack-skip" 2>/dev/null && continue
+    thread=$(cat "$SB_HOME/slack-thread-$channel-$ts.json" 2>/dev/null) || thread='{"replies":[]}'
+    thread=$(jq -c --argjson ask "$ask" '[.replies[] | select(.ts > ($ask.oldest // ""))] | sort_by(.ts)' <<<"$thread")
+    jq -nc --argjson ask "$ask" --arg id "toolu_$i" '{type: "assistant", message: {content: [{type: "tool_use",
+      id: $id, name: "mcp__claude_ai_Slack__slack_read_thread", input: $ask}]}}'
+    jq -nc --argjson ask "$ask" --argjson kept "$thread" --arg id "toolu_$i" '
+      ("=== THREAD PARENT MESSAGE ===\nFrom: Bob (U0ROOT)\nMessage TS: \($ask.message_ts)\nCan someone review this?\n\n"
+        + if ($kept | length) == 0 then "No thread messsages"
+          else "=== THREAD REPLIES (\($kept | length) total) ===\n\n"
+            + ([$kept[] | "From: \(.name) (\(.user))\nMessage TS: \(.ts)\nLooks good.\n"] | join("\n")) end) as $text
+      | {type: "user", message: {content: [{type: "tool_result", tool_use_id: $id,
+        content: [{type: "text", text: ({messages: $text,
+          pagination_info: "There are no more messages in this thread.\n"} | tojson)}]}]}}'
+    answers=$(jq -c --argjson ask "$ask" --argjson kept "$thread" '. + [{channel_id: $ask.channel_id,
+      message_ts: $ask.message_ts, ok: true, reply_count: ($kept | length)}
+      + if ($kept | length) == 0 then {} else ($kept | last | {last_reply_ts: .ts, last_reply_user_id: .user,
+        last_reply_user_name: .name}) end]' <<<"$answers")
+  done
+  envelope "$(jq -c '{threads: .}' <<<"$answers")"
+}
 if [ "${1-}" = -p ]; then
+  if [ -n "${SB_SCHEDULE_RUN-}" ]; then
+    printf '%s\0' "${CLAUDE_CONFIG_DIR-}" >>"$SB_HOME/headless-accounts.log"
+    schedule_run
+    exit $?
+  fi
   input=$(cat)
+  printf '%s\0' "${CLAUDE_CONFIG_DIR-}" >>"$SB_HOME/headless-accounts.log"
+  # The Slack inputs start with their tags and hold only JSON, so they come first.
+  if [[ $input == "<slack-self>"* ]]; then
+    printf '%s\0' "$@" >>"$SB_HOME/slack-self-calls.log"
+    [ -e "$SB_HOME/slack-fail" ] && echo "slack poll failed" >&2 && exit 1
+    slack_self
+    exit 0
+  fi
+  if [[ $input == "<slack-threads>"* ]]; then
+    printf '%s\0' "$@" >>"$SB_HOME/slack-calls.log"
+    printf '%s\n' "$input" >>"$SB_HOME/slack-inputs.log"
+    [ -e "$SB_HOME/slack-fail" ] && echo "slack poll failed" >&2 && exit 1
+    slack_threads
+    exit 0
+  fi
+  if [[ $input == "<session-name-request>"* ]]; then
+    printf '%s\0' "$@" >"$SB_HOME/session-name-args"
+    echo "$$" >>"$SB_HOME/session-name-calls.log"
+    printf '%s' "$input" >"$SB_HOME/session-name-input.txt"
+    case $input in
+    *FAIL-NAME*) echo "naming failed" >&2 && exit 1 ;;
+    *SLOW-NAME*) exec sleep 30 ;;
+    *BAD-NAME*) out='{"name":"Fix The Bug!"}' ;;
+    *) out=$(cat "$SB_HOME/session-name-answer.json" 2>/dev/null) || out='{"name":"stub-session-name"}' ;;
+    esac
+    envelope "$out"
+    exit 0
+  fi
+  # Each judge's prompt names its own tag before its data, so the tag that comes first decides.
+  before_reply=${input%%"<session-reply>"*}
+  if [[ $before_reply == *"<ci-log"* ]]; then
+    model >>"$SB_HOME/ci-judge-calls.log"
+    printf '%s' "$input" >"$SB_HOME/ci-judge-input.txt"
+    [[ $input == *FAIL-CI-JUDGE* ]] && echo "CI judge failed" >&2 && exit 1
+    out=$(cat "$SB_HOME/ci-judge-answer.json" 2>/dev/null) || out='{"cause":"real","message":"The tests failed."}'
+    envelope "$out"
+    exit 0
+  fi
+  # A session's reply can hold any of the tags below, so this check comes next.
+  if [[ $input == *"<session-reply>"* ]]; then
+    model >>"$SB_HOME/judge-calls.log"
+    printf '%s' "$input" >"$SB_HOME/judge-input.txt"
+    case $input in
+    *FAIL-JUDGE*) echo "judge failed" >&2 && exit 1 ;;
+    *SLOW-JUDGE*) exec sleep 30 ;;
+    esac
+    out=$(cat "$SB_HOME/judge-answer.json" 2>/dev/null) || out='{"answer":"unsure","question":"","reason":"stub"}'
+    envelope "$out"
+    exit 0
+  fi
+  # A skill file can hold any of the tags below, so this check comes next.
+  if [[ $input == *"<skill-file>"* ]]; then
+    printf '%s\0' "$@" >"$SB_HOME/skill-classify-args"
+    printf '%s' "${CLAUDE_CONFIG_DIR-}" >"$SB_HOME/skill-classify-account"
+    name=${input#*<skill-name>}
+    name=${name%%</skill-name>*}
+    printf '%s\n' "$name" >>"$SB_HOME/skill-classify-calls.log"
+    printf '%s' "$input" >"$SB_HOME/skill-classify-input.txt"
+    printf '%s' "${SB_SESSION_ID-unset}" >"$SB_HOME/skill-classify-session"
+    case $input in
+    *FAIL-SKILL*) echo "skill failed" >&2 && exit 1 ;;
+    *SLOW-SKILL*) exec sleep 30 ;;
+    *BAD-SKILL*) out='{"label":"maybe","reason":"x"}' ;;
+    *LABEL-SAFE*) out='{"label":"safe","reason":"It reads notes."}' ;;
+    *) out='{"label":"work","reason":"It runs a pipeline."}' ;;
+    esac
+    envelope "$out"
+    exit 0
+  fi
+  # The quick ask's snapshot holds session text, which can hold <rows> or <pr-body>, so this check comes next.
+  if [[ $input == *"<switchboard-state>"* ]]; then
+    printf '%s\0' "$@" >"$SB_HOME/quick-ask-args"
+    printf '%s' "${CLAUDE_CONFIG_DIR-}" >"$SB_HOME/quick-ask-account"
+    echo "$$" >>"$SB_HOME/quick-ask-calls.log"
+    printf '%s' "$input" >"$SB_HOME/quick-ask-input.txt"
+    echo "$$" >"$SB_HOME/quick-ask.pid"
+    case $input in
+    *FAIL-ASK*) echo "ask failed" >&2 && exit 1 ;;
+    *ERROR-ASK*)
+      envelope '{}' | jq -c '.subtype = "error_during_execution" | .is_error = true | .result = "ask failed"
+        | del(.structured_output)'
+      exit 1
+      ;;
+    *SLOW-ASK*) exec sleep 30 ;;
+    esac
+    out=$(cat "$SB_HOME/quick-ask-answer.json" 2>/dev/null) || out='{"answer":"Nothing needs you."}'
+    envelope "$out"
+    exit 0
+  fi
+  # An issue body in the top-up's candidates can hold <rows> or <pr-body>, so this check comes before those.
+  if [[ $input == *'<candidate ref="'* ]]; then
+    printf '%s\0' "${args[*]}" >>"$SB_HOME/topup-calls.log"
+    printf '%s' "$input" >"$SB_HOME/topup-input.txt"
+    [[ $input == *SLOW-TOPUP* ]] && exec sleep 30
+    # A test holds the pick on this FIFO while it changes sbd's sessions.
+    if [ -p "$SB_HOME/topup-gate" ]; then read -r _ <"$SB_HOME/topup-gate"; fi
+    out=$(cat "$SB_HOME/topup-answer.json" 2>/dev/null) || out='{"picks":[],"skips":[]}'
+    envelope "$out"
+    exit 0
+  fi
   if [[ $input == *"<rows>"* ]]; then
     printf '%s\0' "${args[*]}" >>"$SB_HOME/plan-calls.log"
     printf '%s' "$input" >"$SB_HOME/plan-input.txt"
     out=$(cat "$SB_HOME/plan-answer.json" 2>/dev/null) || out='{"rows":[]}'
-    jq -nc --argjson o "$out" '{type: "result", subtype: "success", is_error: false, result: ($o | tojson), structured_output: $o}'
+    envelope "$out"
+    exit 0
+  fi
+  if [[ $input == *"<pr-body>"* ]]; then
+    printf '%s\0' "${args[*]}" >>"$SB_HOME/pr-brief-calls.log"
+    printf '%s' "$input" >"$SB_HOME/pr-brief-input.txt"
+    [[ $input == *FAIL-BRIEF* ]] && echo "brief failed" >&2 && exit 1
+    out=$(cat "$SB_HOME/pr-brief-answer.json" 2>/dev/null) || out='{"summary":"It changes the code."}'
+    envelope "$out"
     exit 0
   fi
   printf '%s\0' "${args[*]}" >>"$SB_HOME/summary-calls.log"
@@ -112,10 +502,12 @@ if [ "${1-}" = -p ]; then
     ;;
   *) out='{"title":"Read the reply","kind":"info","summary":"It finished.","options":[]}' ;;
   esac
-  jq -nc --argjson o "$out" '{type: "result", subtype: "success", is_error: false, result: ($o | tojson), structured_output: $o}'
+  [ -f "$SB_HOME/summary-answer.json" ] && out=$(cat "$SB_HOME/summary-answer.json")
+  envelope "$out"
   exit 0
 fi
-printf '%s\t%s\t%s\0' "${CLAUDE_CONFIG_DIR-}" "${SSH_AUTH_SOCK-}" "${args[*]}" >>"$SB_HOME/stub-calls.log"
+printf '%s\t%s\t%s\t%s\0' "${CLAUDE_CONFIG_DIR-}" "${SSH_AUTH_SOCK-}" "${CLAUDE_CODE_AUTO_COMPACT_WINDOW-}" "${args[*]}" \
+  >>"$SB_HOME/stub-calls.log"
 if [ "${1-}" = agents ]; then
   listed=$(cat "${CLAUDE_CONFIG_DIR-}/agents.json" 2>/dev/null || echo '[]')
   rows=("${CLAUDE_CONFIG_DIR:-$SB_HOME/claude}"/status/*)
@@ -132,11 +524,20 @@ if [ "${1-}" = mcp ]; then
   exit 0
 fi
 config_dir=${CLAUDE_CONFIG_DIR:-$SB_HOME/claude}
-# Claude names a project's folder after its cwd, as emit fills {{encoded_cwd}}.
-project="$config_dir/projects/$(jq -rn --arg c "$PWD" '$c | gsub("[^A-Za-z0-9]"; "-")')"
+# Claude names a project's folder after its cwd, as emit fills {{encoded_cwd}}. `folder` copies
+# ClaudeFolder.name. It counts code points where claude counts UTF-16 units, and it doesn't normalize
+# to NFC. So it matches only for NFC paths without characters outside the BMP.
+folder_jq='
+  def b36: if . == 0 then "0" else [recurse(if . >= 36 then (. / 36 | floor) else empty end) | . % 36]
+    | reverse | map("0123456789abcdefghijklmnopqrstuvwxyz"[.:.+1]) | add end;
+  def jhash: reduce explode[] as $c (0; (. * 31 + $c) % 4294967296)
+    | if . >= 2147483648 then 4294967296 - . else . end;
+  def folder: gsub("[^A-Za-z0-9]"; "-") as $n
+    | if ($n | length) > 200 then "\($n[:200])-\(jhash | b36)" else $n end;'
+project="$config_dir/projects/$(jq -rn --arg c "$PWD" "$folder_jq"' $c | folder')"
 
 recordings="$(dirname "$0")/claude"
-settings='' mcp_config='' session='' prompt='' source=startup linger=0 onterm='' mode=default
+settings='' mcp_config='' session='' prompt='' source=startup linger=0 onterm='' mode=default listed=''
 while [ $# -gt 0 ]; do
   case $1 in
   --settings) settings=$2 && shift 2 ;;
@@ -190,24 +591,36 @@ reply_line() {
     '{type: "assistant", message: {role: "assistant", content: [{type: "text", text: $t}]}}' >>"$project/$session.jsonl"
 }
 
+# usage_line <n>: appends an assistant line whose usage gives an input context of n tokens.
+usage_line() {
+  mkdir -p "$project"
+  jq -nc --argjson n "$1" \
+    '{type: "assistant", message: {model: "claude-test", role: "assistant", content: [],
+      usage: {input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: ($n - 1), output_tokens: 5}}}' \
+    >>"$project/$session.jsonl"
+}
+
 # hook <event> [json fields]
 hook() {
   [ "${STUB_HOOKS-}" = off ] && return 0
   payload "$@" | sh -c "$hook_cmd" >/dev/null
 }
 
+rule=────────────────────────────────────────
+
 # draw <cursor>: prints the dialog with ❯ on item <cursor>, as Claude Code
 # draws it: a rule, the head lines, the menu, and a footer that offers Esc.
+# A caller can set $footer to replace the footer's text.
 # It goes to stderr, because a caller captures stdout.
 draw() {
   local i=0 item
   {
-    printf '%s\n' "────────────────────────────────────────" "${head[@]}"
+    printf '%s\n' "$rule" "${head[@]}"
     for item in "${items[@]}"; do
       [ "$i" = "$1" ] && printf ' ❯ %s\n' "$item" || printf '   %s\n' "$item"
       i=$((i + 1))
     done
-    printf ' %s\n' "Esc to cancel"
+    printf ' %s\n' "${footer:-Esc to cancel}"
   } >&2
 }
 
@@ -258,8 +671,14 @@ keys() {
 # "terminal <word>". A hook that prints nothing made no decision, so the
 # dialog keeps waiting. It prints nothing when the terminal closes, as when
 # the pane dies. The hook's pid goes to $SB_HOME/held-hook.pid. The dialog
-# shows the command, or the first question and its options.
+# shows the command, or the first question and its options. When
+# $SB_HOME/suggestions.json exists, the request carries its JSON as
+# permission_suggestions.
 dialog() {
+  local fields=$1
+  if [ -f "$SB_HOME/suggestions.json" ]; then
+    fields=$(jq -c --slurpfile s "$SB_HOME/suggestions.json" '. + {permission_suggestions: $s[0]}' <<<"$fields")
+  fi
   local out term hook_pid reader_pid open said answer='' tool head items
   out=$(mktemp) term=$(mktemp)
   tool=$(jq -r .tool_name <<<"$1")
@@ -269,6 +688,20 @@ dialog() {
       "$(jq -r '.tool_input.questions[0].question' <<<"$1")")
     items=()
     while IFS= read -r line; do items+=("$line"); done < <(jq -r '.tool_input.questions[0].options | to_entries[] | "\(.key + 1). \(.value.label)"' <<<"$1")
+  elif [ "$tool" = Edit ]; then
+    local file shown
+    file=$(jq -r .tool_input.file_path <<<"$1")
+    shown=${file#"$PWD/"}
+    echo "⏺ Update($shown)" >&2
+    head=(" Edit file" " $shown" "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌" " 1 -$(jq -r .tool_input.old_string <<<"$1")"
+      " 1 +$(jq -r .tool_input.new_string <<<"$1")" "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌" " Do you want to make this edit to ${file##*/}?")
+    items=("1. Yes" "2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)" "3. No")
+  elif [ "$tool" = WebFetch ]; then
+    local url
+    url=$(jq -r .tool_input.url <<<"$1")
+    echo "⏺ Fetch($url)" >&2
+    head=(" Fetch" " $url" " Do you want to allow Claude to fetch this content?")
+    items=("1. Yes" "2. No")
   else
     echo "⏺ $tool($(jq -r .tool_input.command <<<"$1"))" >&2
     head=(" Bash command" "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌" " $(jq -r .tool_input.command <<<"$1")" "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌"
@@ -280,7 +713,7 @@ dialog() {
     fi
   fi
   stty -icanon -echo <&3
-  payload PermissionRequest "$1" | sh -c "exec $request_cmd" >"$out" &
+  payload PermissionRequest "$(jq -c --arg c "$PWD" '. + {cwd: $c}' <<<"$fields")" | sh -c "exec $request_cmd" >"$out" &
   hook_pid=$!
   echo "$hook_pid" >"$SB_HOME/held-hook.pid"
   keys 0 &
@@ -317,6 +750,57 @@ dialog() {
   printf '%s' "$answer"
 }
 
+# trust_dialog: Claude Code's workspace trust dialog, which shows before
+# SessionStart in a folder whose real path the account's .claude.json does
+# not trust. Its lines are shorter than the pane, so erase can count them.
+# It highlights "No, exit" first. Enter on "Yes, I trust this
+# folder" returns. Enter on "No, exit", a lone Escape, or a closed terminal
+# exits with no hook. It writes no trust, so a test can tell sbd's write
+# from claude's.
+trust_dialog() {
+  local c rest cursor=0 trusted='' head items footer="Enter to confirm · Esc to cancel"
+  trust_head
+  items=("No, exit" "Yes, I trust this folder")
+  stty -icanon -echo
+  draw 0
+  while IFS= read -r -s -n1 c; do
+    case $c in
+    $'\e')
+      rest=''
+      IFS= read -r -s -n2 -t 1 rest
+      case $rest in
+      '[A' | OA) cursor=0 ;;
+      '[B' | OB) cursor=1 ;;
+      *) break ;;
+      esac
+      erase
+      trust_head
+      draw "$cursor"
+      ;;
+    '')
+      [ "$cursor" = 1 ] && trusted=1
+      break
+      ;;
+    esac
+  done
+  [ -n "$trusted" ] || exit 0
+  erase
+  stty icanon echo
+}
+
+# trust_head: the trust dialog's lines above its menu. The folder is the
+# text of $SB_HOME/trust-folder while that file exists, so a test can make
+# the dialog name another folder than the card's.
+trust_head() {
+  local folder
+  folder=$(cat "$SB_HOME/trust-folder" 2>/dev/null) || folder=$(pwd -P)
+  head=(" Accessing workspace:" "" " $folder" ""
+    " Quick safety check: Is this a project you created or one you trust?"
+    " (Like your own code, a well-known open source project, or work from"
+    " your team). If not, take a moment to review what's in this folder first."
+    "" " Claude Code'll be able to read, edit, and execute files here." "" " Security guide" "")
+}
+
 # vars <prompt> <reply> [command]: the values that fill a step's placeholders.
 vars() {
   jq -nc --arg p "$1" --arg r "$2" --arg c "${3:-}" '{prompt: $p, reply: $r, command: $c, description: $p}'
@@ -327,6 +811,8 @@ vars() {
 # It writes an additionalContext to the transcript as the attachment line
 # that Claude Code 2.1.318 writes.
 answer() {
+  # gated reads the last answer. It is set only when the hook runs in this shell, not in a pipeline's subshell.
+  last_answer=$1
   [ -z "$1" ] && return
   printf '%s\t%s\0' "$session" "$1" >>"$SB_HOME/hook-output.log"
   local context
@@ -346,8 +832,8 @@ answer() {
 # not in a pipeline's subshell, so a SIGKILL also stops the hooks that remain.
 emit() {
   local extra=${1:-'{}'} payload paused='' payloads
-  payloads=$(jq -c --arg s "$session" --arg cwd "$PWD" --arg home "$SB_HOME" --arg config "$config_dir" --arg mode "$(<"$mode_file")" --argjson extra "$extra" '
-    ({session_id: $s, cwd: $cwd, encoded_cwd: ($cwd | gsub("[^A-Za-z0-9]"; "-")), config_dir: $config,
+  payloads=$(jq -c --arg s "$session" --arg cwd "$PWD" --arg home "$SB_HOME" --arg config "$config_dir" --arg mode "$(<"$mode_file")" --argjson extra "$extra" "$folder_jq"'
+    ({session_id: $s, cwd: $cwd, encoded_cwd: ($cwd | folder), config_dir: $config,
       claude_tmp: "\($home)/tmp", home: env.HOME} + $extra) as $v
     | walk(if type == "string" then
         reduce ($v | to_entries[]) as $e (.; gsub("\\{\\{\($e.key)\\}\\}"; $e.value))
@@ -375,7 +861,9 @@ event() { jq -c --arg e "$2" 'select(.hook_event_name == $e)' "$recordings/$1.js
 
 # answered <tool> <input> <answer> [terminal input]: finishes a call that
 # dialog answered. It prints the reply, or nothing when the turn stopped or
-# the terminal closed.
+# the terminal closed. A hook's decision goes to
+# $SB_HOME/permission-answers.log as the conversation's id, a tab, and the
+# decision's JSON, with a NUL after it.
 answered() {
   local tool=$1 input=$2 answer=$3 decision cmd
   case $answer in
@@ -392,6 +880,7 @@ answered() {
     ;;
   hook*)
     decision=$(printf '%s' "${answer#hook }" | jq -c .hookSpecificOutput.decision)
+    printf '%s\t%s\0' "$session" "$decision" >>"$SB_HOME/permission-answers.log"
     case $(jq -r .behavior <<<"$decision") in
     allow)
       input=$(jq -c --argjson i "$input" '.updatedInput // $i' <<<"$decision")
@@ -417,6 +906,16 @@ answered() {
   hook PostToolUse "$(jq -nc --arg t "$tool" --argjson i "$input" '{tool_name: $t, tool_use_id: "c1", tool_input: $i}')"
   if [ "$tool" = AskUserQuestion ]; then
     echo "Picked: $(jq -cS .answers <<<"$input")"
+  elif [ "$tool" = Edit ]; then
+    local file old new text
+    file=$(jq -r .file_path <<<"$input") old=$(jq -r .old_string <<<"$input") new=$(jq -r .new_string <<<"$input")
+    text=$(<"$file")
+    # bash 3.2 keeps the quotes of a quoted replacement.
+    text=${text/"$old"/$new}
+    printf '%s\n' "$text" >"$file"
+    echo "Edited $file"
+  elif [ "$tool" = WebFetch ]; then
+    echo "Fetched $(jq -r .url <<<"$input")"
   else
     echo "Ran $(jq -r .command <<<"$input")"
   fi
@@ -424,10 +923,15 @@ answered() {
 
 # call_tool <tool> <input> [input after a pick in the terminal]: runs a call
 # that needs permission, and prints the reply, or nothing when the turn
-# stopped.
+# stopped. Like claude, it writes the call's tool_use line to the transcript
+# before PreToolUse.
 call_tool() {
   local fields
   fields=$(jq -nc --arg t "$1" --argjson i "$2" '{tool_name: $t, tool_input: $i}')
+  mkdir -p "$project"
+  jq -nc --arg t "$1" --argjson i "$2" \
+    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "c1", name: $t, input: $i}]}}' \
+    >>"$project/$session.jsonl"
   hook PreToolUse "$(jq -c '. + {tool_use_id: "c1"}' <<<"$fields")"
   answered "$1" "$2" "$(dialog "$fields")" "${3:-}"
 }
@@ -451,6 +955,62 @@ asks() {
   echo "⏺ $reply"
   reply_line "$reply"
   event turn Stop | emit "$(vars "$1" "$reply")"
+}
+
+# skill_call <name> [agent]: calls the Skill tool for <name>, from the
+# subagent <agent> when it is given, and prints "Denied: <reason>" when the
+# PreToolUse hook denies the call, or nothing when it allows it. Like claude,
+# it writes the call's tool_use line to the transcript before PreToolUse, and
+# it sends PostToolUse only for a call that ran.
+skill_call() {
+  local fields
+  fields=$(jq -nc --arg n "$1" '{tool_name: "Skill", tool_input: {skill: $n}, tool_use_id: "s1"}')
+  [ -n "${2:-}" ] && fields=$(jq -c --arg a "$2" '. + {agent_id: $a, agent_type: "general-purpose"}' <<<"$fields")
+  mkdir -p "$project"
+  jq -nc --arg n "$1" \
+    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "s1", name: "Skill", input: {skill: $n}}]}}' \
+    >>"$project/$session.jsonl"
+  last_answer=''
+  [ "${STUB_HOOKS-}" = off ] || answer "$(payload PreToolUse "$fields" | sh -c "$hook_cmd")"
+  if [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$last_answer" 2>/dev/null)" = deny ]; then
+    echo "Denied: $(jq -r '.hookSpecificOutput.permissionDecisionReason // ""' <<<"$last_answer")"
+    return
+  fi
+  hook PostToolUse "$(jq -c '. + {tool_response: {success: true}}' <<<"$fields")"
+}
+
+# gated <prompt>: plays a turn of a prompt that sbd's hooks may refuse: a
+# /<command>, skill <name>, or subskill <name>. See the list at the top.
+gated() {
+  local p=$1 reply denied
+  last_answer=''
+  emit "$(vars "$p" "")" < <(event turn UserPromptSubmit)
+  if [ "$(jq -r '.decision // empty' <<<"$last_answer" 2>/dev/null)" = block ]; then
+    printf 'UserPromptSubmit operation blocked by hook:\n%s\n' "$(jq -r '.reason // ""' <<<"$last_answer")"
+    status
+    return
+  fi
+  transcript "$p"
+  status
+  case $p in
+  skill\ *)
+    denied=$(skill_call "${p#skill }")
+    reply=${denied:-"Skill ${p#skill }"}
+    ;;
+  subskill\ *)
+    denied=$(skill_call "${p#subskill }" sub1)
+    reply=${denied:-"Skill ${p#subskill }"}
+    ;;
+  *\ skill\ *)
+    denied=$(skill_call "${p##* skill }")
+    reply=${denied:-"Done: $p"}
+    ;;
+  *) reply="Done: $p" ;;
+  esac
+  echo "⏺ $reply"
+  reply_line "$reply"
+  emit "$(vars "$p" "$reply")" < <(event turn Stop)
+  status
 }
 
 # artifact <prompt>: plays a Switchboard plan artifact task with a fake
@@ -539,10 +1099,27 @@ questions='{"questions":[
    "options":[{"label":"red"},{"label":"blue"},{"label":"green"}]}]}'
 
 turn() {
-  local p=$1 step=turn reply cmd='' marker='' before='' n job held
+  local p=$1 step=turn reply cmd='' marker='' before='' n job held free=''
   case $p in
   "lag held") until [ -e "$SB_HOME/report" ]; do sleep 0.05; done ;;
   lag*) sleep 1 ;;
+  esac
+  if [ -e "$SB_HOME/hold" ]; then until [ -e "$SB_HOME/report" ]; do sleep 0.05; done; fi
+  if [ -z "$listed" ] && [ -f "$SB_HOME/skill-listing.jsonl" ]; then
+    mkdir -p "$project"
+    awk 1 "$SB_HOME/skill-listing.jsonl" >>"$project/$session.jsonl"
+  fi
+  listed=1
+  case $p in
+  /compact*)
+    hook SessionStart '{"source":"compact"}'
+    echo "⏺ compacted"
+    return
+    ;;
+  /* | skill\ * | subskill\ *)
+    gated "$p"
+    return
+    ;;
   esac
   transcript "$p"
   status
@@ -551,11 +1128,21 @@ turn() {
   slow*)
     n=${p#slow }
     status busy
-    step=tool reply="Slept $n s." cmd="sleep $n" marker='"hook_event_name":"PostToolUse"' before="sleep $n"
+    step=tool reply="Slept $n s." cmd="sleep $n" marker='"hook_event_name":"PostToolUse"' before="sleep $n & slow_pid=\$!; wait \$slow_pid; slow_pid="
+    [ "$n" = held ] && before="until [ -e '$SB_HOME/report' ]; do sleep 0.05; done & slow_pid=\$!; wait \$slow_pid; slow_pid="
+    ;;
+  run\ *)
+    n=${p#run }
+    if [ -f "$SB_HOME/$n.sh" ]; then
+      step=tool reply="Ran $n." cmd="sh $SB_HOME/$n.sh" marker='"hook_event_name":"PostToolUse"' before="sh '$SB_HOME/$n.sh' </dev/null"
+    else
+      reply="Done: $p"
+    fi
     ;;
   background*)
     read -r n held two <<<"${p#background }"
     [ "$held" = two ] && two=two held=''
+    [ "$held" = free ] && free=1 held=''
     rm -f "$SB_HOME/job.pid" "$SB_HOME/job2.pid"
     # Claude Code runs each background job in a process group of its own,
     # and its spawn returns after the job is in that group. perl writes the
@@ -583,7 +1170,11 @@ turn() {
     ;;
   fail*)
     event turn UserPromptSubmit | emit "$(vars "$p" "")"
-    hook StopFailure '{"error":"rate_limit"}'
+    if [ "${p#fail }" = authentication_failed ]; then
+      hook StopFailure '{"error":"authentication_failed","last_assistant_message":"Login reached its time limit · Please run /login"}'
+    else
+      hook StopFailure '{"error":"rate_limit"}'
+    fi
     echo "⏺ API Error"
     return
     ;;
@@ -593,6 +1184,10 @@ turn() {
     transcript /clear
     echo "⏺ cleared, now $session"
     return
+    ;;
+  context\ *)
+    usage_line "${p#context }"
+    reply="Context: ${p#context }"
     ;;
   mcp\ *)
     url=$(jq -r --arg n "${p#mcp }" '.mcpServers[$n].url' "$mcp_config")
@@ -608,6 +1203,17 @@ turn() {
     ;;
   perm*)
     asks "$p" Bash "$(jq -nc --arg c "${p#perm }" '{command: $c}')"
+    return
+    ;;
+  edit\ *)
+    local args
+    read -r -a args <<<"${p#edit }"
+    asks "$p" Edit "$(jq -nc --arg f "$(absolute "${args[0]}")" --arg o "${args[1]}" --arg n "${args[2]}" \
+      '{file_path: $f, old_string: $o, new_string: $n}')"
+    return
+    ;;
+  fetch\ *)
+    asks "$p" WebFetch "$(jq -nc --arg u "${p#fetch }" '{url: $u, prompt: "Summarize the page"}')"
     return
     ;;
   "pick colors" | "pick fruit")
@@ -627,13 +1233,23 @@ turn() {
     marker='"hook_event_name":"Stop"'
     before="$sb_cmd summary set <'$SB_HOME/${p#card }.json' >>'$SB_HOME/summary-set.log' 2>&1"
     ;;
+  reply\ *) reply=$(cat "$SB_HOME/${p#reply }.md") ;;
   ask*) reply="Which database should I use, Postgres or SQLite?" ;;
   offer*) reply="I wrote the parser. Want me to run the tests?" ;;
+  mode\ *)
+    printf '%s' "${p#mode }" >"$mode_file"
+    reply="Mode: ${p#mode }"
+    ;;
   *) reply="Done: $p" ;;
   esac
   echo "⏺ $reply"
   reply_line "$reply"
-  play "$step" "$(vars "$p" "$reply" "$cmd")" "$marker" "$before"
+  # The subshell shares the stub's process group, so sbd doesn't count it as a job.
+  if [ -n "$free" ]; then
+    play "$step" "$(vars "$p" "$reply" "$cmd")" "$marker" "$before" &
+  else
+    play "$step" "$(vars "$p" "$reply" "$cmd")" "$marker" "$before"
+  fi
   status
 }
 
@@ -642,13 +1258,37 @@ case $source:$found in
 startup:yes) echo "Error: Session ID $session is already in use." && exit 1 ;;
 resume:no) echo "No conversation found with session ID: $session" && exit 1 ;;
 esac
-trap 'trap "" TERM; [ -n "$onterm" ] && echo stopped >"$onterm"; play sigterm; sleep "$linger"; exit 143' TERM
+# Before the trap, so that SIGTERM at the dialog ends the stub with no hook,
+# as it ends claude before its SessionStart.
+if [ -e "$SB_HOME/start-linger" ]; then
+  start_linger=$(<"$SB_HOME/start-linger")
+  trap 'trap "" TERM; sleep "$start_linger"; exit 143' TERM
+fi
+while [ -e "$SB_HOME/hold-start" ]; do sleep 0.1; done
+if [ -e "$SB_HOME/ask-trust" ] &&
+  ! jq -e --arg k "$(pwd -P)" '.projects[$k].hasTrustDialogAccepted == true' "$config_dir/.claude.json" >/dev/null 2>&1; then
+  trust_dialog
+fi
+# bash runs the trap only after a foreground command ends. The slow tool call
+# sleeps in the background and waits for the sleep. So SIGTERM ends it at
+# once, as SIGTERM ends a tool call of claude.
+trap 'trap "" TERM; [ -n "${slow_pid-}" ] && kill "$slow_pid" 2>/dev/null; [ -n "$onterm" ] && echo stopped >"$onterm"; play sigterm; sleep "$linger"; exit 143' TERM
 # The dialog's reader runs in the background, where stdin would be /dev/null.
 exec 3<&0
 printf '\033[?2004h'
 play "$source"
 echo "claude-stub $session ($source)"
 [ -n "$prompt" ] && turn "$prompt"
+# box: draws Claude Code's prompt box between two rules and moves the cursor
+# after its ❯ and no-break space, so the tty echoes typed text into the box.
+# sbd pastes only while the box shows empty. The box holds a dim placeholder,
+# as Claude Code's does, so it reads as empty only in a capture with colors.
+# Each line that read returns moves the cursor down one line, so unbox moves
+# up one more than the lines read since box drew it, and clears the box
+# before the turn prints.
+box() { printf '%s\n❯\xc2\xa0\033[2mTry "fix lint errors"\033[0m\n%s\033[1A\033[3G' "$rule" "$rule"; boxed=0; }
+unbox() { printf '\033[%dA\r\033[J' $((boxed + 1)); }
+box
 # tmux turns each LF of a paste into CR. The tty in cooked mode turns CR back
 # into LF. A pasted message therefore reaches read as several lines. A line
 # that ends inside a paste adds a new line to the prompt instead of
@@ -656,6 +1296,7 @@ echo "claude-stub $session ($source)"
 # sends, put the first paste's end and the second paste on one line.
 start=$'\e[200~' end=$'\e[201~' typed='' pasting=''
 while IFS= read -r line; do
+  boxed=$((boxed + 1))
   printf '%s\n' "$line" >>"$SB_HOME/stub-input.log"
   last=${line##*"$start"}
   if [[ $line == *"$start"* && $last != *"$end"* ]]; then pasting=1; elif [[ $line == *"$end"* ]]; then pasting=''; fi
@@ -665,6 +1306,8 @@ while IFS= read -r line; do
     continue
   fi
   typed+=$line
+  unbox
   [ -n "$typed" ] && turn "$typed"
   typed=''
+  box
 done

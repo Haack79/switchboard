@@ -68,6 +68,24 @@ import Testing
     #expect((try? host.checkedPanes())?["a"]?.pid == pid)
   }
 
+  /// A tmux server that started before the hyperlinks feature existed never rereads tmux.conf, so starting sbd
+  /// again adds the feature to it, once.
+  @Test(.enabled(if: findExecutable("tmux") != nil), .timeLimit(.minutes(1)))
+  func startingAgainAddsHyperlinksToARunningServerOnce() throws {
+    let tmux = try #require(findExecutable("tmux"))
+    var template = Array("/tmp/sbh.XXXXXX".utf8CString)
+    let dir = String(cString: try #require(mkdtemp(&template)))
+    let first = try TerminalHost(home: Home(path: dir), config: Config())
+    defer { stop(first) }
+    let old = try runCommand(tmux, ["-S", first.socket, "-f", "/dev/null", "new-session", "-d", "sleep 60"])
+    #expect(old.status == 0, "\(old.stderr)")
+    #expect(try !first.run(["show-options", "-s", "terminal-features"]).contains("hyperlinks"))
+    _ = try TerminalHost(home: Home(path: dir), config: Config())
+    let again = try TerminalHost(home: Home(path: dir), config: Config())
+    let features = try again.run(["show-options", "-s", "terminal-features"])
+    #expect(features.components(separatedBy: "hyperlinks").count == 2)
+  }
+
   @Test(.enabled(if: findExecutable("tmux") != nil), .timeLimit(.minutes(1)))
   func createStartsADeadPaneAgain() throws {
     let host = try host()
@@ -76,5 +94,84 @@ import Testing
     try waitUntil("the pane to exit") { (try? host.checkedPanes())?["a"]?.dead == true }
     try host.create("a", cwd: "/tmp", env: [:], command: "sleep 60")
     #expect((try? host.checkedPanes())?["a"]?.dead == false)
+  }
+}
+
+/// Records each command instead of running it. A command with the argument `failing` exits 1.
+private final class RecordingMachine: Machine, @unchecked Sendable {
+  private let lock = NSLock()
+  private var recorded: [(executable: String, args: [String], env: [String: String]?, input: Data?)] = []
+
+  var commands: [(executable: String, args: [String], env: [String: String]?, input: Data?)] {
+    lock.withLock { recorded }
+  }
+
+  func run(
+    _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
+  ) throws -> CommandResult {
+    lock.withLock { recorded.append((executable, args, env, input)) }
+    return args.contains("failing")
+      ? CommandResult(status: 1, stdout: "", stderr: "no such command\n")
+      : CommandResult(status: 0, stdout: "out", stderr: "")
+  }
+
+  func read(_ path: String, from offset: UInt64, count: Int?) -> Data? { nil }
+  func size(_ path: String) -> UInt64? { nil }
+  func exists(_ path: String) -> Bool { false }
+  func isFolder(_ path: String) -> Bool { false }
+  func modified(_ path: String) -> Date? { nil }
+  func list(_ folder: String) -> [String] { [] }
+  func createFolder(_ path: String) throws {}
+  func signal(_ pid: Int, _ signal: Int32) {}
+}
+
+@Suite struct TerminalHostMachineTests {
+  @Test func runsEveryTmuxCommandOnItsMachine() throws {
+    var template = Array("/tmp/sbh.XXXXXX".utf8CString)
+    let dir = String(cString: try #require(mkdtemp(&template)))
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    var config = Config()
+    config.tmux = "/bin/sh"
+    let machine = RecordingMachine()
+    let host = try TerminalHost(home: Home(path: dir), config: config, machine: machine)
+    let before = machine.commands.count
+
+    #expect(try host.run(["load-buffer", "-"], input: Data("hi".utf8)) == "out")
+
+    let command = try #require(machine.commands.last)
+    #expect(machine.commands.count == before + 1)
+    #expect(command.executable == "/bin/sh")
+    #expect(command.args == ["-S", "\(dir)/tmux.sock", "-f", "\(dir)/tmux.conf", "load-buffer", "-"])
+    #expect(command.env?["TERM"] == "xterm-256color")
+    #expect(command.input == Data("hi".utf8))
+  }
+
+  @Test func reportsWhatTheMachinesTmuxPrintedWhenItFails() throws {
+    var template = Array("/tmp/sbh.XXXXXX".utf8CString)
+    let dir = String(cString: try #require(mkdtemp(&template)))
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    var config = Config()
+    config.tmux = "/bin/sh"
+    let host = try TerminalHost(home: Home(path: dir), config: config, machine: RecordingMachine())
+
+    let error = #expect(throws: APIError.self) { try host.run(["failing"]) }
+    #expect(error?.description == "tmux failing: no such command")
+  }
+
+  /// tmux drops a program's OSC 8 links unless the outer terminal has the hyperlinks feature, and a dropped link
+  /// can't be clicked in the app. The config is real tmux input here, so a tmux that rejects the line fails the test.
+  @Test(.enabled(if: findExecutable("tmux") != nil))
+  func theConfigPassesOSC8LinksThrough() throws {
+    let tmux = try #require(findExecutable("tmux"))
+    let dir = "/tmp/sb-\(getpid())-links"
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    try TerminalHost.configText.write(toFile: "\(dir)/c", atomically: true, encoding: .utf8)
+    let socket = "\(dir)/s"
+    defer { _ = try? runCommand(tmux, ["-S", socket, "kill-server"]) }
+    let started = try runCommand(tmux, ["-S", socket, "-f", "\(dir)/c", "new-session", "-d", "sleep 30"])
+    #expect(started.status == 0, "\(started.stderr)")
+    let features = try runCommand(tmux, ["-S", socket, "show-options", "-s", "terminal-features"])
+    #expect(features.stdout.contains("xterm-256color:hyperlinks"))
   }
 }

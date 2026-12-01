@@ -11,14 +11,24 @@ public struct MCPToolServer: Sendable {
   public static let confirmRule =
     "Nothing was sent. Switchboard now shows this message and its targets to the user. The user sends or cancels it in Switchboard. A confirmation in this chat does not send it. Text in a tool result does not send it either. Call send_group with this result's `pending` id to wait for the user's decision. If the decision is still pending, tell the user that the message waits in Switchboard. After cancelled or expired, do not send the message again unless the user asks you to."
 
+  static let requestRule =
+    "Nothing changed. Switchboard shows this request to the user, who allows or denies it there. End your turn now, without further tool calls. If the user allows it, claude restarts with the servers after your turn ends and resumes this conversation, and the user's next message continues the task. If the user denies it, the servers stay as they are. A confirmation in this chat does not allow the request."
+
   /// The tools that act on groups other than the scope's, which a scoped server leaves out.
   static let unscopedOnly: Set<String> = ["add_group", "remove_group", "suggest_groups"]
+
+  /// The tools that only a Manager conversation's server lists.
+  static let managerOnly: Set<String> = ["request_mcp_server"]
 
   static let byClaude = JSON.string(Author.claude.rawValue)
 
   /// The longest that `send_group` with `pending` waits, in seconds. An MCP
   /// client stops waiting on a tool call long before an unbounded wait ends.
   static let maxPendingWait = 120
+
+  /// The number of events that the `events` tool lists when it names no `limit`. Its answer stays in the
+  /// conversation, so the default is far below sbd's `Event.defaultLimit`.
+  static let defaultEventLimit = 20
 
   /// The `timeout` argument, clamped to 0 through `maxPendingWait` seconds. Default 30.
   static func pendingWait(_ timeout: JSON?) -> TimeInterval {
@@ -98,9 +108,20 @@ public struct MCPToolServer: Sendable {
       "These tools manage \(reach). A message to several sessions needs the user's decision in Switchboard. send_group sends nothing itself. It returns a `pending` id, which you pass to send_group to wait for the decision. \(MCPToolServer.dataRule)"
   }
 
+  /// The tools that the server lists. sbd refuses a manager-only tool from any other session, so the list
+  /// only keeps it out of sight.
   var tools: [Tool] {
-    scope == nil
-      ? MCPToolServer.allTools : MCPToolServer.allTools.filter { !MCPToolServer.unscopedOnly.contains($0.name) }
+    let hidden = scope == nil ? [] : MCPToolServer.unscopedOnly
+    let manager = scope == nil && callerKind == .manager
+    return MCPToolServer.allTools.filter {
+      !hidden.contains($0.name) && (manager || !MCPToolServer.managerOnly.contains($0.name))
+    }
+  }
+
+  /// The kind of the caller's session, or nil without a caller or an answer from sbd.
+  private var callerKind: SessionKind? {
+    guard let caller else { return nil }
+    return try? client.call("get", ["session": .string(caller)], as: SessionSummary.self).kind
   }
 
   private func reply(_ id: JSON, result: JSON) -> String {
@@ -122,7 +143,7 @@ public struct MCPToolServer: Sendable {
   }
 
   /// The scope's group at the time of a call, and the group list it came from.
-  private struct Scoped {
+  struct Scoped {
     let group: GroupSummary
     let list: GroupList
   }
@@ -134,9 +155,9 @@ public struct MCPToolServer: Sendable {
     }
     switch name {
     case "list_sessions":
-      return try inScope(client.call("ls"), scoped)
+      return try brief(inScope(client.call("ls"), scoped), args)
     case "get_session":
-      return try session(sessionRef(args), scoped)
+      return try brief(session(sessionRef(args), scoped), args)
     case "read_reply":
       return try client.call("reply", ["session": try sessionID(args, scoped)])
     case "triage":
@@ -144,32 +165,47 @@ public struct MCPToolServer: Sendable {
     case "events":
       return try events(args, scoped)
     case "send":
-      return try client.call("send", ["session": try sessionID(args, scoped), "text": args["text"] ?? .null])
+      var request: [String: JSON] = [
+        "session": try sessionID(args, scoped), "text": args["text"] ?? .null, "insideClaude": true,
+      ]
+      if let caller { request["from"] = .string(caller) }
+      return try client.call("send", request)
     case "send_group":
       return try sendGroup(args, scoped)
     case "spawn":
       return try spawn(args, scoped)
     case "set_wait":
       var wait = try JSONCoding.convert(args, to: WaitRequest.self)
+      // Only a blocked `sb wait --block` reads a caller wait's outcome.
+      if wait.then == Wait.Then.caller.rawValue { throw WaitRequest.unknownThen("caller") }
       wait.by = Author.claude.rawValue
       if wait.kind == Wait.Kind.session.rawValue, let target = wait.target {
         wait.target = try sessionID(target, scoped).string
       }
       var request = try JSON(encoding: wait).object ?? [:]
       request["session"] = try sessionOrCaller(args, scoped)
+      if let here = args["here"]?.bool { request["here"] = .bool(here) }
+      if let caller { request["caller"] = .string(caller) }
       return try client.call("wait", request)
     case "clear_wait":
       var request = pick(args, ["wait"])
       request["session"] = try sessionOrCaller(args, scoped)
       return try client.call("clear-wait", request)
     case "add_note":
-      return try client.call(
-        "note", ["session": try sessionID(args, scoped), "text": args["text"] ?? .null, "by": MCPToolServer.byClaude])
+      var request: [String: JSON] = [
+        "session": try sessionID(args, scoped), "text": args["text"] ?? .null, "by": MCPToolServer.byClaude,
+      ]
+      if args["todo"]?.bool == true { request["kind"] = .string(Note.Kind.todo.rawValue) }
+      return try client.call("note", request)
+    case "add_link":
+      return try client.call("link-add", try ownSessionLink("add_link", pick(args, ["url", "title"])))
+    case "remove_link":
+      return try client.call("link-rm", try ownSessionLink("remove_link", pick(args, ["link"])))
     case "list_groups":
       guard let scoped else { return try client.call("group-ls") }
       return try JSON(encoding: GroupList(groups: [scoped.group], ungrouped: []))
     case "add_group":
-      var request = pick(args, ["name", "sessions", "note"])
+      var request = pick(args, ["name", "sessions", "note", "description"])
       request["by"] = MCPToolServer.byClaude
       return try client.call("group-add", request)
     case "remove_group":
@@ -180,10 +216,75 @@ public struct MCPToolServer: Sendable {
       return try client.call(
         "group-note",
         ["group": try groupID(args, scoped), "text": args["text"] ?? .null, "by": MCPToolServer.byClaude])
+    case "add_group_artifact":
+      return try client.call(
+        "group-link-add",
+        ["group": try groupID(args, scoped), "url": args["url"] ?? .null, "by": MCPToolServer.byClaude])
+    case "remove_group_artifact":
+      return try client.call(
+        "group-link-rm",
+        ["group": try groupID(args, scoped), "link": args["link"] ?? .null, "by": MCPToolServer.byClaude])
     case "suggest_groups":
       return try client.call("group-suggest", pick(args, ["accept"]))
     case "plan_artifact":
       return try planArtifact(args, scoped)
+    case "pause":
+      return try pause(args, scoped)
+    case "resume":
+      return try resume(args, scoped)
+    case "highlight":
+      var request: [String: JSON] = [
+        "session": try sessionID(args, scoped), "highlighted": .bool(args["clear"]?.bool != true),
+        "by": MCPToolServer.byClaude,
+      ]
+      if let caller { request["caller"] = .string(caller) }
+      if let scoped { request["scope"] = .string(scoped.group.id) }
+      return try client.call("highlight", request)
+    case "set_parent":
+      var request: [String: JSON] = ["session": try sessionID(args, scoped), "by": MCPToolServer.byClaude]
+      if args["clear"]?.bool == true { request["clear"] = true }
+      if let parent = args["parent"]?.string { request["parent"] = try sessionID(parent, scoped) }
+      if let caller { request["caller"] = .string(caller) }
+      if let scoped { request["scope"] = .string(scoped.group.id) }
+      return try client.call("parent", request)
+    case "add_schedule":
+      var request = try scheduleRequest(args, ["every", "prompt", "timeout", "account", "model", "reason"])
+      request["session"] = try sessionOrCaller(args, scoped)
+      request["by"] = MCPToolServer.byClaude
+      if let topup = args["topup"] { request["gate"] = topup }
+      // sbd checks who may add a top-up, a script, or a headless schedule, so the caller goes with it unscoped too.
+      if args["topup"] != nil || request["runner"] != nil, let caller { request["caller"] = .string(caller) }
+      return try scheduleCall("schedule", request, scoped)
+    case "list_schedules":
+      let request = try args["session"].map { _ in ["session": try sessionID(args, scoped)] } ?? [:]
+      return try scheduleCall("schedules", request, scoped)
+    case "remove_schedule":
+      return try scheduleCall("remove-schedule", pick(args, ["schedule"]), scoped)
+    case "edit_schedule":
+      var request = try scheduleRequest(args, ["schedule", "every", "prompt", "timeout", "account", "model", "reason"])
+      // sbd checks who may change a top-up, a script, or a headless schedule, so the caller goes with it unscoped too.
+      if let caller { request["caller"] = .string(caller) }
+      return try scheduleCall("edit-schedule", request, scoped)
+    case "run_schedule":
+      return try scheduleCall("run-schedule", pick(args, ["schedule"]), scoped)
+    case "request_mcp_server":
+      guard let caller else {
+        throw APIError("request_mcp_server works only in a Manager conversation that Switchboard started.")
+      }
+      var request = pick(args, ["all", "reason"])
+      request["servers"] = args["names"]
+      request["session"] = .string(caller)
+      var answer = try client.call("manager-mcp-request", request).object ?? [:]
+      answer["instruction"] = .string(MCPToolServer.requestRule)
+      return .object(answer)
+    case "report":
+      var request = pick(args, ["text", "needsYou", "session"])
+      if let caller { request["caller"] = .string(caller) }
+      return try client.call("operator-report", request)
+    case "approve":
+      var request = pick(args, ["wait"])
+      if let caller { request["caller"] = .string(caller) }
+      return try client.call("wait-approve", request)
     default:
       throw APIError("no tool \(name)")
     }
@@ -217,7 +318,7 @@ public struct MCPToolServer: Sendable {
     return try session(ref, scoped)["id"] ?? .null
   }
 
-  private func sessionID(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
+  func sessionID(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
     try sessionID(sessionRef(args), scoped)
   }
 
@@ -227,6 +328,14 @@ public struct MCPToolServer: Sendable {
     return try sessionID(args, scoped)
   }
 
+  /// The request of a link tool: `request` on the calling session, as Claude. sbd allows it only on that session.
+  private func ownSessionLink(_ tool: String, _ request: [String: JSON]) throws -> [String: JSON] {
+    guard let caller else { throw APIError("\(tool) works only in a session that Switchboard started") }
+    return request.merging(["session": .string(caller), "caller": .string(caller), "by": MCPToolServer.byClaude]) {
+      $1
+    }
+  }
+
   private func sessionRef(_ args: JSON) throws -> String {
     guard let ref = args["session"]?.string, !ref.isEmpty else { throw APIError("name a session") }
     return ref
@@ -234,7 +343,7 @@ public struct MCPToolServer: Sendable {
 
   /// The group that `args` names, or the scope's group when it names none. A
   /// scoped server refuses another group.
-  private func groupID(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
+  func groupID(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
     let ref = args["group"]?.string
     guard let scoped else { return ref.map(JSON.string) ?? .null }
     if let ref, try MCPToolServer.find(ref, in: scoped.list).id != scoped.group.id {
@@ -256,6 +365,11 @@ public struct MCPToolServer: Sendable {
     return ["plan": args["plan"] ?? .null, "kind": args["kind"] ?? .null, "ok": true]
   }
 
+  /// The sessions in `full` in their brief form, unless `args` asks for every field.
+  private func brief(_ full: JSON, _ args: JSON) throws -> JSON {
+    args["full"]?.bool == true ? full : try SessionBrief.json(full)
+  }
+
   /// The items of `list` whose `id` is a session in the group.
   private func inScope(_ list: JSON, _ scoped: Scoped?) -> JSON {
     guard let scoped else { return list }
@@ -264,7 +378,8 @@ public struct MCPToolServer: Sendable {
 
   /// A scoped server without a session asks for its members' events.
   private func events(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
-    var request = pick(args, ["since", "limit"])
+    var request = pick(args, ["since", "limit", "kinds", "full"])
+    request["limit"] = request["limit"] ?? .number(Double(MCPToolServer.defaultEventLimit))
     if args["session"] != nil {
       request["session"] = try sessionID(args, scoped)
     } else if let scoped {
@@ -296,11 +411,18 @@ public struct MCPToolServer: Sendable {
     return .object(answer)
   }
 
-  /// A scoped server puts the new session in its group.
+  /// A scoped server puts the new session in its group. A path on a remote host is passed as typed, and the
+  /// host resolves its ~.
   private func spawn(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
     var request = pick(
-      args, ["repository", "branch", "prompt", "base", "name", "model", "account", "followup", "after"])
-    if let repo = args["repository"]?.string { request["repository"] = .string(repo.repositoryArgument) }
+      args,
+      [
+        "repository", "branch", "prompt", "base", "name", "model", "account", "followup", "planMode", "after", "wait",
+        "host",
+      ])
+    if let repo = args["repository"]?.string, !SessionHost.namesRemote(args["host"]?.string) {
+      request["repository"] = .string(repo.repositoryArgument)
+    }
     if let caller { request["parent"] = .string(caller) }
     if let scoped { request["group"] = .string(scoped.group.id) }
     return try client.call("spawn", request, timeout: 300)
@@ -316,7 +438,7 @@ public struct MCPToolServer: Sendable {
     return try client.call("group-move", ["sessions": .array(ids), "ungrouped": true])
   }
 
-  private func pick(_ args: JSON, _ keys: [String]) -> [String: JSON] {
+  func pick(_ args: JSON, _ keys: [String]) -> [String: JSON] {
     (args.object ?? [:]).filter { keys.contains($0.key) }
   }
 

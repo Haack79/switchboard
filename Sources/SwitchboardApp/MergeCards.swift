@@ -2,16 +2,26 @@ import SwiftUI
 import SwitchboardCore
 
 extension SessionSummary {
-  /// Whether sbd can merge or enqueue the session's PR: it is Ready to merge
-  /// and sbd knows how its repository merges.
-  var canMerge: Bool {
-    guard state == .readyToMerge, let method = pr?.mergeMethod else { return false }
-    return method != .unknown
-  }
-
   var enqueues: Bool { pr?.mergeMethod?.enqueues == true }
 
+  /// The base branch of the session's open PR while the PR conflicts with
+  /// it and a claude can merge it in, else nil. A working session gets nil,
+  /// so a second click can't queue the same merge for another turn.
+  var mergeBase: String? {
+    runsClaude && state != .working && pr?.state == .open && pr?.mergeable == .conflicting ? pr?.base : nil
+  }
+
   var mergeVerb: String { (pr?.mergeMethod ?? .merge).verb }
+
+  var prRef: String { pr?.numberLabel ?? "the PR" }
+
+  /// The PR and the session that a card button's VoiceOver label names.
+  /// Every Board card shows the same buttons, and these names tell them apart.
+  var prOfSession: String { "\(prRef) of \(name)" }
+
+  var mergeButtonLabel: String { "\(mergeVerb) \(prOfSession)" }
+
+  func mergeBaseButtonLabel(base: String) -> String { "Merge \(base) into \(prOfSession)" }
 
   /// The Ready to merge sessions that Merge All merges or enqueues from this
   /// session's card: this one first, then the others, oldest first.
@@ -29,20 +39,39 @@ func mergeBatchTitle(_ sessions: [SessionSummary]) -> String {
   return "Merge All"
 }
 
+/// The batch confirmation's line for the session's PR. A PR whose review has
+/// amber rows names them after "check first". nil without a PR.
+func mergeBatchLine(_ session: SessionSummary) -> String? {
+  guard let pr = session.pr else { return nil }
+  let line = "\(session.mergeVerb) #\(pr.number) \(pr.title) (\(pr.repo))"
+  let amber = (session.triage?.review?.amberLines ?? []).map { Triage.uncapitalized($0.title) }
+  return amber.isEmpty ? line : "\(line); check first: \(amber.joined(separator: ", "))"
+}
+
+/// The batch's heading: how many PRs are ready, and how many of them have
+/// amber review rows. A PR whose item has no review is not counted as amber.
+func mergeBatchHeader(_ sessions: [SessionSummary]) -> String {
+  let header = "\(sessions.count) PRs are ready to merge"
+  switch sessions.filter({ $0.triage?.review?.amberLines.isEmpty == false }).count {
+  case 0: return header
+  case 1: return "\(header), 1 needs a look"
+  case let n: return "\(header), \(n) need a look"
+  }
+}
+
 /// gh's error from a failed merge, or nothing.
 struct MergeNote: View {
   let session: SessionSummary
 
   var body: some View {
     if let error = session.mergeError {
-      Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
-        .lineLimit(2).help(error)
+      CaptionNote(text: error, icon: "exclamationmark.triangle", style: .red)
     }
   }
 }
 
 /// Merges or enqueues several PRs after one confirmation that lists each of
-/// them with what happens to it.
+/// them with what happens to it and what to check first.
 struct MergeBatch: View {
   @EnvironmentObject var model: BoardModel
   let sessions: [SessionSummary]
@@ -52,18 +81,14 @@ struct MergeBatch: View {
     if sessions.count > 1 {
       let title = mergeBatchTitle(sessions)
       HStack {
-        Text("\(sessions.count) PRs are ready to merge").font(.headline)
+        Text(mergeBatchHeader(sessions)).font(.headline)
         Spacer()
         Button("\(title)…") { confirming = true }
       }
       .confirmationDialog("\(title) \(sessions.count) PRs?", isPresented: $confirming) {
         Button(title) { for s in sessions { model.merge(s.id) } }
       } message: {
-        Text(
-          sessions.compactMap { s in
-            s.pr.map { "\(s.mergeVerb) #\($0.number) \($0.title) (\($0.repo))" }
-          }
-          .joined(separator: "\n"))
+        Text(sessions.compactMap(mergeBatchLine).joined(separator: "\n"))
       }
     }
   }
@@ -77,8 +102,6 @@ struct MergeButton: View {
   let session: SessionSummary
   @State private var confirming = false
 
-  private var ref: String { session.pr.map { "#\($0.number)" } ?? "the PR" }
-
   var body: some View {
     Button {
       confirming = true
@@ -88,12 +111,33 @@ struct MergeButton: View {
     .buttonStyle(.borderless)
     .foregroundStyle(.secondary)
     .disabled(model.merging.contains(session.id))
-    .accessibilityLabel("\(session.mergeVerb) \(ref) of \(session.name)")
+    .accessibilityLabel(session.mergeButtonLabel)
     .help(session.enqueues ? "Add the PR to the merge queue…" : "Merge the PR with a merge commit…")
-    .confirmationDialog("\(session.mergeVerb) \(ref)?", isPresented: $confirming) {
+    .confirmationDialog("\(session.mergeVerb) \(session.prRef)?", isPresented: $confirming) {
       Button(session.mergeVerb) { model.merge(session.id) }
     } message: {
       Text(session.pr.map { "\($0.title) (\($0.repo))" } ?? session.name)
     }
+  }
+}
+
+/// Asks the session to merge its PR's base branch in and push, on a Board
+/// card whose PR conflicts.
+struct MergeBaseButton: View {
+  @EnvironmentObject var model: BoardModel
+  let session: SessionSummary
+  let base: String
+
+  var body: some View {
+    Button {
+      model.send(session.id, Attention.mergeBaseMessage(base: base), ref: session.triage?.ref)
+    } label: {
+      Image(systemName: "arrow.triangle.2.circlepath")
+    }
+    .buttonStyle(.borderless)
+    .foregroundStyle(.secondary)
+    .disabled(model.sending.contains(session.id))
+    .accessibilityLabel(session.mergeBaseButtonLabel(base: base))
+    .help("Ask the session to merge origin/\(base) in, resolve the conflicts, and push")
   }
 }

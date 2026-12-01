@@ -14,6 +14,10 @@ func usageFixture(_ name: String) throws -> Data {
 
 func parsedUsage(_ name: String) throws -> [UsageLimit] { try Usage.parse(usageFixture(name)) }
 
+/// A legacy response with no open 5-hour window.
+let legacyWithoutASession = Data(
+  #"{"five_hour": null, "seven_day": {"utilization": 75.0, "resets_at": "2026-11-04T19:59:59.752373+00:00"}}"#.utf8)
+
 @Suite struct UsageParseTests {
   @Test func aResponseWithASessionWindowListsEachLimit() throws {
     let limits = try parsedUsage("with-session")
@@ -61,10 +65,7 @@ func parsedUsage(_ name: String) throws -> [UsageLimit] { try Usage.parse(usageF
   }
 
   @Test func aLegacyResponseWithNoFiveHourWindowGetsAnUnusedSession() throws {
-    let data = Data(
-      #"{"five_hour": null, "seven_day": {"utilization": 75.0, "resets_at": "2026-11-04T19:59:59.752373+00:00"}}"#.utf8)
-
-    let limits = try Usage.parse(data)
+    let limits = try Usage.parse(legacyWithoutASession)
 
     #expect(limits.map(\.kind) == ["session", "weekly_all"])
     #expect(limits.map(\.percent) == [0, 75])
@@ -86,6 +87,40 @@ func parsedUsage(_ name: String) throws -> [UsageLimit] { try Usage.parse(usageF
   @Test(arguments: ["not json", "<html><body>502 Bad Gateway</body></html>", ""])
   func aBodyThatIsNotJSONThrows(_ body: String) {
     #expect(throws: (any Error).self) { try Usage.parse(Data(body.utf8)) }
+  }
+}
+
+/// The usage endpoint reports no 5-hour session for an Ultra plan, so parse
+/// adds the unused session only for plans that have one.
+@Suite struct UsagePlanTests {
+  @Test(arguments: ["Ultra", "ultra", " Ultra "])
+  func anUltraPlanHasNoSessionLimit(_ plan: String) {
+    #expect(!Usage.hasSessionLimit(plan: plan))
+  }
+
+  @Test(arguments: [nil, "", "Pro", "Max", "Team", "Ultrafast", "Not Ultra"] as [String?])
+  func everyOtherPlanHasASessionLimit(_ plan: String?) {
+    #expect(Usage.hasSessionLimit(plan: plan))
+  }
+
+  @Test func anUltraResponseWithoutASessionListsOnlyTheWeeks() throws {
+    #expect(try Usage.parse(usageFixture("no-session"), plan: "Ultra").map(\.kind) == ["weekly_all", "weekly_scoped"])
+    #expect(try Usage.parse(legacyWithoutASession, plan: "Ultra").map(\.kind) == ["weekly_all"])
+  }
+
+  @Test func anUltraResponseKeepsASessionThatTheEndpointReports() throws {
+    let limits = try Usage.parse(usageFixture("with-session"), plan: "Ultra")
+
+    #expect(limits.map(\.kind) == ["session", "weekly_all", "weekly_scoped"])
+    #expect(limits.map(\.percent) == [47, 20, 0])
+  }
+
+  @Test func anotherPlanGetsAnUnusedSessionFirst() throws {
+    #expect(
+      try Usage.parse(usageFixture("no-session"), plan: "Pro").map(\.kind) == [
+        "session", "weekly_all", "weekly_scoped",
+      ])
+    #expect(try Usage.parse(legacyWithoutASession, plan: "Pro").map(\.kind) == ["session", "weekly_all"])
   }
 }
 
@@ -135,12 +170,12 @@ func parsedUsage(_ name: String) throws -> [UsageLimit] { try Usage.parse(usageF
 
   @Test(arguments: ["~/.claude", "~/.claude/", ClaudeAccount.defaultFolder, "\(NSHomeDirectory())/./.claude"])
   func theDefaultAccountUsesTheServiceWithoutASuffix(_ folder: String) {
-    #expect(ClaudeAccount.keychainService(folder) == "Claude Code-credentials")
+    #expect(ClaudeAccount(folder: folder).keychainService == "Claude Code-credentials")
   }
 
   /// sha256("/Users/someone/.claude-work") starts with 18cc900a.
   @Test func anotherAccountAddsTheFirstEightHexDigitsOfTheFoldersSHA256() {
-    #expect(ClaudeAccount.keychainService("/Users/someone/.claude-work") == "Claude Code-credentials-18cc900a")
+    #expect(ClaudeAccount(folder: "/Users/someone/.claude-work").keychainService == "Claude Code-credentials-18cc900a")
   }
 
   /// Switchboard sets CLAUDE_CONFIG_DIR to the normalized folder, so claude
@@ -149,19 +184,49 @@ func parsedUsage(_ name: String) throws -> [UsageLimit] { try Usage.parse(usageF
     "/Users/someone/.claude-work/", "/Users/someone/./.claude-work", "/Users/someone/x/../.claude-work",
   ])
   func theHashUsesTheNormalizedFolder(_ folder: String) {
-    #expect(ClaudeAccount.keychainService(folder) == "Claude Code-credentials-18cc900a")
+    #expect(ClaudeAccount(folder: folder).keychainService == "Claude Code-credentials-18cc900a")
   }
 
   @Test func aTildeFolderHashesTheExpandedPath() {
     #expect(
-      ClaudeAccount.keychainService("~/.claude-work") == service(hashing: "\(NSHomeDirectory())/.claude-work"))
+      ClaudeAccount(folder: "~/.claude-work").keychainService == service(hashing: "\(NSHomeDirectory())/.claude-work"))
   }
 
   /// Only Claude's default account runs with CLAUDE_CONFIG_DIR unset. A
   /// folder named .claude in another place is another account.
   @Test(arguments: ["/tmp/.claude", "\(NSHomeDirectory())/.claude-default", "\(NSHomeDirectory())/other/.claude"])
   func aFolderThatOnlyLooksLikeTheDefaultGetsASuffix(_ folder: String) {
-    #expect(ClaudeAccount.keychainService(folder) == service(hashing: ClaudeAccount.normalize(folder)))
+    #expect(ClaudeAccount(folder: folder).keychainService == service(hashing: ClaudeAccount.normalize(folder)))
+  }
+}
+
+/// `sb usage --json` writes `"source": "rollout"` for every Codex reading and leaves it out of a Claude one.
+@Suite struct UsageSourceTests {
+  func encoded(_ reading: AccountUsage) throws -> JSON {
+    try JSONCoding.decoder.decode(JSON.self, from: JSONCoding.encoder.encode(reading))
+  }
+
+  @Test func aCodexPlaceholderWithoutLimitsHasTheRolloutSource() throws {
+    #expect(try encoded(AccountUsage(name: "codex", folder: "/c", agent: .codex))["source"]?.string == "rollout")
+  }
+
+  @Test func aClaudeReadingHasNoSource() throws {
+    #expect(try encoded(AccountUsage(name: "a", folder: "/a"))["source"] == nil)
+  }
+
+  @Test func aDecodedCodexReadingKeepsItsAgent() throws {
+    let reading = AccountUsage(name: "codex", folder: "/c", checked: 1, agent: .codex)
+
+    #expect(try JSONCoding.convert(try encoded(reading), to: AccountUsage.self) == reading)
+  }
+
+  /// An older sbd writes no `agent`, and `sb` and the app read its rows during an update.
+  @Test func aRowWithoutAnAgentIsAClaudeRow() throws {
+    let usage = Data(#"{"name":"a","folder":"/a","limits":[]}"#.utf8)
+    let account = Data(#"{"name":"a","folder":"/a","active":true,"sessions":0}"#.utf8)
+
+    #expect(try JSONCoding.decoder.decode(AccountUsage.self, from: usage).agent == .claude)
+    #expect(try JSONCoding.decoder.decode(AccountInfo.self, from: account).agent == .claude)
   }
 }
 
@@ -191,6 +256,14 @@ func parsedUsage(_ name: String) throws -> [UsageLimit] { try Usage.parse(usageF
 
   @Test func aLimitJustUnderTheThresholdLeavesBudget() throws {
     #expect(reading(try parsedUsage("with-session")).budget(limit: 47.5, now: 0) == .left)
+  }
+
+  @Test func aLimitIsSpentUntilItsResetPasses() {
+    let session = limit("session", 100, resetsAt: 10)
+    #expect(session.isSpent(now: 0))
+    #expect(!session.isSpent(now: 10))
+    #expect(limit("weekly_all", 100, resetsAt: nil).isSpent(now: .max - 1))
+    #expect(!limit("weekly_all", 99.9, resetsAt: 10).isSpent(now: 0))
   }
 
   /// Every spent limit must reset before the account has budget again.

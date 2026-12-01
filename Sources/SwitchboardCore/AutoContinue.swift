@@ -25,33 +25,35 @@ public protocol QuotaBudget: Sendable {
   /// Whether the Claude account in the config folder may spend more on an
   /// automatic continue.
   func hasBudget(account: String) -> Bool
+  /// Whether a read of the account in the config folder succeeded after `since`, so its login works.
+  func loginWorks(account: String, since: Int64) -> Bool
 }
 
 /// Says yes for every account.
 public struct UnlimitedBudget: QuotaBudget {
   public init() {}
   public func hasBudget(account: String) -> Bool { true }
+  /// It reads no account, so it never knows that a login works.
+  public func loginWorks(account: String, since: Int64) -> Bool { false }
 }
 
 /// What `AutoContinue.blocker` decides from.
 public struct AutoContinueInput {
-  public enum Process: Sendable { case running, starting, stopped }
-
   public var session: Session
   public var facts: SessionFacts
   public var verdict: Verdict
   public var now: Int64
   public var settings = AutoContinueSettings()
-  public var process = Process.running
+  public var process = PromptGuard.Process.running
   /// A message is in flight or queued for the session.
   public var busy = false
   public var onScreen = false
-  /// The last tick that saw the pane on screen, or 0.
-  public var lastOnScreen: Int64 = 0
+  /// When the user last viewed the session, or 0.
+  public var lastViewed: Int64 = 0
   /// Sessions whose claude runs or is starting, this one included.
   public var live = 0
-  /// `Config.liveCap`, or nil for no limit. A continue that has to start claude needs a free slot.
-  public var liveCap: Int?
+  /// `Config.liveCap`. A continue that has to start claude needs a free slot.
+  public var liveCap = 12
   /// The session's Claude config folder.
   public var account = ""
   public var hasBudget = true
@@ -85,15 +87,14 @@ public struct AutoContinueStatus: Codable, Equatable, Sendable {
   public var message: String
   public var quietSeconds: Int
   public var perHour: Int
-  /// The most claude processes that may run at once, or nil for no limit.
-  public var liveCap: Int?
+  public var liveCap: Int
   /// Sessions whose claude runs or is starting.
   public var live: Int
   /// The sessions in Claude can continue, oldest first.
   public var sessions: [AutoContinueCandidate]
 
   public init(
-    enabled: Bool, settings: AutoContinueSettings, liveCap: Int?, live: Int, sessions: [AutoContinueCandidate]
+    enabled: Bool, settings: AutoContinueSettings, liveCap: Int, live: Int, sessions: [AutoContinueCandidate]
   ) {
     self.enabled = enabled
     message = settings.message
@@ -116,16 +117,17 @@ public enum AutoContinue {
     let s = input.settings
     if input.verdict.state != .canContinue { return "not in Claude can continue" }
     if let label = input.session.kind.label { return label }
+    if let card = PromptGuard.openCard(f) { return card }
     // A continue starts a new turn, which drops the card from `sb summary set`.
-    if !f.cards.isEmpty || f.sessionSummary != nil || f.openPermission != nil || f.openQuestion != nil {
-      return "an open card"
+    if f.sessionSummary != nil { return "an open card" }
+    // A continue would answer the reply while the user answers its decisions.
+    if f.decisionList != nil || Triage.item(f, input.verdict, kind: input.session.kind)?.hasDecisionList == true {
+      return "decisions to answer"
     }
     if !(input.session.waits ?? []).isEmpty { return "an open wait" }
-    if f.turnRunning { return "a turn is running" }
-    if input.busy { return "a message is on its way" }
-    if input.process == .starting || (input.process == .running && !f.live) { return "claude is starting or stopping" }
+    if let turn = PromptGuard.turn(f, process: input.process, messageWaiting: input.busy) { return turn }
     if input.onScreen { return "on screen" }
-    let touched = max(f.lastTouched, input.lastOnScreen)
+    let touched = f.lastSeen(viewed: input.lastViewed)
     let quiet = Int64(s.quietSeconds) * 1000
     if touched > 0, input.now - touched < quiet { return "you touched it \((input.now - touched) / 1000) s ago" }
     let recent = f.autoContinues.filter { input.now - $0 < hourMs }.count
@@ -133,7 +135,7 @@ public enum AutoContinue {
     // A continue leaves the state as it was until claude reports its prompt.
     // The in-flight window alone can't stop a second continue.
     if let last = f.autoContinues.last, last >= f.stateSince { return "already continued this offer" }
-    if input.process == .stopped, let cap = input.liveCap, input.live >= cap { return "the live cap of \(cap) is full" }
+    if input.process == .stopped, input.live >= input.liveCap { return "the live cap of \(input.liveCap) is full" }
     if !input.hasBudget { return "no quota left for \(input.account)" }
     return nil
   }

@@ -30,7 +30,7 @@ extension SessionFacts {
   /// earlier attempts irrelevant.
   public var currentReviewRequest: ReviewRequestAttempt? {
     guard let reviewRequest, reviewRequest.head == pr?.headSha else { return nil }
-    return reviewRequest
+    return reviewRequest.value
   }
 
   /// The reviewers whose review is asked for: the ones that GitHub lists, or
@@ -57,9 +57,8 @@ extension SessionFacts {
 }
 
 extension PullRequest {
-  /// Whether someone submitted a review. A pending review is the viewer's
-  /// own draft, which nobody else sees.
-  public var hasReview: Bool { reviews.contains { $0.state != "PENDING" } }
+  /// Whether someone submitted a review.
+  public var hasReview: Bool { reviews.contains { !$0.isPending } }
 }
 
 extension Attention {
@@ -120,7 +119,7 @@ public enum ReviewRequests {
   /// people who committed to or reviewed the changed files. The PR's author
   /// is left out, and Copilot comes last.
   public static let suggestionsQuery = """
-    query($id: ID!) {
+    query SuggestedReviewers($id: ID!) {
       node(id: $id) {
         ... on PullRequest {
           author { login }

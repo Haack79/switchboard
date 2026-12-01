@@ -1,0 +1,16 @@
+HTTP/2 200 
+cache-control: no-cache
+content-type: text/event-stream
+x-accepted-oauth-scopes: repo
+x-oauth-client-id: 178c6fc778ccc68e1d6a
+x-oauth-scopes: admin:public_key, admin:ssh_signing_key, gist, project, read:org, repo, user, workflow
+date: Tue, 24 Nov 2026 22:51:49 GMT
+server: github.com
+x-ratelimit-limit: 5000
+x-ratelimit-remaining: 4523
+x-ratelimit-reset: 1795561481
+x-ratelimit-used: 477
+x-ratelimit-resource: core
+x-github-request-id: D87F:16003F:3F44D:62C66:6B061505
+x-github-edge-region: westus2
+

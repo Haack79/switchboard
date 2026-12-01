@@ -7,8 +7,16 @@ public struct DocketSettings: Codable, Equatable, Sendable {
   public var path: String = "docket"
   /// How often sbd asks docket about the open reviews, on sbd's clock. 0 turns the poll off.
   public var pollSeconds: Double = 30
-  /// How long one `docket mcp` run may take. `list_reviews` asks claude and GitHub first.
+  /// How long one poll's `docket mcp` run may take. `list_reviews` asks claude and GitHub first.
   public var timeoutSeconds: Double = 120
+  /// How long the `docket mcp` run that starts a review may take. docket
+  /// records the review before it fetches the PR and provisions the clone.
+  /// A start that times out leaves a record that only docket's dashboard
+  /// clears. The default stays below `startWaitSeconds`. A limit above it
+  /// makes `sb docket` fail. sbd still adds the row when docket answers.
+  public var startTimeoutSeconds: Double = 240
+  /// How long `sb docket` waits for sbd's answer.
+  public static let startWaitSeconds: Double = 300
 
   public init() {}
 
@@ -18,6 +26,9 @@ public struct DocketSettings: Codable, Equatable, Sendable {
     path = try c.decodeIfPresent(String.self, forKey: .path) ?? d.path
     pollSeconds = try c.decodeIfPresent(Double.self, forKey: .pollSeconds) ?? d.pollSeconds
     timeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .timeoutSeconds) ?? d.timeoutSeconds
+    // A config that raised timeoutSeconds above the default start limit keeps that limit for starts.
+    startTimeoutSeconds =
+      try c.decodeIfPresent(Double.self, forKey: .startTimeoutSeconds) ?? max(d.startTimeoutSeconds, timeoutSeconds)
   }
 
   /// The docket that `path` names. launchd's PATH has neither GOBIN nor ~/go/bin.
@@ -55,12 +66,6 @@ public struct DocketReview: Codable, Equatable, Sendable {
   public var error: String?
   public var progress: DocketProgress?
 
-  public init(pullRequest: String, url: String, state: String) {
-    self.pullRequest = pullRequest
-    self.url = url
-    self.state = state
-  }
-
   /// docket's `start_review` restarts a review that did not start, and refuses every other open review.
   public var restartable: Bool { state == "not_started" }
 }
@@ -72,12 +77,6 @@ public struct DocketProgress: Codable, Equatable, Sendable {
   /// True while the review's claude session waits on the user.
   public var waiting: Bool?
   public var needs: String?
-
-  public init(detail: String? = nil, waiting: Bool? = nil, needs: String? = nil) {
-    self.detail = detail
-    self.waiting = waiting
-    self.needs = needs
-  }
 }
 
 /// What a docket row's `docket` events say.
@@ -114,6 +113,10 @@ public struct DocketSummary: Codable, Equatable, Sendable {
   public var review: DocketReview?
   public var closed: Bool
   public var problem: String?
+
+  /// The PR's page, or nil unless `url` is https. The app opens this link
+  /// when the user clicks it.
+  public var link: URL? { URL(httpsOnly: url) }
 
   public init(_ session: DocketSession, _ status: DocketStatus) {
     pullRequest = session.pullRequest
@@ -155,9 +158,6 @@ public struct DocketRef: Sendable {
     self.repo = repo
     self.number = n
   }
-
-  /// `org/repo#N`, the form docket reports.
-  public var text: String { "\(org)/\(repo)#\(number)" }
 
   /// GitHub ignores the case of an owner and a repository name, so docket does too.
   public func matches(_ other: DocketRef) -> Bool {

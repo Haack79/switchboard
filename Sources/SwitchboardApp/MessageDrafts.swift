@@ -21,6 +21,8 @@ final class MessageDrafts {
   private var drafts: [String: MessageField.Draft] = [:]
   private var changes: [String: AnyCancellable] = [:]
   private var pendingSave: DispatchWorkItem?
+  /// True while a draft may be under a group's key. `load` finds such a key in a file that an older app saved.
+  private var hasGroupDrafts = false
   /// Writes run here in order, because an image file can be 20 MB.
   private let io = DispatchQueue(label: "switchboard.drafts")
   private let saveDelay: TimeInterval
@@ -37,9 +39,70 @@ final class MessageDrafts {
     }
   }
 
-  /// A group chat's draft follows the group, so a new chat session for the group keeps it.
-  static func key(for session: SessionSummary) -> String {
-    session.chat.map { "group:\($0)" } ?? session.id
+  /// Each session keeps its own draft, so each conversation of a group chat has its own.
+  static func key(for session: SessionSummary) -> String { session.id }
+
+  /// The prefix of the key under which an app from before several conversations per group kept a group chat's
+  /// draft, with the group's id after it.
+  private static let groupKeyPrefix = "group:"
+
+  /// The key of the unsent Other answer to one decision of a session's list. The list's ref is part of the key,
+  /// so a later list's decision with the same number starts empty.
+  static func otherAnswerKey(session: String, ref: String, decision: Int) -> String {
+    "decision:\(session)/\(ref)/\(decision)/other"
+  }
+
+  /// The key of the unsent question in one decision's thread, keyed like `otherAnswerKey`.
+  static func askKey(session: String, ref: String, decision: Int) -> String {
+    "decision:\(session)/\(ref)/\(decision)/ask"
+  }
+
+  /// The draft keys of every decision that the sessions show.
+  static func decisionKeys(_ sessions: [SessionSummary]) -> Set<String> {
+    Set(
+      sessions.flatMap { s in
+        s.shownDecisions.map { list in
+          list.decisions.flatMap { d in
+            [
+              otherAnswerKey(session: s.id, ref: list.ref, decision: d.number),
+              askKey(session: s.id, ref: list.ref, decision: d.number),
+            ]
+          }
+        } ?? []
+      })
+  }
+
+  /// The key of the unsent answer to the Operator's question on a session. It is apart from the session's own draft,
+  /// so text typed for the Operator never sends to the session's claude, and the reverse. The key names no report,
+  /// so a newer question on the same session keeps the text.
+  static func operatorAnswerKey(session: String) -> String { "operator-answer:\(session)" }
+
+  /// The Operator answer keys of every session whose item is an Operator question.
+  static func operatorAnswerKeys(_ sessions: [SessionSummary]) -> Set<String> {
+    Set(
+      sessions.filter { MessageField.Draft.answersOperator(ref: $0.triage?.ref) }.map {
+        operatorAnswerKey(session: $0.id)
+      })
+  }
+
+  /// The key of the user's edit of a draft reply. A new card is a new ref, so its draft of the same number starts
+  /// from the session's text.
+  static func replyKey(session: String, ref: String, number: Int) -> String {
+    "reply:\(session)/\(ref)/\(number)"
+  }
+
+  /// The reply keys of every draft that shows an editable reply. A posted draft has nothing left to post.
+  static func replyKeys(_ sessions: [SessionSummary]) -> Set<String> {
+    Set(
+      sessions.flatMap { s in
+        guard let item = s.triage else { return [String]() }
+        return item.drafts.filter { draft in
+          switch draft.post {
+          case .copyOnly, .posted: false
+          default: DraftsSection.usesReplyView(draft, in: item)
+          }
+        }.map { replyKey(session: s.id, ref: item.ref, number: $0.number) }
+      })
   }
 
   func draft(for key: String) -> MessageField.Draft {
@@ -47,6 +110,29 @@ final class MessageDrafts {
     let draft = MessageField.Draft()
     add(draft, for: key)
     return draft
+  }
+
+  /// Moves each draft kept under a group's key to the session that `chat` returns for the group, which is the
+  /// group's most recent conversation. A session that already holds a draft gets the group's text after its own,
+  /// and the group's images after its own. The group's key then goes away. It does nothing once no group's key
+  /// remains.
+  func moveGroupDrafts(to chat: (String) -> String?) {
+    guard hasGroupDrafts else { return }
+    var moved = false
+    for (key, legacy) in drafts where key.hasPrefix(Self.groupKeyPrefix) {
+      guard let id = chat(String(key.dropFirst(Self.groupKeyPrefix.count))) else { continue }
+      drafts[key] = nil
+      changes[key] = nil
+      if let target = drafts[id], !target.isEmpty {
+        target.text = [target.text, legacy.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        target.images += legacy.images
+      } else {
+        add(legacy, for: id)
+      }
+      moved = true
+    }
+    hasGroupDrafts = drafts.keys.contains { $0.hasPrefix(Self.groupKeyPrefix) }
+    if moved { scheduleSave() }
   }
 
   /// Drops the drafts of targets that no longer exist.
@@ -134,5 +220,6 @@ final class MessageDrafts {
       }
       add(draft, for: key)
     }
+    hasGroupDrafts = saved.keys.contains { $0.hasPrefix(Self.groupKeyPrefix) }
   }
 }

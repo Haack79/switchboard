@@ -27,12 +27,13 @@ extension Service {
       let parent = try args["parent"]?.string.map { try lookup(["session": .string($0)]) }
       return (parent, try groupOfNew(args["group"]?.string, parent: parent))
     }
-    // A bad parent or group fails before docket starts a review that no row would track.
+    // A bad parent, group, or name fails before docket starts a review that no row would track.
+    try refuseOperatorName(args["name"]?.string)
     _ = try queue.sync(execute: placement)
     // A bare number that sbd can't complete skips both checks. docket's start_review then names the PR.
     let wanted = DocketRef(input, defaultRepo: DocketRef.defaultRepo(docketHome: docketHome()))
     if let wanted, let tracked = queue.sync(execute: { trackedDocketRow(wanted) }) { return summary(tracked) }
-    let review = try withDocket { client in
+    let review = try withDocket(timeout: config.docket.startTimeoutSeconds) { client in
       let listed = try client.listReviews().first { !$0.restartable && wanted?.names($0.pullRequest) == true }
       return try listed ?? client.startReview(input, existing: existing)
     }
@@ -45,7 +46,7 @@ extension Service {
       }
       let (parent, group) = try placement()
       var session = Session(
-        id: shortId("s", taken: entries.keys), name: args["name"]?.string ?? "review \(review.pullRequest)", cwd: "",
+        id: newSessionID(), name: args["name"]?.string ?? "review \(review.pullRequest)", cwd: "",
         claudeSessionId: UUID().uuidString.lowercased(), created: nowMs())
       session.parent = parent
       session.group = group
@@ -71,7 +72,7 @@ extension Service {
     docketPoll.running = true
     docketPoll.last = now
     Service.docketQueue.async { [self] in
-      let result = Result { try withDocket { try $0.listReviews() } }
+      let result = Result { try withDocket(timeout: config.docket.timeoutSeconds) { try $0.listReviews() } }
       queue.sync {
         docketPoll.running = false
         applyDocketPoll(result, to: rows)
@@ -122,13 +123,13 @@ extension Service {
     openDocketRows().first { entries[$0]?.session.docket.map { pullRequest.names($0.pullRequest) } == true }
   }
 
-  /// Runs `docket mcp` and passes the client to `body`.
-  private func withDocket<T>(_ body: (DocketClient) throws -> T) throws -> T {
+  /// Runs `docket mcp` for at most `timeout` seconds and passes the client to `body`.
+  private func withDocket<T>(timeout: Double, _ body: (DocketClient) throws -> T) throws -> T {
     let env = docketEnvironment()
     guard let docket = config.docket.executable(environment: env) else {
       throw APIError("can't find docket. Set docket.path in \(home.path)/config.json")
     }
-    return try DocketClient.run(docket: docket, env: env, timeout: config.docket.timeoutSeconds, body)
+    return try DocketClient.run(docket: docket, env: env, timeout: timeout, body)
   }
 
   /// The folder docket keeps its state and config.toml in, as docket resolves it.
@@ -143,7 +144,7 @@ extension Service {
   private func docketEnvironment() -> [String: String] {
     var env = ProcessInfo.processInfo.environment
     for (key, value) in config.env { env[key] = value.expandingTilde }
-    let tools = [git, findExecutable(config.github.gh), findExecutable(config.claude)].compactMap { $0 }
+    let tools = [mac.git(), findExecutable(config.github.gh), findExecutable(config.claude)].compactMap { $0 }
     let folders = tools.map { ($0 as NSString).deletingLastPathComponent }
     env["PATH"] = (folders + [env["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
     return env

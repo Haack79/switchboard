@@ -37,34 +37,50 @@ extension Service {
   func handleHook(_ args: JSON, hookGone: @escaping () -> Bool) throws -> Response {
     let (answer, opened): (JSON, (card: Int64, request: HeldRequest)?) = try queue.sync {
       guard let (event, answer) = try hook(args) else { return ([:], nil) }
-      guard entries[event.session]?.facts.cards.contains(where: { $0.id == event.id }) == true else {
-        return (answer, nil)
-      }
-      let request = HeldRequest(session: event.session, hookGone: hookGone)
-      held[event.id] = request
-      return (answer, (event.id, request))
+      return (answer, hold(event, hookGone: hookGone))
     }
-    guard let (card, request) = opened else { return .success(answer) }
+    return .success(awaitAnswer(opened, else: answer) { true })
+  }
+
+  /// Holds the hook of an event that opened a card. It returns nil for any other event. It runs on the state
+  /// queue.
+  func hold(_ event: Event, hookGone: @escaping () -> Bool) -> (card: Int64, request: HeldRequest)? {
+    guard entries[event.session]?.facts.cards.contains(where: { $0.id == event.id }) == true else { return nil }
+    let request = HeldRequest(session: event.session, hookGone: hookGone)
+    held[event.id] = request
+    return (event.id, request)
+  }
+
+  /// What the hook prints: `answer` for a hook that sbd does not hold, else the held request's reply. A held
+  /// request that closes with no reply is dropped. `closedByClaude` then says, off the state queue, whether
+  /// Claude Code closed it, and only then does this record `card_closed`. This also covers a card that left while
+  /// its hook was already gone, because `releaseCards` replies only to a request whose hook is still open.
+  func awaitAnswer(
+    _ opened: (card: Int64, request: HeldRequest)?, else answer: JSON, closedByClaude: () -> Bool
+  ) -> JSON {
+    guard let (card, request) = opened else { return answer }
     request.wait()
-    return .success(
-      queue.sync {
-        if let reply = request.reply { return reply }
-        held[card] = nil
-        if entries[request.session] != nil {
-          record(request.session, "card_closed", ["card": .number(Double(card))])
-        }
-        return [:]
-      })
+    if let reply = queue.sync(execute: { request.reply }) { return reply }
+    let closed = closedByClaude()
+    return queue.sync {
+      if let reply = request.reply { return reply }
+      if held[card] === request { held[card] = nil }
+      if closed, entries[request.session] != nil {
+        record(request.session, "card_closed", ["card": .number(Double(card))])
+      }
+      return [:]
+    }
   }
 
   /// Drops the session's held requests whose card is gone or deferred. A
-  /// request that has no reply yet gets an empty body, which Claude Code
-  /// reads as no decision.
+  /// request whose hook is still open gets an empty body, which Claude Code
+  /// reads as no decision. A request whose hook is already gone gets no
+  /// reply, so `awaitAnswer` still checks the close and records `card_closed`.
   func releaseCards(_ id: String) {
     guard !held.isEmpty else { return }
     let open = Set(entries[id]?.facts.cards.filter { !$0.deferred }.map(\.id) ?? [])
     for (card, request) in held where request.session == id && !open.contains(card) {
-      request.resolve([:])
+      if !request.hookGone() { request.resolve([:]) }
       held[card] = nil
     }
   }
@@ -78,30 +94,86 @@ extension Service {
   /// Answers a card: allow, deny with an optional message, or `answers`, one
   /// per question. A held card answers through its hook. A deferred question
   /// answers with a message to the session. A card whose hook closed answers
-  /// by typing into the terminal. An allow with `autoMode` also switches the
-  /// session to auto mode, which only a held card's hook can do.
-  func answer(_ args: JSON) throws -> JSON {
+  /// by typing into the terminal. An allow with an extra's argument, such as
+  /// `autoMode` or `always`, also applies that extra, which only a held card's
+  /// hook can do. An allow takes at most one extra. A host may answer a group message only when every target is on
+  /// that host, since the answer decides what those sessions receive. `caller` sent the request. Only a `script`
+  /// card reads it, because only the user may allow a script.
+  func answer(_ args: JSON, origin: RequestOrigin, caller: Caller) throws -> JSON {
     let card = try chosenCard(args)
-    let id = card.session
-    let autoMode = args["autoMode"]?.bool == true
-    if autoMode {
+    let extras = AllowExtra.allCases.filter { args[$0.argument]?.bool == true }
+    if extras.count > 1 { throw APIError("card \(card.id): pick one of \(englishList(extras.map(\.argument)))") }
+    let extra = extras.first
+    if let extra {
       guard args["answers"] == nil, args["behavior"]?.string == "allow" else {
-        throw APIError("card \(card.id): autoMode goes only with a behavior of allow")
+        throw APIError("card \(card.id): \(extra.argument) goes only with a behavior of allow")
       }
-      if let refusal = card.autoModeRefusal { throw autoModeRefused(refusal) }
-    }
-    if let message = card.send {
-      switch args["behavior"]?.string {
-      case "allow": return try decideGroupMessage(card, message, send: true)
-      case "deny": return try decideGroupMessage(card, message, send: false)
-      default: throw APIError("card \(card.id) is a group message. Send it with allow, or cancel it with deny")
+      if let refusal = card.refusal(extra, sessionName: entries[card.session]?.session.name) {
+        throw refused(refusal, extra)
       }
     }
+    switch card.kind {
+    case .send: return try answerGroupMessage(card, args, origin: origin)
+    case .trust: return try answerTrust(card, args)
+    case .mcp: return try answerMCPRequest(card, args)
+    case .script: return try answerScriptProposal(card, args, origin: origin, caller: caller)
+    case .permission, .question: return try answerPrompt(card, args, extra: extra)
+    }
+  }
+
+  private func answerScriptProposal(_ card: Card, _ args: JSON, origin: RequestOrigin, caller: Caller) throws -> JSON {
+    // The session's turn already ended, so a deny message has no one to read it.
+    guard args["answers"] == nil, let behavior = args["behavior"]?.string, behavior == "allow" || behavior == "deny"
+    else { throw APIError("card \(card.id) proposes a script schedule. Allow it or deny it") }
+    return try decideScriptProposal(card, allow: behavior == "allow", args: args, origin: origin, caller: caller)
+  }
+
+  private func answerMCPRequest(_ card: Card, _ args: JSON) throws -> JSON {
+    guard let request = card.mcpRequest else { throw APIError("card \(card.id) has no MCP server request") }
+    // The conversation's turn already ended, so a deny message has no one to read it.
+    guard args["answers"] == nil, let behavior = args["behavior"]?.string, behavior == "allow" || behavior == "deny"
+    else { throw APIError("card \(card.id) asks to add an MCP server. Allow it or deny it") }
+    return try decideMCPRequest(card, request, allow: behavior == "allow")
+  }
+
+  private func answerGroupMessage(_ card: Card, _ args: JSON, origin: RequestOrigin) throws -> JSON {
+    guard let message = card.send else { throw APIError("card \(card.id) has no group message") }
+    if case .remote(let host) = origin,
+      let off = message.targets.first(where: { entries[$0.id]?.session.host != host })
+    {
+      throw APIError("card \(card.id) sends to \(off.name), which is not on \(host)")
+    }
+    switch args["behavior"]?.string {
+    case "allow": return try decideGroupMessage(card, message, send: true)
+    case "deny": return try decideGroupMessage(card, message, send: false)
+    default: throw APIError("card \(card.id) is a group message. Send it with allow, or cancel it with deny")
+    }
+  }
+
+  private func answerTrust(_ card: Card, _ args: JSON) throws -> JSON {
+    let message = args["message"]?.string ?? ""
+    guard args["answers"] == nil, message.isEmpty, let behavior = args["behavior"]?.string,
+      behavior == "allow" || behavior == "deny"
+    else {
+      throw APIError("card \(card.id) asks to trust a folder. Trust it with allow, or exit with deny and no message")
+    }
+    let trust = behavior == "allow"
+    try typeTrust(trust, card)
+    let result = recordAnswer(card, ["card": .number(Double(card.id)), "behavior": .string(behavior)], "terminal")
+    if !trust { closeTrust(card) }
+    return result
+  }
+
+  /// Records the `answered` event and returns the answer's result.
+  private func recordAnswer(_ card: Card, _ data: [String: JSON], _ delivery: String) -> JSON {
+    record(card.session, "answered", .object(data))
+    return ["card": .number(Double(card.id)), "session": .string(card.session), "delivery": .string(delivery)]
+  }
+
+  private func answerPrompt(_ card: Card, _ args: JSON, extra: AllowExtra?) throws -> JSON {
+    let id = card.session
     var data: [String: JSON] = ["card": .number(Double(card.id)), "behavior": "allow"]
-    func answered(_ delivery: String) -> JSON {
-      record(id, "answered", .object(data))
-      return ["card": .number(Double(card.id)), "session": .string(id), "delivery": .string(delivery)]
-    }
+    func answered(_ delivery: String) -> JSON { recordAnswer(card, data, delivery) }
     // What the hook prints, and what sbd types when Claude Code no longer
     // waits on the hook.
     let reply: (decision: Decision, typed: TypedAnswer)
@@ -109,14 +181,17 @@ extension Service {
       guard card.kind == .question else { throw APIError("card \(card.id) is a permission prompt. Allow or deny it") }
       let answers = try card.match(given.map { $0.string ?? "" })
       data["answers"] = .array(answers.map(JSON.string))
-      if card.deferred { return answered(try send(id, card.answerMessage(answers), byUser: false).rawValue) }
+      if card.deferred {
+        return answered(try send(id, card.answerMessage(answers), by: .sbd, trigger: .card).rawValue)
+      }
       reply = (card.decision(answers: answers), .escape(then: card.answerMessage(answers)))
     } else {
       let message = args["message"]?.string.flatMap { $0.isEmpty ? nil : $0 }
       switch args["behavior"]?.string {
       case "allow" where card.kind == .permission:
-        if autoMode { data["permission_mode"] = .string(PermissionMode.auto) }
-        reply = (.allow(updatedInput: nil, autoMode: autoMode), .yes)
+        if extra == .autoMode { data["permission_mode"] = .string(PermissionMode.auto) }
+        if extra == .always { data["always"] = true }
+        reply = (.allow(updatedInput: nil, permissions: extra.map(card.permissions) ?? []), .yes)
       case "allow":
         throw APIError("card \(card.id) is a question. Answer it")
       case "deny":
@@ -131,13 +206,13 @@ extension Service {
     // checks again first.
     if let request = held[card.id], !request.hookGone() {
       request.resolve(reply.decision.hookOutput)
-      if autoMode { try update(id) { $0.autoMode = true } }
+      if extra == .autoMode { try update(id) { $0.autoMode = true } }
       return answered("hook")
     }
     // The hook can close after the check above.
-    guard !autoMode else { throw autoModeRefused(card.hookClosedRefusal) }
+    if let extra { throw refused(card.hookClosedRefusal(extra), extra) }
     guard !card.deferred else {
-      throw APIError("card \(card.id) was deferred, so answer its questions or send \(card.session) a message")
+      throw APIError("card \(card.id) was deferred, so answer its questions or send \(mention(id)) a message")
     }
     try type(reply.typed, card)
     switch reply.typed {
@@ -153,13 +228,15 @@ extension Service {
             "card \(card.id)'s dialog still shows after Escape, so sbd didn't send the message. Answer it in the terminal"
           )
         }
-        _ = try send(id, message, byUser: false)
+        _ = try send(id, message, by: .sbd, trigger: .card)
       }
       return result
     }
   }
 
-  private func autoModeRefused(_ reason: String) -> APIError { APIError("\(reason). Allow it without auto mode") }
+  private func refused(_ reason: String, _ extra: AllowExtra) -> APIError {
+    APIError("\(reason). Allow it without \(extra.withoutPhrase)")
+  }
 
   /// Defers each held question that has been open for `idleStopSeconds`,
   /// unless a terminal shows its session. The stop rule then leaves claude
@@ -173,7 +250,7 @@ extension Service {
 
   /// Whether a terminal shows the session's Claude pane.
   func attached(_ id: String) -> Bool {
-    (snapshot.panes[paneName(id, .claude)]?.clients ?? 0) > 0
+    (paneRow(id, .claude)?.clients ?? 0) > 0
   }
 
   /// Defers the session's held questions at once, so that its claude can
@@ -195,5 +272,26 @@ extension Service {
   private func deferQuestion(_ card: Card, _ request: HeldRequest) {
     request.resolve(Decision.deny(message: Card.deferMessage).hookOutput)
     record(card.session, "deferred", ["card": .number(Double(card.id))])
+  }
+}
+
+/// A card that waits for the user's decision, while it is open or after a stored decision closed it.
+enum DecisionCard {
+  case open(Card)
+  /// The event that opened the card, and the event that closed it.
+  case decided(opened: Event, decision: Event)
+}
+
+extension Service {
+  /// The open card `id` of `kind`, else the `opened` event with that id and the `decided` event that closed its
+  /// card, or nil when sbd has neither. It runs on the state queue.
+  func decisionCard(_ id: Int64, kind: Card.Kind, opened: String, decided: String) throws -> DecisionCard? {
+    if let card = entries.values.lazy.flatMap(\.facts.cards).first(where: { $0.id == id && $0.kind == kind }) {
+      return .open(card)
+    }
+    guard let event = try store.event(id: id), event.kind == opened,
+      let decision = try store.decision(card: id, session: event.session, kind: decided)
+    else { return nil }
+    return .decided(opened: event, decision: decision)
   }
 }

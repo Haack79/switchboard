@@ -9,8 +9,11 @@ import SwitchboardCore
 extension Service {
   static let rememberMs: Int64 = 24 * 3600 * 1000
 
-  /// The accounts whose sessions sbd lists.
-  var accounts: [String] { (config.claudeConfigDirs ?? ClaudeAccount.discover()).map(ClaudeAccount.normalize) }
+  /// The accounts that `claudeConfigDirs` and `codexHomes` list, or that discovery finds. sbd lists the Claude
+  /// accounts' sessions.
+  var accounts: [Account] {
+    Account.listed(claudeConfigDirs: config.claudeConfigDirs, codexHomes: config.codexHomes)
+  }
 
   /// The sessions that Switchboard doesn't have and that run in a linked
   /// worktree, or with `all`, every one. With `repo`, only the sessions of the
@@ -37,6 +40,7 @@ extension Service {
     let name = args["name"]?.string
     let stopRefs = args["stop"]?.array?.compactMap(\.string).filter { !$0.isEmpty } ?? []
     if name != nil && refs.count > 1 { throw APIError("a name fits only one imported session") }
+    try refuseOperatorName(name)
     let candidates = try importCandidates()
     func named(_ refs: [String]) -> Set<String> {
       Set(
@@ -52,6 +56,10 @@ extension Service {
     queue.sync {
       for ref in refs {
         switch resolve(ref, in: candidates, stopped: stopped) {
+        case .success(let c) where name == nil && c.title == Manager.operatorName:
+          // This check runs before exitClaudes, so the claude of a refused session keeps running.
+          refused.append(
+            Refusal(ref: ref, reason: "its name \(c.title) belongs to the background operator. Import it with --name"))
         case .success(let c):
           if !chosen.contains(where: { $0.session.id == c.id }) { chosen.append((ref, c)) }
         case .failure(let error):
@@ -66,7 +74,10 @@ extension Service {
     chosen.removeAll { stuck[$0.session.id] != nil }
     let sessions = withGitFacts(chosen.map(\.session))
     let tails = concurrentMap(sessions) { s in
-      Transcript.find(s.id, account: s.account, cwd: s.cwd).map(Transcript.tail) ?? TranscriptTail()
+      Transcript.find(s.id, account: s.account, cwd: s.cwd, on: mac.machine).map {
+        Transcript.tail($0, on: mac.machine)
+      }
+        ?? TranscriptTail()
     }
     var imported: [SessionSummary] = []
     try queue.sync {
@@ -88,13 +99,13 @@ extension Service {
   /// queue.
   func importCandidates() throws -> [ClaudeSession] {
     let now = nowMs()
-    let accounts = self.accounts
+    let accounts = self.accounts.compactMap(\.claude)
     let listed = try listAgents(accounts, now: now)
     return queue.sync {
-      let owned = Set(entries.values.map(\.session.claudeSessionId))
+      let owned = Set(conversationOwners.map(\.claudeSessionId))
       let ids = Set(listed.map(\.id))
       remember(listed, owned: owned, ids: ids, now: now)
-      return listed + exitedSessions(owned: owned, ids: ids, accounts: Set(accounts))
+      return listed + exitedSessions(owned: owned, ids: ids, accounts: Set(accounts.map(\.folder)))
     }
   }
 
@@ -104,18 +115,18 @@ extension Service {
   /// pids of both rows' claudes. A row whose claude can't be stopped wins over
   /// one whose claude can. A session that rows list with different pids has
   /// several claudes, so import refuses it.
-  private func listAgents(_ accounts: [String], now: Int64) throws -> [ClaudeSession] {
+  private func listAgents(_ accounts: [ClaudeAccount], now: Int64) throws -> [ClaudeSession] {
     guard let claude = findExecutable(config.claude) else {
       throw APIError("can't find \(config.claude). Set \"claude\" in \(home.config)")
     }
     let lists = concurrentMap(accounts) { account in
       Result { () throws -> [ClaudeSession] in
         // claude creates a missing config folder and lists nothing.
-        if !ClaudeAccount.holdsAccount(account) {
+        if !account.holdsAccount {
           throw APIError(
-            "\(account) holds no Claude account (no .claude.json). Check claudeConfigDirs in \(home.config)")
+            "\(account.folder) holds no Claude account (no .claude.json). Check claudeConfigDirs in \(home.config)")
         }
-        return try agentRows(claude, account: account, seen: now)
+        return try agentRows(claude, account: account, seen: now, on: mac.machine)
       }
     }
     var byId: [String: ClaudeSession] = [:]
@@ -135,14 +146,46 @@ extension Service {
 
   /// The rows of `claude agents --json` under one account. With `timeout`,
   /// a claude that hangs fails the call.
-  func agentRows(_ claude: String, account: String, seen: Int64, timeout: Double? = nil) throws -> [ClaudeSession] {
+  /// claude and the account's folder are on `machine`.
+  func agentRows(
+    _ claude: String, account: ClaudeAccount, seen: Int64, timeout: Double? = nil, on machine: any Machine
+  ) throws -> [ClaudeSession] {
     var env = ProcessInfo.processInfo.environment
-    ClaudeAccount.apply(account, to: &env)
-    let r = try runCommand(claude, ["agents", "--json"], env: env, timeout: timeout)
+    account.apply(to: &env)
+    let r = try machine.run(claude, ["agents", "--json"], env: env, input: nil, timeout: timeout)
     guard r.status == 0 else {
-      throw APIError("claude agents failed for \(account): \(oneLine(r.stderr, max: 200))")
+      throw APIError("claude agents failed for \(account.folder): \(oneLine(r.stderr, max: 200))")
     }
-    return try ClaudeSession.list(fromAgents: r.stdout, account: account, seen: seen)
+    return try ClaudeSession.list(fromAgents: r.stdout, account: account.folder, seen: seen)
+  }
+
+  /// An interactive login shell gives claude the user's PATH and shell functions. The Claude pane and
+  /// `agentRows(at:)` both start claude with these flags, so both find the same claude.
+  static let claudeShellFlags = ["-l", "-i", "-c"]
+
+  /// The rows of `claude agents --json` on a host, under the host's Claude login. The host's shell runs claude
+  /// with `claudeShellFlags`, as the Claude pane does. The shell prints a token first, and the rows are what
+  /// follows the token's line, so the output of a login or rc file is not read as rows. claude gets the
+  /// environment of a pane's program and nothing from sbd's. It throws `HostUnread` unless the host answered
+  /// the run. An interactive shell ignores SIGTERM, so the host's timeout ends a slow rc file only with the
+  /// SIGKILL `RemoteSite.killGraceSeconds` later. The local deadline leaves room for that, because an answer
+  /// after the deadline drops the link.
+  func agentRows(at site: RemoteSite, seen: Int64, timeout: Double) throws -> [ClaudeSession] {
+    let host = site.config.name
+    let token = "sb-agents-\(UUID().uuidString)"
+    let claude = shellQuote(claudeCommand(onHost: host))
+    let slack = RemoteSite.deadlineSlack + RemoteSite.killGraceSeconds
+    let r = try site.confirmed("claude agents", slack: slack) { machine in
+      guard let facts = site.facts else { throw HostUnread(hostName: host, why: "setup has not run") }
+      return try machine.run(
+        facts.shell, Service.claudeShellFlags + ["printf '%s\\n' \(token); exec \(claude) agents --json"],
+        env: RemoteSite.environment(for: facts), input: nil, timeout: timeout)
+    }
+    guard r.status == 0, let mark = r.stdout.range(of: token + "\n") else {
+      throw APIError("claude agents failed on \(host): \(oneLine(r.stderr, max: 200))")
+    }
+    return try ClaudeSession.list(
+      fromAgents: String(r.stdout[mark.upperBound...]), account: SessionAccount.host(host).key, seen: seen)
   }
 
   /// Remembers the listed sessions that Switchboard doesn't own, and forgets
@@ -190,7 +233,7 @@ extension Service {
     guard !running.isEmpty else { return [:] }
     let snapshot: Snapshot
     do {
-      snapshot = try buildSnapshot(reading: host.checkedPanes)
+      snapshot = try mac.readSnapshot(claudeProgram: claudeProgram)
     } catch {
       return Dictionary(
         uniqueKeysWithValues: running.map {
@@ -201,14 +244,15 @@ extension Service {
         })
     }
     let program = (config.claude as NSString).lastPathComponent
-    let claudes = Set(snapshot.children.values.joined().filter { Service.isClaude($0, program: program) }.map(\.pid))
     let owned = Set(snapshot.claudePids.values)
     var verified = Set<Int>()
     func problem(_ pid: Int, of s: ClaudeSession) -> String? {
       guard Processes.isValidPid(pid), pid != 1, pid != Int(getpid()) else { return notOutside(s, pid) }
       guard Processes.exists(pid) else { return nil }
-      if !claudes.contains(pid) || owned.contains(pid) { return notOutside(s, pid) }
-      if backgroundJobs(pid, in: snapshot.children) > 0 {
+      if owned.contains(pid) || !Service.isClaude(snapshot.processes.command(of: pid) ?? "", program: program) {
+        return notOutside(s, pid)
+      }
+      if backgroundJobs(pid, in: snapshot.processes) > 0 {
         return
           "\(s.label)'s claude (pid \(pid)) runs a background task, and exiting claude would lose its result. Exit claude there, then import it."
       }
@@ -306,14 +350,23 @@ extension Service {
     return .success(c)
   }
 
+  /// Each conversation of this Mac that a session owns, with the session's id. A session also owns the
+  /// conversations that it had before sbd started a fresh one. A session on a host names a conversation of that
+  /// host, and the host's SessionStart hook chooses the id. It owns no conversation that import lists.
+  private var conversationOwners: [(claudeSessionId: String, session: String)] {
+    entries.values.filter { $0.session.host == nil }.flatMap { e in
+      ([e.session.claudeSessionId] + e.facts.pastConversations).map { ($0, e.session.id) }
+    }
+  }
+
   /// A Switchboard session whose conversation `id` names. `id` is a Claude
   /// session id, or a prefix that only one conversation has. A `/clear` or
   /// `/resume` in a pane can switch a session to another session's
   /// conversation. Two sessions can then hold one conversation, and this
   /// returns either of them.
   private func owner(of id: String) -> String? {
-    let owners = entries.values.map(\.session).filter { $0.claudeSessionId.hasPrefix(id) }
-    return Set(owners.map(\.claudeSessionId)).count == 1 ? owners.first?.id : nil
+    let owners = conversationOwners.filter { $0.claudeSessionId.hasPrefix(id) }
+    return Set(owners.map(\.claudeSessionId)).count == 1 ? owners.first?.session : nil
   }
 
   private func alreadyImported(_ ref: String, id: String) -> APIError? {
@@ -325,12 +378,13 @@ extension Service {
   /// conversation under its account. Its repo stays nil, because sbd didn't
   /// create its worktree. `rm --worktree` then refuses and removes nothing.
   private func adopt(_ c: ClaudeSession, name: String?, tail: TranscriptTail) throws -> SessionSummary {
-    let id = shortId("s", taken: entries.keys)
+    let id = newSessionID()
     var session = Session(
       id: id, name: name ?? c.title, cwd: c.cwd, branch: c.branch, claudeSessionId: c.id, created: nowMs())
     session.started = true
     session.claudeConfigDir = c.account
-    session.autoMode = config.autoMode
+    session.autoMode = defaultAutoMode
+    applyOpenShellSetting(to: &session)
     entries[id] = Entry(session: session)
     try store.save(session)
     forget(c.id)
@@ -360,7 +414,7 @@ extension Service {
   /// none of them.
   private func gitFacts(_ cwd: String) -> (repo: String?, branch: String?, worktree: Bool) {
     let args = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--abbrev-ref", "HEAD"]
-    let lines = (try? gitOutput(cwd, args))?.split(separator: "\n").map(String.init) ?? []
+    let lines = (try? gitOutput(cwd, args, at: mac))?.split(separator: "\n").map(String.init) ?? []
     guard lines.count == 3 else { return (nil, nil, false) }
     let (gitDir, commonDir, head) = (lines[0], lines[1], lines[2])
     return (Service.repoName(commonDir: commonDir), head == "HEAD" ? nil : head, gitDir != commonDir)

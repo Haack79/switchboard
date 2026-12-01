@@ -63,6 +63,42 @@ private let toolUseBlock: JSON = ["type": "tool_use", "id": "t1", "name": "Bash"
       ])
   }
 
+  /// A paste records the transcript's size before it starts. Only a user
+  /// message from that byte on shows that the paste landed.
+  @Test func aUserMessageCountsOnlyFromTheOffset() throws {
+    let dir = try tempFolder()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let earlier = try writeTranscript([userLine("Fix it.", at: "2026-10-25T10:00:00.000Z")], in: dir)
+    let offset = try #require(FileManager.default.attributesOfItem(atPath: earlier)[.size] as? NSNumber).uint64Value
+
+    #expect(Transcript.hasUserMessage(earlier, holding: "Fix it.", from: 0))
+    #expect(!Transcript.hasUserMessage(earlier, holding: "Fix it.", from: offset))
+
+    let path = try writeTranscript(
+      [
+        userLine("Fix it.", at: "2026-10-25T10:00:00.000Z"),
+        assistantLine("Done: Fix it.", at: "2026-10-25T10:00:01.000Z"),
+      ], in: dir)
+    #expect(!Transcript.hasUserMessage(path, holding: "Fix it.", from: offset), "an assistant line counted")
+
+    let landed = try writeTranscript(
+      [
+        userLine("Fix it.", at: "2026-10-25T10:00:00.000Z"),
+        userLine("Fix it.\n\n[Image #1]", at: "2026-10-25T10:00:02.000Z"),
+      ], in: dir)
+    #expect(Transcript.hasUserMessage(landed, holding: "Fix it.\n", from: offset))
+  }
+
+  /// A file shorter than the offset is not the one that the paste measured.
+  @Test func aFileShorterThanTheOffsetHasNoMessage() throws {
+    let dir = try tempFolder()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let path = try writeTranscript([userLine("Fix it.", at: "2026-10-25T10:00:00.000Z")], in: dir)
+
+    #expect(!Transcript.hasUserMessage(path, holding: "Fix it.", from: 1 << 20))
+    #expect(!Transcript.hasUserMessage("\(dir)/missing.jsonl", holding: "Fix it.", from: 0))
+  }
+
   @Test func messagesKeepOnlyTheLastOnesUpToTheLimit() throws {
     let dir = try tempFolder()
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -282,6 +318,88 @@ private let toolUseBlock: JSON = ["type": "tool_use", "id": "t1", "name": "Bash"
     #expect(Transcript.find(String(id.prefix(8)), account: dir, cwd: "/Users/me/a") == nil)
     #expect(Transcript.find(id, account: "\(dir)/missing", cwd: "/Users/me/a") == nil)
   }
+
+  @Test func findListsNoFoldersWhenTheCwdsFolderHoldsTheSession() throws {
+    let dir = try tempFolder()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let projects = "\(dir)/projects"
+    let id = UUID().uuidString.lowercased()
+    try FileManager.default.createDirectory(atPath: "\(projects)/-Users-me-a", withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: "\(projects)/-Users-me-a/\(id).jsonl", contents: nil)
+
+    var listed: [String] = []
+    let found = Transcript.find(id, account: dir, cwd: "/Users/me/a") {
+      listed.append($0)
+      return []
+    }
+
+    #expect(found == "\(projects)/-Users-me-a/\(id).jsonl")
+    #expect(listed.isEmpty)
+  }
+
+  @Test func findLooksOnlyInTheFoldersThatItIsGiven() throws {
+    let dir = try tempFolder()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let projects = "\(dir)/projects"
+    let id = UUID().uuidString.lowercased()
+    for folder in ["-Users-me-b", "-Users-me-c"] {
+      try FileManager.default.createDirectory(atPath: "\(projects)/\(folder)", withIntermediateDirectories: true)
+    }
+    FileManager.default.createFile(atPath: "\(projects)/-Users-me-b/\(id).jsonl", contents: nil)
+
+    var listed: [String] = []
+    #expect(
+      Transcript.find(id, account: dir, cwd: "/Users/me/a") {
+        listed.append($0)
+        return ["-Users-me-c"]
+      } == nil)
+    #expect(listed == [projects])
+    #expect(
+      Transcript.find(id, account: dir, cwd: "/Users/me/a") { _ in ["-Users-me-b"] }
+        == "\(projects)/-Users-me-b/\(id).jsonl")
+  }
+}
+
+@Suite struct TranscriptLineTests {
+  private func parse(_ object: JSON) -> TranscriptLine? { TranscriptLine(Data(object.text.utf8)) }
+
+  @Test func aLineKeepsItsTextAndToolUseBlocksInOrderAndDropsThinking() throws {
+    let line = try #require(
+      parse(
+        assistantLine(
+          [
+            ["type": "thinking", "thinking": "Hmm."], textBlock("I'll run the tests."), toolUseBlock,
+            textBlock("Then fix them."),
+          ], at: "2026-10-25T10:00:01.000Z")))
+
+    #expect(
+      line.blocks == [
+        .text("I'll run the tests."), .toolUse(id: "t1", name: "Bash", input: ["command": "make test"]),
+        .text("Then fix them."),
+      ])
+    #expect(line.text == "I'll run the tests.\n\nThen fix them.")
+    #expect(line.type == "assistant")
+    #expect(line.timestamp == 1_792_922_401_000)
+    #expect(line.isMainConversation)
+  }
+
+  @Test func aStringContentIsOneTextBlock() throws {
+    let line = try #require(parse(userLine("Fix the parser.", at: "2026-10-25T10:00:00.000Z")))
+
+    #expect(line.blocks == [.text("Fix the parser.")])
+  }
+
+  @Test(arguments: ["isSidechain", "isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"])
+  func aFlaggedLineIsOutsideTheMainConversation(_ flag: String) throws {
+    var object = try #require(userLine("Text.", at: "2026-10-25T10:00:00.000Z").object)
+    object[flag] = true
+
+    #expect(try #require(parse(.object(object))).isMainConversation == false)
+  }
+
+  @Test func invalidJSONIsNoLine() {
+    #expect(TranscriptLine(Data("{not json".utf8)) == nil)
+  }
 }
 
 private let userHome = NSHomeDirectory()
@@ -299,19 +417,19 @@ private let otherAccountForms = ["~/.claude-personal", "~/.claudex", "~/.claude/
 
   @Test(arguments: defaultAccountForms)
   func everyFormOfTheDefaultFolderIsTheDefaultAccount(_ folder: String) {
-    #expect(ClaudeAccount.isDefault(folder))
+    #expect(ClaudeAccount(folder: folder).isDefault)
   }
 
   @Test(arguments: otherAccountForms)
   func anotherFolderIsNotTheDefaultAccount(_ folder: String) {
-    #expect(!ClaudeAccount.isDefault(folder))
+    #expect(!ClaudeAccount(folder: folder).isDefault)
   }
 
   @Test(arguments: defaultAccountForms)
   func applyRemovesClaudeConfigDirForTheDefaultAccountAndKeepsOtherKeys(_ folder: String) {
     var env = ["CLAUDE_CONFIG_DIR": "\(userHome)/.claude-personal", "PATH": "/usr/bin", "SB_HOME": "/tmp/sb"]
 
-    ClaudeAccount.apply(folder, to: &env)
+    ClaudeAccount(folder: folder).apply(to: &env)
 
     #expect(env == ["PATH": "/usr/bin", "SB_HOME": "/tmp/sb"])
   }
@@ -320,7 +438,7 @@ private let otherAccountForms = ["~/.claude-personal", "~/.claudex", "~/.claude/
   func applySetsTheExpandedFolderForAnotherAccount(_ folder: String) {
     var env = ["CLAUDE_CONFIG_DIR": "/elsewhere", "PATH": "/usr/bin"]
 
-    ClaudeAccount.apply(folder, to: &env)
+    ClaudeAccount(folder: folder).apply(to: &env)
 
     #expect(env == ["CLAUDE_CONFIG_DIR": "\(userHome)/.claude-personal", "PATH": "/usr/bin"])
   }
@@ -328,50 +446,51 @@ private let otherAccountForms = ["~/.claude-personal", "~/.claudex", "~/.claude/
   @Test(arguments: defaultAccountForms + otherAccountForms)
   func applyAndCommandAgreeWithIsDefault(_ folder: String) {
     var env = ["CLAUDE_CONFIG_DIR": "/elsewhere"]
-    ClaudeAccount.apply(folder, to: &env)
-    let isDefault = ClaudeAccount.isDefault(folder)
+    ClaudeAccount(folder: folder).apply(to: &env)
+    let isDefault = ClaudeAccount(folder: folder).isDefault
 
     #expect(env["CLAUDE_CONFIG_DIR"] == (isDefault ? nil : ClaudeAccount.normalize(folder)))
-    #expect((ClaudeAccount.command("claude stop x", in: folder) == "claude stop x") == isDefault)
+    #expect((ClaudeAccount(folder: folder).command("claude stop x") == "claude stop x") == isDefault)
   }
 
   @Test func commandRunsAsGivenForTheDefaultAccount() {
-    #expect(ClaudeAccount.command("claude stop deadbeef", in: "~/.claude") == "claude stop deadbeef")
+    #expect(ClaudeAccount(folder: "~/.claude").command("claude stop deadbeef") == "claude stop deadbeef")
   }
 
   @Test func commandSetsClaudeConfigDirForAnotherAccount() {
     #expect(
-      ClaudeAccount.command("claude stop deadbeef", in: "~/.claude-personal/")
+      ClaudeAccount(folder: "~/.claude-personal/").command("claude stop deadbeef")
         == "CLAUDE_CONFIG_DIR='\(userHome)/.claude-personal' claude stop deadbeef")
   }
 
   @Test func commandQuotesAFolderThatTheShellWouldSplit() {
     #expect(
-      ClaudeAccount.command("claude stop x", in: "/Volumes/My Disk/Bob's claude")
+      ClaudeAccount(folder: "/Volumes/My Disk/Bob's claude").command("claude stop x")
         == #"CLAUDE_CONFIG_DIR='/Volumes/My Disk/Bob'\''s claude' claude stop x"#)
   }
 
   @Test func namesAreShortForTheDefaultAndTheDashedFolders() {
-    #expect(ClaudeAccount.name("~/.claude") == "default")
-    #expect(ClaudeAccount.name("~/.claude-personal") == "personal")
-    #expect(ClaudeAccount.name("/work/accounts/acme") == "acme")
+    #expect(ClaudeAccount(folder: "~/.claude").name == "default")
+    #expect(ClaudeAccount(folder: "~/.claude-personal").name == "personal")
+    #expect(ClaudeAccount(folder: "/work/accounts/acme").name == "acme")
   }
 
   @Test func resolveTakesANameOrAFolderThatHoldsAnAccountAndRefusesTheRest() throws {
     let home = try tempFolder()
     defer { try? FileManager.default.removeItem(atPath: home) }
-    let known = [".claude-personal", ".claude-work"].map { "\(home)/\($0)" }
-    for folder in known + ["\(home)/other", "\(home)/empty"] {
+    let folders = [".claude-personal", ".claude-work"].map { "\(home)/\($0)" }
+    for folder in folders + ["\(home)/other", "\(home)/empty"] {
       try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
     }
-    for folder in known + ["\(home)/other"] {
+    for folder in folders + ["\(home)/other"] {
       FileManager.default.createFile(atPath: "\(folder)/.claude.json", contents: Data("{}".utf8))
     }
+    let known = folders.map { Account.claude(ClaudeAccount(folder: $0)) }
 
-    #expect(try ClaudeAccount.resolve("work", among: known) == known[1])
-    #expect(try ClaudeAccount.resolve("\(home)/other/", among: known) == "\(home)/other")
-    #expect(throws: APIError.self) { try ClaudeAccount.resolve("nobody", among: known) }
-    #expect(throws: APIError.self) { try ClaudeAccount.resolve("\(home)/empty", among: known) }
+    #expect(try Account.resolve("work", among: known) == known[1])
+    #expect(try Account.resolve("\(home)/other/", among: known).folder == "\(home)/other")
+    #expect(throws: APIError.self) { try Account.resolve("nobody", among: known) }
+    #expect(throws: APIError.self) { try Account.resolve("\(home)/empty", among: known) }
   }
 
   @Test func discoverFindsTheDefaultAccountAndEachDashedFolderThatHoldsAConfig() throws {
@@ -384,7 +503,7 @@ private let otherAccountForms = ["~/.claude-personal", "~/.claudex", "~/.claude/
       FileManager.default.createFile(atPath: "\(home)/\(folder)/.claude.json", contents: Data("{}".utf8))
     }
 
-    let accounts = ClaudeAccount.discover(home: home)
+    let accounts = ClaudeAccount.discover(home: home).map(\.folder)
 
     #expect(
       accounts
@@ -395,7 +514,7 @@ private let otherAccountForms = ["~/.claude-personal", "~/.claudex", "~/.claude/
     let home = try tempFolder()
     defer { try? FileManager.default.removeItem(atPath: home) }
 
-    #expect(ClaudeAccount.discover(home: home) == [ClaudeAccount.normalize("\(home)/.claude")])
+    #expect(ClaudeAccount.discover(home: home).map(\.folder) == [ClaudeAccount.normalize("\(home)/.claude")])
   }
 }
 

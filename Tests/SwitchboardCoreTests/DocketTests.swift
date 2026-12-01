@@ -164,24 +164,27 @@ struct DocketVerdictCase: Sendable, CustomTestStringConvertible {
 
 @Suite struct DocketRefs {
   @Test(arguments: [
-    ("https://github.com/o/r/pull/12", "o/r#12"),
-    ("https://github.com/o/r/pull/12/", "o/r#12"),
-    ("https://github.com/o/r/pull/12/files", "o/r#12"),
-    ("https://github.com/o/r/pull/12/commits/abc123", "o/r#12"),
-    ("https://github.com/PostHog/posthog/pull/41234", "PostHog/posthog#41234"),
-    ("https://github.com/o/r/pull/12?notification_referrer_id=x", "o/r#12"),
-    ("https://github.com/o/r/pull/12#discussion_r1", "o/r#12"),
-    ("https://www.github.com/o/r/pull/12", "o/r#12"),
-    ("github.com/o/r/pull/12", "o/r#12"),
-    ("o/r#12", "o/r#12"),
-    ("o/r/pull/12", "o/r#12"),
-    ("o/r.git#12", "o/r#12"),
-    ("  o/r#12 ", "o/r#12"),
-    ("12", "d/x#12"),
-    ("#12", "d/x#12"),
+    ("https://github.com/o/r/pull/12", "o", "r", 12),
+    ("https://github.com/o/r/pull/12/", "o", "r", 12),
+    ("https://github.com/o/r/pull/12/files", "o", "r", 12),
+    ("https://github.com/o/r/pull/12/commits/abc123", "o", "r", 12),
+    ("https://github.com/PostHog/posthog/pull/41234", "PostHog", "posthog", 41234),
+    ("https://github.com/o/r/pull/12?notification_referrer_id=x", "o", "r", 12),
+    ("https://github.com/o/r/pull/12#discussion_r1", "o", "r", 12),
+    ("https://www.github.com/o/r/pull/12", "o", "r", 12),
+    ("github.com/o/r/pull/12", "o", "r", 12),
+    ("o/r#12", "o", "r", 12),
+    ("o/r/pull/12", "o", "r", 12),
+    ("o/r.git#12", "o", "r", 12),
+    ("  o/r#12 ", "o", "r", 12),
+    ("12", "d", "x", 12),
+    ("#12", "d", "x", 12),
   ])
-  func readsWhatDocketReads(_ input: String, _ expected: String) {
-    #expect(DocketRef(input, defaultRepo: "d/x")?.text == expected)
+  func readsWhatDocketReads(_ input: String, _ org: String, _ repo: String, _ number: Int) {
+    let ref = DocketRef(input, defaultRepo: "d/x")
+    #expect(ref?.org == org)
+    #expect(ref?.repo == repo)
+    #expect(ref?.number == number)
   }
 
   @Test(arguments: [
@@ -275,81 +278,28 @@ struct DocketVerdictCase: Sendable, CustomTestStringConvertible {
   }
 }
 
-@Suite struct DocketReviewDecoding {
-  /// A Review as docket's list_reviews sends it, with keys that DocketReview leaves out.
-  static let docketJSON = #"""
-    {
-      "pull_request": "PostHog/posthog#41234",
-      "url": "https://github.com/PostHog/posthog/pull/41234",
-      "title": "Fix the \"flag\" cache — again",
-      "author": "someone",
-      "state": "reviewing",
-      "pr_state": "OPEN",
-      "engine": "claude",
-      "mode": "background",
-      "started_at": "2026-11-04T10:00:00Z",
-      "review_id": 3412345678,
-      "submittable": false,
-      "notes_path": "/Users/x/Library/Application Support/docket/notes/41234.md",
-      "error": "",
-      "progress": {
-        "detail": "Reading \"Docket.swift\"\nthen tests",
-        "waiting": true,
-        "needs": "approve `git push`",
-        "agents": 2,
-        "updated_at": "2026-11-04T10:05:00Z"
-      },
-      "handoff": {"session": "abc"}
-    }
-    """#
-
-  func decoded() throws -> DocketReview {
-    try DocketClient.review(try #require(JSON.parse(DocketReviewDecoding.docketJSON)))
+@Suite struct DocketTimeouts {
+  @Test func aStartGetsALongerLimitThanAPoll() throws {
+    let c = try JSONCoding.decode(Config.self, from: "{}")
+    #expect(c.docket.timeoutSeconds == 120)
+    #expect(c.docket.startTimeoutSeconds == 240)
+    #expect(DocketSettings().startTimeoutSeconds < DocketSettings.startWaitSeconds)
   }
 
-  @Test func decodesSnakeCaseKeys() throws {
-    let r = try decoded()
-
-    #expect(r.pullRequest == "PostHog/posthog#41234")
-    #expect(r.url == "https://github.com/PostHog/posthog/pull/41234")
-    #expect(r.prState == "OPEN")
-    #expect(r.notesPath == "/Users/x/Library/Application Support/docket/notes/41234.md")
+  @Test func aStartKeepsAPollLimitAboveTheDefault() throws {
+    let c = try JSONCoding.decode(Config.self, from: #"{"docket": {"timeoutSeconds": 400}}"#)
+    #expect(c.docket.startTimeoutSeconds == 400)
   }
 
-  @Test func decodesEscapedTextAndProgress() throws {
-    let r = try decoded()
-
-    #expect(r.title == "Fix the \"flag\" cache — again")
-    #expect(r.progress?.detail == "Reading \"Docket.swift\"\nthen tests")
-    #expect(r.progress?.waiting == true)
-    #expect(r.progress?.needs == "approve `git push`")
+  @Test func aStartKeepsTheDefaultOverAShorterPollLimit() throws {
+    let c = try JSONCoding.decode(Config.self, from: #"{"docket": {"timeoutSeconds": 60}}"#)
+    #expect(c.docket.startTimeoutSeconds == 240)
   }
 
-  @Test func decodesAMinimalReview() throws {
-    let json = try #require(
-      JSON.parse(#"{"pull_request": "o/r#1", "url": "https://github.com/o/r/pull/1", "state": "not_started"}"#))
-
-    let r = try DocketClient.review(json)
-
-    #expect(r == DocketReview(pullRequest: "o/r#1", url: "https://github.com/o/r/pull/1", state: "not_started"))
-  }
-
-  @Test func reviewsWhoseProgressDiffersOnlyInUpdatedAtOrAgentsAreEqual() throws {
-    let later = DocketReviewDecoding.docketJSON.replacingOccurrences(
-      of: "2026-11-04T10:05:00Z", with: "2026-11-04T10:06:00Z"
-    ).replacingOccurrences(of: #""agents": 2"#, with: #""agents": 3"#)
-
-    let second = try DocketClient.review(try #require(JSON.parse(later)))
-
-    #expect(second == (try decoded()))
-  }
-
-  @Test func aDecodedReviewSurvivesTheEventLog() throws {
-    let r = try decoded()
-
-    let f = facts([reviewEvent(r)])
-
-    #expect(f.docket.review == r)
+  @Test func aStartLimitThatIsSetWins() throws {
+    let c = try JSONCoding.decode(Config.self, from: #"{"docket": {"timeoutSeconds": 400, "startTimeoutSeconds": 30}}"#)
+    #expect(c.docket.timeoutSeconds == 400)
+    #expect(c.docket.startTimeoutSeconds == 30)
   }
 }
 
@@ -370,7 +320,7 @@ struct DocketVerdictCase: Sendable, CustomTestStringConvertible {
       closedEvent(6000),
     ]
     for cut in 1..<events.count {
-      try store.delete(session: row.id)
+      try store.delete(session: SessionRemoval(id: row.id, name: row.name))
       try store.save(row)
       for e in events[..<cut] { try store.append(e) }
       try Snapshots.refresh(store, row, build: "b1")

@@ -8,7 +8,14 @@ import AppKit
 enum BackgroundLaunch {
   /// A new hook that drives the app with no one watching belongs here. A hook that only chooses what to show, such
   /// as SB_SELECT, does not.
-  static let hooks = ["SB_SNAPSHOT", "SB_TERMINAL_TEST", "SB_DRAFT_TEST", "SB_SHELL_TEST", "SB_QUIT_FILE"]
+  static let hooks = [
+    "SB_SNAPSHOT", "SB_TERMINAL_TEST", "SB_DRAFT_TEST", "SB_SHELL_TEST", "SB_DROP_TEST", "SB_KEY_TEST", "SB_SLASH_TEST",
+    "SB_WAKE_TEST", "SB_QUIT_FILE",
+  ]
+
+  /// True when this launch runs hidden. The hidden window can sit under the user's pointer, so a view that reads the
+  /// pointer's position ignores it while this is true.
+  static let isRunning = applies(to: ProcessInfo.processInfo.environment)
 
   static func applies(to env: [String: String]) -> Bool {
     env["SB_TEST_VISIBLE"] != "1" && hooks.contains { env[$0] != nil }
@@ -32,9 +39,10 @@ enum BackgroundLaunch {
     }
   }
 
-  /// Leaves the menu bar item alone, because its window sits above the normal level.
+  /// Leaves the menu bar item alone, because its window sits above the normal level. A popover's window also sits
+  /// above it, but it is a child window of the window that presents it.
   static func hide(_ window: NSWindow) {
-    guard window.level == .normal, window.alphaValue != 0 else { return }
+    guard window.level == .normal || window.parent != nil, window.alphaValue != 0 else { return }
     window.alphaValue = 0
     window.ignoresMouseEvents = true
   }

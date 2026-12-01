@@ -8,6 +8,8 @@ struct PaneRow {
   var dead: Bool
   /// The number of terminals attached to the pane's tmux session.
   var clients: Int
+  /// The pid of the tmux server, which is the parent of every pane's process.
+  var server: Int = 0
 
   /// Reads the output of `list-panes -F` with `TerminalHost.paneFormat`. A
   /// field may be empty: tmux 3.8 prints no pid for a pane whose program
@@ -19,30 +21,47 @@ struct PaneRow {
       let f = line.split(separator: "\t", omittingEmptySubsequences: false)
       guard let name = f.first, !name.isEmpty else { continue }
       func field(_ i: Int) -> Substring { i < f.count ? f[i] : "" }
-      rows[String(name)] = PaneRow(pid: Int(field(1)) ?? 0, dead: field(2) == "1", clients: Int(field(3)) ?? 0)
+      rows[String(name)] = PaneRow(
+        pid: Int(field(1)) ?? 0, dead: field(2) == "1", clients: Int(field(3)) ?? 0, server: Int(field(4)) ?? 0)
     }
     return rows
   }
 }
 
-/// The terminal host: a private tmux server on $SB_HOME/tmux.sock. Each pane
-/// is a tmux session of its own, so two terminals can show a session's Claude
-/// pane and its shell at once.
+/// The terminal host: a private tmux server on $SB_HOME/tmux.sock, or on a remote host's ~/.sb/tmux.sock. Each
+/// pane is a tmux session of its own, so two terminals can show a session's Claude pane and its shell at once.
 final class TerminalHost {
   let tmux: String
   let socket: String
   let shell: String
-  private let conf: String
+  let conf: String
   private let baseEnv: [String: String]
+  /// The timeout of each tmux command, or nil for none.
+  private let timeout: Double?
+  /// The machine that the tmux server and its panes run on.
+  private let machine: any Machine
 
-  init(home: Home, config: Config) throws {
+  /// A tmux server on `machine`. Every path and the base environment name things on that machine. It writes no
+  /// config file and reads nothing from sbd's environment.
+  init(
+    tmux: String, socket: String, conf: String, shell: String, baseEnv: [String: String], timeout: Double?,
+    machine: any Machine
+  ) {
+    self.tmux = tmux
+    self.socket = socket
+    self.conf = conf
+    self.shell = shell
+    self.baseEnv = baseEnv
+    self.timeout = timeout
+    self.machine = machine
+  }
+
+  /// This Mac's tmux server. The tmux program's path, tmux.conf, and the panes' base environment come from this Mac.
+  convenience init(home: Home, config: Config, machine: any Machine) throws {
     guard let tmux = findExecutable(config.tmux ?? "tmux") else {
       throw APIError("can't find tmux. Install it with `brew install tmux`, or set \"tmux\" in \(home.config)")
     }
-    self.tmux = tmux
-    self.socket = home.tmuxSocket
-    self.shell = config.shell ?? TerminalHost.loginShell()
-    self.conf = home.tmuxConfig
+    let shell = config.shell ?? TerminalHost.loginShell()
     // tmux runs every pane with the server's environment. Starting it from a
     // short list keeps variables such as CLAUDECODE, which mark a child of
     // another Claude session, out of the sessions that sbd starts.
@@ -52,7 +71,9 @@ final class TerminalHost {
       if let value = env[key] { base[key] = value }
     }
     base["LANG"] = base["LANG"] ?? "en_US.UTF-8"
-    self.baseEnv = base
+    self.init(
+      tmux: tmux, socket: home.tmuxSocket, conf: home.tmuxConfig, shell: shell, baseEnv: base, timeout: nil,
+      machine: machine)
     try TerminalHost.configText.write(toFile: conf, atomically: true, encoding: .utf8)
     syncServer()
   }
@@ -70,13 +91,25 @@ final class TerminalHost {
       ["set-environment", "-g"] + (baseEnv[key].map { [key, $0] } ?? ["-u", key])
     }
     _ = try? run(Array(commands.joined(separator: [";"])))
+    enableHyperlinks()
   }
+
+  /// tmux reads tmux.conf only when its server starts, so a server that predates the hyperlinks feature never
+  /// reads it. This adds the feature to such a running server once. A client that attaches afterwards gets it.
+  private func enableHyperlinks() {
+    guard let features = try? run(["show-options", "-s", "terminal-features"]),
+      !features.contains(Self.hyperlinksFeature)
+    else { return }
+    _ = try? run(["set-option", "-s", "-a", "terminal-features", ",\(Self.hyperlinksFeature)"])
+  }
+
+  static let hyperlinksFeature = "xterm-256color:hyperlinks"
 
   /// The server's options. The panes have no status line, because the app
   /// draws its own window chrome. There is no prefix key, so Ctrl-B reaches
   /// Claude Code, and no key splits a pane or opens copy mode. focus-events
   /// and extended-keys pass focus reports and extended keys through to Claude
-  /// Code, as Ghostty does. A pane whose program exits keeps its last screen
+  /// Code, as Ghostty does. The hyperlinks feature passes a program's OSC 8 links to the app, which opens them. A pane whose program exits keeps its last screen
   /// until sbd starts it again.
   static let configText = """
     set -g status off
@@ -91,6 +124,7 @@ final class TerminalHost {
     set -s extended-keys on
     set -g default-terminal "xterm-256color"
     set -g set-clipboard on
+    set -as terminal-features ",\(hyperlinksFeature)"
 
     """
 
@@ -101,7 +135,7 @@ final class TerminalHost {
 
   @discardableResult
   func run(_ args: [String], input: Data? = nil) throws -> String {
-    let r = try runCommand(tmux, ["-S", socket, "-f", conf] + args, env: baseEnv, input: input)
+    let r = try machine.run(tmux, ["-S", socket, "-f", conf] + args, env: baseEnv, input: input, timeout: timeout)
     guard r.status == 0 else {
       throw APIError("tmux \(args.first ?? ""): \(r.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
     }
@@ -109,7 +143,7 @@ final class TerminalHost {
   }
 
   /// The format that `checkedPanes()` asks `list-panes` for, and `PaneRow.parse` reads.
-  static let paneFormat = "#{session_name}\t#{pane_pid}\t#{pane_dead}\t#{session_attached}"
+  static let paneFormat = "#{session_name}\t#{pane_pid}\t#{pane_dead}\t#{session_attached}\t#{pid}"
 
   /// Every pane on the server, keyed by its tmux session name. A missing
   /// server has no panes. It throws when tmux fails for any other reason,
@@ -129,8 +163,12 @@ final class TerminalHost {
   /// "No such file or directory", such as a missing config file, is not.
   static func isNoServer(_ error: Error) -> Bool {
     guard let error = error as? APIError, error.description.hasPrefix("tmux ") else { return false }
-    let text = error.description
-    return text.contains("no server running")
+    return saysNoServer(error.description)
+  }
+
+  /// Whether tmux's error text reports that no server runs.
+  static func saysNoServer(_ text: String) -> Bool {
+    text.contains("no server running")
       || (text.contains("error connecting to") && text.contains("No such file or directory"))
   }
 
@@ -167,17 +205,25 @@ final class TerminalHost {
   /// names from each terminal that attaches. `-E` keeps it from copying them
   /// from sbd's own client. This removes those names in `env` from the
   /// session again. A value that the session holds for one of them then came
-  /// from a terminal.
-  func create(_ name: String, cwd: String, env: [String: String], command: String? = nil) throws {
+  /// from a terminal. `deadMessage` is the line that the pane shows once its
+  /// command exits.
+  func create(
+    _ name: String, cwd: String, env: [String: String], command: String? = nil, deadMessage: String? = nil
+  ) throws {
     do {
+      // tmux writes the dead message into the pane when the command exits. A command that exits at once can
+      // beat a separate call, so the same tmux call sets it.
       try run(
         ["new-session", "-d", "-E", "-s", name, "-x", "200", "-y", "50", "-c", cwd] + envArgs(env)
-          + (command.map { [$0] } ?? []))
+          + (command.map { [$0] } ?? []) + (deadMessage.map { [";"] + deadMessageArgs(name, $0) } ?? []))
     } catch {
       guard TerminalHost.isDuplicateSession(error) else { throw error }
       // The pane exists, so sbd's list of panes was out of date. A running
       // pane stays as it is, and a dead one starts again.
-      if isDead(name) == true { try respawn(name, cwd: cwd, env: env, command: command) }
+      if isDead(name) == true {
+        if let deadMessage { try setDeadMessage(name, deadMessage) }
+        try respawn(name, cwd: cwd, env: env, command: command)
+      }
       return
     }
     let copied = try copiedFromTerminals()
@@ -220,7 +266,7 @@ final class TerminalHost {
     guard key == "SSH_AUTH_SOCK" else { return false }
     var path = Array(held.utf8.dropFirst(key.utf8.count + 1))
     if path.last == UInt8(ascii: "\n") { path.removeLast() }
-    return !FileManager.default.fileExists(atPath: String(decoding: path, as: UTF8.self))
+    return !machine.exists(String(decoding: path, as: UTF8.self))
   }
 
   /// The variables that tmux copies from each terminal that attaches.
@@ -234,11 +280,29 @@ final class TerminalHost {
 
   /// The line that a dead pane shows below its last screen.
   func setDeadMessage(_ name: String, _ message: String) throws {
-    try run(["set-option", "-p", "-t", "=\(name):", "remain-on-exit-format", message])
+    try run(deadMessageArgs(name, message))
+  }
+
+  /// The option is a tmux format.
+  /// tmux runs the command in `#(…)`.
+  /// The code doubles each `#`, so the message shows as written.
+  private func deadMessageArgs(_ name: String, _ message: String) -> [String] {
+    ["set-option", "-p", "-t", "=\(name):", "remain-on-exit-format", message.replacingOccurrences(of: "#", with: "##")]
   }
 
   func kill(_ name: String) {
     _ = try? run(["kill-session", "-t", "=\(name)"])
+  }
+
+  /// Closes the pane's tmux session. A session or a server that is already gone counts as closed. Any other
+  /// failure throws.
+  func close(_ name: String) throws {
+    do {
+      try run(["kill-session", "-t", "=\(name)"])
+    } catch let error
+      where TerminalHost.isNoServer(error) || "\(error)".hasPrefix("tmux kill-session: can't find session")
+    {
+    }
   }
 
   /// Pastes `text` with bracketed paste, then `attachments` as a paste of its
@@ -276,9 +340,37 @@ final class TerminalHost {
   }
 
   /// The visible screen as text, with wrapped lines joined. `history` adds
-  /// that many lines of scrollback above it.
-  func screen(_ name: String, history: Int = 0) throws -> String {
-    try run(["capture-pane", "-p", "-J"] + (history > 0 ? ["-S", "-\(history)"] : []) + ["-t", "=\(name):"])
+  /// that many lines of scrollback above it. `colors` keeps the colors as
+  /// SGR escape sequences, which `ClaudeScreen.promptIsEmpty` reads.
+  func screen(_ name: String, history: Int = 0, colors: Bool = false) throws -> String {
+    try run(Self.captureArgs(name, colors: colors, history: history))
+  }
+
+  /// The `capture-pane` arguments of the pane's screen. Here `-S` is the first line of scrollback, not the socket.
+  private static func captureArgs(_ name: String, colors: Bool, history: Int = 0) -> [String] {
+    ["capture-pane", "-p", "-J"] + (colors ? ["-e"] : []) + (history > 0 ? ["-S", "-\(history)"] : [])
+      + ["-t", "=\(name):"]
+  }
+
+  /// Prints the exit status of the command in `$@` and its output, with a NUL after each. An `x` ends the
+  /// output, so the shell keeps the newlines at the end of a screen.
+  private static let answeredScript = #"out=$("$@" 2>&1; s=$?; printf x; exit $s); printf '%s\0%s\0' "$?" "$out""#
+
+  /// The visible screen, read through `machine` in a form that shows tmux answered: tmux's exit status and
+  /// the screen, each ended by a NUL. It throws for any other output, which a capture that its timeout ended
+  /// gives, and for a capture that tmux refused.
+  func answeredScreen(_ name: String, colors: Bool = false, on machine: any Machine) throws -> String {
+    let capture = ["-S", socket, "-f", conf] + Self.captureArgs(name, colors: colors)
+    let r = try machine.run(
+      "/bin/sh", ["-c", Self.answeredScript, "sb", tmux] + capture, env: baseEnv, input: nil, timeout: timeout)
+    guard r.status == 0 else { throw APIError("the screen read of \(name) exited with status \(r.status)") }
+    let f = try RemoteSite.fields(Data(r.stdout.utf8), count: 2, of: "the screen read of \(name)")
+    guard f[1].hasSuffix("x") else { throw APIError("the screen read of \(name) is cut short") }
+    let output = String(f[1].dropLast())
+    guard f[0] == "0" else {
+      throw APIError("tmux capture-pane: \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
+    }
+    return output
   }
 
   /// The last `count` lines that the pane's program printed, without the

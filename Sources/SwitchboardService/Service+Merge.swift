@@ -11,16 +11,20 @@ extension Service {
   /// an optional `repository` name it by its open PR. After a merge, sbd
   /// resumes the session with a message. After an enqueue, sbd sets a queue
   /// wait that resumes the session when the PR merges. A failed command
-  /// records its error and fails the request. It changes nothing else.
+  /// records its error and fails the request. It changes nothing else. It
+  /// refuses a session that the removal job holds or whose files `rm` or
+  /// `cleanup` is removing.
   func mergeRequest(_ args: JSON) throws -> JSON {
     let (id, pr, method): (String, PullRequest?, MergeMethod) = try queue.sync {
       let id = try sessionByPR(args)
-      let e = entries[id]!
-      let verdict = Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState)
-      guard verdict.state == .readyToMerge, let pr = e.facts.pr else {
-        throw APIError("\(e.session.name) isn't ready to merge: \(verdict.reason)")
+      let name = entries[id]!.session.name
+      let (e, verdict): (Entry, Verdict)
+      switch mergeAdmission(id) {
+      case .busy(let refusal): throw refusal
+      case .notReady(let v): throw APIError("\(name) isn't ready to merge: \(v.reason)")
+      case .ready(let entry, let v): (e, verdict) = (entry, v)
       }
-      guard !merging.contains(id) else { throw APIError("#\(pr.number) is already merging") }
+      guard let pr = e.facts.pr else { throw APIError("\(name) isn't ready to merge: \(verdict.reason)") }
       let method = e.facts.mergeMethod
       if args["dismiss"]?.bool == true {
         try acknowledge(id, verdict)
@@ -39,6 +43,35 @@ extension Service {
       }
     }
     defer { queue.sync { _ = merging.remove(id) } }
+    _ = try landPR(id, pr: pr, method: method)
+    return try queue.sync { try JSON(encoding: summary(id)) }
+  }
+
+  /// Whether the session may start a merge.
+  enum MergeAdmission {
+    case busy(APIError)
+    case notReady(Verdict)
+    case ready(Entry, Verdict)
+  }
+
+  /// Checks in this order: the session is gone, being deleted, or already merging; it is not Ready to merge; it is
+  /// ready. The caller inserts a ready session in `merging`. It runs on the state queue.
+  func mergeAdmission(_ id: String) -> MergeAdmission {
+    guard let e = entries[id] else { return .busy(APIError("\(id) was removed")) }
+    if let refusal = beingDeletedRefusal(id) { return .busy(refusal) }
+    if merging.contains(id) {
+      return .busy(APIError("\(e.facts.pr.map { "#\($0.number)" } ?? e.session.name) is already merging"))
+    }
+    let verdict = Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState)
+    return verdict.state == .readyToMerge ? .ready(e, verdict) : .notReady(verdict)
+  }
+
+  /// Merges or enqueues the session's PR by `method` and records a `merge` event with the attempt.
+  ///
+  /// After a merge it resumes the session with a message. After an enqueue it sets a queue wait. A session marked
+  /// done gets neither. A failed command throws its error after the record. The caller must not hold the state
+  /// queue, because the gh command runs outside it.
+  func landPR(_ id: String, pr: PullRequest, method: MergeMethod) throws -> MergeAttempt {
     let error = method == .trunk ? runTrunkEnqueue(pr) : runMerge(pr)
     return try queue.sync {
       let landed: MergeAttempt.Result = method.enqueues ? .enqueued : .merged
@@ -49,10 +82,10 @@ extension Service {
         if method.enqueues {
           try waitForQueue(id, pr)
         } else {
-          _ = try send(id, "PR #\(pr.number) merged; finish the post-merge steps", byUser: false)
+          _ = try send(id, "PR #\(pr.number) merged; finish the post-merge steps", by: .sbd, trigger: .merge)
         }
       }
-      return try JSON(encoding: summary(id))
+      return attempt
     }
   }
 
@@ -64,7 +97,7 @@ extension Service {
       "session": .string(id), "kind": .string(Wait.Kind.queue.rawValue), "target": .string("\(pr.repo)#\(pr.number)"),
       "note": "enqueued; once it merges, finish the post-merge steps", "by": .string(Author.you.rawValue),
     ]
-    _ = try waitRequest("wait", args)
+    _ = try waitRequest("wait", args, caller: .inProcess)
   }
 
   /// The session that `session` names, or the one whose open PR has the
@@ -82,7 +115,7 @@ extension Service {
       if matches.isEmpty { throw APIError("no session has an open PR \(ref)") }
       throw APIError(
         "\(matches.count) sessions have an open PR \(ref), so name one: "
-          + matches.map { "\($0.name) (\($0.id))" }.joined(separator: ", "))
+          + matches.map(\.mention).joined(separator: ", "))
     }
     return matches[0].id
   }
@@ -103,27 +136,5 @@ extension Service {
     ghError(
       ["pr", "comment", String(pr.number), "--repo", pr.repo, "--body", "/trunk merge"],
       timeout: Service.mergeTimeoutSeconds)
-  }
-
-  /// Runs gh and returns its error, or nil when it exited 0.
-  func ghError(_ args: [String], timeout: TimeInterval) -> String? {
-    do {
-      _ = try runGh(args, timeout: timeout)
-      return nil
-    } catch {
-      return "\(error)"
-    }
-  }
-
-  /// Runs gh and returns its stdout. A non-zero exit throws gh's error, or
-  /// its exit status when it printed nothing.
-  func runGh(_ args: [String], timeout: TimeInterval) throws -> String {
-    guard let gh = findExecutable(config.github.gh) else { throw APIError("can't find \(config.github.gh)") }
-    let r = try runCommand(gh, args, timeout: timeout)
-    guard r.status == 0 else {
-      let text = [r.stderr, r.stdout].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
-      throw APIError(text ?? "gh \(args.prefix(2).joined(separator: " ")) exited with status \(r.status)")
-    }
-    return r.stdout
   }
 }

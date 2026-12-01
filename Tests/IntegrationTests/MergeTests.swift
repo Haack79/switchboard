@@ -4,14 +4,19 @@ import Testing
 
 extension Instance {
   /// A private sbd whose poller asks `github`, with Fixtures/gh-merge-stub as
-  /// its gh. Polls run only when a test asks.
-  static func withMergeStub(_ github: FakeGitHub) throws -> Instance {
-    try Instance(config: [
+  /// its gh. Polls run only when a test asks. `mergeRepos` sets
+  /// `operator.mergeRepos` in config.json, and nil leaves the key out. `accounts` are the Claude config folders that
+  /// `Instance` creates. `extra` replaces top-level keys of config.json.
+  static func withMergeStub(
+    _ github: FakeGitHub, mergeRepos: [String]? = nil, accounts: [String] = [], config extra: [String: JSON] = [:]
+  ) throws -> Instance {
+    var config: [String: JSON] = [
       "github": [
         "gh": .string("\(FakeGitHub.fixtures)/gh-merge-stub"), "url": .string(github.url), "pollSeconds": 0,
-      ],
-      "tickSeconds": 1,
-    ])
+      ]
+    ]
+    if let mergeRepos { config["operator"] = ["mergeRepos": .array(mergeRepos.map(JSON.string))] }
+    return try Instance(accounts: accounts, config: config.merging(extra) { $1 })
   }
 
   /// The arguments of each gh call that the stub ran and that starts with
@@ -52,7 +57,9 @@ extension Instance {
     return s
   }
 
-  func head(_ github: FakeGitHub) -> String { github.pr(MergeTests.number)["headRefOid"]!.string! }
+  func head(_ github: FakeGitHub, _ number: Int = MergeTests.number) -> String {
+    github.pr(number)["headRefOid"]!.string!
+  }
 
   @Test func readyPRShowsReadyToMerge() throws {
     let github = try FakeGitHub()
@@ -180,7 +187,7 @@ extension Instance {
     try writer.close()
     merge.waitUntilExit()
     #expect(removed.status != 0)
-    #expect(removed.stderr.contains("is merging its PR"))
+    #expect(removed.stderr.contains("\(s.name) (\(s.id)) is merging its PR"), Comment(rawValue: removed.stderr))
     #expect(merge.terminationStatus == 0)
     #expect(try sbd.get(s.id).id == s.id)
   }
@@ -196,9 +203,9 @@ extension Instance {
     let r = try sbd.run(["merge", s.id])
 
     #expect(got["state"]?.string != "ready_to_merge")
-    #expect(got["reason"]?.string == "rebase; #18303 conflicts with main")
+    #expect(got["reason"]?.string == "merge main in; #18303 conflicts with main")
     #expect(r.status != 0)
-    #expect(r.stderr.contains("rebase; #18303 conflicts with main"))
+    #expect(r.stderr.contains("merge main in; #18303 conflicts with main"))
     #expect(sbd.ghMerges().isEmpty)
   }
 
@@ -214,6 +221,24 @@ extension Instance {
 
     #expect(state != "ready_to_merge")
     #expect(r.status != 0)
+    #expect(sbd.ghMerges().isEmpty)
+  }
+
+  /// The fixture's base query has no `baseRef` for #18303, so the poller
+  /// reads no merged base for the `release` base.
+  @Test func approvedPROnANonDefaultBaseSaysWhatBlocksTheMerge() throws {
+    let github = try FakeGitHub()
+    github.change(MergeTests.number) { $0["baseRefName"] = "release" }
+    let sbd = try Instance.withMergeStub(github)
+    let s = try readySession(sbd)
+
+    let got = try sbd.get(s.id)
+    let r = try sbd.run(["merge", s.id])
+
+    #expect(got.state == .needsYou)
+    #expect(got.reason == "#18303 targets release, not main; approved by stamphog")
+    #expect(r.status != 0)
+    #expect(r.stderr.contains("#18303 targets release, not main; approved by stamphog"))
     #expect(sbd.ghMerges().isEmpty)
   }
 
@@ -383,17 +408,17 @@ extension Instance {
     #expect(got["acknowledged"]?.bool == true)
   }
 
-  @Test func mergeByAPRNumberThatTwoSessionsShareIsRefused() throws {
+  @Test func mergeByAPRNumberGoesToTheSessionThatOwnsIt() throws {
     let github = try FakeGitHub()
     let sbd = try Instance.withMergeStub(github)
-    _ = try sbd.session(in: MergeTests.charts, branch: MergeTests.branch, folder: "one")
+    _ = try readySession(sbd)
     _ = try sbd.session(in: MergeTests.charts, branch: MergeTests.branch, folder: "two")
     try sbd.poll()
 
-    let r = try sbd.run(["merge", "18303"])
+    try sbd.sb("merge", "18303")
 
-    #expect(r.status != 0)
-    #expect(sbd.ghMerges().isEmpty)
+    #expect(
+      sbd.ghMerges() == ["pr merge 18303 --repo PostHog/charts --merge --match-head-commit \(head(github))"])
   }
 
   /// The second PR has #18303's number in another repository.

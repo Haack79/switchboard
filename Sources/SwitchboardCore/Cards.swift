@@ -1,14 +1,21 @@
 import Foundation
 
 /// A permission prompt or a question that the main session waits on, or a
-/// group message that it asked for, which the user can answer without
-/// opening the session.
+/// group message, MCP servers, or a script schedule that it asked for, which the user can answer
+/// without opening the session.
 public struct Card: Codable, Equatable, Sendable, Identifiable {
   public enum Kind: String, Codable, Sendable {
     case permission
     case question
     /// A message to several sessions, which waits for the user to send or cancel it.
     case send
+    /// Claude Code's workspace trust dialog, which shows before claude starts
+    /// in a folder that its account does not trust.
+    case trust
+    /// MCP servers that a Manager conversation asked for, which wait for the user to allow or deny them.
+    case mcp
+    /// A script schedule that a session proposed, which waits for the user to allow or deny it.
+    case script
   }
 
   /// The id of the PermissionRequest event that opened the card.
@@ -31,9 +38,20 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
   public var hookClosed: Bool
   /// The message of a `send` card. Other kinds have none.
   public var send: GroupMessage?
+  /// The request of an `mcp` card. Other kinds have none.
+  public var mcpRequest: MCPServerRequest?
+  /// The proposal of a `script` card. Other kinds have none. It lives on the heap, because sbd evaluates cards on
+  /// server threads with small stacks.
+  public var scriptProposal: Box<ScriptProposal>?
   /// The session's permission mode when the PermissionRequest arrived, such
   /// as `default` or `auto`.
   public var permissionMode: String?
+  /// The session's cwd when the PermissionRequest arrived. A file tool's
+  /// dialog shows its path relative to it.
+  public var cwd: String?
+  /// The PermissionRequest's `permission_suggestions`, which an always-allow
+  /// sends back unchanged as `updatedPermissions`.
+  public var permissionSuggestions: JSON?
 
   /// How long a PermissionRequest hook waits for its card's answer before
   /// Claude Code closes it.
@@ -57,29 +75,88 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
     hookClosed = false
     send = nil
     permissionMode = event.data["permission_mode"]?.string
+    cwd = event.data["cwd"]?.string
+    permissionSuggestions = event.data["permission_suggestions"].flatMap { $0 == .null ? nil : $0 }
   }
 
-  /// Whether an allow can also switch the session to auto mode: a permission
-  /// card from manual or acceptEdits mode whose hook still waits. The hook's
-  /// answer switches the mode. A typed answer can't, because the dialog's
-  /// item differs per tool and only Bash's was captured.
-  public var offersAutoMode: Bool { autoModeRefusal == nil }
+  /// The card that an sbd event opens for a request that waits for the user's decision. It has none of a permission
+  /// prompt's fields, and the caller sets the request.
+  init(decision event: Event, kind: Kind, tool: String, summary: String) {
+    id = event.id
+    session = event.session
+    self.kind = kind
+    self.tool = tool
+    self.summary = summary
+    input = [:]
+    questions = []
+    since = event.t
+    deferred = false
+    hookClosed = false
+  }
 
-  /// The refusal of an auto mode allow once the card's hook is gone.
-  public var hookClosedRefusal: String { "card \(id)'s hook closed, so sbd can't switch the mode" }
+  /// Whether an allow can also apply the extra. Auto mode needs a permission
+  /// card from manual or acceptEdits mode whose hook still waits. Always needs
+  /// a permission card whose hook still waits and whose suggestions
+  /// `AlwaysAllow.describe` can describe.
+  public func offers(_ extra: AllowExtra) -> Bool { refusal(extra) == nil }
 
-  /// Why an allow can't switch the session to auto mode, or nil when it can.
-  public var autoModeRefusal: String? {
+  /// The extras that an allow of this card can apply.
+  public var offeredExtras: [AllowExtra] { AllowExtra.allCases.filter(offers) }
+
+  /// The refusal of the extra once the card's hook is gone.
+  public func hookClosedRefusal(_ extra: AllowExtra) -> String {
+    "card \(id)'s hook closed, so sbd can't \(extra.hookClosedVerb)"
+  }
+
+  /// Why an allow can't apply the extra, or nil when it can. `sessionName`, when given, names the session in
+  /// the text.
+  public func refusal(_ extra: AllowExtra, sessionName: String? = nil) -> String? {
     guard kind == .permission else { return "card \(id) isn't a permission prompt" }
-    if hookClosed { return hookClosedRefusal }
-    guard let mode = permissionMode else { return "card \(id)'s hook didn't report the permission mode" }
-    if PermissionMode.offeringAutoMode.contains(mode) { return nil }
-    return mode == PermissionMode.auto ? "\(session) is already in auto mode" : "card \(id) came from \(mode) mode"
+    if hookClosed { return hookClosedRefusal(extra) }
+    switch extra {
+    case .autoMode:
+      guard let mode = permissionMode else { return "card \(id)'s hook didn't report the permission mode" }
+      if PermissionMode.offeringAutoMode.contains(mode) { return nil }
+      let named = sessionName.map { sessionMention(name: $0, id: session) } ?? session
+      return mode == PermissionMode.auto ? "\(named) is already in auto mode" : "card \(id) came from \(mode) mode"
+    case .always:
+      if permissionSuggestions == nil || permissionSuggestions == [] {
+        return "card \(id)'s request offered no always-allow rule"
+      }
+      if AlwaysAllow.describe(permissionSuggestions) == nil {
+        return "card \(id)'s always-allow rule is one Switchboard can't describe, so sbd won't apply it"
+      }
+      return nil
+    }
+  }
+
+  /// The permission updates that the hook's allow sends for the extra.
+  public func permissions(_ extra: AllowExtra) -> [JSON] {
+    switch extra {
+    case .autoMode: [["type": "setMode", "mode": .string(PermissionMode.auto), "destination": "session"]]
+    case .always: permissionSuggestions?.array ?? []
+    }
+  }
+
+  /// What the card tells the user before they allow with the extra, or nil
+  /// when the card can't say what the extra does.
+  public func note(_ extra: AllowExtra) -> String? {
+    switch extra {
+    case .autoMode: PermissionMode.autoModeNote
+    case .always: AlwaysAllow.describe(permissionSuggestions)
+    }
   }
 
   /// Whether the card stays when its turn ends or its hook goes away: a
-  /// deferred question, or a group message, which only a decision closes.
-  public var outlivesTurn: Bool { deferred || kind == .send }
+  /// deferred question, a group message, an MCP server request, or a script proposal, which only
+  /// a decision closes. A trust card stays until claude starts or the trust
+  /// is answered.
+  public var outlivesTurn: Bool {
+    switch kind {
+    case .send, .trust, .mcp, .script: true
+    case .permission, .question: deferred
+    }
+  }
 
   /// What the user does with the card, in the words of the session's attention reason.
   public var reason: String {
@@ -87,16 +164,23 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
     case .permission: "approve \(summary)"
     case .question: "answer: \(summary)"
     case .send: "confirm \(summary)"
+    case .trust: "trust the folder \((summary as NSString).abbreviatingWithTildeInPath)"
+    case .mcp: summary
+    case .script: "approve a script: \(summary)"
     }
   }
 
-  /// Whether sbd can find the card's dialog on the screen: a question's, or
-  /// a Bash command's. Claude Code 2.1.317's dialogs for other tools weren't
-  /// captured.
+  /// Whether sbd can find the card's dialog on the screen: a question's, a
+  /// Bash command's, or an Edit, Write, or Read call's that `FileCall` can
+  /// match. Claude Code 2.1.322's dialogs for other tools weren't captured.
   public var findable: Bool {
-    kind == .question
-      ? !marks.isEmpty
-      : tool == "Bash" && input["command"]?.string?.contains(where: { !$0.isWhitespace }) == true
+    switch kind {
+    case .question: !marks.isEmpty
+    case .permission:
+      FileCall(self) != nil
+        || tool == "Bash" && input["command"]?.string?.contains(where: { !$0.isWhitespace }) == true
+    case .send, .trust, .mcp, .script: false
+    }
   }
 
   /// The texts that identify a question card's dialog on the screen, each cut
@@ -113,6 +197,18 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
     if let command = input["command"]?.string { return command }
     return input.prettyText
   }
+
+  /// The part of the input that the app draws as Markdown, such as ExitPlanMode's plan.
+  public var markdown: String? { Self.markdown(tool: tool, input: input) }
+
+  /// The input field that holds Markdown: ExitPlanMode's plan. It is nil for
+  /// every other tool and when the field is missing, empty, or not a string.
+  public static func markdown(tool: String, input: JSON) -> String? {
+    guard let field = markdownField(tool), let text = input[field]?.string, !text.isEmpty else { return nil }
+    return text
+  }
+
+  static func markdownField(_ tool: String) -> String? { tool == "ExitPlanMode" ? "plan" : nil }
 
   /// The card with the given id, or the session's only card. A session with
   /// several cards needs the id, so an answer never reaches the wrong one.
@@ -208,8 +304,8 @@ public struct Question: Codable, Equatable, Sendable {
 
 /// A held PermissionRequest's answer.
 public enum Decision: Equatable, Sendable {
-  /// With `autoMode`, the allow also switches the session to auto mode.
-  case allow(updatedInput: JSON?, autoMode: Bool = false)
+  /// Claude Code applies `permissions`, such as a switch to auto mode, with the allow.
+  case allow(updatedInput: JSON?, permissions: [JSON] = [])
   /// Claude reads the message and goes on. Without a message, the turn stops,
   /// as No does in the terminal.
   case deny(message: String?)
@@ -218,12 +314,10 @@ public enum Decision: Equatable, Sendable {
   public var hookOutput: JSON {
     var decision: [String: JSON]
     switch self {
-    case .allow(let input, let autoMode):
+    case .allow(let input, let permissions):
       decision = ["behavior": "allow"]
       if let input { decision["updatedInput"] = input }
-      if autoMode {
-        decision["updatedPermissions"] = [["type": "setMode", "mode": .string(PermissionMode.auto), "destination": "session"]]
-      }
+      if !permissions.isEmpty { decision["updatedPermissions"] = .array(permissions) }
     case .deny(let message?):
       decision = ["behavior": "deny", "message": .string(message)]
     case .deny(nil):
@@ -233,26 +327,114 @@ public enum Decision: Equatable, Sendable {
   }
 }
 
+extension Card {
+  /// The card for Claude Code's trust dialog, from a `trust_dialog` event. Its
+  /// summary and cwd are the folder that the dialog shows. Its input holds
+  /// the prompt that the launch carried, which Exit keeps for the next start.
+  init(trustDialog event: Event) {
+    let folder = event.data["folder"]?.string ?? ""
+    id = event.id
+    session = event.session
+    kind = .trust
+    tool = "trust"
+    summary = folder
+    input = event.data["prompt"]?.string.map { ["prompt": .string($0)] } ?? [:]
+    questions = []
+    since = event.t
+    deferred = false
+    hookClosed = false
+    send = nil
+    cwd = folder
+  }
+}
+
+/// Why a card left while Claude Code's prompt for it stayed open.
+public enum CardGone: Codable, Equatable, Sendable {
+  /// The card's hook closed, and sbd can't find its dialog on the screen.
+  case unreadable
+  /// `DialogWatch` saw the dialog leave without Yes or a pick.
+  case dialogLeft
+  /// The dialog of a card whose hook had closed left the screen. Without the
+  /// hook, sbd can't tell Yes in the terminal from No or Escape.
+  case dialogLeftAfterHookClosed
+}
+
 extension SessionFacts {
+  /// The open card for Claude Code's trust dialog.
+  public var trustCard: Card? { cards.first { $0.kind == .trust } }
+
+  /// Whether the session waits on a prompt that only the user can answer, as `Triage.hasBlockingPrompt` decides.
+  public var hasBlockingPrompt: Bool {
+    Triage.hasBlockingPrompt(cards: cards, openPrompt: openPermission != nil || openQuestion != nil)
+  }
+
+  /// Why the open prompt has no card, which the Inbox item says in its
+  /// summary. It is nil while the session has a card or no open prompt.
+  public var cardlessPromptReason: String? {
+    guard cards.isEmpty, openPermission != nil || openQuestion != nil else { return nil }
+    if openPermission?.tool == Attention.notificationPromptTool {
+      return "Claude Code didn't send Switchboard this prompt's tool call, so Switchboard has no card for it. "
+        + "Answer it in the terminal."
+    }
+    switch cardGone {
+    case .unreadable:
+      return "Claude Code stopped waiting on Switchboard for this prompt. That happens when sbd restarts, when the "
+        + "request times out, or when the prompt is answered in the terminal. Switchboard can't read this tool's "
+        + "dialog on the screen. If the dialog still shows, answer it in the terminal."
+    case .dialogLeft:
+      return "The dialog left the terminal without an answer from Switchboard, as No or Escape in the terminal does. "
+        + "Open the Terminal to see where the session stands."
+    case .dialogLeftAfterHookClosed:
+      return "The dialog left the terminal after Claude Code stopped waiting on Switchboard, so Switchboard can't "
+        + "tell whether it was allowed. Open the Terminal to see where the session stands."
+    case nil:
+      return "Switchboard has no card for this prompt. Answer it in the terminal."
+    }
+  }
+
   /// Opens, closes, and defers cards. The table in the answer cards plan
   /// lists what each event does.
   mutating func applyCards(_ event: Event, userPrompt: Bool) {
+    // A cause explains only the prompt that lost its card.
+    defer { if openPermission == nil && openQuestion == nil { cardGone = nil } }
     let d = event.data
     let tool = d["tool_name"]?.string ?? ""
     let card = d["card"]?.int.flatMap { id in cards.firstIndex { $0.id == Int64(id) } }
     switch event.kind {
     case "PermissionRequest" where !event.fromSubagent:
       cards.append(Card(event))
+      cardGone = nil
     case "send_pending":
       if let card = Card(groupMessage: event) { cards.append(card) }
     case "send_decided":
-      guard let card else { return }
+      guard let card, cards[card].kind == .send else { return }
       cards.remove(at: card)
+    case "mcp_decided":
+      guard let card, cards[card].kind == .mcp else { return }
+      cards.remove(at: card)
+    case "mcp_request":
+      if let card = Card(mcpRequest: event) { cards.append(card) }
+    case "script_proposed":
+      if let card = Card(scriptProposal: event) { cards.append(card) }
+    case "script_decided":
+      guard let card, cards[card].kind == .script else { return }
+      cards.remove(at: card)
+    case "trust_closed":
+      exitedAtTrust = true
+      promptOnItsWaySince = nil
+      if let card { cards.remove(at: card) }
+    case "trust_dialog":
+      trustLaunch = d["launch"]?.int.map(Int64.init)
+      if trustCard == nil { cards.append(Card(trustDialog: event)) }
+    case "SessionStart":
+      cards.removeAll { $0.kind == .trust }
     case "PostToolUse" where !event.fromSubagent, "PostToolUseFailure" where !event.fromSubagent:
       cards.removeAll { !$0.outlivesTurn && $0.isCall(tool, d["tool_input"]) }
     case "answered":
       guard let card else { return }
       let answered = cards.remove(at: card)
+      // A trust card's deny is Exit, which `trust_closed` records.
+      if answered.kind == .trust { return }
       closePrompt(answered)
       // Claude Code sends no hook after the Escape that sbd typed.
       if d["interrupted"]?.bool == true {
@@ -271,20 +453,19 @@ extension SessionFacts {
       closePrompt(cards[card])
     case "card_closed":
       // A hook that timed out closes too. Claude Code's dialog then stays
-      // open, so the prompt stays open. A card that sbd can find on the
-      // screen stays until its dialog leaves. sbd answers it by typing.
+      // open, so the prompt stays open.
       guard let card else { return }
-      if !cards[card].findable {
-        cards.remove(at: card)
-      } else {
-        cards[card].hookClosed = true
-      }
+      closeHook(at: card)
     case "dialog_closed":
       // Only Yes or a pick leaves the hook open, so the call runs. No and
       // Escape leave the prompt open until the turn ends.
       guard let card else { return }
       let closed = cards.remove(at: card)
-      if d["allowed"]?.bool == true { closePrompt(closed) }
+      if d["allowed"]?.bool == true {
+        closePrompt(closed)
+      } else {
+        cardGone = closed.hookClosed ? .dialogLeftAfterHookClosed : .dialogLeft
+      }
     case "Stop", "StopFailure", "SessionEnd", "stopped", "exited", "idle",
       "Notification" where d["notification_type"]?.string == "idle_prompt":
       cards.removeAll { !$0.outlivesTurn }
@@ -296,16 +477,30 @@ extension SessionFacts {
     }
   }
 
+  /// Marks the hook of the card at the index closed. A card that sbd can find
+  /// on the screen stays until its dialog leaves. sbd answers it by typing.
+  /// Any other card is removed.
+  mutating func closeHook(at index: Int) {
+    if cards[index].findable {
+      cards[index].hookClosed = true
+    } else {
+      cards.remove(at: index)
+      // A restart closes hooks outside `applyCards`, so this checks the open prompt itself.
+      if openPermission != nil || openQuestion != nil { cardGone = .unreadable }
+    }
+  }
+
   /// Whether the event is a prompt that the user wrote, not a subagent's
-  /// result or a message that sbd sent on its own. A wait's outcome and the
-  /// answer to a deferred card are such messages. This remembers each one
-  /// from its `sent` event and forgets it when claude reports it.
+  /// result, a message from another session, or a message that sbd sent on
+  /// its own. A wait's outcome and the answer to a deferred card are sbd's
+  /// own messages. This remembers each one from its `sent` event and forgets
+  /// it when claude reports it.
   mutating func isUserPrompt(_ event: Event) -> Bool {
     let text = event.data[event.kind == "sent" ? "text" : "prompt"]?.string ?? ""
     switch event.kind {
     case "sent" where event.data["by"]?.string == "sbd":
       sbdMessages.append(text)
-    case "UserPromptSubmit" where !Attention.isSubagentResult(text):
+    case "UserPromptSubmit" where !Attention.isSubagentResult(text) && !Attention.isPeerMessage(text):
       guard let i = sbdMessages.firstIndex(of: text) else { return true }
       sbdMessages.remove(at: i)
     default:
@@ -327,8 +522,22 @@ extension StringProtocol {
   /// The text with each control character but tab shown as an escape, so
   /// that printed text can't move the cursor or erase what a terminal shows.
   public var printable: String {
-    unicodeScalars.map {
-      $0.properties.generalCategory == .control && $0 != "\t" ? "\\u{\(String($0.value, radix: 16))}" : String($0)
-    }.joined()
+    func escapes(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.generalCategory == .control && scalar != "\t" }
+    guard unicodeScalars.contains(where: escapes) else { return String(self) }
+    var scalars = String.UnicodeScalarView()
+    scalars.reserveCapacity(utf8.count)
+    for scalar in unicodeScalars {
+      if escapes(scalar) {
+        scalars.append(contentsOf: "\\u{\(String(scalar.value, radix: 16))}".unicodeScalars)
+      } else {
+        scalars.append(scalar)
+      }
+    }
+    return String(scalars)
+  }
+
+  /// Each line of the text made `printable`, so newlines stay.
+  public var printableLines: String {
+    split(separator: "\n", omittingEmptySubsequences: false).map(\.printable).joined(separator: "\n")
   }
 }

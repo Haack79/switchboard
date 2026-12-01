@@ -11,10 +11,11 @@ extension Service {
         throw APIError("group add needs a name")
       }
       let ids = try sessionRefs(args)
-      let notes = try args["note"].map { try [makeNote($0.string, by: args["by"]?.string, after: [])] } ?? []
+      let notes = try args["note"].map { try [groupNote($0.string, args, after: [])] } ?? []
       let description = try SessionGroup.cleanDescription(args["description"]?.string)
+      let by = try Author(parsing: args["by"]?.string)
       try refuseUngroupable(ids)
-      let id = try createGroup(name, description: description, notes: notes).id
+      let id = try createGroup(name, description: description, by: by, notes: notes).id
       try place(ids, in: id)
       return try JSON(encoding: groupSummary(id))
     case "group-rm":
@@ -29,22 +30,84 @@ extension Service {
       guard !ids.isEmpty else { throw APIError("group move needs a session") }
       let group = args["ungrouped"]?.bool == true ? nil : try lookupGroup(args)
       try place(ids, in: group)
-      return try JSON(encoding: ids.map { summary($0) })
+      let watched = watchedSlackKeys(now: nowMs())
+      return try JSON(encoding: ids.map { summary($0, watchedSlack: watched) })
     case "group-note":
-      let id = try lookupGroup(args)
-      var group = groups[id]!
-      group.notes.append(try makeNote(args["text"]?.string, by: args["by"]?.string, after: group.notes))
-      try saveGroup(group)
-      return try JSON(encoding: groupSummary(id))
+      return try updateGroup(args) { group in
+        group.notes.append(try groupNote(args["text"]?.string, args, after: group.notes))
+      }
     case "group-describe":
+      return try updateGroup(args) { group in
+        let clear = args["clear"]?.bool == true
+        guard clear || args["text"]?.string != nil else { throw APIError("group describe needs text, or clear") }
+        group.describe(
+          clear ? nil : try SessionGroup.cleanDescription(args["text"]?.string),
+          by: try Author(parsing: args["by"]?.string))
+      }
+    case "group-link-add":
+      let by = try Author(parsing: args["by"]?.string)
+      return try updateGroup(args) { group in
+        let url = try ExternalLink.cleanURL(args["url"]?.string)
+        if by == .claude {
+          guard ArtifactLink.normalized(url) != nil else {
+            throw APIError(
+              "Claude can add only a claude.ai artifact link to a group, and a command that runs inside a session "
+                + "counts as Claude's. Ask the user to run sb group link add from a terminal outside the sessions")
+          }
+          // A link's title reaches other sessions as text. Claude's link therefore has its URL as its title.
+          guard args["title"]?.string == nil else {
+            throw APIError("Claude can't title a link: its title is its URL. Add it without a title")
+          }
+        }
+        let title = try ExternalLink.cleanTitle(args["title"]?.string, url: url)
+        guard group.addLink(ExternalLink(id: shortId("l"), title: title, url: url, by: LinkAuthor(by), t: nowMs()))
+        else {
+          throw APIError("\(group.name) already has a link to \(url)")
+        }
+      }
+    case "group-link-rm":
+      let by = try Author(parsing: args["by"]?.string)
+      return try updateGroup(args) { group in
+        let linkId = args["link"]?.string ?? ""
+        guard let link = group.links?.first(where: { $0.id == linkId }) else {
+          throw APIError("\(group.name) has no link \(linkId)")
+        }
+        guard by == .you || link.by == .claude else {
+          throw APIError(
+            "Only you can remove a link you added, and a command that runs inside a session counts as Claude's. "
+              + "Ask the user to run sb group link rm from a terminal outside the sessions")
+        }
+        _ = group.removeLink(id: linkId)
+      }
+    case "group-account":
+      // Without an account or clear, it answers with the group unchanged.
       let id = try lookupGroup(args)
-      let clear = args["clear"]?.bool == true
-      guard clear || args["text"]?.string != nil else { throw APIError("group describe needs text, or clear") }
       var group = groups[id]!
-      group.description = clear ? nil : try SessionGroup.cleanDescription(args["text"]?.string)
-      try saveGroup(group)
+      if args["clear"]?.bool == true {
+        group.account = nil
+        try saveGroup(group)
+      } else if let ref = args["account"]?.string {
+        guard !ref.isEmpty else { throw APIError("name an account") }
+        if let remote = entries.values.map(\.session).first(where: { $0.group == id && $0.host != nil }) {
+          throw APIError(
+            "\(remote.id) of the group is on \(remote.host!): it runs under the Claude login of \(remote.host!). Move it out of the group first"
+          )
+        }
+        group.account = try resolveClaudeAccount(ref).folder
+        try saveGroup(group)
+        logLine("the group \(id) runs its sessions under \(group.account!)")
+      }
       return try JSON(encoding: groupSummary(id))
     case "group-suggest":
+      let declinedGroupSuggestions = { DeclinedSuggestions.groupSuggestionIDs(try self.store.declinedSuggestions()) }
+      if args["declined"]?.bool == true { return try JSON(encoding: declinedGroupSuggestions()) }
+      if let id = args["undecline"]?.string {
+        guard try declinedGroupSuggestions().contains(id) else {
+          throw APIError("no declined suggestion \(id). List them with: sb group suggest --declined")
+        }
+        try store.removeDeclined([id])
+        return ["undeclined": .string(id)]
+      }
       let suggestions = try groupSuggestions()
       let accept = args["accept"]?.string
       guard let id = accept ?? args["decline"]?.string else { return try JSON(encoding: suggestions) }
@@ -63,17 +126,17 @@ extension Service {
     }
   }
 
-  /// The group of the session that starts a new one, or nil without a parent.
+  /// The group of the session that `id` names, or nil without one.
   /// A chat's group is the one it manages, while that group exists.
-  func groupOfParent(_ parent: String?) -> String? {
-    guard let session = parent.flatMap({ entries[$0]?.session }) else { return nil }
+  func groupOf(_ id: String?) -> String? {
+    guard let session = id.flatMap({ entries[$0]?.session }) else { return nil }
     if let chat = session.chat { return groups[chat] == nil ? nil : chat }
     return session.group
   }
 
   /// The group that a new session joins: the one that `ref` names, else its parent's.
   func groupOfNew(_ ref: String?, parent: String?) throws -> String? {
-    guard let ref else { return groupOfParent(parent) }
+    guard let ref else { return groupOf(parent) }
     return try lookupGroup(["group": .string(ref)])
   }
 
@@ -87,13 +150,23 @@ extension Service {
     try (args["sessions"]?.array ?? []).compactMap(\.string).map { try lookup(["session": .string($0)]) }
   }
 
+  /// A note with the request's `by` and `kind`. It throws for a to-do, which a group can't have.
+  private func groupNote(_ text: String?, _ args: JSON, after notes: [Note]) throws -> Note {
+    let note = try makeNote(text, by: args["by"]?.string, kind: args["kind"]?.string, after: notes)
+    guard note.kind != .todo else { throw APIError("To-dos belong on sessions, not groups.") }
+    return note
+  }
+
   /// Refuses a name that another group has. A name then finds one group.
-  private func createGroup(_ name: String, description: String? = nil, notes: [Note] = []) throws -> SessionGroup {
+  private func createGroup(_ name: String, description: String? = nil, by: Author? = nil, notes: [Note] = []) throws
+    -> SessionGroup
+  {
     if groups.values.contains(where: { $0.name == name }) { throw APIError("a group named \(name) exists") }
     // A removed group's chat keeps the group's id, so a new group never takes that id.
     let taken = Set(groups.keys).union(entries.values.compactMap(\.session.chat))
     let group = SessionGroup(
-      id: shortId("g", taken: taken), name: name, description: description, notes: notes, created: nowMs())
+      id: shortId("g", taken: taken), name: name, description: description, descriptionBy: by, notes: notes,
+      created: nowMs())
     try saveGroup(group)
     return group
   }
@@ -113,12 +186,36 @@ extension Service {
     }
   }
 
-  /// Deletes the group, detaches its plans, and marks its chat done.
+  /// Applies `change` to the request's group, saves the group, and answers with its summary. A throw from `change`
+  /// saves nothing.
+  private func updateGroup(_ args: JSON, _ change: (inout SessionGroup) throws -> Void) throws -> JSON {
+    let id = try lookupGroup(args)
+    var group = groups[id]!
+    try change(&group)
+    try saveGroup(group)
+    return try JSON(encoding: groupSummary(id))
+  }
+
+  /// Deletes the group, detaches its plans, and marks its chats done.
   private func deleteGroup(_ id: String) throws {
-    try retireChat(of: id)
+    try retireChats(of: id)
     try store.delete(group: id)
     try detachPlans { $0.group == id }
     groups[id] = nil
+    pruneDeclinedSuggestions()
+  }
+
+  /// Deletes the declined ids that name a group or a session that sbd no
+  /// longer has. It logs a failure instead of throwing, because the caller's
+  /// own change is already done.
+  func pruneDeclinedSuggestions() {
+    do {
+      let gone = DeclinedSuggestions.prunable(
+        declined: try store.declinedSuggestions(), groups: Set(groups.keys), sessions: Set(entries.keys))
+      if !gone.isEmpty { try store.removeDeclined(gone) }
+    } catch {
+      logLine("groups: can't prune the declined suggestions: \(error)")
+    }
   }
 
   /// Moves the sessions into the group, or into no group, and marks them
@@ -146,10 +243,102 @@ extension Service {
     entries.values.map(\.session).filter { $0.group == group }.sorted { $0.id < $1.id }
   }
 
+  /// The group whose artifact list shows the session's artifacts: a work session's group, or the group whose
+  /// chat it is. The Manager and the operator have none.
+  func artifactGroup(of session: Session) -> String? {
+    switch session.kind {
+    case .work: session.group
+    case .chat: session.chat
+    case .manager, .operator: nil
+    }
+  }
+
+  /// The sessions' artifacts as group rows, each row with its session's id and name.
+  func artifactRows(of sessions: some Sequence<Entry>) -> [GroupArtifact] {
+    sessions.flatMap { e in
+      e.facts.artifacts.map { GroupArtifact($0, session: e.session.id, sessionName: e.session.name) }
+    }
+  }
+
+  /// The group with the sessions' artifacts added to its kept rows.
+  func keepingArtifacts(of sessions: [Entry], in group: SessionGroup) -> SessionGroup {
+    group.keeping(artifactRows(of: sessions))
+  }
+
   private func groupSummary(_ id: String, rowFollowups: PlanRowFollowups? = nil) -> GroupSummary {
     var summary = GroupSummary(groups[id]!, sessions: members(id).map(\.id))
     summary.plans = planSummaries(group: id, rowFollowups: rowFollowups)
+    let artifacts = groupArtifacts(id)
+    if !artifacts.isEmpty { summary.artifacts = artifacts }
     return summary
+  }
+
+  /// The artifacts of the group's sessions, its chat, its removed sessions, and its artifact links, newest first.
+  private func groupArtifacts(_ id: String) -> [GroupArtifact] {
+    let live = artifactRows(of: entries.values.filter { artifactGroup(of: $0.session) == id })
+    let linked = (groups[id]?.links ?? []).compactMap(GroupArtifact.init(link:))
+    return GroupArtifacts.list(live + (groups[id]?.keptArtifacts ?? []) + linked)
+  }
+
+  /// The group that `group-show` reads: the one that `group` names, else the group of the session that `session`
+  /// names. A request from a host reads only the group of the host's session that it names, so it never learns
+  /// the name or text of a group that holds none of the host's sessions. Any process on the host can name any of
+  /// the host's sessions.
+  func groupShow(_ args: JSON, origin: RequestOrigin) throws -> GroupSummary {
+    if origin == .mac, args["group"] != nil { return groupSummary(try lookupGroup(args)) }
+    guard args["session"] != nil else {
+      throw APIError(
+        origin == .mac
+          ? "name a group. In a Switchboard session, the group defaults to the session's group"
+          : "a request from a host reads the group of the session that SB_SESSION_ID names")
+    }
+    let session = try lookup(args)
+    guard let own = groupOf(session).flatMap({ groups[$0] }) else {
+      throw APIError(
+        origin == .mac
+          ? "\(session) is in no group. Name a group: sb group show <group>"
+          : "\(session) is in no group")
+    }
+    if case .remote(let host) = origin, let key = args["group"]?.string,
+      (try? resolveRef(key, "group", [(own.id, own.name)])) == nil
+    {
+      throw APIError("a request from \(host) reads only the group of the session that it names")
+    }
+    return groupSummary(own.id)
+  }
+
+  /// The group whose context a work session hears in its system prompt and its change notices, or nil for a
+  /// session of another kind or in no group.
+  private func contextGroup(of session: Session) -> SessionGroup? {
+    guard session.kind == .work else { return nil }
+    return session.group.flatMap { groups[$0] }
+  }
+
+  /// The group block of a work session's appended system prompt, or nil when the session has no context group.
+  func groupPromptBlock(for session: Session) -> String? {
+    contextGroup(of: session).map { GroupContext.systemPromptBlock($0, artifacts: groupArtifacts($0.id).count) }
+  }
+
+  /// Records that a work session heard its group's current context, because a launch passes the context in the
+  /// system prompt. A session in no group hears an empty context, so joining a group later counts as a change. It
+  /// records nothing, and returns false, when the session already heard the same context.
+  @discardableResult func hearGroupContext(_ id: String) -> Bool {
+    guard let e = entries[id], e.session.kind == .work else { return false }
+    let context = contextGroup(of: e.session).map(GroupContext.fingerprint) ?? ""
+    guard e.facts.groupContextHeard != context else { return false }
+    record(id, GroupContext.heardEvent, ["context": .string(context)])
+    return true
+  }
+
+  /// The line that tells a work session its group's context changed since the session last heard it, or nil. It
+  /// records the current context as heard, so each change reaches the session once. A session that never heard a
+  /// context, such as one that an older sbd launched, hears the current one without a notice. A session in no group
+  /// hears an empty context, so it gets a notice once it joins a group.
+  func groupContextNotice(_ id: String) -> String? {
+    guard let e = entries[id] else { return nil }
+    let heardBefore = e.facts.groupContextHeard != nil
+    guard hearGroupContext(id), heardBefore, let group = contextGroup(of: e.session) else { return nil }
+    return GroupContext.changedNotice(name: group.name, id: group.id)
   }
 
   func groupList() -> GroupList {
@@ -161,11 +350,13 @@ extension Service {
   }
 
   func groupSuggestions() throws -> [GroupSuggestion] {
+    let now = nowMs()
     let candidates = entries.values.filter { groupable($0.session) }.map { e in
-      GroupSuggestions.Candidate(
-        id: e.session.id, branch: e.session.branch, prTitle: e.facts.pr?.title, group: e.session.group,
+      let state = Attention.evaluate(e.session, e.facts, now: now, stateOf: lastState).state
+      return GroupSuggestions.Candidate(
+        id: e.session.id, branch: e.branch, prTitle: e.facts.pr?.title, group: e.session.group,
         placedByHand: e.session.placedByHand ?? false, repo: e.facts.pr?.repo, pr: e.facts.pr?.number,
-        dependencies: e.facts.dependencies)
+        dependencies: e.facts.dependencies, finished: MergeBoard.isDone(state: state, pr: e.facts.pr))
     }
     return GroupSuggestions.make(
       candidates: candidates, groups: Array(groups.values), declined: try store.declinedSuggestions())
@@ -177,11 +368,14 @@ extension Service {
     if let group = suggestion.group {
       id = group
     } else {
-      id = try createGroup(suggestion.name, description: suggestion.description).id
+      // Sessions choose the branch names and PR titles that the description comes from.
+      id = try createGroup(suggestion.name, description: suggestion.description, by: .claude).id
     }
     try place(suggestion.sessions, in: id)
     if let merged = suggestion.merge?.group, members(merged).isEmpty {
-      try saveGroup(groups[id]!.absorbing(groups[merged]!, now: nowMs()))
+      // The merged group's chat keeps its group id after `deleteGroup`, so its artifacts would show on no group.
+      let chats = entries.values.filter { $0.session.chat == merged }.sorted { $0.session.id < $1.session.id }
+      try saveGroup(keepingArtifacts(of: chats, in: groups[id]!.absorbing(groups[merged]!, now: nowMs())))
       try movePlans(from: merged, to: id)
       try deleteGroup(merged)
     }
@@ -215,7 +409,7 @@ extension Service {
   func deliver(_ text: String, to ids: [String]) -> [GroupSend.Result] {
     ids.map { id in
       do {
-        return GroupSend.Result(session: id, delivery: try send(id, text, byUser: false))
+        return GroupSend.Result(session: id, delivery: try send(id, text, by: .sbd, trigger: .group))
       } catch {
         return GroupSend.Result(session: id, error: "\(error)")
       }

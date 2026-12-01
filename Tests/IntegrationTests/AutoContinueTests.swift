@@ -20,9 +20,9 @@ extension Instance {
     try events(id).filter { $0.kind == "auto-continue" }
   }
 
-  /// The messages that sbd sent to the session on its own.
-  func sbdMessages(_ id: String) throws -> [Event] {
-    try events(id).filter { $0.kind == "sent" && $0.data["by"]?.string == "sbd" }
+  /// The messages that sbd sent to the session on its own, after the event `after`.
+  func sbdMessages(_ id: String, after: Int64 = 0) throws -> [Event] {
+    try events(id, after: after).filter { $0.kind == "sent" && $0.data["by"]?.string == "sbd" }
   }
 }
 
@@ -112,14 +112,14 @@ extension Instance {
     #expect(try sbd.autoContinueStatus().live == 2)
     try sbd.sb("stop", a.id)
     try sbd.waitFor(a.id, "the stop") { $0.claudePid == nil }
-    try sbd.waitFor("one live session", fetch: { try sbd.autoContinueStatus().live }, until: { $0 == 1 })
+    _ = try sbd.waitFor("one live session", fetch: { try sbd.autoContinueStatus().live }, until: { $0 == 1 })
   }
 
   @Test func statusTextShowsTheSwitchAndEachSessionsBlocker() throws {
     let sbd = try instance()
     try sbd.sb("autocontinue", "on")
     let s = try offerSession(sbd, name: "parser")
-    try sbd.waitFor(
+    _ = try sbd.waitFor(
       "the status to list the session", fetch: { try sbd.blocker(s.id) },
       until: {
         $0.hasPrefix("you touched it")
@@ -168,7 +168,7 @@ extension Instance {
     let s = try offerSession(sbd)
     try sbd.advanceClock(AutoContinueTests.pastQuiet)
     try waitForContinue(sbd, s.id)
-    try sbd.waitFor(
+    _ = try sbd.waitFor(
       "the reply to the continue", fetch: { try sbd.blocker(s.id) },
       until: {
         $0 == "continued 1 times in the last hour"
@@ -192,7 +192,7 @@ extension Instance {
     let s = try offerSession(sbd)
     try sbd.advanceClock(30_000)
     try sbd.sb("send", s.id, "offer")
-    try sbd.waitFor(
+    _ = try sbd.waitFor(
       "the second offer", fetch: { try sbd.events(s.id).filter { $0.kind == "Stop" }.count },
       until: {
         $0 == 2
@@ -218,7 +218,7 @@ extension Instance {
     #expect(try sbd.autoContinues(s.id).isEmpty)
     detach()
     try sbd.waitFor(s.id, "the detach") { !$0.attached }
-    try sbd.waitFor(
+    _ = try sbd.waitFor(
       "the quiet time after the detach", fetch: { try sbd.blocker(s.id) },
       until: {
         $0.hasPrefix("you touched it")
@@ -284,7 +284,7 @@ extension Instance {
     let s = try offerSession(sbd)
     try sbd.sb("send", s.id, "lag held")
 
-    try sbd.waitFor(
+    _ = try sbd.waitFor(
       "the message on its way", fetch: { try sbd.blocker(s.id) },
       until: {
         $0 == "a message is on its way"
@@ -302,7 +302,7 @@ extension Instance {
     try sbd.sb("autocontinue", "on")
     let s = try offerSession(sbd)
     try sbd.advanceClock(AutoContinueTests.pastQuiet)
-    try sbd.waitFor(
+    _ = try sbd.waitFor(
       "the third continue to wait", timeout: 30, fetch: { try sbd.blocker(s.id) },
       until: {
         $0 == "continued 2 times in the last hour"
@@ -325,7 +325,7 @@ extension Instance {
     try sbd.waitFor(b.id, "b's reply") { $0.lastReply == "Done: hello" }
     try sbd.sb("autocontinue", "on")
     try sbd.advanceClock(AutoContinueTests.pastQuiet)
-    try sbd.waitFor(
+    _ = try sbd.waitFor(
       "the live cap to hold a back", fetch: { try sbd.blocker(a.id) },
       until: {
         $0 == "the live cap of 1 is full"
@@ -338,18 +338,21 @@ extension Instance {
     #expect(sbd.stubArgs().contains { $0.hasPrefix("--resume \(a.claudeSessionId) ") })
   }
 
-  /// The pane's shell takes 1.5 s to start claude, and the clock passes the
+  /// The pane's shell does not start claude until the test releases it, and the clock passes the
   /// 10 s in-flight window meanwhile. The `lag` message then reaches claude
   /// 1 s after its SessionStart, while ticks run.
   @Test func aSlowStartDoesNotContinueTwice() throws {
     let sbd = try instance(["message": "lag"], shell: Instance.slowShell)
+    try sbd.startSlowShells()
     let s = try offerSession(sbd)
     try sbd.sb("stop", s.id)
     try sbd.waitFor(s.id, "the stop") { $0.claudePid == nil }
+    try sbd.holdSlowShells()
     try sbd.sb("autocontinue", "on")
     try sbd.advanceClock(AutoContinueTests.pastQuiet)
     try waitForContinue(sbd, s.id)
     try sbd.advanceClock(11_000)
+    try sbd.startSlowShells()
     try sbd.waitFor(s.id, "the reply to the continue", timeout: 30) { $0.lastReply == "Done: lag" }
     #expect(try sbd.autoContinues(s.id).count == 1)
   }

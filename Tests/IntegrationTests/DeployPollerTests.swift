@@ -65,13 +65,16 @@ func deployResponse(_ name: String) throws -> String {
 
   /// Routes the feature-flags state file, the compare of its commit with the
   /// merge, the charts deploy commit, its state-deploy.yml run, and the run's
-  /// jobs.
-  func serveFeatureFlags(_ github: FakeGitHub, jobs: String) throws {
+  /// jobs. `repository` is the repository that the state file says
+  /// feature-flags builds from.
+  func serveFeatureFlags(_ github: FakeGitHub, jobs: String, repository: String = "PostHog/posthog") throws {
     let p = DeployPollerTests.self
+    let state = try deployResponse("state-feature-flags.yaml").replacingOccurrences(
+      of: "repository: PostHog/posthog\n", with: "repository: \(repository)\n")
+    github.route(p.statePath, etag: "\"state-1\"", contentType: "text/plain; charset=utf-8", state)
     github.route(
-      p.statePath, etag: "\"state-1\"", contentType: "text/plain; charset=utf-8",
-      try deployResponse("state-feature-flags.yaml"))
-    github.route(p.comparePath, #"{"status":"behind","ahead_by":0,"behind_by":3,"total_commits":0,"files":[]}"#)
+      "repos/\(repository)/compare/\(p.flagsCommit)...\(p.merge)",
+      #"{"status":"behind","ahead_by":0,"behind_by":3,"total_commits":0,"files":[]}"#)
     let commits: JSON = [
       [
         "sha": "9f0e1d2c3b4a59687766554433221100ffeeddcc",
@@ -81,7 +84,7 @@ func deployResponse(_ name: String) throws -> String {
         "sha": .string(p.chartsCommit),
         "commit": [
           "message": .string(
-            "deploy feature-flags from PostHog/posthog@\(p.flagsCommit) by Piccirello\n\n"
+            "deploy feature-flags from \(repository)@\(p.flagsCommit) by Piccirello\n\n"
               + "feat(security): log out-of-band interaction domains in the rust guards (#118875)"
           )
         ],
@@ -187,7 +190,7 @@ func deployResponse(_ name: String) throws -> String {
 
     try sbd.poll()
 
-    #expect(github.restRequests.isEmpty)
+    #expect(github.restRequestsWithoutEvents.isEmpty)
   }
 
   // MARK: A named service
@@ -461,17 +464,32 @@ func deployResponse(_ name: String) throws -> String {
     #expect(try sbd.get(s.id).waits.map(\.service) == ["billing"])
   }
 
+  @Test func aFailedCompareReportsItsStatusAndPath() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    let s = try mergedSession(github, sbd)
+    try serveFeatureFlags(github, jobs: try flagsJobs())
+    github.route(DeployPollerTests.comparePath, status: 500, #"{"message":"Server Error"}"#)
+    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+
+    let result = try sbd.poll()
+
+    #expect(
+      result["error"]?.string == "GitHub answered 500 for \(DeployPollerTests.comparePath)?per_page=1 Server Error")
+    #expect(try sbd.get(s.id).waits.count == 1)
+  }
+
   @Test func thePollCountsRESTRequests() throws {
     let github = try FakeGitHub()
     let sbd = try Instance.withGitHub(github)
     let s = try mergedSession(github, sbd)
     try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
     try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
-    let before = (graphQL: github.requests.count, rest: github.restRequests.count)
+    let before = (graphQL: github.requests.count, rest: github.restRequestsWithoutEvents.count)
 
     let result = try sbd.poll()
 
-    let rest = github.restRequests.count - before.rest
+    let rest = github.restRequestsWithoutEvents.count - before.rest
     #expect(rest > 0)
     #expect(result["requests"]?.int == github.requests.count - before.graphQL + rest)
   }

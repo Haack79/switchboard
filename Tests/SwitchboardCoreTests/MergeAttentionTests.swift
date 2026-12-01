@@ -7,11 +7,11 @@ import Testing
 /// mergeable, its checks passed, no review required, and a repository that
 /// the poller read has no `.trunk` folder and a base branch without a merge
 /// queue.
-private func readyPR(
+func readyPR(
   draft: Bool = false, headSha: String = samplePRHead, base: String = "main", defaultBranch: String? = "main",
   mergeable: Mergeable? = .mergeable, reviewDecision: ReviewDecision? = nil, verdicts: [Review] = [],
-  checks: String? = "SUCCESS", mergedBase: Int? = nil, queue: TrunkQueueState? = nil, reviewRequests: [String]? = nil,
-  trunkConfig: Bool? = false, mergeQueue: Bool? = false
+  checks: String? = "SUCCESS", mergedBase: Int? = nil, queue: TrunkQueueState? = nil, reviewRequests: [String]? = [],
+  trunkConfig: Bool? = false, mergeQueue: Bool? = false, codeOwnerRequests: [String]? = []
 ) -> PullRequest {
   var pr = samplePR(
     draft: draft, headSha: headSha, base: base, defaultBranch: defaultBranch, mergeable: mergeable,
@@ -19,8 +19,14 @@ private func readyPR(
     reviewRequests: reviewRequests)
   pr.trunkConfig = trunkConfig
   pr.mergeQueue = mergeQueue
+  pr.codeOwnerRequests = codeOwnerRequests
   pr.reviewDecisionRead = true
   return pr
+}
+
+/// A ready PR #42 that alice approved on its head.
+private func greenReadyPR() -> PullRequest {
+  readyPR(reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED", on: samplePRHead)])
 }
 
 func mergeEvent(_ t: Int64, head: String, _ result: String, error: String? = nil) -> Event {
@@ -45,7 +51,8 @@ private let trunkBotComment = PRComment(
 private let now: Int64 = 10
 
 private func verdict(_ facts: SessionFacts, _ s: Session = session()) -> Verdict {
-  Attention.shown(Attention.evaluate(s, facts, now: now), facts)
+  Attention.shown(
+    Attention.evaluate(s, facts, now: now), facts, now: now, acknowledgedMs: RecheckSettings().acknowledgedMs)
 }
 
 /// The suites nest under one name, so `--filter MergeAttentionTests` runs them all.
@@ -169,8 +176,7 @@ extension MergeAttentionTests {
       let comments = [
         PRComment(id: "IC_gh", author: "github-actions[bot]", createdAt: "2026-10-24T00:00:00Z"), trunkBotComment,
       ]
-      let f = try prFacts(
-        readyPR(reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED")]), comments: comments)
+      let f = try prFacts(withDetails(greenReadyPR(), MergeDetails()), comments: comments)
 
       #expect(verdict(f) == Verdict(state: .readyToMerge, reason: "#42 is ready to merge, approved by alice"))
       #expect(verdict(f).options.map(\.label) == ["Enqueue #42", "Acknowledge"])
@@ -183,9 +189,9 @@ extension MergeAttentionTests {
       let comments = (0..<25).map {
         PRComment(id: "IC_\($0)", author: "github-actions[bot]", createdAt: "2026-10-24T00:00:\(10 + $0)Z")
       }
-      let f = try prFacts(
-        readyPR(reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED")], trunkConfig: true),
-        comments: comments)
+      var pr = withDetails(greenReadyPR(), MergeDetails())
+      pr.trunkConfig = true
+      let f = try prFacts(pr, comments: comments)
 
       #expect(verdict(f) == Verdict(state: .readyToMerge, reason: "#42 is ready to merge, approved by alice"))
       #expect(verdict(f).options.map(\.label) == ["Enqueue #42", "Acknowledge"])
@@ -285,7 +291,9 @@ extension MergeAttentionTests {
 
     // Conflict reason
 
-    @Test(arguments: [("main", "rebase; #42 conflicts with main"), ("develop", "rebase; #42 conflicts with develop")])
+    @Test(arguments: [
+      ("main", "merge main in; #42 conflicts with main"), ("develop", "merge develop in; #42 conflicts with develop"),
+    ])
     func conflictReasonNamesTheBaseBranch(_ base: String, _ reason: String) throws {
       let f = try prFacts(readyPR(base: base, mergeable: .conflicting))
 
@@ -373,6 +381,710 @@ extension MergeAttentionTests {
       let f = try prFacts(readyPR(), then: [mergeEvent(3, head: "older", "merged")])
 
       #expect(verdict(f).state == .readyToMerge)
+    }
+  }
+}
+
+// MARK: - Merge summary
+
+private let gist = "It lets a sibling decide the result in either order."
+private let briefText = "It makes cohorts with unknown groups match the same way in any order."
+private let approvedFacts = "4 files, +315 -208. Approved by stamphog. Checks passed."
+
+private func approvedPR(
+  base: String = "main", mergeable: Mergeable? = .mergeable, checks: String? = "SUCCESS", headSha: String = samplePRHead
+) -> PullRequest {
+  readyPR(
+    headSha: headSha, base: base, mergeable: mergeable, reviewDecision: .approved,
+    verdicts: [sampleVerdict("stamphog", "APPROVED", on: headSha)], checks: checks)
+}
+
+/// Details that `GitHub.parseMergeDetails` could give for #42.
+private func mergeDetails(
+  threads: Int = 0, threadsRead: Int? = nil, openThreads: Int = 0, gist: String? = gist, testGaps: [String] = []
+) -> MergeDetails {
+  MergeDetails(
+    additions: 315, deletions: 208, changedFiles: 4, threads: threads, threadsRead: threadsRead ?? threads,
+    openThreads: openThreads, description: "The description.", gist: gist, testGaps: testGaps)
+}
+
+private func withDetails(_ pr: PullRequest, _ details: MergeDetails?) -> PullRequest {
+  var pr = pr
+  pr.mergeDetails = details
+  return pr
+}
+
+private func briefEvent(
+  _ t: Int64, pr: Int = 42, head: String = samplePRHead, text: String? = nil, error: String? = nil,
+  skipped: String? = nil
+) -> Event {
+  var fields: [String: JSON] = ["pr": .number(Double(pr)), "head": .string(head)]
+  if let text { fields["text"] = .string(text) }
+  if let error { fields["error"] = .string(error) }
+  if let skipped { fields["skipped"] = .string(skipped) }
+  return event(MergeBrief.event, t, fields)
+}
+
+/// A ready, approved PR #42 with `details` and then `then`.
+private func summaryFacts(
+  _ pr: PullRequest = approvedPR(), details: MergeDetails? = mergeDetails(), then: [Event] = []
+) throws -> SessionFacts {
+  try prFacts(withDetails(pr, details), then: then)
+}
+
+/// `text` without the backslashes and word joiners that `MarkdownText.escaped` adds.
+private func unescaped(_ text: String) -> String {
+  var out = ""
+  var escaping = false
+  for c in text where c != "\u{2060}" {
+    if !escaping, c == "\\" {
+      escaping = true
+      continue
+    }
+    escaping = false
+    out.append(c)
+  }
+  return out
+}
+
+/// The verdict's Summary as the card shows it.
+private func shownSummary(_ v: Verdict) -> String? { v.summary.map(unescaped) }
+
+/// A ready PR whose author is haacked, with a code owner requirement and the
+/// code owner requests that GitHub made.
+private func ownedPR(_ groups: [[String]]?, requests: [String]?, verdicts: [Review] = []) -> PullRequest {
+  var pr = readyPR(verdicts: verdicts)
+  pr.author = "haacked"
+  pr.codeOwners = groups.map { CodeOwnerRequirement(groups: $0) }
+  pr.codeOwnerRequests = requests
+  return pr
+}
+
+private func textHasLinkOrImage(_ text: MarkdownText) -> Bool {
+  text.runs.contains { $0.link != nil || $0.image != nil }
+}
+
+/// Whether any block, at any depth, holds a link or an image.
+private func blockHasLinkOrImage(_ block: MarkdownBlock) -> Bool {
+  switch block {
+  case .heading(_, let text), .paragraph(let text): textHasLinkOrImage(text)
+  case .images: true
+  case .list(_, let items): items.contains { $0.blocks.contains(where: blockHasLinkOrImage) }
+  case .code, .rule: false
+  case .quote(let blocks, _): blocks.contains(where: blockHasLinkOrImage)
+  case .table(let header, _, let rows): (header + rows.flatMap { $0 }).contains(where: textHasLinkOrImage)
+  case .details(let summary, _, let blocks):
+    textHasLinkOrImage(summary) || blocks.contains(where: blockHasLinkOrImage)
+  case .footnotes(let notes): notes.contains { $0.blocks.contains(where: blockHasLinkOrImage) }
+  }
+}
+
+private func rendersALinkOrImage(_ markdown: String) -> Bool {
+  MarkdownBlock.parse(markdown).contains(where: blockHasLinkOrImage)
+}
+
+/// The text of `markdown` when it parses to one paragraph, and nil otherwise.
+private func paragraphText(_ markdown: String) -> String? {
+  let blocks = MarkdownBlock.parse(markdown)
+  guard blocks.count == 1, case .paragraph(let text) = blocks[0] else { return nil }
+  return text.plain
+}
+
+/// Text that a PR's author or the model controls and that would render as a
+/// link or an image if it reached the card as Markdown.
+private let hostileText = [
+  "[x](file:///etc/passwd)",
+  "[x](javascript:alert(1))",
+  "<https://evil.example>",
+  "<file:///etc/passwd>",
+  "![i](https://x.example/y.png)",
+  // What `.plain` makes of the escaped `\[x\](y)`.
+  "[x](y)",
+  "\\[x\\](file:///etc/passwd)",
+  "<a href=\"file:///etc/passwd\">x</a>",
+  "<img src=\"https://x.example/y.png\">",
+  "[x][ref] [ref]: file:///etc/passwd",
+  "[x][ref]\n\n[ref]: file:///etc/passwd",
+  // GitHub's autolink extension links these without any syntax.
+  "see https://evil.example/x now",
+  "see www.evil.example now",
+  "mail a@evil.example now",
+  // U+0600 is a prepend mark and U+0301 a combining mark. Each forms one grapheme cluster with the bracket beside it.
+  "\u{0600}[x\u{0600}](file:///etc/passwd)",
+  "[\u{0301}x\u{0600}](y:z)",
+  "\u{0600}!\u{0600}[i\u{0600}](https://x.example/y.png)",
+  "\u{0600}\\[x\u{0600}\\](file:///etc/passwd)",
+]
+
+/// Where PR-derived text enters the card.
+enum HostilePath: String, CaseIterable, CustomStringConvertible, Sendable {
+  case gist, testGap, brief
+  var description: String { rawValue }
+}
+
+extension MergeAttentionTests {
+  @Suite struct MergeSummaryFacts {
+    @Test func prEventCarriesTheDetails() throws {
+      let f = try summaryFacts()
+
+      #expect(f.pr?.mergeDetails == mergeDetails())
+    }
+
+    @Test func laterPREventReplacesTheDetails() throws {
+      let f = try summaryFacts(then: [try prEvent(4, withDetails(approvedPR(), mergeDetails(openThreads: 1)))])
+
+      #expect(f.pr?.mergeDetails == mergeDetails(openThreads: 1))
+    }
+
+    @Test func prWithoutDetailsHasNoDetails() throws {
+      #expect(try summaryFacts(details: nil).pr?.mergeDetails == nil)
+    }
+
+    @Test func mergeBriefEventWithTextSetsTheBrief() throws {
+      let f = try summaryFacts(then: [briefEvent(4, text: briefText)])
+
+      #expect(f.mergeBrief?.value == MergeBrief(pr: 42, head: samplePRHead, text: briefText))
+    }
+
+    @Test func mergeBriefErrorKeepsTheLastBrief() throws {
+      let f = try summaryFacts(then: [briefEvent(4, text: briefText), briefEvent(5, error: "claude timed out")])
+
+      #expect(f.mergeBrief?.text == briefText)
+    }
+
+    @Test func mergeBriefSkipKeepsTheLastBrief() throws {
+      let f = try summaryFacts(then: [
+        briefEvent(4, text: briefText), briefEvent(5, skipped: "the hourly limit was reached"),
+      ])
+
+      #expect(f.mergeBrief?.text == briefText)
+    }
+
+    @Test func mergeBriefWithTextCountsAsASummaryCall() {
+      let f = facts([briefEvent(50, text: briefText)])
+
+      #expect(f.summaryCalls == [50])
+    }
+
+    @Test func failedMergeBriefCountsAsASummaryCall() {
+      let f = facts([briefEvent(50, error: "claude timed out")])
+
+      #expect(f.summaryCalls == [50])
+    }
+
+    @Test func skippedMergeBriefDoesNotCountAsASummaryCall() {
+      let f = facts([briefEvent(50, skipped: "the hourly limit was reached")])
+
+      #expect(f.summaryCalls.isEmpty)
+    }
+
+    @Test func mergeBriefAndTriageShareTheSummaryCalls() {
+      let f = facts([
+        event("triage", 40, ["stop": 1, "error": "timed out"]),
+        briefEvent(50, text: briefText),
+      ])
+
+      #expect(f.summaryCalls == [40, 50])
+    }
+  }
+}
+
+extension MergeAttentionTests {
+  @Suite struct MergeSummary {
+    // The Summary text
+
+    @Test func readyPRWithDetailsShowsTheGistThenTheFacts() throws {
+      let v = verdict(try summaryFacts())
+
+      #expect(shownSummary(v) == "\(gist)\n\n\(approvedFacts)")
+    }
+
+    @Test func readyPRSummarizesThePR() throws {
+      #expect(verdict(try summaryFacts()).summarizesPR)
+    }
+
+    @Test func readyPRKeepsItsTitleReason() throws {
+      let v = verdict(try summaryFacts())
+
+      #expect(v == Verdict(state: .readyToMerge, reason: "#42 is ready to merge, approved by stamphog"))
+    }
+
+    @Test func readyPRWithoutDetailsShowsTheFactsLineWithoutTheSize() throws {
+      let v = verdict(try summaryFacts(details: nil))
+
+      #expect(shownSummary(v) == "Approved by stamphog. Checks passed.")
+      #expect(v.summarizesPR)
+    }
+
+    @Test func readyPRWithoutAGistShowsTheFactsLineAlone() throws {
+      let v = verdict(try summaryFacts(details: mergeDetails(gist: nil)))
+
+      #expect(shownSummary(v) == approvedFacts)
+    }
+
+    @Test func readyPRWithAnUnknownMergeMethodSaysToMergeOnGitHub() throws {
+      let v = verdict(try summaryFacts(readyPR(trunkConfig: nil, mergeQueue: nil)))
+
+      #expect(shownSummary(v)?.hasSuffix("sbd can't tell how acme/widgets merges, so merge it on GitHub.") == true)
+    }
+
+    @Test func readyPRThatNobodyApprovedSaysNoReviewIsRequired() throws {
+      let v = verdict(try summaryFacts(readyPR()))
+
+      #expect(shownSummary(v) == "\(gist)\n\n4 files, +315 -208. No review required. Checks passed.")
+    }
+
+    @Test func summaryDoesNotRepeatTheCardTitle() throws {
+      let v = verdict(try summaryFacts(details: nil))
+
+      #expect(shownSummary(v)?.contains("ready to merge") == false)
+    }
+
+    @Test(arguments: [
+      ("review required", readyPR(reviewDecision: .reviewRequired)),
+      ("conflict", approvedPR(mergeable: .conflicting)),
+      ("checks failed", approvedPR(checks: "FAILURE")),
+      ("checks running", approvedPR(checks: "PENDING")),
+      ("draft", readyPR(draft: true, reviewDecision: .approved, verdicts: [sampleVerdict("stamphog", "APPROVED")])),
+      ("changes requested", readyPR(reviewDecision: .changesRequested)),
+      ("approved, no checks", approvedPR(checks: nil)),
+      ("approved, stacked on another branch", approvedPR(base: "haacked/parent")),
+    ])
+    func otherVerdictsDoNotSummarizeThePR(_ label: String, _ pr: PullRequest) throws {
+      let v = verdict(try summaryFacts(pr))
+
+      #expect(!v.summarizesPR, "\(label)")
+      #expect(shownSummary(v)?.contains(gist) != true, "\(label)")
+    }
+
+    // A push
+
+    @Test func detailsAtTheNewHeadAfterAPushShow() throws {
+      let newer = withDetails(approvedPR(headSha: "pushed"), mergeDetails(gist: "It also drops the old path."))
+      let v = verdict(try summaryFacts(then: [try prEvent(4, newer)]))
+
+      #expect(shownSummary(v) == "It also drops the old path.\n\n\(approvedFacts)")
+    }
+
+    // The brief
+
+    @Test func briefAtTheCurrentHeadReplacesTheGist() throws {
+      let v = verdict(try summaryFacts(then: [briefEvent(4, text: briefText)]))
+
+      #expect(shownSummary(v) == "\(briefText)\n\n\(approvedFacts)")
+    }
+
+    @Test func briefAtAnOlderHeadIsIgnored() throws {
+      let v = verdict(try summaryFacts(then: [briefEvent(4, head: "older", text: briefText)]))
+
+      #expect(shownSummary(v) == "\(gist)\n\n\(approvedFacts)")
+    }
+
+    @Test func briefForAnotherPRIsIgnored() throws {
+      let v = verdict(try summaryFacts(then: [briefEvent(4, pr: 41, text: briefText)]))
+
+      #expect(shownSummary(v) == "\(gist)\n\n\(approvedFacts)")
+    }
+
+    @Test func failedBriefLeavesTheGist() throws {
+      let v = verdict(try summaryFacts(then: [briefEvent(4, error: "claude timed out")]))
+
+      #expect(shownSummary(v) == "\(gist)\n\n\(approvedFacts)")
+    }
+
+    @Test func skippedBriefLeavesTheGist() throws {
+      let v = verdict(try summaryFacts(then: [briefEvent(4, skipped: "the hourly limit was reached")]))
+
+      #expect(shownSummary(v) == "\(gist)\n\n\(approvedFacts)")
+    }
+
+    @Test func briefFromBeforeAPushIsIgnored() throws {
+      let newer = withDetails(approvedPR(headSha: "pushed"), mergeDetails(gist: "It also drops the old path."))
+      let v = verdict(try summaryFacts(then: [briefEvent(4, text: briefText), try prEvent(5, newer)]))
+
+      #expect(shownSummary(v) == "It also drops the old path.\n\n\(approvedFacts)")
+    }
+
+    /// The brief matches the head on its own, so it shows before the poller
+    /// reads the details at that head. The facts line then has no size.
+    @Test func briefAtTheCurrentHeadShowsWithoutDetails() throws {
+      let v = verdict(try summaryFacts(details: nil, then: [briefEvent(4, text: briefText)]))
+
+      #expect(shownSummary(v) == "\(briefText)\n\nApproved by stamphog. Checks passed.")
+    }
+  }
+}
+
+/// The panel's rows replaced the code owner, review thread, and test plan
+/// callouts. Each case that gave a callout gives an amber row with its words.
+extension MergeAttentionTests {
+  @Suite struct MergeRows {
+    private func line(_ v: Verdict, _ row: MergeReview.Row) -> MergeReview.Line? {
+      v.review?.lines.first { $0.row == row }
+    }
+
+    @Test func readyPRWithNothingToPauseHasNoCalloutAndNoAmberRow() throws {
+      let v = verdict(try summaryFacts())
+
+      #expect(v.callouts.isEmpty)
+      #expect(v.review?.amber == [])
+    }
+
+    // Code owners
+
+    @Test func waitingCodeOwnerGroupGivesARequiredRow() throws {
+      let v = verdict(try summaryFacts(ownedPR([["@PostHog/team-flags"]], requests: [])))
+
+      #expect(v.callouts.isEmpty)
+      #expect(v.review?.amber == [.reviewers])
+      #expect(line(v, .reviewers)?.title == "Code owner review still required")
+      #expect(line(v, .reviewers)?.details == ["@PostHog/team-flags"])
+    }
+
+    @Test func requiredRowJoinsAGroupsOwnersWithOr() throws {
+      let v = verdict(try summaryFacts(ownedPR([["@alice", "@bob"]], requests: [])))
+
+      #expect(line(v, .reviewers)?.title == "Code owner review still required")
+      #expect(line(v, .reviewers)?.details == ["@alice or @bob"])
+    }
+
+    @Test func requiredRowNamesEveryWaitingGroup() throws {
+      let v = verdict(try summaryFacts(ownedPR([["@PostHog/team-flags"], ["@alice", "@bob"]], requests: [])))
+
+      let names = try #require(line(v, .reviewers)?.details.first)
+      #expect(names.contains("@PostHog/team-flags"))
+      #expect(names.contains("@alice or @bob"))
+      #expect(names.contains("; "))
+    }
+
+    @Test func requiredRowLeavesOutAnApprovedGroup() throws {
+      let pr = ownedPR(
+        [["@PostHog/team-flags"], ["@carol"]], requests: [],
+        verdicts: [sampleVerdict("carol", "APPROVED", on: samplePRHead)])
+
+      let v = verdict(try summaryFacts(pr))
+
+      #expect(line(v, .reviewers)?.title == "Code owner review still required")
+      #expect(line(v, .reviewers)?.details == ["@PostHog/team-flags"])
+    }
+
+    @Test func satisfiedCodeOwnersGiveNoReviewersRow() throws {
+      let pr = ownedPR([["@carol"]], requests: [], verdicts: [sampleVerdict("carol", "APPROVED", on: samplePRHead)])
+
+      let v = verdict(try summaryFacts(pr))
+
+      #expect(v.review?.amber == [])
+      #expect(line(v, .reviewers) == nil)
+    }
+
+    @Test func satisfiedCodeOwnersWithAPendingRequestGiveARequestedRow() throws {
+      let pr = ownedPR(
+        [["@carol"]], requests: ["@carol"], verdicts: [sampleVerdict("carol", "APPROVED", on: samplePRHead)])
+
+      let v = verdict(try summaryFacts(pr))
+
+      #expect(line(v, .reviewers)?.title == "Code owners still requested")
+      #expect(line(v, .reviewers)?.details == ["@carol"])
+    }
+
+    @Test func openCodeOwnerRequestGivesARequestedRow() throws {
+      let v = verdict(try summaryFacts(ownedPR(nil, requests: ["@PostHog/team-flags"])))
+
+      #expect(v.review?.amber == [.reviewers])
+      #expect(line(v, .reviewers)?.title == "Code owners still requested")
+      #expect(line(v, .reviewers)?.details == ["@PostHog/team-flags"])
+    }
+
+    @Test func noCodeOwnerRequestGivesNoReviewersRow() throws {
+      #expect(line(verdict(try summaryFacts(ownedPR(nil, requests: []))), .reviewers) == nil)
+    }
+
+    @Test func unreadCodeOwnerRequestsGiveAnAmberReviewersRowWithTheNote() throws {
+      let v = verdict(try summaryFacts(ownedPR(nil, requests: nil)))
+
+      #expect(v.review?.amber == [.reviewers])
+      #expect(line(v, .reviewers)?.details == ["sbd hasn't read the review requests yet."])
+    }
+
+    // Review threads
+
+    @Test(arguments: [
+      (1, 1, 1, "1 open review thread"),
+      (2, 2, 2, "2 open review threads"),
+      (5, 5, 3, "3 open review threads"),
+      (150, 100, 3, "At least 3 open review threads"),
+      (150, 100, 0, "Not every review thread was read"),
+    ])
+    func openThreadsGiveAnAmberRow(_ threads: Int, _ read: Int, _ open: Int, _ title: String) throws {
+      let v = verdict(try summaryFacts(details: mergeDetails(threads: threads, threadsRead: read, openThreads: open)))
+
+      #expect(v.callouts.isEmpty)
+      #expect(line(v, .threads)?.title == title)
+      #expect(v.review?.amber == [.threads])
+    }
+
+    @Test(arguments: [(150, 100, 3), (150, 100, 0), (3, 2, 1)])
+    func unreadThreadsSayHowManyWereRead(_ threads: Int, _ read: Int, _ open: Int) throws {
+      let v = verdict(try summaryFacts(details: mergeDetails(threads: threads, threadsRead: read, openThreads: open)))
+
+      #expect(line(v, .threads)?.details == ["The PR has \(threads) review threads, and sbd read \(read)."])
+    }
+
+    @Test(arguments: [(0, 0), (4, 4)])
+    func everyThreadReadAndResolvedGivesAGreenRow(_ threads: Int, _ read: Int) throws {
+      let v = verdict(try summaryFacts(details: mergeDetails(threads: threads, threadsRead: read, openThreads: 0)))
+
+      #expect(line(v, .threads)?.title == "No open review threads")
+      #expect(line(v, .threads)?.amber == false)
+    }
+
+    @Test func rowNeverSaysZeroOpenThreads() throws {
+      let v = verdict(try summaryFacts(details: mergeDetails(threads: 150, threadsRead: 100, openThreads: 0)))
+
+      let title = try #require(line(v, .threads)?.title)
+      #expect(!title.hasPrefix("0 ") && !title.contains(" 0 open"))
+    }
+
+    // Test plan
+
+    @Test func testGapGivesAnAmberRowThatNamesIt() throws {
+      let v = verdict(try summaryFacts(details: mergeDetails(testGaps: ["Not run: the database-backed suites."])))
+
+      #expect(v.callouts.isEmpty)
+      #expect(v.review?.amber == [.testPlan])
+      #expect(line(v, .testPlan)?.title == "The test plan has gaps")
+      #expect(line(v, .testPlan)?.details == ["Not run: the database-backed suites."])
+    }
+
+    @Test func noTestGapGivesNoTestPlanRow() throws {
+      #expect(line(verdict(try summaryFacts(details: mergeDetails(testGaps: []))), .testPlan) == nil)
+    }
+
+    // Order
+
+    @Test func rowsComeInPanelOrderAndAMergeFailureStaysACallout() throws {
+      var pr = approvedPR()
+      pr.author = "haacked"
+      pr.codeOwnerRequests = ["@PostHog/team-flags"]
+      let details = mergeDetails(threads: 1, openThreads: 1, testGaps: ["Not run: the e2e suite."])
+      let f = try summaryFacts(
+        pr, details: details,
+        then: [mergeEvent(4, head: samplePRHead, "failed", error: "Pull request is not mergeable")])
+
+      let v = verdict(f)
+
+      #expect(v.callouts.map(\.title) == ["The last merge failed"])
+      #expect(v.review?.lines.map(\.row) == [.approval, .threads, .reviewers, .testPlan])
+      #expect(v.review?.amber == [.threads, .reviewers, .testPlan])
+      #expect(line(v, .testPlan)?.details == ["Not run: the e2e suite."])
+    }
+
+    @Test func calloutsStayUnderTheCardLimit() throws {
+      var pr = approvedPR()
+      pr.author = "haacked"
+      pr.codeOwnerRequests = ["@PostHog/team-flags"]
+      let details = mergeDetails(threads: 1, openThreads: 1, testGaps: ["Not run: the e2e suite."])
+      let f = try summaryFacts(
+        pr, details: details, then: [mergeEvent(4, head: samplePRHead, "failed", error: "not mergeable")])
+
+      #expect(verdict(f).callouts.count <= TriageCard.maxCallouts)
+    }
+  }
+}
+
+// MARK: - Untrusted text
+
+extension MergeAttentionTests {
+  @Suite struct MergeSummaryEscaping {
+    @Test(arguments: hostileText, HostilePath.allCases)
+    func prTextRendersNoLinkOrImage(_ text: String, _ path: HostilePath) throws {
+      let details: MergeDetails
+      var then: [Event] = []
+      switch path {
+      case .gist: details = mergeDetails(gist: text)
+      case .testGap: details = mergeDetails(testGaps: [text])
+      case .brief:
+        details = mergeDetails()
+        then = [briefEvent(4, text: text)]
+      }
+
+      let v = verdict(try summaryFacts(details: details, then: then))
+
+      let summary = try #require(v.summary)
+      #expect(!rendersALinkOrImage(summary), "summary: \(summary)")
+      for callout in v.callouts {
+        #expect(!rendersALinkOrImage(callout.body), "callout body: \(callout.body)")
+      }
+    }
+
+    /// The body goes through the real parse, where `.plain` turns `\[x\]` back into `[x]`.
+    @Test func bodyThroughTheRealParseRendersNoLinkOrImage() throws {
+      let body = """
+        ## Problem
+
+        It reads \\[x\\](file:///etc/passwd) and [y](file:///etc/passwd). See <https://evil.example> \
+        and https://evil.example/z.
+
+        ## Changes
+
+        ![i](https://x.example/y.png) It adds <a href="file:///etc/passwd">a link</a>.
+
+        ## How did you test this code?
+
+        - [ ] Open \\[x\\](file:///etc/passwd) and www.evil.example
+        """
+      let node: JSON = [
+        "id": "PR_1", "headRefOid": .string(samplePRHead), "title": "Fix it", "body": .string(body),
+        "additions": 315, "deletions": 208, "changedFiles": 4, "reviewThreads": ["totalCount": 0, "nodes": []],
+      ]
+      let details = try #require(GitHub.parseMergeDetails(node)).details
+
+      let v = verdict(try summaryFacts(details: details))
+
+      let summary = try #require(v.summary)
+      #expect(!rendersALinkOrImage(summary), "summary: \(summary)")
+      for callout in v.callouts {
+        #expect(!rendersALinkOrImage(callout.body), "callout body: \(callout.body)")
+      }
+    }
+
+    @Test func plainProseRendersAsItself() {
+      #expect(paragraphText(MarkdownText.escaped(gist)) == gist)
+    }
+
+    /// `sb --json` shows the escaped text, so ordinary punctuation stays bare.
+    @Test(arguments: [
+      "Not run: the database-backed suites.", "4 files, +315 -208. Approved by stamphog. Checks passed.",
+      "OR(X, T) matches; it's (mostly) fine?",
+    ])
+    func ordinaryPunctuationIsNotEscaped(_ text: String) {
+      #expect(MarkdownText.escaped(text) == text)
+    }
+
+    @Test(arguments: [
+      "- a list", "+ a list", "1. a list", "12) a list", "=== heading", "see https://evil.example",
+      "mailto:a@b.example", "www.evil.example",
+    ])
+    func syntaxAtTheStartOrALinkIsEscaped(_ text: String) {
+      #expect(paragraphText(MarkdownText.escaped(text))?.replacingOccurrences(of: "\u{2060}", with: "") == text)
+      #expect(!rendersALinkOrImage(MarkdownText.escaped(text)))
+    }
+
+    @Test(arguments: hostileText.filter { !$0.contains("\n") })
+    func escapedTextRendersNoLinkOrImage(_ text: String) {
+      #expect(!rendersALinkOrImage(MarkdownText.escaped(text)))
+    }
+
+    /// Each input would start Markdown syntax. Escaped, it renders as the same text.
+    @Test(arguments: [
+      "[x](y)", "\\[x\\](y)", "**bold**", "_em_", "`code`", "~~gone~~", "# heading", "- item", "+ item", "* item",
+      "1. item", "1) item", "> quote", "<b>x</b>", "a | b", "***", "x &amp; y", "a\\b",
+    ])
+    func escapedTextRendersAsItself(_ text: String) {
+      #expect(paragraphText(MarkdownText.escaped(text)) == text)
+    }
+  }
+}
+
+// MARK: - The trigger
+
+extension MergeAttentionTests {
+  /// `atMergeDecision` runs `openPR` without the session, so a running turn
+  /// and an acknowledgment do not change it.
+  @Suite struct AtMergeDecision {
+    @Test(arguments: [
+      ("ready, nobody approved", readyPR(), true),
+      ("ready, approved", approvedPR(), true),
+      ("ready, merge method unknown", readyPR(trunkConfig: nil, mergeQueue: nil), true),
+      ("approved, no checks", approvedPR(checks: nil), false),
+      (
+        "approved without a decision, a review request open",
+        readyPR(verdicts: [sampleVerdict("stamphog", "APPROVED")], reviewRequests: ["bob"]), false
+      ),
+      ("approved, stacked on another branch", approvedPR(base: "haacked/parent"), false),
+      ("under review", readyPR(reviewDecision: .reviewRequired), false),
+      ("review requested, nobody approved", readyPR(reviewRequests: ["bob"]), false),
+      ("no checks, nobody approved", readyPR(checks: nil), false),
+      ("approved, checks running", approvedPR(checks: "PENDING"), false),
+      ("approved, checks expected", approvedPR(checks: "EXPECTED"), false),
+      ("approved, mergeability unknown", approvedPR(mergeable: .unknown), false),
+      ("approved, conflict", approvedPR(mergeable: .conflicting), false),
+      ("approved, checks failed", approvedPR(checks: "FAILURE"), false),
+      ("changes requested", readyPR(reviewDecision: .changesRequested), false),
+      ("merged base", readyPR(base: "haacked/parent", mergedBase: 41), false),
+      (
+        "draft, approved",
+        readyPR(draft: true, reviewDecision: .approved, verdicts: [sampleVerdict("stamphog", "APPROVED")]), false
+      ),
+      (
+        "Trunk queue status unknown",
+        readyPR(reviewDecision: .approved, verdicts: [sampleVerdict("stamphog", "APPROVED")], queue: .unknown), false
+      ),
+      (
+        "in Trunk's queue",
+        readyPR(reviewDecision: .approved, verdicts: [sampleVerdict("stamphog", "APPROVED")], queue: .queued), false
+      ),
+    ])
+    func decidesFromThePR(_ label: String, _ pr: PullRequest, _ expected: Bool) throws {
+      #expect(Attention.atMergeDecision(try prFacts(pr)) == expected, "\(label)")
+    }
+
+    @Test(arguments: [PRState.merged, .closed])
+    func finishedPRIsNotAtAMergeDecision(_ state: PRState) throws {
+      var pr = approvedPR()
+      pr.state = state
+
+      #expect(Attention.atMergeDecision(try prFacts(pr, dirty: 0)) == false)
+    }
+
+    @Test func approvedPRInGitHubsMergeQueueIsNotAtAMergeDecision() throws {
+      var pr = approvedPR()
+      pr.inMergeQueue = true
+
+      #expect(Attention.atMergeDecision(try prFacts(pr)) == false)
+    }
+
+    @Test func sessionWithoutAPRIsNotAtAMergeDecision() throws {
+      #expect(Attention.atMergeDecision(try prFacts(nil)) == false)
+    }
+
+    @Test func readyPRWhileATurnRunsIsAtAMergeDecision() throws {
+      let f = try prFacts(approvedPR(), then: [event("UserPromptSubmit", 4, ["prompt": "keep going"])])
+
+      #expect(Attention.atMergeDecision(f) == true)
+    }
+
+    @Test func acknowledgedReadyPRIsAtAMergeDecision() throws {
+      let f = try prFacts(
+        approvedPR(), then: [try ackEvent(3, "#42 is ready to merge, approved by stamphog", head: samplePRHead)])
+
+      #expect(Attention.atMergeDecision(f) == true)
+    }
+
+    @Test func readyPRAfterAFailedMergeIsAtAMergeDecision() throws {
+      let f = try prFacts(approvedPR(), then: [mergeEvent(3, head: samplePRHead, "failed", error: "not mergeable")])
+
+      #expect(Attention.atMergeDecision(f) == true)
+    }
+
+    @Test func prThatSbdMergedIsNotAtAMergeDecision() throws {
+      let f = try prFacts(approvedPR(), then: [mergeEvent(3, head: samplePRHead, "merged")])
+
+      #expect(Attention.atMergeDecision(f) == false)
+    }
+
+    @Test func approvedPRThatADependencyHoldsIsNotAtAMergeDecision() throws {
+      let dependency = Dependency(via: .body, repo: "acme/widgets", number: 7, state: .open)
+      let f = try prFacts(approvedPR(checks: nil), then: [try dependenciesEvent(3, [dependency])])
+
+      #expect(Attention.atMergeDecision(f) == false)
+    }
+
+    @Test func readyPRThatADependencyHoldsIsNotAtAMergeDecision() throws {
+      let dependency = Dependency(via: .body, repo: "acme/widgets", number: 7, state: .open)
+      let f = try prFacts(approvedPR(), then: [try dependenciesEvent(3, [dependency])])
+
+      #expect(Attention.atMergeDecision(f) == false)
     }
   }
 }

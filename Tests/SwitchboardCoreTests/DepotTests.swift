@@ -380,6 +380,20 @@ private let heldByTrunk: [TrunkQueueState] = [.pending, .testing, .passed, .fail
         == Verdict(state: .needsYou, reason: "fix Depot CI on #42: Django Tests Pass on Depot and 2 more"))
   }
 
+  @Test func cancelledRunWithAFailedJobDoesNotAskForAFix() throws {
+    let pr = withDepot(
+      samplePR(checks: "PENDING"), sampleDepot(["unit tests"], status: "cancelled", errors: ["Cancelled by user"]))
+
+    #expect(pr.depotFailure == nil)
+    #expect(try verdict(pr) == readTheReply)
+  }
+
+  @Test func cancelledRunDoesNotResolveACIWait() {
+    let pr = withDepot(samplePR(checks: "PENDING"), sampleDepot(["a"], status: "cancelled"))
+
+    #expect(waitOn(.ci).resolution(of: pr) == nil)
+  }
+
   @Test func oneFailedDepotJobIsNamedAlone() throws {
     #expect(
       try verdict(withDepot(samplePR(checks: "PENDING"), sampleDepot(["unit tests"])))
@@ -442,7 +456,7 @@ private let heldByTrunk: [TrunkQueueState] = [.pending, .testing, .passed, .fail
 
   @Test(arguments: [
     (samplePR(base: "haacked/parent", mergedBase: 41), "retarget #42; its base #41 merged"),
-    (samplePR(mergeable: .conflicting), "rebase; #42 conflicts with main"),
+    (samplePR(mergeable: .conflicting), "merge main in; #42 conflicts with main"),
     (
       samplePR(verdicts: [sampleVerdict("alice", "CHANGES_REQUESTED", on: samplePRHead)]),
       "address the changes that alice requested on #42"

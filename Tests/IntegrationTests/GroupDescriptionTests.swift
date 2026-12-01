@@ -408,18 +408,7 @@ import Testing
 
     #expect(g.description == "Sessions on the flag-evaluations branch prefix")
     #expect(try listed(sbd, g.id).description == "Sessions on the flag-evaluations branch prefix")
-  }
-
-  @Test func acceptingASharedWordSuggestionNamesTheWord() throws {
-    let sbd = try Instance()
-    let repo = try sbd.makeRepo()
-    _ = try shared.branched(sbd, repo, "haacked/cache")
-    _ = try shared.branched(sbd, repo, "haacked/cache-warmup")
-
-    let g = try shared.accept(sbd, "word:cache")
-
-    let description = try #require(g.description)
-    #expect(description.contains("cache"))
+    #expect(g.descriptionBy == .claude)
   }
 
   @Test func acceptingThroughTheMCPToolDescribesThePrefix() throws {
@@ -500,6 +489,7 @@ import Testing
     #expect(description.hasPrefix("Merged from"))
     #expect(description.contains("Flags"))
     #expect(description.contains("Docs"))
+    #expect(try listed(l.sbd, l.flags.id).descriptionBy == .claude)
   }
 
   @Test func aMergeOfAGroupWithoutADescriptionAddsNoNote() throws {
@@ -637,7 +627,7 @@ import Testing
 
     _ = try clear(sbd, "Flags")
 
-    try sbd.waitFor("a message about the cleared description", fetch: { try shared.sent(sbd, c.id).count }) {
+    _ = try sbd.waitFor("a message about the cleared description", fetch: { try shared.sent(sbd, c.id).count }) {
       $0 > before
     }
     #expect(try !context(sbd, c).filter { !$0.contains("cleared") }.contains { $0.contains("Old text.") })
@@ -726,7 +716,7 @@ import Testing
     _ = try add(sbd, "Flags", description: "Ship the cache.", sessions: [a.id])
     let mcp = try MCPClient(sbd)
 
-    let s = try #require(try mcp.call("get_session", ["session": .string(a.id)]).json)
+    let s = try #require(try mcp.call("get_session", ["session": .string(a.id), "full": true]).json)
 
     #expect(s["groupDescription"]?.string == "Ship the cache.")
   }
@@ -737,7 +727,7 @@ import Testing
     let flags = try add(sbd, "Flags", description: "Ship the cache.", sessions: [a.id])
     let mcp = try MCPClient(sbd, group: flags.id)
 
-    let s = try #require(try mcp.call("get_session", ["session": .string(a.id)]).json)
+    let s = try #require(try mcp.call("get_session", ["session": .string(a.id), "full": true]).json)
 
     #expect(s["groupDescription"]?.string == "Ship the cache.")
   }
@@ -748,7 +738,7 @@ import Testing
     _ = try add(sbd, "Flags", description: "Ship the cache.")
     let mcp = try MCPClient(sbd)
 
-    let s = try #require(try mcp.call("get_session", ["session": .string(a.id)]).json)
+    let s = try #require(try mcp.call("get_session", ["session": .string(a.id), "full": true]).json)
 
     #expect(s["id"]?.string == a.id)
     #expect(s["groupDescription"]?.string == nil)
@@ -762,7 +752,7 @@ import Testing
 
     _ = try clear(sbd, "Flags")
 
-    let s = try #require(try mcp.call("get_session", ["session": .string(a.id)]).json)
+    let s = try #require(try mcp.call("get_session", ["session": .string(a.id), "full": true]).json)
     #expect(s["groupDescription"]?.string == nil)
   }
 }

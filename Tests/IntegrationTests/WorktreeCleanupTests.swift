@@ -49,10 +49,10 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
   /// A session in a worktree that sbd made on PR 122953's branch, after a commit. GitHub reports
   /// the PR with `state` and with the branch tip as its head commit, and the poller has counted
   /// the folder.
-  private func finishedSession(_ github: FakeGitHub, state: String = "MERGED") throws -> (
-    Instance, String, SessionSummary
-  ) {
-    let sbd = try Instance.withGitHub(github)
+  private func finishedSession(_ github: FakeGitHub, state: String = "MERGED", config: [String: JSON] = [:]) throws
+    -> (Instance, String, SessionSummary)
+  {
+    let sbd = try Instance.withGitHub(github, config: config)
     let repo = try Repos.create("\(sbd.home.path)/posthog", origin: "https://github.com/PostHog/posthog.git")
     let s = try sbd.worktreeSession(repo, branch: branch)
     try sbd.commit(s.cwd, "a.txt")
@@ -186,6 +186,22 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     #expect(after.cleanup?.state == .removed)
   }
 
+  /// Cleanup keeps the record. An open to-do therefore does not stop it.
+  @Test func cleanupSucceedsWithAnOpenToDoAndKeepsTheSessionAndTheToDo() throws {
+    let github = try FakeGitHub()
+    let (sbd, _, s) = try finishedSession(github)
+    let todo = try sbd.addTodo(s.id, "tell Alex in #flags that the fix shipped")
+
+    let r = try sbd.cleanup(s.id)
+
+    #expect(r.status == 0, Comment(rawValue: r.stderr))
+    #expect(!FileManager.default.fileExists(atPath: s.cwd))
+    #expect(try sbd.client.sessions().map(\.id) == [s.id])
+    #expect(try sbd.isOpenTodo(s.id, todo.id))
+    #expect(try sbd.storedNote(s.id, todo.id) == todo)
+    #expect(try sbd.resolvedTodos().isEmpty)
+  }
+
   @Test func cleanupRecordsACleanupEvent() throws {
     let github = try FakeGitHub()
     let (sbd, _, s) = try finishedSession(github)
@@ -239,7 +255,9 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     try FileManager.default.removeItem(atPath: s.cwd)
 
     for op in ["resume", "terminals"] {
-      #expect(failure(sbd, op, ["session": .string(s.id)]).contains("is gone"), "\(op)")
+      let message = failure(sbd, op, ["session": .string(s.id)])
+      #expect(message.contains("is gone"), "\(op)")
+      #expect(message.contains("so \(s.name) (\(s.id)) can't start there"), "\(op): \(message)")
     }
   }
 
@@ -250,9 +268,21 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     #expect(try sbd.cleanup(s.id).status == 0)
 
     for op in ["resume", "terminals"] {
-      #expect(failure(sbd, op, ["session": .string(s.id)]).contains("cleaned up"), "\(op)")
+      let message = failure(sbd, op, ["session": .string(s.id)])
+      #expect(message.contains("\(s.name) (\(s.id)) was cleaned up"), "\(op): \(message)")
     }
     #expect(try sbd.get(s.id).live == false)
+  }
+
+  @Test func aSecondCleanupNamesTheSessionFirst() throws {
+    let github = try FakeGitHub()
+    let (sbd, _, s) = try finishedSession(github)
+    #expect(try sbd.cleanup(s.id).status == 0)
+
+    let r = try sbd.cleanup(s.id)
+
+    #expect(r.status != 0)
+    #expect(r.stderr.contains("\(s.name) (\(s.id)) is already cleaned up"), Comment(rawValue: r.stderr))
   }
 
   @Test func cleanupOpAnswersLikeTheCommand() throws {
@@ -415,13 +445,13 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
   }
 
   /// A claude that has not exited could still write to the folder after the second check. The
-  /// stub outlives the first 5 s wait and exits within the retry's wait. The refusal leaves the
+  /// stub outlives the first 4 s wait and exits within the retry's wait. The refusal leaves the
   /// Claude pane open, which is how the retry finds that claude.
   @Test func refusesAClaudeThatHasNotExitedAfterTheWait() throws {
     let github = try FakeGitHub()
-    let (sbd, repo, s) = try finishedSession(github)
-    try sbd.sb("send", s.id, "linger 7")
-    try sbd.waitFor(s.id, "the reply") { $0.lastReply == "I'll linger 7 s when I stop." }
+    let (sbd, repo, s) = try finishedSession(github, config: Instance.lingerStopWait)
+    try sbd.sb("send", s.id, "linger 6")
+    try sbd.waitFor(s.id, "the reply") { $0.lastReply == "I'll linger 6 s when I stop." }
     let pid = try #require(try sbd.waitFor(s.id, "claude's pid") { $0.claudePid != nil }.claudePid)
     let terminals = try sbd.client.terminals(s.id)
 
@@ -448,15 +478,34 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
   @Test func cleanupDeletesTheIgnoredNamesThatConfigLists() throws {
     let github = try FakeGitHub()
     let (sbd, repo, s) = try finishedSession(github)
-    try ".env\n.notes/\n".write(toFile: "\(repo)/.git/info/exclude", atomically: true, encoding: .utf8)
+    try ".env\n.scratch/\n".write(toFile: "\(repo)/.git/info/exclude", atomically: true, encoding: .utf8)
     try "SECRET=1".write(toFile: "\(s.cwd)/.env", atomically: true, encoding: .utf8)
-    try FileManager.default.createDirectory(atPath: "\(s.cwd)/.notes", withIntermediateDirectories: true)
-    try "x".write(toFile: "\(s.cwd)/.notes/brief.md", atomically: true, encoding: .utf8)
-    try sbd.restart(setting: "cleanupDeletes", to: [".env", ".notes"])
+    try FileManager.default.createDirectory(atPath: "\(s.cwd)/.scratch", withIntermediateDirectories: true)
+    try "x".write(toFile: "\(s.cwd)/.scratch/brief.md", atomically: true, encoding: .utf8)
+    try sbd.restart(setting: "cleanupDeletes", to: [".env", ".scratch"])
 
     try sbd.sb("cleanup", s.id)
 
     #expect(!FileManager.default.fileExists(atPath: s.cwd))
+  }
+
+  @Test func removesAWorktreeWhoseOnlyIgnoredContentIsDotNotes() throws {
+    let github = try FakeGitHub()
+    let (sbd, repo, s) = try finishedSession(github)
+    try ".notes/\n".write(toFile: "\(repo)/.git/info/exclude", atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(atPath: "\(s.cwd)/.notes", withIntermediateDirectories: true)
+    try "x".write(toFile: "\(s.cwd)/.notes/brief.md", atomically: true, encoding: .utf8)
+
+    try sbd.sb("cleanup", s.id)
+
+    #expect(!FileManager.default.fileExists(atPath: s.cwd))
+  }
+
+  @Test func refusesAnIgnoredFileNamedDotNotes() throws {
+    try refusesAReadySession([".notes"]) { _, repo, s in
+      try ".notes\n".write(toFile: "\(repo)/.git/info/exclude", atomically: true, encoding: .utf8)
+      try "mine".write(toFile: "\(s.cwd)/.notes", atomically: true, encoding: .utf8)
+    }
   }
 
   @Test(arguments: ["--assume-unchanged", "--skip-worktree"])
@@ -477,6 +526,25 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     try sbd.sb("cleanup", s.id)
 
     #expect(!FileManager.default.fileExists(atPath: s.cwd))
+  }
+
+  /// A schedule's run is below no pane, so no pane stop reaches it. The cleanup cancels it before it removes the
+  /// worktree that the run runs in.
+  @Test func cancelsAScheduleRunInFlightAndRemovesTheWorktree() throws {
+    let github = try FakeGitHub()
+    let (sbd, _, s) = try finishedSession(github)
+    let scripts = ScheduleScriptTests()
+    let made = try scripts.addScript(sbd, s.id, try scripts.sleeper(sbd, pidFile: "run.pid"))
+    try scripts.runNow(sbd, made.id)
+    let run = try scripts.runPid(sbd, "run.pid")
+
+    try sbd.sb("cleanup", s.id)
+
+    #expect(!FileManager.default.fileExists(atPath: s.cwd))
+    try sbd.waitFor("the run to end", timeout: 15) { !Processes.exists(Int(run)) }
+    let last = try scripts.waitForRun(sbd, s.id, made.id, timeout: 15)
+    #expect(last.outcome == .failed, "\(last)")
+    #expect(last.error == "cancelled", "\(last)")
   }
 
   /// ruff ignores its cache with a `.gitignore` of `*` inside it, so git lists the cache's files.
@@ -520,6 +588,29 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     #expect(after.cleanup?.state != .ready)
   }
 
+  /// `sb get` shows the other branch once the poller reads it. Cleanup still reads the session's
+  /// own branch, so it deletes neither branch.
+  @Test func refusesAnotherBranchThatThePollerRecorded() throws {
+    let github = try FakeGitHub()
+    let (sbd, repo, s) = try finishedSession(github)
+    // The other branch is the head of #122896, which merged at its tip. So the only check that
+    // refuses is whether the folder has the session's starting branch checked out.
+    let other = "haacked/mcp-experiment-condition-ids"
+    try sbd.git(s.cwd, "checkout", "-q", "-b", other)
+    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
+    github.change(122896) {
+      $0["state"] = "MERGED"
+      $0["headRefOid"] = .string(tip)
+    }
+    try sbd.poll(all: true)
+    #expect(try sbd.get(s.id).branch == other)
+    #expect(try sbd.get(s.id).pr?.number == 122896)
+
+    try expectRefusal(sbd, repo, s, ["checked out"], ref: other)
+
+    #expect(try sbd.hasBranch(repo, branch))
+  }
+
   @Test func refusesADetachedHeadAtTheMergedCommit() throws {
     let after = try refusesAReadySession(["checked out"]) { sbd, _, s in
       try sbd.git(s.cwd, "checkout", "-q", "--detach")
@@ -554,7 +645,7 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
       try sbd.events(s.id).contains { $0.kind == "UserPromptSubmit" && $0.data["prompt"]?.string == "slow 30" }
     }
 
-    try expectRefusal(sbd, repo, s, ["running a turn"])
+    try expectRefusal(sbd, repo, s, ["\(s.name) (\(s.id)) is running a turn"])
     try sbd.poll(all: true)
 
     let after = try sbd.get(s.id)
@@ -604,7 +695,7 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     let repo = try sbd.repoWithOrigin()
     let s = try sbd.worktreeSession(repo)
 
-    try expectRefusal(sbd, repo, s, ["no merged PR"], ref: "haacked/feature")
+    try expectRefusal(sbd, repo, s, ["\(s.name) (\(s.id)) has no merged PR."], ref: "haacked/feature")
 
     #expect(try sbd.hasBranch(repo, "haacked/feature"))
   }

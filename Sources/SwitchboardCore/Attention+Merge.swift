@@ -79,28 +79,57 @@ extension SessionFacts {
 }
 
 extension Attention {
-  /// Ready to merge when the PR targets the default branch, is not a draft,
-  /// GitHub reports no conflict, the checks passed, review is satisfied,
-  /// Trunk reports no queue state for it, and no dependency holds it. `openPR` calls it
-  /// after its blocking rules, its merged attempt, and its
-  /// GitHub merge queue rule, so the PR is open, outside GitHub's queue, and
-  /// the session is idle. A repository whose merge method sbd can't tell
-  /// gets no Merge or Enqueue option.
-  static func readyToMerge(_ facts: SessionFacts) -> Verdict? {
-    guard let pr = facts.pr, !pr.draft, pr.mergeable == .mergeable, pr.checks == "SUCCESS",
-      pr.defaultBranch == nil || pr.base == pr.defaultBranch, pr.reviewSatisfied, pr.queue == nil,
-      !facts.dependencies.contains(where: \.holds)
-    else { return nil }
+  /// The Ready to merge verdict for a PR that has no merge blocker. The
+  /// caller checks `mergeBlocker` first. A repository whose merge method sbd
+  /// can't tell gets no Merge or Enqueue option. A row of the review that
+  /// needs a look demotes the merge option to "anyway", which no key runs.
+  static func readyToMerge(_ pr: PullRequest, _ facts: SessionFacts) -> Verdict {
     let method = facts.mergeMethod
+    let review = MergeReview(pr)
     var reason = "#\(pr.number) is ready to merge\(approvedBy(pr))"
     var options = [TriageOption(label: "Acknowledge", action: .dismiss)]
     if method == .unknown {
       reason += "; can't tell how \(pr.repo) merges, so merge it on GitHub"
-    } else {
+    } else if review.amber.isEmpty {
       options.insert(TriageOption(label: "\(method.verb) #\(pr.number)", action: .merge, recommended: true), at: 0)
+    } else {
+      options.insert(
+        TriageOption(
+          label: "\(method.verb) #\(pr.number) anyway", detail: "#\(pr.number) has open review items", action: .merge),
+        at: 0)
     }
     return Verdict(
       state: .readyToMerge, reason: oneLine(reason, max: 200), kind: .approval, options: options,
-      callouts: facts.mergeError.map { [Callout(kind: .warning, title: "The last merge failed", body: $0)] } ?? [])
+      callouts: facts.mergeError.map { [Callout(kind: .warning, title: "The last merge failed", body: $0)] } ?? [],
+      summary: mergeSummary(facts), summarizesPR: true, review: review)
+  }
+
+  /// Whether the session's PR is at a merge decision: the rule for its open
+  /// PR is Ready to merge. The poller then reads the PR's merge details
+  /// again after each status read.
+  public static func atMergeDecision(_ facts: SessionFacts) -> Bool {
+    openPR(facts)?.summarizesPR == true
+  }
+
+  /// The merge card's Summary. It says what the PR does, from the model's
+  /// brief at the PR's head or else the description's gist, then the PR's
+  /// size, approvals, and checks. Only Ready to merge builds it, so the PR's
+  /// checks passed. Text from the PR is escaped, because the card draws the
+  /// Summary as Markdown and anyone who can open a PR wrote it.
+  static func mergeSummary(_ facts: SessionFacts) -> String {
+    guard let pr = facts.pr else { return "" }
+    let details = pr.mergeDetails
+    var parts: [String] = []
+    if let d = details {
+      parts.append("\(d.changedFiles) \(d.changedFiles == 1 ? "file" : "files"), +\(d.additions) -\(d.deletions).")
+    }
+    parts.append(pr.approvers.isEmpty ? "No review required." : "Approved by \(names(pr.approvers)).")
+    parts.append("Checks passed.")
+    if facts.mergeMethod == .unknown {
+      parts.append("sbd can't tell how \(pr.repo) merges, so merge it on GitHub.")
+    }
+    let prose = facts.currentMergeBrief?.text ?? details?.gist
+    return [prose, parts.joined(separator: " ")].compactMap { $0 }.map(MarkdownText.escaped)
+      .joined(separator: "\n\n")
   }
 }

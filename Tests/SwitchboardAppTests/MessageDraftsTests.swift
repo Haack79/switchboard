@@ -27,10 +27,10 @@ import Testing
 
   deinit { try? FileManager.default.removeItem(atPath: root) }
 
-  /// Writes the data to a file outside the store's folder and returns its path.
-  func file(_ name: String, _ data: Data = png) throws -> String {
+  /// Writes the data, or a 1×1 PNG when there is none, to a file outside the store's folder and returns its path.
+  func file(_ name: String, _ data: Data? = nil) throws -> String {
     let path = "\(root)/\(name)"
-    try data.write(to: URL(fileURLWithPath: path))
+    try (data ?? Self.png).write(to: URL(fileURLWithPath: path))
     return path
   }
 
@@ -308,29 +308,146 @@ import Testing
     #expect(MessageDrafts.key(for: needsItem("m", manager: true)) == "m")
   }
 
-  @Test func keyForAGroupChatNamesTheGroup() {
-    #expect(MessageDrafts.key(for: chatItem("c1", group: "g1")) == "group:g1")
+  /// Decision 12: each conversation of a group chat keeps its own draft.
+  @Test func keyForAGroupChatIsItsId() {
+    #expect(MessageDrafts.key(for: chatItem("c1", group: "g1")) == "c1")
   }
 
-  @Test func keyForASessionWithChatSetNamesTheGroupWhateverItsKind() {
+  @Test func keyForASessionWithChatSetIsItsIdWhateverItsKind() {
     var session = needsItem("c1")
     session.chat = "g1"
 
-    #expect(MessageDrafts.key(for: session) == "group:g1")
+    #expect(MessageDrafts.key(for: session) == "c1")
   }
 
-  @Test func keysForTwoChatsOfTheSameGroupAreEqual() {
+  @Test func keysForTwoChatsOfTheSameGroupDiffer() {
     let first = MessageDrafts.key(for: chatItem("c1", group: "g1"))
     let second = MessageDrafts.key(for: chatItem("c2", group: "g1"))
 
-    #expect(first == second)
+    #expect(first != second)
   }
 
   @Test func keysForChatsOfDifferentGroupsDiffer() {
     let first = MessageDrafts.key(for: chatItem("c1", group: "g1"))
-    let second = MessageDrafts.key(for: chatItem("c1", group: "g2"))
+    let second = MessageDrafts.key(for: chatItem("c2", group: "g2"))
 
     #expect(first != second)
+  }
+
+  // MARK: The group draft that an older app saved (Decision 12)
+
+  /// The key under which an app from before several conversations per group saved a group chat's draft.
+  static func legacyKey(_ group: String) -> String { "group:\(group)" }
+
+  /// A chat of `group` whose last activity is `lastActivity`, so that the newest one is the group's most recent.
+  func conversation(_ id: String, group: String = "g1", lastActivity: Int64, done: Bool = false) -> SessionSummary {
+    var s = chatItem(id, group: group)
+    s.lastActivity = lastActivity
+    s.created = lastActivity
+    s.markedDone = done
+    if done { s.state = .done }
+    return s
+  }
+
+  /// Saves `text` under the group's old key in the store's folder, as an older app left it.
+  func saveLegacyDraft(_ text: String, group: String = "g1") {
+    let old = MessageDrafts(folder: folder)
+    old.draft(for: Self.legacyKey(group)).text = text
+    old.saveNow()
+  }
+
+  /// A model on the store's folder that has applied `list`.
+  func relaunchedModel(_ list: [SessionSummary]) -> BoardModel {
+    _ = NSApplication.shared
+    let model = BoardModel(client: offlineClient(), draftsFolder: folder)
+    model.apply(.success(list), followups: nil)
+    return model
+  }
+
+  @Test func aLegacyGroupDraftLoadsForTheGroupsMostRecentConversation() {
+    saveLegacyDraft("rebase first")
+
+    let model = relaunchedModel([conversation("old", lastActivity: 10), conversation("new", lastActivity: 20)])
+
+    #expect(model.messageDraft(for: conversation("new", lastActivity: 20)).text == "rebase first")
+  }
+
+  @Test func aLegacyGroupDraftDoesNotLoadForAnOlderConversation() {
+    saveLegacyDraft("rebase first")
+
+    let model = relaunchedModel([conversation("old", lastActivity: 10), conversation("new", lastActivity: 20)])
+
+    #expect(model.messageDraft(for: conversation("old", lastActivity: 10)).text.isEmpty)
+  }
+
+  /// Decision 3: the group's most recent conversation is the newest one that is not done.
+  @Test func aLegacyGroupDraftSkipsAConversationThatIsDone() {
+    saveLegacyDraft("rebase first")
+
+    let model = relaunchedModel([
+      conversation("finished", lastActivity: 20, done: true), conversation("live", lastActivity: 10),
+    ])
+
+    #expect(model.messageDraft(for: conversation("live", lastActivity: 10)).text == "rebase first")
+    #expect(model.messageDraft(for: conversation("finished", lastActivity: 20, done: true)).text.isEmpty)
+  }
+
+  @Test func aLegacyGroupDraftLoadsOnlyForItsOwnGroup() {
+    saveLegacyDraft("rebase first", group: "g1")
+
+    let model = relaunchedModel([conversation("other", group: "g2", lastActivity: 30)])
+
+    #expect(model.messageDraft(for: conversation("other", group: "g2", lastActivity: 30)).text.isEmpty)
+  }
+
+  /// The legacy draft moves once. A later refresh in which another conversation is the most recent leaves it where
+  /// it moved.
+  @Test func aLegacyGroupDraftMovesOnce() throws {
+    saveLegacyDraft("rebase first")
+    let model = relaunchedModel([conversation("old", lastActivity: 10), conversation("new", lastActivity: 20)])
+    try #require(model.messageDraft(for: conversation("new", lastActivity: 20)).text == "rebase first")
+
+    model.apply(
+      .success([conversation("old", lastActivity: 30), conversation("new", lastActivity: 20)]), followups: nil)
+
+    #expect(model.messageDraft(for: conversation("old", lastActivity: 30)).text.isEmpty)
+    #expect(model.messageDraft(for: conversation("new", lastActivity: 20)).text == "rebase first")
+  }
+
+  /// After the move, the draft saves under the conversation's key and the group's old key is gone.
+  @Test func aMovedLegacyDraftSavesUnderTheSessionKey() async {
+    saveLegacyDraft("rebase first")
+    let model = relaunchedModel([conversation("old", lastActivity: 10), conversation("new", lastActivity: 20)])
+    _ = model.messageDraft(for: conversation("new", lastActivity: 20))
+
+    await settle {
+      let reloaded = MessageDrafts(folder: self.folder)
+      return reloaded.draft(for: "new").text == "rebase first" && reloaded.draft(for: Self.legacyKey("g1")).isEmpty
+    }
+
+    let reloaded = MessageDrafts(folder: folder)
+    #expect(reloaded.draft(for: "new").text == "rebase first")
+    #expect(reloaded.draft(for: Self.legacyKey("g1")).isEmpty)
+  }
+
+  /// A conversation that already holds a draft keeps it, and gets the group's text after its own.
+  @Test func aLegacyGroupDraftJoinsTheDraftThatTheConversationAlreadyHolds() async {
+    let old = MessageDrafts(folder: folder)
+    old.draft(for: Self.legacyKey("g1")).text = "rebase first"
+    old.draft(for: "new").text = "keep me"
+    old.saveNow()
+
+    let model = relaunchedModel([conversation("old", lastActivity: 10), conversation("new", lastActivity: 20)])
+
+    #expect(model.messageDraft(for: conversation("new", lastActivity: 20)).text == "keep me\n\nrebase first")
+    await settle {
+      let reloaded = MessageDrafts(folder: self.folder)
+      return reloaded.draft(for: "new").text == "keep me\n\nrebase first"
+        && reloaded.draft(for: Self.legacyKey("g1")).isEmpty
+    }
+    let reloaded = MessageDrafts(folder: folder)
+    #expect(reloaded.draft(for: "new").text == "keep me\n\nrebase first")
+    #expect(reloaded.draft(for: Self.legacyKey("g1")).isEmpty)
   }
 
   // MARK: prune(keeping:)
@@ -398,6 +515,185 @@ import Testing
 
     #expect(reloaded.draft(for: "removed-session").isEmpty)
     #expect(reloaded.draft(for: "b").text == "for b")
+  }
+
+  // MARK: replyKey(session:ref:number:) and replyKeys(_:)
+
+  /// A session whose item has one draft per state in `posts`, numbered from 1.
+  func replying(_ id: String, ref: String = "summary:1", source: TriageSource = .session, _ posts: [DraftPost])
+    -> SessionSummary
+  {
+    var s = needsItem(id)
+    let drafts = posts.enumerated().map { i, post in targetedDraft(post, number: i + 1) }
+    s.triage = TriageItem(title: "Reply", kind: .review, summary: "", drafts: drafts, source: source, ref: ref)
+    return s
+  }
+
+  @Test func aReplyKeySurvivesSaveAndLoad() {
+    let key = MessageDrafts.replyKey(session: "s1", ref: "summary:3", number: 2)
+    let drafts = MessageDrafts(folder: folder)
+    drafts.draft(for: key).text = "Thanks, fixed in abc123.\n\n@ann does this read better?"
+
+    drafts.saveNow()
+    let reloaded = MessageDrafts(folder: folder)
+
+    #expect(reloaded.draft(for: key).text == "Thanks, fixed in abc123.\n\n@ann does this read better?")
+  }
+
+  @Test func replyKeysForDifferentNumbersRefsAndSessionsDiffer() {
+    let keys = [
+      MessageDrafts.replyKey(session: "s1", ref: "summary:3", number: 1),
+      MessageDrafts.replyKey(session: "s1", ref: "summary:3", number: 2),
+      MessageDrafts.replyKey(session: "s1", ref: "summary:4", number: 1),
+      MessageDrafts.replyKey(session: "s2", ref: "summary:3", number: 1),
+    ]
+
+    #expect(Set(keys).count == keys.count)
+  }
+
+  /// A reply key never equals the session's message key or an Other answer key.
+  @Test func aReplyKeyDiffersFromTheOtherKindsOfKey() {
+    let reply = MessageDrafts.replyKey(session: "s1", ref: "summary:3", number: 2)
+
+    #expect(reply != MessageDrafts.key(for: needsItem("s1")))
+    #expect(reply != MessageDrafts.otherAnswerKey(session: "s1", ref: "summary:3", decision: 2))
+  }
+
+  @Test(arguments: [
+    DraftPost.checking, .unresolved(error: "gh timed out"), .ready(replyTarget), .posting(replyTarget),
+    .unknown(replyTarget, error: "HTTP 502"), .failed(replyTarget, error: "HTTP 422"),
+  ])
+  func replyKeysCoverADraftThatCanStillShowTheField(_ post: DraftPost) {
+    let keys = MessageDrafts.replyKeys([replying("s1", [post])])
+
+    #expect(keys == [MessageDrafts.replyKey(session: "s1", ref: "summary:1", number: 1)])
+  }
+
+  @Test(arguments: [
+    DraftPost.copyOnly(reason: nil), .copyOnly(reason: "it has no fragment"),
+    .posted(replyTarget, url: "https://github.com/PostHog/charts/pull/18303#discussion_r2002", text: "Thanks."),
+  ])
+  func replyKeysLeaveOutACopyOnlyOrPostedDraft(_ post: DraftPost) {
+    #expect(MessageDrafts.replyKeys([replying("s1", [post])]).isEmpty)
+  }
+
+  @Test(arguments: [TriageSource.card, .rule, .summary, .fallback])
+  func replyKeysLeaveOutTheDraftsOfAnItemThatIsNotTheSessionsCard(_ source: TriageSource) {
+    #expect(MessageDrafts.replyKeys([replying("s1", source: source, [.ready(replyTarget)])]).isEmpty)
+  }
+
+  @Test func replyKeysCoverEachDraftOfEachSessionUnderItsItemsRef() {
+    let sessions = [
+      replying("s1", ref: "summary:3", [.ready(replyTarget), .posted(replyTarget, url: "u", text: "t"), .checking]),
+      replying("s2", ref: "stop:9", [.failed(replyTarget, error: "HTTP 422")]),
+    ]
+
+    let keys = MessageDrafts.replyKeys(sessions)
+
+    #expect(
+      keys == [
+        MessageDrafts.replyKey(session: "s1", ref: "summary:3", number: 1),
+        MessageDrafts.replyKey(session: "s1", ref: "summary:3", number: 3),
+        MessageDrafts.replyKey(session: "s2", ref: "stop:9", number: 1),
+      ])
+  }
+
+  @Test func replyKeysOfASessionWithoutAnItemAreEmpty() {
+    var s = needsItem("s1")
+    s.triage = nil
+
+    #expect(MessageDrafts.replyKeys([s]).isEmpty)
+  }
+
+  // MARK: decisionKeys(_:)
+
+  /// A session whose item carries yes-or-no decisions with `numbers` under `ref`. sbd has opened no list for it.
+  func deciding(_ id: String, ref: String = "summary:1", _ numbers: [Int]) -> SessionSummary {
+    var s = needsItem(id)
+    s.triage?.ref = ref
+    s.triage?.decisions = numbers.map(yesNoDecision)
+    return s
+  }
+
+  /// The Other answer key and the ask key of each decision in `numbers`.
+  func keys(_ session: String, _ ref: String, _ numbers: [Int]) -> Set<String> {
+    Set(numbers.flatMap { ["decision:\(session)/\(ref)/\($0)/other", "decision:\(session)/\(ref)/\($0)/ask"] })
+  }
+
+  @Test func decisionKeysNameEachDecisionOfTheItemsList() {
+    #expect(MessageDrafts.decisionKeys([deciding("s1", [1, 2, 3])]) == keys("s1", "summary:1", [1, 2, 3]))
+  }
+
+  /// The reply's numbers need not run 1, 2, 3.
+  @Test func decisionKeysUseTheDecisionsOwnNumbers() {
+    #expect(MessageDrafts.decisionKeys([deciding("s1", [3, 7, 9])]) == keys("s1", "summary:1", [3, 7, 9]))
+  }
+
+  /// Once the first answer opens the list, the open list's ref and decisions name the keys, not the item's.
+  @Test func decisionKeysFollowTheOpenListOverTheItem() {
+    var s = deciding("s1", ref: "summary:2", [1, 2, 3])
+    s.decisions = DecisionList(
+      decisions: deciding("s1", [4, 5]).triage!.decisions, ref: "summary:1",
+      answers: [DecisionAnswer(number: 4, labels: ["Yes"])])
+
+    #expect(MessageDrafts.decisionKeys([s]) == keys("s1", "summary:1", [4, 5]))
+  }
+
+  /// Each decision's step has a thread field, so each decision keeps an unsent question as well as an unsent
+  /// Other answer.
+  @Test func decisionKeysIncludeTheAskKeyOfEachDecision() {
+    let found = MessageDrafts.decisionKeys([deciding("s1", [1, 2])])
+
+    #expect(
+      Set(found.filter { $0.hasSuffix("/ask") }) == ["decision:s1/summary:1/1/ask", "decision:s1/summary:1/2/ask"])
+  }
+
+  /// An exchange on the list doesn't add or remove a key. The ask key belongs to the decision, not to the question.
+  @Test func decisionKeysOfAListWithExchangesAreTheSameKeys() throws {
+    var s = deciding("s1", [1, 2])
+    s.decisions = DecisionList(
+      decisions: s.triage!.decisions, ref: "summary:1",
+      exchanges: [decisionExchange("q-1", about: 2, pending: true)])
+
+    #expect(MessageDrafts.decisionKeys([s]) == keys("s1", "summary:1", [1, 2]))
+  }
+
+  @Test func decisionKeysLeaveOutAnItemWhoseAnswersSbdSent() {
+    var s = deciding("s1", [1, 2, 3])
+    s.decisionsSent = true
+
+    #expect(MessageDrafts.decisionKeys([s]).isEmpty)
+  }
+
+  /// One decision shows no step view, so it has no Other answer field and no thread field.
+  @Test func decisionKeysLeaveOutAnItemWithASingleDecision() {
+    #expect(MessageDrafts.decisionKeys([deciding("s1", [1])]).isEmpty)
+  }
+
+  @Test func decisionKeysOfASessionWithoutAnItemAreEmpty() {
+    var s = needsItem("s1")
+    s.triage = nil
+
+    #expect(MessageDrafts.decisionKeys([s]).isEmpty)
+  }
+
+  /// A group chat's decision keys name the session, not the group.
+  @Test func decisionKeysOfAGroupChatNameTheSessionNotTheGroup() {
+    var s = deciding("c1", [1, 2])
+    s.chat = "g1"
+    s.kind = .chat
+
+    #expect(MessageDrafts.decisionKeys([s]) == keys("c1", "summary:1", [1, 2]))
+  }
+
+  @Test func decisionKeysCoverEverySession() {
+    let found = MessageDrafts.decisionKeys([deciding("s1", [1, 2]), deciding("s2", ref: "stop:9", [1, 2])])
+
+    #expect(found == keys("s1", "summary:1", [1, 2]).union(keys("s2", "stop:9", [1, 2])))
+  }
+
+  @Test func decisionKeysOfNoSessionsAreEmpty() {
+    #expect(MessageDrafts.decisionKeys([]).isEmpty)
   }
 
   // MARK: saveNow() and loading
@@ -692,8 +988,11 @@ import Testing
     #expect(model.messageDraft(for: needsItem("a")).text == "kept")
   }
 
-  @Test func twoChatSessionsOfOneGroupShareOneDraft() {
-    let model = appliedModel([chatItem("c", group: "g")])
-    #expect(model.messageDraft(for: chatItem("c", group: "g")) === model.messageDraft(for: chatItem("d", group: "g")))
+  @Test func twoChatSessionsOfOneGroupHaveTheirOwnDrafts() {
+    let model = appliedModel([chatItem("c", group: "g"), chatItem("d", group: "g")])
+    model.messageDraft(for: chatItem("c", group: "g")).text = "for c"
+
+    #expect(model.messageDraft(for: chatItem("c", group: "g")) !== model.messageDraft(for: chatItem("d", group: "g")))
+    #expect(model.messageDraft(for: chatItem("d", group: "g")).text.isEmpty)
   }
 }

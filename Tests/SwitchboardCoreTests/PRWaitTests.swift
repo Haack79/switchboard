@@ -15,6 +15,18 @@ import Testing
     return w
   }
 
+  /// An hour before the wait was set.
+  static let since = PRWaitTests.set - 3_600_000
+  static let beforeSince = "2030-06-15T10:59:59Z"
+  static let atSince = "2030-06-15T11:00:00Z"
+  static let betweenSinceAndSet = "2030-06-15T11:30:00Z"
+
+  func wait(_ kind: Wait.Kind, who: String? = nil, since: Int64?) -> Wait {
+    var w = wait(kind, who: who)
+    w.since = since
+    return w
+  }
+
   func pr(
     _ state: PRState = .open, checks: String? = nil, draft: Bool = false, reviewDecision: ReviewDecision? = nil,
     verdicts: [Review] = [], reviews: [Review] = [], queue: TrunkQueueState? = nil,
@@ -131,5 +143,198 @@ import Testing
       #expect(queue.resolution(of: pr(queue: held)) == nil)
     }
     #expect(queue.resolution(of: pr()) == nil)
+  }
+
+  @Test(arguments: [PRWaitTests.betweenSinceAndSet, PRWaitTests.before])
+  func aReviewWaitWithSinceCountsAReviewFromBeforeItWasSet(_ at: String) {
+    let w = wait(.review, who: "alex", since: PRWaitTests.since)
+    #expect(w.resolution(of: pr(reviews: [review("alex", "APPROVED", at)])) == "alex approved")
+  }
+
+  @Test(arguments: [nil, "greptile-apps[bot]"], [PRWaitTests.betweenSinceAndSet, PRWaitTests.before])
+  func aBotReviewWaitWithSinceCountsABotReviewFromBeforeItWasSet(_ who: String?, _ at: String) {
+    let w = wait(.botReview, who: who, since: PRWaitTests.since)
+    let reviews = [review("greptile-apps", "COMMENTED", at, bot: true)]
+    #expect(w.resolution(of: pr(reviews: reviews)) == "greptile-apps reviewed")
+  }
+
+  @Test(arguments: [PRWaitTests.beforeSince, PRWaitTests.atSince, "2020-01-01T00:00:00Z"])
+  func aReviewWaitWithSinceIgnoresAReviewAtOrBeforeSince(_ at: String) {
+    #expect(
+      wait(.review, who: "alex", since: PRWaitTests.since).resolution(of: pr(reviews: [review("alex", "APPROVED", at)]))
+        == nil)
+    #expect(
+      wait(.botReview, since: PRWaitTests.since).resolution(
+        of: pr(reviews: [review("greptile-apps", "COMMENTED", at, bot: true)])) == nil)
+  }
+
+  @Test func aBotReviewWaitWithSinceStillIgnoresPeople() {
+    let w = wait(.botReview, since: PRWaitTests.since)
+    #expect(w.resolution(of: pr(reviews: [review("alex", "APPROVED", PRWaitTests.betweenSinceAndSet)])) == nil)
+  }
+
+  @Test func aReviewWaitWithSinceReportsTheNewestReviewAfterSince() {
+    let reviews = [
+      review("alex", "APPROVED", PRWaitTests.beforeSince),
+      review("alex", "CHANGES_REQUESTED", PRWaitTests.betweenSinceAndSet),
+    ]
+    #expect(
+      wait(.review, who: "alex", since: PRWaitTests.since).resolution(of: pr(reviews: reviews))
+        == "alex requested changes")
+  }
+
+  @Test(arguments: [TrunkQueueState.removed, .merged])
+  func aQueueWaitWithSinceCountsAQueueChangeFromBeforeItWasSet(_ state: TrunkQueueState) {
+    let w = wait(.queue, since: PRWaitTests.since)
+    #expect(w.resolution(of: pr(queue: state, queueAt: PRWaitTests.since + 60_000)) != nil)
+  }
+
+  @Test(arguments: [TrunkQueueState.removed, .merged], [PRWaitTests.since - 1000, PRWaitTests.since])
+  func aQueueWaitWithSinceIgnoresAQueueChangeAtOrBeforeSince(_ state: TrunkQueueState, _ at: Int64) {
+    #expect(wait(.queue, since: PRWaitTests.since).resolution(of: pr(queue: state, queueAt: at)) == nil)
+  }
+
+  /// A loop of blocked waits on the session's own PR sets a new wait each
+  /// slice. A merge between `since` and the slice's wait still counts.
+  @Test(arguments: [nil, PRWaitTests.since] as [Int64?])
+  func aMergeAfterSinceButBeforeTheWaitCountsOnlyWithSince(_ since: Int64?) {
+    var merged = pr(.merged)
+    merged.mergedAt = PRWaitTests.betweenSinceAndSet
+    #expect(wait(.queue, since: since).finishedBeforeItCounts(merged) == (since == nil))
+  }
+
+  /// A wait whose `since` is its `created` reads the PR exactly as one with no `since`.
+  @Test(arguments: [
+    PRWaitTests.beforeSince, PRWaitTests.betweenSinceAndSet, PRWaitTests.before, "2030-06-15T12:00:00Z",
+    PRWaitTests.after,
+  ])
+  func sinceAtCreatedAgreesWithNoSinceForReviews(_ at: String) {
+    for (kind, who, bot) in [
+      (Wait.Kind.review, "alex" as String?, false), (.botReview, nil, true), (.botReview, "greptile-apps", true),
+    ] {
+      let reviews = [review(who ?? "greptile-apps", "COMMENTED", at, bot: bot)]
+      let plain = wait(kind, who: who).resolution(of: pr(reviews: reviews))
+      #expect(wait(kind, who: who, since: PRWaitTests.set).resolution(of: pr(reviews: reviews)) == plain)
+    }
+  }
+
+  @Test(arguments: [
+    PRWaitTests.since - 1000, PRWaitTests.since + 60_000, PRWaitTests.set - 1, PRWaitTests.set, PRWaitTests.set + 1,
+  ])
+  func sinceAtCreatedAgreesWithNoSinceForTheQueue(_ at: Int64) {
+    for state in [TrunkQueueState.removed, .merged] {
+      let plain = wait(.queue).resolution(of: pr(queue: state, queueAt: at))
+      #expect(wait(.queue, since: PRWaitTests.set).resolution(of: pr(queue: state, queueAt: at)) == plain)
+    }
+  }
+
+  @Test(arguments: [Wait.Kind.ci, .approval, .merge])
+  func sinceDoesNotChangeTheKindsThatIgnoreTime(_ kind: Wait.Kind) {
+    let read = pr(
+      checks: "PENDING", reviewDecision: .approved, verdicts: [review("alex", "APPROVED", PRWaitTests.beforeSince)])
+    #expect(wait(kind, since: PRWaitTests.since).resolution(of: read) == wait(kind).resolution(of: read))
+  }
+
+  /// A settlement carries the time of the change that settled the wait.
+  @Test func aSettlementCarriesTheTimeOfTheChangeThatSettledIt() {
+    let at = PRWaitTests.set + 1000
+    let alex = [review("alex", "APPROVED", PRWaitTests.after)]
+    #expect(wait(.approval, who: "alex").settlement(of: pr(verdicts: alex))?.changedAt == at)
+    #expect(wait(.queue).settlement(of: pr(queue: .removed))?.changedAt == at)
+    #expect(wait(.queue).settlement(of: pr(queue: .merged))?.changedAt == at)
+    var closed = pr(.closed)
+    closed.closedAt = PRWaitTests.after
+    #expect(wait(.merge).settlement(of: closed)?.changedAt == at)
+    var merged = pr(.merged)
+    merged.mergedAt = PRWaitTests.after
+    #expect(wait(.ci).settlement(of: merged)?.changedAt == at)
+    #expect(wait(.review, who: "alex").settlement(of: merged)?.changedAt == at)
+  }
+}
+
+/// One PR as the poller read it, and how a wait of one kind settles on it.
+struct MetCase: CustomTestStringConvertible, Sendable {
+  var wait: Wait
+  var pr: PullRequest
+  var outcome: String
+  var met: Bool
+
+  var testDescription: String { "\(wait.kind.rawValue): \(outcome)" }
+}
+
+extension PRWaitTests {
+  /// Every outcome that `settlement(of:)` gives, for each kind. An action runs
+  /// only on an outcome that met the wait's condition.
+  static let metCases: [MetCase] = {
+    let t = PRWaitTests()
+    let after = PRWaitTests.after
+    var labeledRemoval = t.pr(queue: .removed)
+    labeledRemoval.queueLabel = "conflict"
+    labeledRemoval.queueText = "the PR conflicts with main"
+    return [
+      MetCase(wait: t.wait(.ci), pr: t.pr(checks: "SUCCESS"), outcome: "the checks passed", met: true),
+      MetCase(wait: t.wait(.ci), pr: t.pr(.merged, checks: "SUCCESS"), outcome: "the checks passed", met: true),
+      MetCase(wait: t.wait(.ci), pr: t.pr(checks: "FAILURE"), outcome: "the checks failed", met: false),
+      MetCase(wait: t.wait(.ci), pr: t.pr(checks: "ERROR"), outcome: "the checks failed", met: false),
+      MetCase(
+        wait: t.wait(.ci), pr: withDepot(samplePR(checks: "PENDING"), sampleDepot(["a"])),
+        outcome: "Depot CI failed: a (run r1)", met: false),
+      MetCase(wait: t.wait(.ci), pr: t.pr(.merged), outcome: "the PR merged first", met: false),
+      MetCase(wait: t.wait(.ci), pr: t.pr(.closed), outcome: "the PR closed first", met: false),
+
+      MetCase(
+        wait: t.wait(.review, who: "alex"), pr: t.pr(reviews: [t.review("alex", "APPROVED", after)]),
+        outcome: "alex approved", met: true),
+      MetCase(
+        wait: t.wait(.review, who: "alex"), pr: t.pr(reviews: [t.review("alex", "CHANGES_REQUESTED", after)]),
+        outcome: "alex requested changes", met: true),
+      MetCase(
+        wait: t.wait(.review, who: "alex"), pr: t.pr(reviews: [t.review("alex", "COMMENTED", after)]),
+        outcome: "alex reviewed", met: true),
+      MetCase(wait: t.wait(.review, who: "alex"), pr: t.pr(.merged), outcome: "the PR merged first", met: false),
+      MetCase(wait: t.wait(.review, who: "alex"), pr: t.pr(.closed), outcome: "the PR closed first", met: false),
+
+      MetCase(
+        wait: t.wait(.botReview), pr: t.pr(reviews: [t.review("greptile-apps", "COMMENTED", after, bot: true)]),
+        outcome: "greptile-apps reviewed", met: true),
+      MetCase(
+        wait: t.wait(.botReview, who: "greptile-apps"),
+        pr: t.pr(reviews: [t.review("greptile-apps", "CHANGES_REQUESTED", after, bot: true)]),
+        outcome: "greptile-apps requested changes", met: true),
+      MetCase(wait: t.wait(.botReview), pr: t.pr(.merged), outcome: "the PR merged first", met: false),
+      MetCase(wait: t.wait(.botReview), pr: t.pr(.closed), outcome: "the PR closed first", met: false),
+
+      MetCase(
+        wait: t.wait(.approval, who: "alex"), pr: t.pr(verdicts: [t.review("alex", "APPROVED", after)]),
+        outcome: "alex approved", met: true),
+      MetCase(
+        wait: t.wait(.approval),
+        pr: t.pr(reviewDecision: .approved, verdicts: [t.review("alex", "APPROVED", after)]),
+        outcome: "approved by alex", met: true),
+      MetCase(
+        wait: t.wait(.approval), pr: t.pr(reviewDecision: .approved), outcome: "the PR is approved", met: true),
+      MetCase(wait: t.wait(.approval, who: "alex"), pr: t.pr(.merged), outcome: "the PR merged first", met: false),
+      MetCase(wait: t.wait(.approval), pr: t.pr(.closed), outcome: "the PR closed first", met: false),
+
+      MetCase(wait: t.wait(.merge), pr: t.pr(.merged), outcome: "it merged", met: true),
+      MetCase(wait: t.wait(.merge), pr: t.pr(.closed), outcome: "it closed without merging", met: false),
+
+      MetCase(wait: t.wait(.queue), pr: t.pr(.merged), outcome: "it merged", met: true),
+      MetCase(wait: t.wait(.queue), pr: t.pr(queue: .merged), outcome: "Trunk merged it", met: true),
+      MetCase(wait: t.wait(.queue), pr: t.pr(.closed), outcome: "it closed without merging", met: false),
+      MetCase(
+        wait: t.wait(.queue), pr: t.pr(queue: .removed), outcome: "Trunk removed it from the queue", met: false),
+      MetCase(
+        wait: t.wait(.queue), pr: labeledRemoval,
+        outcome: "Trunk removed it from the queue (conflict): the PR conflicts with main", met: false),
+    ]
+  }()
+
+  @Test(arguments: PRWaitTests.metCases)
+  func aSettlementIsMetOnlyWhenTheWaitedForChangeHappened(_ c: MetCase) throws {
+    let settlement = try #require(c.wait.settlement(of: c.pr))
+
+    #expect(settlement.outcome == c.outcome)
+    #expect(settlement.met == c.met)
   }
 }

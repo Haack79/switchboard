@@ -1,9 +1,10 @@
 import AppKit
 
-/// A scripted check of the message field's draft, run by `bin/test-gui`. SB_DRAFT_TEST=type types into the
-/// field of the session that SB_SELECT selected, selects SB_DRAFT_TEST_OTHER and comes back, then presses Esc
-/// once. SB_DRAFT_TEST=check reads the field after a relaunch, then presses Esc twice. Each step logs what the
-/// field holds to standard error, and the app quits at the end.
+/// A scripted check of the message field's draft, run by `bin/test-gui`. SB_DRAFT_TEST=type shows the field of the
+/// session that SB_SELECT selected and types into it, selects SB_DRAFT_TEST_OTHER, whose terminal view shows no
+/// field, and comes back, then presses Esc once. SB_DRAFT_TEST=check reads the field after a relaunch without
+/// showing it, presses Esc twice to clear it, and a third time to hide it. Each step logs what the field holds to
+/// standard error, and the app quits at the end.
 @MainActor
 enum DraftSelfTest {
   static let typed = "draft survives a switch"
@@ -12,7 +13,8 @@ enum DraftSelfTest {
     let env = ProcessInfo.processInfo.environment
     guard let step = env["SB_DRAFT_TEST"], let session = env["SB_SELECT"] else { return }
     Task { @MainActor in
-      if let field = await waitForField(model, session) {
+      // The draft shows the field after a relaunch.
+      if let field = await waitForField(model, session, reveal: step == "type") {
         if step == "type" {
           await type(into: field, model, session: session, other: env["SB_DRAFT_TEST_OTHER"] ?? "")
         } else {
@@ -37,7 +39,7 @@ enum DraftSelfTest {
     model.selection = session
     // The other session's field stays in the window until SwiftUI redraws.
     await pause()
-    guard let back = await waitForField(model, session) else { return }
+    guard let back = await waitForField(model, session, reveal: false) else { return }
     log("after switch: \(back.stringValue)")
     back.window?.makeFirstResponder(back)
     await pause()
@@ -57,19 +59,28 @@ enum DraftSelfTest {
     escape(field)
     await pause()
     log("after two escs: \(field.stringValue)")
+    log("after two escs: field shows \(self.field() != nil)")
+    escape(field)
+    await pause()
+    log("after a third esc: field shows \(self.field() != nil)")
   }
 
-  private static func draft(_ model: BoardModel, _ session: String) -> MessageField.Draft? {
+  static func draft(_ model: BoardModel, _ session: String) -> MessageField.Draft? {
     model.sessions.first { $0.id == session }.map(model.messageDraft)
   }
 
-  /// Waits up to 60 s for the session to be listed, selected, and its message field drawn.
-  private static func waitForField(_ model: BoardModel, _ session: String) async -> NSTextField? {
+  /// Waits up to 60 s for the session to be listed and its message field drawn. With `select`, it also
+  /// selects the session. Without it, the caller has shown the field some other way, such as in the Inbox. With
+  /// `reveal`, it shows the field that a session's terminal view hides, as ⇧⌘E does but without moving focus.
+  static func waitForField(
+    _ model: BoardModel, _ session: String, select: Bool = true, reveal: Bool = false
+  ) async -> NSTextField? {
     for _ in 0..<240 {
-      if model.selection != session, model.sessions.contains(where: { $0.id == session }) {
+      if select, model.selection != session, model.sessions.contains(where: { $0.id == session }) {
         model.selection = session
       }
-      if model.selection == session, let field = field() { return field }
+      if reveal, model.revealedMessageField != session { model.revealMessageField(session, focus: false) }
+      if !select || model.selection == session, let field = field() { return field }
       try? await Task.sleep(for: .seconds(0.25))
     }
     log("no message field")
@@ -77,13 +88,7 @@ enum DraftSelfTest {
   }
 
   private static func field() -> NSTextField? {
-    guard let root = NSApp.windows.first(where: { $0.isVisible && $0.title == "Switchboard" })?.contentView
-    else { return nil }
-    func find(_ view: NSView) -> NSTextField? {
-      if let field = view as? NSTextField, field.placeholderString == "Message Claude…" { return field }
-      return view.subviews.lazy.compactMap(find).first
-    }
-    return find(root)
+    NSApp.switchboardWindow?.contentView.flatMap { TerminalSelfTest.textField(placeholder: "Message Claude…", in: $0) }
   }
 
   /// Sends Esc through the window, so that SwiftUI's key handlers see it as they see a typed key.

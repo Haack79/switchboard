@@ -16,11 +16,6 @@ extension Service {
       return try removeFollowup(args)
     case "followup-import":
       return try importFollowups(args)
-    case "pr-merged":
-      guard let text = args["pr"]?.string, let pr = Wait.PullRequest(parsing: text), pr.repository != nil else {
-        throw APIError("pr-merged needs a PR as owner/name#12 or a PR URL")
-      }
-      return try JSON(encoding: pullRequestMerged(pr))
     default:
       throw APIError("unknown request \(op)")
     }
@@ -48,7 +43,11 @@ extension Service {
       throw APIError("\(repository) isn't a repository. Use owner/name")
     }
     if repository == nil, let cwd = args["cwd"]?.string {
-      (repository, sourceBranch) = gitContext(cwd)
+      // The folder is the one that the session that adds the follow-up runs in.
+      let parent: (any SessionSite)? = queue.sync {
+        args["parent"]?.string.flatMap { try? lookup(["session": .string($0)]) }.flatMap { try? site(of: $0) }
+      }
+      (repository, sourceBranch) = gitContext(cwd, at: parent ?? mac)
     }
     let now = nowMs()
     let trigger = try makeTrigger(on: args["on"]?.string, after: args["after"]?.string, repository, now: now)
@@ -59,7 +58,7 @@ extension Service {
       try insertFollowup(
         followup, title: args["title"]?.string, branch: args["branch"]?.string, model: args["model"]?.string,
         parent: args["parent"]?.string, group: args["group"]?.string, account: args["account"]?.string,
-        autoMode: args["autoMode"]?.bool)
+        autoMode: args["autoMode"]?.bool, planMode: args["planMode"]?.bool, manualMode: args["manualMode"]?.bool)
     }
   }
 
@@ -67,24 +66,22 @@ extension Service {
   /// that sbd resolves. It runs on the state queue.
   func insertFollowup(
     _ followup: Followup, title: String? = nil, branch: String? = nil, model: String? = nil, parent ref: String? = nil,
-    group: String? = nil, account: String? = nil, autoMode: Bool? = nil
+    group: String? = nil, account: String? = nil, autoMode: Bool? = nil, planMode: Bool? = nil,
+    manualMode: Bool? = nil
   ) throws -> SessionSummary {
     let parent = try ref.map { try lookup(["session": .string($0)]) }
     var session = Session(
-      id: shortId("s", taken: entries.keys), name: title ?? Followup.title(followup.prompt), cwd: "",
+      id: newSessionID(), name: title ?? Followup.title(followup.prompt), cwd: "",
       branch: branch.flatMap { $0.isEmpty ? nil : $0 }, claudeSessionId: UUID().uuidString.lowercased(),
       model: model, created: nowMs())
+    try refuseOperatorName(session.name)
     session.parent = parent
     session.group = try groupOfNew(group, parent: parent)
-    // A follow-up added by a session stays in that session's account.
-    // Without a parent, it takes the active account when it starts.
-    if let account {
-      session.claudeConfigDir = try resolveAccount(account)
-    } else if let parent {
-      session.claudeConfigDir = claudeAccount(of: parent)
-    }
+    // Without a group account, a named account, or a parent, the follow-up
+    // takes the active account when it starts.
+    session.claudeConfigDir = try accountForNew(named: account, parent: parent, for: session)
     session.followup = followup
-    session.autoMode = autoMode ?? config.autoMode
+    session.setStartModes(auto: autoMode, plan: planMode, manual: manualMode, defaultAuto: defaultAutoMode)
     try save(session)
     return summary(session.id)
   }
@@ -97,15 +94,15 @@ extension Service {
 
   /// The repository and branch of a folder: the `owner/name` of its
   /// `upstream` remote, else its `origin` remote, on github.com.
-  private func gitContext(_ cwd: String) -> (String?, String?) {
-    guard let repository = githubRepository(cwd) else { return (nil, nil) }
-    let branch = try? gitOutput(cwd, ["branch", "--show-current"])
+  private func gitContext(_ cwd: String, at site: any SessionSite) -> (String?, String?) {
+    guard let repository = githubRepository(cwd, at: site) else { return (nil, nil) }
+    let branch = try? gitOutput(cwd, ["branch", "--show-current"], at: site)
     return (repository, branch?.isEmpty == false ? branch : nil)
   }
 
   /// The `owner/name` of the folder's `upstream` remote, else its `origin` remote, on github.com.
-  func githubRepository(_ cwd: String) -> String? {
-    ["upstream", "origin"].lazy.compactMap({ try? self.gitOutput(cwd, ["remote", "get-url", $0]) })
+  func githubRepository(_ cwd: String, at site: any SessionSite) -> String? {
+    ["upstream", "origin"].lazy.compactMap({ try? self.gitOutput(cwd, ["remote", "get-url", $0], at: site) })
       .compactMap(Followup.repository(remote:)).first
   }
 
@@ -138,18 +135,21 @@ extension Service {
   /// so `rm`, `followup rm`, another start, and the trigger leave the
   /// follow-up alone.
   func startFollowup(_ args: JSON) throws -> SessionSummary {
-    let session: Session = try queue.sync {
+    let (session, account): (Session, String) = try queue.sync {
       let id = try lookup(args)
       let s = entries[id]!.session
-      guard s.waitsToStart else { throw APIError("\(id) isn't a follow-up that waits to start") }
-      guard starting.insert(id).inserted else { throw APIError("\(id) is starting") }
-      return s
+      guard s.waitsToStart else { throw APIError("\(mention(id)) isn't a follow-up that waits to start") }
+      let account = followupAccount(s)
+      if let name = codexName(account) { throw APIError(Self.codexRefusal(name)) }
+      guard starting.insert(id).inserted else { throw APIError("\(mention(id)) is starting") }
+      return (s, account)
     }
     defer { _ = queue.sync { starting.remove(session.id) } }
-    return try start(session, args)
+    return try start(session, account: account, args)
   }
 
-  private func start(_ session: Session, _ args: JSON) throws -> SessionSummary {
+  /// Starts the follow-up under `account`, which `startFollowup` checked.
+  private func start(_ session: Session, account: String, _ args: JSON) throws -> SessionSummary {
     let repo =
       try args["path"]?.string.map { ($0.expandingTilde as NSString).standardizingPath }
       ?? checkout(of: session.followup?.repository)
@@ -159,24 +159,26 @@ extension Service {
       guard branch != config.branchPrefix else {
         throw APIError("can't make a branch name from \"\(session.name)\". Pass --branch")
       }
-      guard !branchExists(repo, branch) else {
+      guard !branchExists(repo, branch, at: mac) else {
         throw APIError("branch \(branch) exists in \(repo). Pass --branch to use it or to name another")
       }
     }
-    let folder = try prepareFolder(NewSession(path: repo, branch: branch, base: args["base"]?.string))
+    let folder = try prepareFolder(NewSession(path: repo, branch: branch, base: args["base"]?.string), at: mac)
+    rememberRepo(folder.cwd, used: nowMs())
     awaitMCPServers()
     return try queue.sync {
       try update(session.id) { s in
         s.cwd = folder.cwd
         s.branch = folder.branch
         s.repo = folder.repo
-        s.model = s.model ?? config.model
-        s.claudeConfigDir = s.claudeConfigDir ?? activeAccount
+        s.model = SessionModel.stored(kind: s.kind, requested: s.model, workModel: config.model)
+        s.claudeConfigDir = account
         s.done = false
         s.followup?.started = nowMs()
+        applyOpenShellSetting(to: &s)
       }
       record(session.id, "followup-started", ["cwd": .string(folder.cwd), "branch": .string(branch)])
-      try launch(session.id, prompt: session.followup?.prompt)
+      try launch(session.id, prompt: session.followup?.prompt, trigger: .followup)
       return summary(session.id)
     }
   }
@@ -184,12 +186,14 @@ extension Service {
   /// Removes a follow-up that hasn't started. It has no panes, folder, or
   /// worktree, so only its row and events go.
   private func removeFollowup(_ args: JSON) throws -> JSON {
-    try queue.sync {
+    let resolving = try resolveArgument(args)
+    return try queue.sync {
       let id = try lookup(args)
-      guard entries[id]!.session.waitsToStart else { throw APIError("\(id) has started. sb rm removes a session") }
-      guard !starting.contains(id) else { throw APIError("\(id) is starting") }
-      entries[id] = nil
-      try store.delete(session: id)
+      guard entries[id]!.session.waitsToStart else {
+        throw APIError("\(mention(id)) has started. sb rm removes a session")
+      }
+      guard !starting.contains(id) else { throw APIError("\(mention(id)) is starting") }
+      try forgetSession(id, resolving: resolving)
       try detachPlans { $0.session == id }
       return ["removed": .string(id)]
     }
@@ -201,25 +205,25 @@ extension Service {
   /// repository, so a folder that only shares the name is refused.
   func checkout(of repository: String?, hint: String = "Pass --path") throws -> String {
     guard let repository else { throw APIError("the follow-up has no repository. \(hint)") }
-    let configured = config.repos.first { $0.key.lowercased() == repository.lowercased() }?.value
+    let configured = Self.configuredCheckout(repository, in: config.repos)
     let candidates = configured.map { [$0] } ?? config.repoRoots.map { "\($0)/\(repository)" }
     for path in candidates.map({ ($0.expandingTilde as NSString).standardizingPath }) {
       var isDir: ObjCBool = false
       guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
-      guard hasRemote(path, for: repository) else {
+      guard hasRemote(path, for: repository, at: mac) else {
         throw APIError("\(path) has no remote on github.com for \(repository)")
       }
-      return try gitOutput(path, ["rev-parse", "--show-toplevel"])
+      return try gitOutput(path, ["rev-parse", "--show-toplevel"], at: mac)
     }
     if let configured { throw APIError("repos sets \(repository) to \(configured), which isn't a folder") }
     throw APIError(
-      "can't find a checkout of \(repository) under \(config.repoRoots.joined(separator: ", ")). \(hint), or add it to repos in \(home.config)"
+      "\(Followup.missingCheckout) \(repository) under \(config.repoRoots.joined(separator: ", ")). \(hint), or add it to repos in \(home.config)"
     )
   }
 
-  /// Whether the folder has a remote on github.com for `owner/name`.
-  func hasRemote(_ path: String, for repository: String) -> Bool {
-    ((try? gitOutput(path, ["remote", "-v"])) ?? "").split(separator: "\n").contains { line in
+  /// Whether the folder at the site has a remote on github.com for `owner/name`.
+  func hasRemote(_ path: String, for repository: String, at site: any SessionSite) -> Bool {
+    ((try? gitOutput(path, ["remote", "-v"], at: site)) ?? "").split(separator: "\n").contains { line in
       line.split(whereSeparator: \.isWhitespace).dropFirst().first
         .flatMap { Followup.repository(remote: String($0)) }?.lowercased() == repository.lowercased()
     }
@@ -244,16 +248,16 @@ extension Service {
   }
 
   /// Marks the follow-ups that wait for this PR to merge as ready, and returns
-  /// them. github-poller calls it when it sees the merge.
-  func pullRequestMerged(_ pr: Wait.PullRequest) -> [SessionSummary] {
+  /// how many it marked. github-poller calls it when it sees the merge.
+  func pullRequestMerged(_ pr: Wait.PullRequest) -> Int {
     queue.sync {
       let now = nowMs()
-      return entries.keys.sorted().compactMap { id in
-        guard let s = entries[id]?.session, waitsToFire(s), let waiting = s.followup?.trigger.pr, waiting.same(as: pr)
-        else { return nil }
-        markReady(id, now: now)
-        return summary(id)
+      let ids = entries.keys.sorted().filter { id in
+        guard let s = entries[id]?.session, waitsToFire(s), let waiting = s.followup?.trigger.pr else { return false }
+        return waiting.same(as: pr)
       }
+      for id in ids { markReady(id, now: now) }
+      return ids.count
     }
   }
 
@@ -295,13 +299,16 @@ extension Service {
     }
     return try queue.sync {
       var seen = try store.importedLines()
+      let new = items.filter { item, _, _ in seen.insert(item.key).inserted }
+      // sbd checks every line before it saves any, so a refused import saves nothing.
+      for (_, title, _) in new { try refuseOperatorName(title) }
       var imported: [SessionSummary] = []
-      for (item, title, followup) in items where seen.insert(item.key).inserted {
+      for (item, title, followup) in new {
         var session = Session(
-          id: shortId("s", taken: entries.keys), name: title, cwd: "", claudeSessionId: UUID().uuidString.lowercased(),
+          id: newSessionID(), name: title, cwd: "", claudeSessionId: UUID().uuidString.lowercased(),
           created: item.added ?? now)
         session.followup = followup
-        session.autoMode = config.autoMode
+        session.autoMode = defaultAutoMode
         try save(session)
         try store.recordImport(item.key)
         imported.append(summary(session.id))

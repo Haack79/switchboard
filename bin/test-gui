@@ -2,29 +2,109 @@
 # Runs the app's TerminalSelfTest against a private sbd, and checks the bytes
 # that a stand-in for claude (Tests/GUI/received-bytes-stub) received from the
 # app's terminal, as `sb screen` shows them. It opens the app's window, so it
-# needs a logged-in macOS session with a display, and bin/test never runs it.
+# needs a logged-in macOS session with a display. bin/test never runs it. CI
+# runs every check but drops in its gui-test job.
 # It then quits the app, and separately kills it, and starts it again each
 # time. It checks through sb and tmux that the session and both its panes are
 # the same processes with the same screens.
-# Last it types into a session's message field through the app's DraftSelfTest,
-# selects another session and comes back, presses Esc, quits, and checks the
-# draft after a relaunch and after two Escs.
-# Then it closes the shell pane of the Manager, a work session, an Inbox item, and a chat
-# through the app's ShellSelfTest: the pane's close button, `exit`, Ctrl-D, and
-# the Session menu. It checks that the shell stays closed after a relaunch and
+# Next it shows a session's hidden message field and types into it through the app's
+# DraftSelfTest, selects another session, whose field stays hidden, and comes back,
+# presses Esc, quits, and checks that the draft shows the field after a relaunch,
+# that two Escs clear it, and that a third hides the field.
+# Then it checks that a new Manager conversation and a new chat start with no shell, opens
+# each with Open Shell, and closes the shell pane of the Manager, a work session, an Inbox
+# item, and a chat through the app's ShellSelfTest: the pane's close button, `exit`, Ctrl-D,
+# and the Session menu. It checks that the shell stays closed after a relaunch and
 # a switch to another session, that Open Shell starts it again, that the pane
 # attaches to a shell that `sb shell --open` starts right after `exit`, and that the
 # Claude terminal keeps its tmux client and claude its process throughout.
+# It reads the titles in the View, Go, and Session menus and checks which menu holds each
+# view and navigation item.
+# It also presses mouse buttons 4 and 5 and checks that they go back and forward
+# between two selected sessions.
+# Last it drops sets of files on the message field of a session, the Inbox, and
+# a group chat through the app's DropSelfTest, and checks the chips, the
+# errors, and the images that sbd received from the field's send.
+# The keys check types into every field whose text goes to Claude through the
+# app's KeySelfTest: the message field of a session, the Inbox, a group chat,
+# and the Manager, a reply option, a decision's own answer, a permission
+# card's message, a question card's answer, and the new-session prompt. In each
+# it checks that Return sees an input method's marked text, then presses
+# Shift+Return and Return, and checks that Claude got one message with the new
+# line in it.
+# The slash check types `/` into a group chat's message field through the app's
+# SlashSelfTest, and checks sbd's rows for a session and the chat. Each session's folder holds the commands and
+# skills of Tests/SwitchboardCoreTests/Fixtures/SkillListing/probe-repo, and its
+# account folder is empty, so the rows are sbd's folder scan plus the built-ins.
+# It checks the rows, Down, Tab, Return, keypad Enter, Esc, held Tab, Return, and
+# Enter, and what Claude got.
+# The multiselect check clicks one row in the sidebar through the app's ShellSelfTest commands, adds another
+# row to the selection as a ⌘-click does, checks that the detail pane shows "2 sessions selected", clicks
+# Delete 2 Sessions…, and checks that the confirmation opens and that sbd still lists both sessions.
+# The settings check sends ⌘, through the app's ShellSelfTest commands and checks that it runs Settings… and
+# shows the Settings window at General. It checks the text of General's GitHub row, which says where PR updates come
+# from, and that the row lies inside the window with the main window at 1024 pt. It then opens Settings at Issues the
+# way the Issues view's gear button does and checks that the window shows the Issues tab.
+# The shortcuts check walks the menu bar and checks that every key it finds is the key of the AppShortcut entry
+# that names the item. It then posts ? to the Inbox, checks that the overlay opens, posts ? to the overlay's sheet,
+# and checks that it closes. Help > Keyboard Shortcuts opens and closes it the same way.
+# The boardselect check starts on the Board and drives its cards through the app's ShellSelfTest commands. It
+# checks that a click selects a card and stays on the Board, that ⌘-click adds a card, that ⇧-click adds the
+# cards between, that a click on empty space clears the selection, that a drag from empty space selects the
+# cards it covers, and that a double click opens the session.
+# The boarddrag check starts on the Board with Group lanes and drags a card through the app's ShellSelfTest
+# commands. It checks that a click on a draggable card selects it and that a drag starts a drag session. A
+# drag that the app posts starts a session only with some SwiftUI versions. The check first drags a draggable
+# view outside the Board, and it skips when that drag starts no session either.
+# The wake check stops a session's claude three times through the app's WakeSelfTest,
+# and checks that three keys in its terminal start it once, that a click starts it,
+# and that a drag does not.
+# The links check gives a session two links and a group one session link, one group link, and one link to a
+# claude.ai artifact. In a window 1024 pt wide, it checks through the app's ShellSelfTest commands that the
+# session's side panel lists both links inside the panel, that Remove deletes one, and that the group's Links
+# popover on the Board lists the group link and the session link but not the artifact link.
+# The header check selects a session with a long name in a window 1024 pt wide and checks through the app's
+# ShellSelfTest commands that the session's header is at most 80 pt tall and that the window toolbar shows the
+# session's actions and New Session outside its overflow menu. It stops claude with sb and checks that the toolbar
+# offers Resume Claude, then shows the session's terminal in the Inbox and checks that the toolbar shows its actions.
+# The group check shows the Board in group lanes in a window 1024 pt wide and drives a group's lane header through
+# the app's ShellSelfTest commands. It clicks Accept on a description that Claude wrote and checks through sb that
+# the description is the user's. It opens the Links popover, removes the seeded link, adds a link through the
+# popover's fields and Return, and checks both through sb. It adds a claude.ai artifact link through the same fields and
+# removes it from the Artifacts popover. It opens the Notes link and checks that the popover shows each note.
+# The scriptcard check proposes a script schedule from a work session's shell pane, which opens a script card on
+# the session. In a window 1024 pt wide, it checks through the app's ShellSelfTest commands that the session view
+# shows the card's command and its Allow button, clicks Allow, and checks through sb that the script is stored and
+# the card is closed.
+# The loops check opens New Loop… on the Loops view, picks Script in its Runs picker, and checks that the editor shows
+# the command and timeout fields and no account field. It then adds a script loop through sb, runs it once, clicks
+# the loop's Output… button, and checks that the Output sheet shows the run's log and its run picker.
+# Arguments name the checks to run (terminal, relaunch, drafts, shell, drops, keys, slash, multiselect,
+# settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops). With none, it runs them all. SB_GUI_SKIP names checks to leave out, separated by spaces.
 # The script ends the app, sbd, the tmux server, the stand-in, and its folder
 # in /tmp when it exits, whether or not the checks passed. It keeps the app's
 # log, the screen, and the pane PNGs in .build/gui-test/terminal. After any
 # failure it also keeps sbd's log in .build/gui-test/sbd.log.
-# Each launch sets SB_TERMINAL_TEST, SB_QUIT_FILE, SB_DRAFT_TEST, or SB_SHELL_TEST, so the app
-# runs hidden and never takes focus. SB_TEST_VISIBLE=1 shows the app as a
-# normal launch does.
+# Each launch sets SB_TERMINAL_TEST, SB_QUIT_FILE, SB_DRAFT_TEST, SB_SHELL_TEST,
+# SB_DROP_TEST, SB_KEY_TEST, SB_SLASH_TEST, or SB_WAKE_TEST, so the app runs hidden and never takes focus. SB_TEST_VISIBLE=1
+# shows the app as a normal launch does.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+checks=("$@")
+read -r -a skips <<<"${SB_GUI_SKIP:-}"
+for name in ${checks[@]+"${checks[@]}"} ${skips[@]+"${skips[@]}"}; do
+  case $name in
+  terminal | relaunch | drafts | shell | drops | keys | slash | multiselect | settings | shortcuts | boardselect | boarddrag | wake | links | header | group | scriptcard | loops) ;;
+  *)
+    echo "bin/test-gui has no check named $name. The checks are terminal, relaunch, drafts, shell, drops, keys, slash, multiselect, settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, and loops." >&2
+    exit 2
+    ;;
+  esac
+done
+wants() {
+  [[ " ${SB_GUI_SKIP:-} " != *" $1 "* ]] && { [ ${#checks[@]} -eq 0 ] || [[ " ${checks[*]} " == *" $1 "* ]]; }
+}
 
 if [ "$(launchctl managername 2>/dev/null)" != Aqua ] && [ -z "${SB_GUI_ANY_SESSION:-}" ]; then
   echo "bin/test-gui needs a logged-in macOS session with a display. This is a $(launchctl managername) session." >&2
@@ -32,11 +112,15 @@ if [ "$(launchctl managername 2>/dev/null)" != Aqua ] && [ -z "${SB_GUI_ANY_SESS
   exit 2
 fi
 
-plugins="$(xcode-select -p)/usr/lib/swift/host/plugins/testing"
-args=()
-if [ -d "$plugins" ]; then args=(-Xswiftc -plugin-path -Xswiftc "$plugins"); fi
+source bin/lib/swift-testing.sh
 echo "Building…"
-build_output=$(swift build ${args[@]+"${args[@]}"} 2>&1) || { echo "$build_output" >&2; exit 1; }
+# Only the build holds a build slot. The slot is taken outside the log
+# redirect, so the slot's waiting lines still reach the terminal.
+build_log=.build/gui-test/build.log
+mkdir -p "${build_log%/*}"
+: >"$build_log"
+bin/lib/build-slot bash -c 'exec bin/lib/swiftpm build "$@" >"$0" 2>&1' "$build_log" ${args[@]+"${args[@]}"} ||
+  { status=$?; cat "$build_log" >&2; exit "$status"; }
 bin_dir=$(swift build --show-bin-path)
 
 # The folder is under /tmp, because a Unix socket path can't exceed 103 bytes.
@@ -64,11 +148,16 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 export SB_HOME="$home"
+# sb takes a request as Claude's when CLAUDECODE is 1. The checks add links as the user, even when Claude Code runs
+# this script.
+unset CLAUDECODE SB_SESSION_ID
 sb() { "$bin_dir/sb" "$@"; }
 
 jq -n --arg claude "$root/Tests/GUI/received-bytes-stub" --arg home "$home" \
   '{claude: $claude, idleStopSeconds: 600, tickSeconds: 0.2, worktreeRoot: "\($home)/worktrees",
-    shell: "/bin/sh", github: {pollSeconds: 0}, triage: {systemPrompt: ""}}' >"$home/config.json"
+    shell: "/bin/sh", github: {pollSeconds: 0}, triage: {systemPrompt: ""}, sessionNames: {enabled: false},
+    codexHomes: []}' \
+  >"$home/config.json"
 mkdir "$home/work" "$home/shots"
 : >"$home/sbd.log"
 "$bin_dir/sbd" --home "$home" >>"$home/sbd.log" 2>&1 &
@@ -84,10 +173,38 @@ wait_for() { # <seconds> <command…>
 
 app_gone() { ! kill -0 "$app_pid" 2>/dev/null; }
 
+# The ShellSelfTest helpers below set the calling check's local `result`.
+clicked() { # <anchor>
+  result=$(app click-anchor "$1")
+  [[ $result == "clicked at "* ]]
+}
+
+# Clicks through the anchor's window. On macOS 26 a bordered Button in a scroll view or a sheet ignores `clicked`.
+pressed() { # <anchor>
+  result=$(app press-anchor "$1")
+  [[ $result == "clicked at "* ]]
+}
+
+# Sets the window to the 1024 pt width of CI's display. The check runs `app width restore` before it ends the app.
+pinned() {
+  result=$(app width 1024)
+  [ "$result" = "width 1024" ] || fail "the app could not pin the window to 1024 pt: $result"
+}
+
 end_app() {
   kill -KILL "$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
   app_pid=''
+}
+
+# ShellSelfTest checks run one app command at a time in the caller's "$shots".
+cmd_done() { [ ! -e "$shots/cmd" ]; }
+app() { # runs one ShellSelfTest command and prints its result
+  # The app polls for cmd. The rename makes the whole command appear at once.
+  echo "$*" >"$shots/cmd.tmp"
+  mv "$shots/cmd.tmp" "$shots/cmd"
+  wait_for 20 cmd_done || fail "the app did not run: $*"
+  grep "^shelltest: " "$shots/app.log" | tail -n 1 | sed 's/.*-> //'
 }
 
 # Replaces the last run's files in .build/gui-test/<check> with this run's.
@@ -100,12 +217,20 @@ save_shots() {
 }
 
 fail() {
+  # The app runs the self tests on its main thread, so a sample shows where a stuck app waits.
+  if [ -n "${app_pid:-}" ] && [ -d "$home/shots/${check:-}" ] && kill -0 "$app_pid" 2>/dev/null; then
+    sample "$app_pid" 1 -file "$home/shots/$check/app-sample.txt" >/dev/null 2>&1 || true
+  fi
   save_shots || true
   echo "FAIL ($check): $*" >&2
   echo "--- sbd log" >&2
   tail -n 20 "$home/sbd.log" >&2 || true
-  echo "--- app log" >&2
-  tail -n 20 "$home/shots/$check/app.log" >&2 || true
+  local log
+  for log in "$home/shots/$check/app.log" "$home/shots/$check/session.log" "$home/shots/$check/inbox.log" "$home/shots/$check/chat.log"; do
+    [ -f "$log" ] || continue
+    echo "--- ${log##*/}" >&2
+    tail -n 20 "$log" >&2 || true
+  done
   echo "--- screen" >&2
   cat "$home/shots/$check/screen.txt" >&2 || true
   exit 1
@@ -113,18 +238,28 @@ fail() {
 
 wait_for 30 sb ls >/dev/null 2>&1 || check=sbd fail "sbd did not answer"
 screen_has_stub() { sb screen "$session" 2>/dev/null | grep -q '^sizes '; }
-# Sets $session to a new session, once its stand-in claude has drawn its screen.
+# Sets $session to a new session named $1 in folder $2 (default $home/work), once its stand-in claude has drawn its
+# screen. Further arguments go to sb new.
 new_session() {
-  session=$(sb new "$home/work" --name "$1" --json | jq -r '.id')
+  local name=$1 folder=${2:-$home/work}
+  shift $(($# < 2 ? $# : 2))
+  session=$(sb new "$folder" --name "$name" "$@" --json | jq -r '.id')
   [ -n "$session" ] && [ "$session" != null ] || check=sbd fail "sb new returned no session id"
   wait_for 30 screen_has_stub || check=stub fail "the stand-in claude never drew its screen"
 }
+# The texts that the session sent to its claude, as a JSON array.
+sent_texts() { sb events --session "$1" --json | jq -c -s '[.[] | select(.kind == "sent") | .data.text]'; }
+# Fails unless the log $shots/$2.log has the line "$1: $3". $shots is the calling check's.
+field_logged() { grep -qxF "$1: $3" "$shots/$2.log" || fail "the $2 field did not log: $3"; }
 
-# What the stand-in receives, in order: a b c, Return, Ctrl-C, Option-b, Up,
+# What the stand-in receives, in order: a b c, Return, Shift-Return, Option-Return, Ctrl-C, Option-b, Up,
 # Down, Left, Backspace, Escape, Tab, Shift-Tab, x, a dead key followed by e
-# (é), and a bracketed paste of two lines. Marked text and modifier keys on
-# their own send nothing. Shift-Tab is ESC [ Z. A pasted newline is a line feed.
-expected="61 62 63 0d 03 1b 62 1b 5b 41 1b 5b 42 1b 5b 44 7f 1b 09 1b 5b 5a 78 c3 a9 1b 5b 32 30 30 7e"
+# (é), Shift-Return while marked text is set, and a bracketed paste of two lines.
+# Marked text and modifier keys on their own send nothing. Shift-Tab is ESC [ Z.
+# A pasted newline is a line feed. Shift-Return in the Claude pane is ESC CR, as
+# Option-Return is, so Claude Code inserts a new line. While marked text is set,
+# Shift-Return goes to SwiftTerm. No input method takes it here, so SwiftTerm sends CR.
+expected="61 62 63 0d 1b 0d 1b 0d 03 1b 62 1b 5b 41 1b 5b 42 1b 5b 44 7f 1b 09 1b 5b 5a 78 c3 a9 0d 1b 5b 32 30 30 7e"
 expected+=" 70 61 73 74 65 20 6c 69 6e 65 20 6f 6e 65 0a 70 61 73 74 65 20 6c 69 6e 65 20 74 77 6f 0a 1b 5b 32 30 31 7e"
 
 check_terminal() {
@@ -198,8 +333,10 @@ check_terminal() {
   echo "ok: $check (sizes ${sizes[*]})"
 }
 
-new_session selftest
-check_terminal
+if wants terminal; then
+  new_session selftest
+  check_terminal
+fi
 
 # The stand-in's screen keeps every byte it received, so a restarted stand-in
 # would lose them. The shell's pid shows whether its process is the same one.
@@ -276,7 +413,7 @@ check_relaunch() {
   echo "ok: relaunch (quit and kill)"
 }
 
-check_relaunch
+if wants relaunch; then check_relaunch; fi
 
 # The draft lives in the app, not in sbd, so the app's own log is the evidence.
 check_drafts() {
@@ -298,7 +435,7 @@ check_drafts() {
 
   run_step type
   logged "typed: $typed"
-  logged "other session: "
+  logged "other session: <no field>"
   logged "after switch: $typed"
   logged "after one esc: $typed hint true"
   logged "hint after the window: false"
@@ -308,12 +445,14 @@ check_drafts() {
   run_step check
   logged "after relaunch: $typed"
   logged "after two escs: "
+  logged "after two escs: field shows true"
+  logged "after a third esc: field shows false"
   wait_for 5 jq -e 'length == 0' "$home/drafts/drafts.json" >/dev/null || fail "drafts.json still holds a draft after two Escs"
   save_shots
   echo "ok: drafts (switch, Esc, relaunch)"
 }
 
-check_drafts
+if wants drafts; then check_drafts; fi
 
 # sbd records whether the shell is closed, so sb and tmux are the evidence. The
 # app's log shows each step, and its PNGs show the window after the close.
@@ -333,14 +472,12 @@ check_shell() {
   shell_gone() { ! tmux -S "$tmux_socket" has-session -t "=$1-shell" 2>/dev/null; }
   closed() { sb get "$1" --json | jq -e '.shellClosed == true' >/dev/null; }
   is_open() { ! closed "$1"; }
-  cmd_done() { [ ! -e "$shots/cmd" ]; }
-  app() { # runs one ShellSelfTest command and prints its result
-    echo "$*" >"$shots/cmd"
-    wait_for 20 cmd_done || fail "the app did not run: $*"
-    grep "^shelltest: " "$shots/app.log" | tail -n 1 | sed 's/.*-> //'
-  }
   panes_are() { [ "$(app panes)" = "$1" ]; }
-  # A chat shows its messages until the test shows its terminals, so `attached` waits only when asked.
+  click() { # <close | open> <where>
+    local result
+    result=$(app click "$1")
+    [[ $result == "clicked at "* ]] || fail "the app could not click $1 on $2: $result"
+  }
   start_app() { # <session> [attached]
     SB_SELECT="$1" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
     app_pid=$!
@@ -357,11 +494,22 @@ check_shell() {
     wait_for 10 panes_are 1 || fail "$2 left the shell pane of $1 in the window"
     same_claude "$1"
   }
+  opens() { # <session> <what>
+    click open "$2"
+    wait_for 10 is_open "$1" || fail "Open Shell did not open the shell of $2"
+    wait_for 60 has_clients "$1-shell" || fail "the app did not attach to the opened shell of $2"
+  }
+  # sbd starts a conversation with its shell closed, so the window shows Claude's terminal alone.
+  starts_closed() { # <session> <what>
+    closed "$1" && shell_gone "$1" || fail "$2 started with a shell"
+    wait_for 10 panes_are 1 || fail "the window shows a shell pane for $2"
+  }
 
   start_app "$manager" attached
-  wait_for 60 has_clients "$manager-shell" || fail "the app did not attach to the Manager's shell"
+  starts_closed "$manager" "the Manager"
   remember_claude "$manager"
-  [ "$(app click close)" != "no pane" ] || fail "the window has no shell pane"
+  opens "$manager" "the Manager"
+  click close "the Manager"
   closes "$manager" "the close button"
   app snapshot "$shots/manager-closed.png" >/dev/null
   end_app
@@ -369,9 +517,7 @@ check_shell() {
   sleep 2
   shell_gone "$manager" && panes_are 1 || fail "a relaunch started the Manager's shell again"
   remember_claude "$manager"
-  app click open >/dev/null
-  wait_for 10 is_open "$manager" || fail "Open Shell did not open the Manager's shell"
-  wait_for 60 has_clients "$manager-shell" || fail "the app did not attach to the opened shell"
+  opens "$manager" "the Manager"
   app type exit >/dev/null
   closes "$manager" "exit"
   end_app
@@ -407,27 +553,833 @@ check_shell() {
   app show-terminal >/dev/null
   wait_for 120 has_clients "$work-claude" || fail "the Inbox did not attach to the work session's Claude pane"
   remember_claude "$work"
-  [ "$(app click open)" != "no pane" ] || fail "the Inbox shows no terminal"
-  wait_for 10 is_open "$work" || fail "the Inbox's Open Shell did not open the shell"
-  wait_for 60 has_clients "$work-shell" || fail "the Inbox did not attach to the opened shell"
+  opens "$work" "the Inbox"
   wait_for 10 panes_are 2 || fail "the Inbox shows no shell pane"
-  app click close >/dev/null
+  click close "the Inbox"
   closes "$work" "the Inbox's close button"
   end_app
 
-  start_app "$chat"
-  app show-terminal >/dev/null
-  wait_for 120 has_clients "$chat-claude" || fail "the app did not attach to the chat's Claude pane"
-  wait_for 60 has_clients "$chat-shell" || fail "the app did not attach to the chat's shell"
+  start_app "$chat" attached
+  starts_closed "$chat" "the chat"
   remember_claude "$chat"
-  app click close >/dev/null
+  opens "$chat" "the chat"
+  click close "the chat"
   closes "$chat" "the chat's close button"
   app snapshot "$shots/chat-closed.png" >/dev/null
   # Close acts on the key window. An app that a script starts may have none, so this checks only the binding.
   [ "$(app cmd-w)" = "handled true by Close" ] || fail "⌘W is not the window's Close"
+  file_menu=$(app titles File) view=$(app titles View) go=$(app titles Go) session_menu=$(app titles Session)
+  [[ $file_menu == *"|New Loop…|"* ]] || fail "the File menu has no New Loop…: $file_menu"
+  [[ $session_menu != *"|New Loop…|"* ]] || fail "the Session menu still has New Loop…: $session_menu"
+  for item in "Show Inbox" "Show Board" "Show Issues" "Show Loops" "Filter Sessions…"; do
+    [[ $view == *"|$item|"* ]] || fail "the View menu has no $item: $view"
+    [[ $session_menu != *"|$item|"* ]] || fail "the Session menu still has $item: $session_menu"
+  done
+  for item in Back Forward "Show Recent Places" "Next Needing You" "Next Session" "Previous Session" \
+    "Open Manager" "Search Sessions…" "Ask Switchboard…" "Move Focus to List" "Move Focus to Terminal"; do
+    [[ $go == *"|$item|"* ]] || fail "the Go menu has no $item: $go"
+    [[ $session_menu != *"|$item|"* ]] || fail "the Session menu still has $item: $session_menu"
+  done
+  for item in "Message Claude" "Stop Claude"; do
+    [[ $session_menu == *"|$item|"* ]] || fail "the Session menu has no $item: $session_menu"
+  done
+  # A focused terminal keeps every key but the menu's, so these must reach their own menu items. Without a
+  # key window, SwiftUI does not refresh the menu's enabled states. Move Focus to Terminal then keeps its
+  # state from launch, disabled, and the result names the item that owns ⌘T instead. ⌘K goes last, because
+  # it opens the search sheet.
+  # Back, Forward, and Show Recent Places keep their launch state in the same way.
+  nav=$(app nav-keys)
+  expected="} ran Next Session; { ran Previous Session; l ran Move Focus to List"
+  rest="$nav"
+  [[ $rest == "$expected; "* ]] || fail "the navigation shortcuts did not run their menu items: $nav"
+  rest=${rest#"$expected; "}
+  for part in "t:Move Focus to Terminal" "[:Back" "]:Forward" "y:Show Recent Places"; do
+    key=${part%%:*} item=${part#*:}
+    ran="$key ran $item; " off="$key ran none ($item is disabled); "
+    if [[ $rest == "$ran"* ]]; then
+      rest=${rest#"$ran"}
+    elif [[ $rest == "$off"* ]]; then
+      rest=${rest#"$off"}
+    else
+      fail "the navigation shortcuts did not run $item: $nav"
+    fi
+  done
+  [ "$rest" = "k ran Search Sessions…" ] || fail "the navigation shortcuts did not run their menu items: $nav"
+  end_app
+
+  # Mouse buttons 4 and 5 go back and forward through the sessions the user selected.
+  start_app "$work"
+  app select "$manager" >/dev/null
+  shows() { [ "$(app where)" = "session(\"$1\")" ]; }
+  wait_for 5 shows "$manager" || fail "selecting the Manager did not show it: $(app where)"
+  [ "$(app mouse 3)" = posted ] || fail "the app could not post mouse button 4"
+  wait_for 5 shows "$work" || fail "mouse button 4 did not go back to the work session: $(app where)"
+  [ "$(app mouse 4)" = posted ] || fail "the app could not post mouse button 5"
+  wait_for 5 shows "$manager" || fail "mouse button 5 did not go forward to the Manager: $(app where)"
   end_app
   save_shots
-  echo "ok: shell (close button, exit, Ctrl-D, menu, relaunch, switch, reopen; Manager, work, Inbox, chat)"
+  echo "ok: shell (close button, exit, Ctrl-D, menu, relaunch, switch, reopen; Manager, work, Inbox, chat; mouse back and forward)"
 }
 
-check_shell
+if wants shell; then check_shell; fi
+
+# The drops live in the app until the send, so the app's log is the evidence
+# for each step, and sbd's copies are the evidence for the send.
+check_drops() {
+  check=drops
+  local shots="$home/shots/drops" view chat files line copies sent path target paths
+  mkdir "$shots"
+  echo "Checking drops on the message field…"
+  new_session drops-chat-member
+  "$bin_dir/sb" group add drops "$session" >/dev/null
+  chat=$("$bin_dir/sb" chat drops --json | jq -r '.id')
+  [ -n "$chat" ] && [ "$chat" != null ] || fail "sb chat returned no session id"
+  new_session drops
+  local expected=(
+    "two: targets DropView | chips a.png b.jpg | error  | text "
+    "three: targets DropView | chips a.png b.jpg c.gif | error  | text "
+    "five: targets DropView | chips e.png a.png d.png b.jpg c.gif | error  | text "
+    "two drags: targets DropView DropView | chips a.png b.jpg c.gif | error  | text "
+    "mixed: targets DropView | chips a.png b.jpg | error notes.txt isn't an image. | text "
+    "folder: targets DropView | chips a.png | error shots isn't an image. | text "
+    "over the count limit: targets DropView | chips $(printf 'n%02d.png ' $(seq 20))| error n21.png, n22.png aren't attached: a message can carry at most 20 images. | text "
+    "focused one: targets DropView | chips a.png | error  | text "
+    "focused two: targets DropView | chips a.png b.jpg | error  | text "
+    "typed then three: targets DropView | chips a.png b.jpg c.gif | error  | text look at these"
+    "file with its text: targets DropView | chips a.png | error  | text "
+    "promise drag: targets DropView copy"
+    "text drag: targets DropView | chips  | error  | text look at this"
+    "link drag: targets DropView | chips  | error  | text see https://example.com/a.png"
+    "focused two drags: targets DropView DropView | chips a.png b.jpg c.gif | error  | text "
+    "a click focuses the field: true"
+    "editor types after a click: "
+    "editor types after typing: "
+    "editor types after the draft changed: "
+    "editor types after another window was key: "
+    "editor types after focus left: "
+    "paste of three handled true | chips Pasted image.png Pasted image.png Pasted image.png"
+    "field moved with 20 chips: 0.0"
+    "after removing b.jpg: chips a.png c.gif"
+    "after send: chips  | text "
+    "done"
+  )
+  for view in session inbox chat; do
+    files="$shots/$view"
+    mkdir "$files"
+    case $view in
+    session) target=(SB_SELECT="$session") ;;
+    inbox) target=(SB_INBOX="$session") ;;
+    chat) target=(SB_SELECT="$chat") ;;
+    esac
+    env "${target[@]}" SB_DROP_TEST="$files" "$bin_dir/Switchboard" >"$shots/$view.log" 2>&1 &
+    app_pid=$!
+    wait_for 180 app_gone || fail "the app did not finish the drops in the $view"
+    end_app
+    for line in "${expected[@]}"; do
+      grep -qxF "droptest: $line" "$shots/$view.log" || fail "the $view field did not log: $line"
+    done
+    [ -s "$files/chips.png" ] || fail "the $view run drew no chips.png"
+  done
+
+  # The session view and the Inbox each sent a.png b.jpg c.gif to the session.
+  copies=$(find "$home/sessions/$session/attachments" -type f | wc -l | tr -d ' ')
+  [ "$copies" -eq 6 ] || fail "sbd kept $copies copies for the session, not 6"
+  sent=$("$bin_dir/sb" events --session "$session" --json | jq -rs '[.[] | select(.kind == "sent")] | last | .data.text')
+  [ "$(head -n 1 <<<"$sent")" = "look at these" ] || fail "the last send's text is not \"look at these\": $sent"
+  read -r -a paths <<<"$(tail -n 1 <<<"$sent")"
+  [ ${#paths[@]} -eq 3 ] || fail "the last send does not name 3 copies: $sent"
+  for path in "${paths[@]}"; do [ -f "$path" ] || fail "the send names $path, which is not a copy"; done
+  save_shots
+  echo "ok: drops (session, Inbox, chat)"
+}
+
+if wants drops; then check_drops; fi
+
+# Each field logs its text after each key, and sbd or the held hook shows what Claude got.
+check_keys() {
+  check=keys
+  local shots="$home/shots/keys" inbox chat manager reply decide deny ask view got
+  local typed='"onex\ntwo"'
+  mkdir "$shots"
+  echo "Checking Return and Shift+Return in the fields that send to Claude…"
+  new_session keys-chat-member
+  sb group add keys "$session" >/dev/null
+  chat=$(sb chat keys --json | jq -r '.id')
+  [ -n "$chat" ] && [ "$chat" != null ] || fail "sb chat returned no session id"
+  manager=$(sb manager --json | jq -r '.id')
+  [ -n "$manager" ] && [ "$manager" != null ] || fail "sb manager returned no session id"
+  new_session keys-reply
+  reply=$session
+  SB_SESSION_ID="$reply" sb summary set >/dev/null <<'CARD' || fail "sb summary set refused the reply card"
+{"summary": "It needs a call.", "options": [{"label": "Go on", "action": "send"},
+ {"label": "Something else", "action": "reply", "placeholder": "What else?"}]}
+CARD
+  new_session keys-decide
+  decide=$session
+  SB_SESSION_ID="$decide" sb summary set >/dev/null <<'CARD' || fail "sb summary set refused the decisions"
+{"title": "Two decisions", "summary": "It needs two decisions.", "decisions": [
+ {"number": 1, "header": "Name", "question": "What name?", "options": [{"label": "to-do"}, {"label": "note"}]},
+ {"number": 2, "header": "Ship", "question": "Ship it?", "options": [{"label": "Yes"}, {"label": "No"}]}]}
+CARD
+  # A hook that sbd holds until its card gets an answer, as claude's PermissionRequest hook does.
+  held_hook() { # <session> <tool> <input> <out>
+    jq -nc --arg t "$home/$1.jsonl" --arg tool "$2" --argjson input "$3" \
+      '{hook_event_name: "PermissionRequest", session_id: "stub", transcript_path: $t,
+        permission_mode: "default", tool_name: $tool, tool_input: $input, cwd: "/tmp"}' |
+      SB_SESSION_ID="$1" "$bin_dir/sb" hook >"$4" 2>&1 &
+  }
+  new_session keys-deny
+  deny=$session
+  held_hook "$deny" Bash '{"command": "make clean"}' "$shots/deny.out"
+  new_session keys-ask
+  ask=$session
+  held_hook "$ask" AskUserQuestion \
+    '{"questions": [{"question": "Which fruit?", "header": "Fruit", "multiSelect": false,
+      "options": [{"label": "apple", "description": "red"}, {"label": "pear", "description": "green"}]}]}' \
+    "$shots/ask.out"
+  has_card() { sb get --json "$1" | jq -e '.cards | length > 0' >/dev/null; }
+  wait_for 20 has_card "$deny" || fail "the permission hook made no card"
+  wait_for 20 has_card "$ask" || fail "the question hook made no card"
+  new_session keys-inbox
+  inbox=$session
+  new_session keys
+
+  for view in session inbox chat manager reply decision deny answer prompt; do
+    local target=() field="Message Claude…"
+    case $view in
+    session) target=(SB_SELECT="$session") ;;
+    inbox) target=(SB_INBOX="$inbox") ;;
+    chat) target=(SB_SELECT="$chat") ;;
+    manager) target=(SB_SELECT="$manager") ;;
+    reply) target=(SB_INBOX="$reply") field="What else?" ;;
+    decision) target=(SB_INBOX="$decide") field="Type your own answer" ;;
+    deny) target=(SB_SELECT="$deny") field="Message for Claude (optional)" ;;
+    answer) target=(SB_SELECT="$ask") field="Or type an answer" ;;
+    prompt) target=(SB_SHEET=new) field=prompt ;;
+    esac
+    env "${target[@]}" SB_KEY_TEST="$field" "$bin_dir/Switchboard" >"$shots/$view.log" 2>&1 &
+    app_pid=$!
+    wait_for 120 app_gone || fail "the app did not finish the keys in the $view"
+    end_app
+    if [ "$view" = prompt ]; then
+      field_logged keytest "$view" 'shift-return: "one\ntwo\n"'
+      field_logged keytest "$view" "sheet open: true"
+      field_logged keytest "$view" 'return: "one\ntwo\n\n"'
+    else
+      field_logged keytest "$view" "composing at return: true"
+      field_logged keytest "$view" 'shift-return: "onex\ntwo\n"'
+    fi
+    field_logged keytest "$view" done
+  done
+
+  for view in session inbox chat manager reply; do
+    got=$(sent_texts "${!view}")
+    [ "$got" = "[$typed]" ] || fail "the $view sent $got, not [$typed]"
+  done
+  got=$(sb decide --json "$decide" | jq -c '[.answers[] | select(.number == 1) | .. | strings]')
+  [[ "$got" == *"$typed"* ]] || fail "the decision's answer is $got"
+  got=$(jq -c '[.. | .message? // empty]' "$shots/deny.out")
+  [ "$got" = "[$typed]" ] || fail "the permission hook got the message $got: $(cat "$shots/deny.out")"
+  got=$(jq -c '[.. | .answers? // empty | .["Which fruit?"]]' "$shots/ask.out")
+  [ "$got" = "[$typed]" ] || fail "the question hook got the answer $got: $(cat "$shots/ask.out")"
+  save_shots
+  echo "ok: keys (session, Inbox, chat, Manager, reply, decision, deny, answer, prompt)"
+}
+
+if wants keys; then check_keys; fi
+
+check_slash() {
+  check=slash
+  local shots="$home/shots/slash" work="$home/slash-work" account="$home/slash-account" chat view folder got
+  local probe='["probe-cmd-plain","probe-cmd-user-only","probe-default","probe-user-only"]'
+  mkdir "$shots" "$work" "$account"
+  echo "Checking the slash command list…"
+  echo "{}" >"$account/.claude.json"
+  cp -R Tests/SwitchboardCoreTests/Fixtures/SkillListing/probe-repo/dot-claude "$work/.claude"
+  new_session slash "$work" --account "$account"
+  sb group add slash "$session" >/dev/null
+  sb group account slash "$account" >/dev/null
+  chat=$(sb chat slash --json | jq -r '.id')
+  [ -n "$chat" ] && [ "$chat" != null ] || fail "sb chat returned no session id"
+  folder=$(sb get --json "$chat" | jq -r '.cwd')
+  [ -d "$folder" ] || fail "the chat has no folder: $folder"
+  cp -R "$work/.claude" "$folder/.claude"
+  probe_rows() { sb slash "$1" --json | jq -c '[.commands[].name | select(startswith("probe-"))] | sort'; }
+  for view in session chat; do
+    got=$(probe_rows "${!view}")
+    [ "$got" = "$probe" ] || fail "sb slash gave the $view the probe rows $got, not $probe"
+  done
+  # The keystroke check runs in the chat. Its view hides the field after each send, and SlashSelfTest shows it again.
+  view=chat
+  SB_SELECT="$chat" SB_SLASH_TEST=1 "$bin_dir/Switchboard" >"$shots/$view.log" 2>&1 &
+  app_pid=$!
+  wait_for 120 app_gone || fail "the app did not finish the slash check in the $view"
+  end_app
+  field_logged slashtest "$view" "slash: open true rows true focused true"
+  field_logged slashtest "$view" "probe-: probe-cmd-plain probe-cmd-user-only probe-default probe-user-only focused true"
+  field_logged slashtest "$view" 'down, tab: "/probe-cmd-user-only " open false focused true cursor at end true'
+  field_logged slashtest "$view" 'return on /probe-d: "/probe-default " open false'
+  field_logged slashtest "$view" 'return again: ""'
+  [ "$(grep -cxF 'slashtest: hidden after send: true' "$shots/$view.log")" = 3 ] ||
+    fail "the $view field did not hide after each of its three sends"
+  field_logged slashtest "$view" 'enter on /probe-d: "/probe-default " open false focused true'
+  field_logged slashtest "$view" 'enter again: ""'
+  field_logged slashtest "$view" "exact name: open true rows probe-user-only"
+  field_logged slashtest "$view" "return on the exact name: open false"
+  field_logged slashtest "$view" 'sent: ""'
+  field_logged slashtest "$view" "/co: open true"
+  field_logged slashtest "$view" 'esc on /co: "/co" open false hint false'
+  field_logged slashtest "$view" 'two more escs: ""'
+  field_logged slashtest "$view" 'held return on /probe-d: "/probe-default " focused true'
+  field_logged slashtest "$view" 'held enter on /probe-d: "/probe-default " focused true'
+  field_logged slashtest "$view" 'held tab on /probe-d: "/probe-default " focused true'
+  field_logged slashtest "$view" done
+
+  got=$(sent_texts "$chat")
+  [ "$got" = '["/probe-default","/probe-default","/probe-user-only"]' ] || fail "the chat sent $got"
+  save_shots
+  echo "ok: slash (session rows, chat)"
+}
+
+if wants slash; then check_slash; fi
+
+# The multi-selection lives in the app, so the app's answers to ShellSelfTest commands are the evidence. The
+# commands click with mouse events at the row's and the button's places in the window, so a layout that does not
+# fit the 1024 pt CI window makes the click miss.
+check_multiselect() {
+  check=multiselect
+  local shots="$home/shots/multiselect" first second result
+  mkdir "$shots"
+  echo "Checking multi-select in the sidebar…"
+  new_session multiselect-one
+  first=$session
+  new_session multiselect-two
+  second=$session
+  shows() { [ "$(app where)" = "session(\"$1\")" ]; }
+  detail_is() { [ "$(app detail)" = "$1" ]; }
+  confirming() { [ "$(app sheet)" = "confirming 2" ]; }
+  # A queued delete keeps the session listed until its delay passes, so "listed" also requires no removal.
+  listed() { sb get "$1" --json | jq -e --arg id "$1" '.id == $id and .removal == null' >/dev/null; }
+
+  SB_SELECT="$first" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows "$first" || fail "the app did not select $first: $(app where)"
+  # The sidebar can build a row a moment after the click scrolls it into view, so each click is retried.
+  row_clicked() { result=$(app "$1" "$2"); [[ $result == "clicked at "* ]]; }
+  # SB_SELECT selects the first session in the model only. extend-row extends the sidebar table's own selection,
+  # so the first row is clicked first.
+  wait_for 10 row_clicked click-row "$first" || fail "the app could not click the row of $first: $result"
+  wait_for 5 shows "$first" || fail "clicking the row of $first did not show it: $(app where)"
+  result=$(app extend-row "$second")
+  [[ $result == "selected row "* ]] || fail "the app could not add the row of $second to the selection: $result"
+  wait_for 5 detail_is "2 sessions selected" || fail "the detail pane does not show 2 sessions selected: $(app detail)"
+  app snapshot "$shots/multiselect.png" >/dev/null
+  result=$(app click-delete-selected)
+  [[ $result == "clicked at "* ]] || fail "the app could not click Delete 2 Sessions…: $result"
+  wait_for 60 confirming || fail "Delete 2 Sessions… did not open the confirmation: $(app sheet)"
+  app snapshot "$shots/confirmation.png" >/dev/null
+  end_app
+  listed "$first" && listed "$second" || fail "opening the confirmation queued or deleted a session"
+  save_shots
+  echo "ok: multiselect (click, extend, detail pane, Delete 2 Sessions… confirmation)"
+}
+
+if wants multiselect; then check_multiselect; fi
+
+check_settings() {
+  check=settings
+  local shots="$home/shots/settings" result
+  mkdir "$shots"
+  echo "Checking the Settings window…"
+  new_session settings-one
+  shows() { [ "$(app where)" = "session(\"$1\")" ]; }
+  settings_is() { [ "$(app settings)" = "$1" ]; }
+  start_app() {
+    SB_SELECT="$session" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+    app_pid=$!
+    wait_for 60 shows "$session" || fail "the app did not select $session: $(app where)"
+  }
+
+  # The gear's path opens Settings from a closed window, so it fails when MenuBarLabel doesn't register the opener.
+  # ⌘, then needs a launch of its own, because a Settings window that is already open would pass it without the key.
+  start_app
+  settings_is hidden || fail "the Settings window shows before the gear: $(app settings)"
+  result=$(app open-settings issues)
+  [ "$result" = opened ] || fail "the app could not open Settings at Issues: $result"
+  wait_for 10 settings_is "shown issues" || fail "the gear's path did not show Settings at Issues: $(app settings)"
+  end_app
+
+  start_app
+  settings_is hidden || fail "the Settings window shows before ⌘,: $(app settings)"
+  result=$(app settings-key)
+  # The hidden test app may not refresh a menu item's state, so an enabled Settings… that owns ⌘, also counts.
+  [[ $result == ", ran Settings…" || $result == *"(Settings… is enabled)" ]] || fail "⌘, did not run Settings…: $result"
+  wait_for 10 settings_is "shown general" || fail "⌘, did not show Settings at General: $(app settings)"
+  # This sbd runs with github.pollSeconds 0 and github.events.mode off.
+  local updates='PR updates: polling GitHub only when `sb poll` runs | GitHub Event Streams is off. Set `github.events.mode` to `read` in config.json to turn it on.'
+  pr_updates_read() { [ "$(app pr-updates)" = "$updates" ]; }
+  pinned
+  wait_for 10 pr_updates_read || fail "the GitHub row does not say that sbd polls with Event Streams off: $(app pr-updates)"
+  result=$(app anchors settings-pr-updates)
+  [ "$result" = "settings-pr-updates:in" ] || fail "the GitHub row does not lie inside the Settings window: $result"
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: settings (⌘, runs Settings…, the window shows General and its GitHub row, the gear's path shows Issues)"
+}
+
+if wants settings; then check_settings; fi
+
+check_shortcuts() {
+  check=shortcuts
+  local shots="$home/shots/shortcuts" result
+  mkdir "$shots"
+  echo "Checking the keyboard shortcuts overlay…"
+  new_session shortcuts-one
+  overlay_is() { [ "$(app overlay)" = "$1" ]; }
+  overlay_shows() { [[ "$(app overlay)" == "shown navigation,sessions"* ]]; }
+  SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 overlay_is hidden || fail "the app did not answer the overlay command: $(app overlay)"
+
+  result=$(app menu-shortcuts)
+  [ "$result" = none ] || fail "the menus and AppShortcut disagree: $result"
+
+  # The Inbox list has focus and takes no typed text, so ? opens the overlay. A ? that the overlay's sheet gets closes it.
+  app question >/dev/null
+  wait_for 10 overlay_shows || fail "? did not open the overlay: $(app overlay)"
+  app question sheet >/dev/null
+  wait_for 10 overlay_is hidden || fail "? in the overlay did not close it: $(app overlay)"
+
+  result=$(app menu Help Keyboard Shortcuts)
+  [ "$result" = ran ] || fail "Help > Keyboard Shortcuts did not run: $result"
+  wait_for 10 overlay_shows || fail "Help > Keyboard Shortcuts did not open the overlay: $(app overlay)"
+  result=$(app menu Help Keyboard Shortcuts)
+  [ "$result" = ran ] || fail "Help > Keyboard Shortcuts did not run while the overlay showed: $result"
+  wait_for 10 overlay_is hidden || fail "Help > Keyboard Shortcuts did not close the overlay: $(app overlay)"
+  end_app
+  save_shots
+  echo "ok: shortcuts (every menu key is in AppShortcut, ? opens and closes the overlay, so does Help > Keyboard Shortcuts)"
+}
+
+if wants shortcuts; then check_shortcuts; fi
+
+check_boardselect() {
+  check=boardselect
+  local shots="$home/shots/boardselect" a b c result
+  mkdir "$shots"
+  echo "Checking selection on the Board…"
+  new_session boardselect-a
+  a=$session
+  new_session boardselect-b
+  b=$session
+  new_session boardselect-c
+  c=$session
+  shows() { [ "$(app where)" = "$1" ]; }
+  selection_is() { [ "$(app board-selection)" = "$1" ]; }
+  selects() { [[ ",$(app board-selection)," == *",$1,"* ]]; }
+  joined() { printf '%s\n' "$@" | sort | paste -sd, -; }
+  # A card can draw a moment after the Board shows, so each first command on a card is retried.
+  posted() {
+    result=$(app "$@")
+    [[ $result == posted* ]]
+  }
+
+  SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
+  wait_for 10 posted board-click "$a" || fail "the app could not click the card of $a: $result"
+  wait_for 5 selection_is "$a" || fail "a click did not select $a: $(app board-selection)"
+  shows board || fail "a click on the card of $a left the Board: $(app where)"
+  posted board-click "$b" 1 cmd || fail "the app could not ⌘-click the card of $b: $result"
+  wait_for 5 selection_is "$(joined "$a" "$b")" || fail "⌘-click did not add $b: $(app board-selection)"
+  posted board-click "$a" 1 cmd || fail "the app could not ⌘-click the card of $a: $result"
+  wait_for 5 selection_is "$b" || fail "⌘-click did not remove $a: $(app board-selection)"
+  posted board-click "$c" 1 shift || fail "the app could not ⇧-click the card of $c: $result"
+  wait_for 5 selects "$c" || fail "⇧-click did not add $c: $(app board-selection)"
+  selects "$b" || fail "⇧-click dropped $b: $(app board-selection)"
+  # The hidden window sometimes drops a posted click on empty space, so the click is retried.
+  cleared_by_empty_click() {
+    posted board-click-empty "$c" && wait_for 2 selection_is none
+  }
+  wait_for 10 cleared_by_empty_click || fail "a click on empty space did not clear the selection: $(app board-selection)"
+  posted board-drag "$a" "$b" || fail "the app could not drag from empty space: $result"
+  wait_for 5 selects "$a" || fail "the rectangle did not select $a: $(app board-selection)"
+  wait_for 5 selects "$b" || fail "the rectangle did not select $b: $(app board-selection)"
+  shows board || fail "the rectangle left the Board: $(app where)"
+  app snapshot "$shots/rectangle.png" >/dev/null
+  posted board-click "$a" 2 || fail "the app could not double-click the card of $a: $result"
+  # The stand-in's sessions wait for input, so a double click opens the Inbox on the session's item.
+  wait_for 5 shows "inbox(Optional(\"$a\"))" || fail "a double click did not open $a: $(app where)"
+  selection_is none || fail "opening $a kept the Board selection: $(app board-selection)"
+  end_app
+  save_shots
+  echo "ok: boardselect (click, ⌘-click, ⇧-click, empty click, rectangle, double click)"
+}
+
+if wants boardselect; then check_boardselect; fi
+
+check_boarddrag() {
+  check=boarddrag
+  local shots="$home/shots/boarddrag" a b result control
+  mkdir "$shots"
+  echo "Checking drags of Board cards…"
+  new_session boarddrag-a
+  a=$session
+  new_session boarddrag-b
+  b=$session
+  shows() { [ "$(app where)" = "$1" ]; }
+  more_drags_than() { [ "$(app drags)" -gt "$1" ]; }
+  selection_is() { [ "$(app board-selection)" = "$1" ]; }
+  posted() {
+    result=$(app "$@")
+    [[ $result == posted* ]]
+  }
+
+  # A launch argument sets the lanes for this run only. A card is draggable only in Group lanes.
+  SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -boardLanes group >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
+  # A posted drag's session never ends, because no real mouse-up reaches it. That session swallows later clicks,
+  # so the click comes first.
+  wait_for 10 posted board-click "$a" || fail "the app could not click the card of $a: $result"
+  wait_for 5 selection_is "$a" || fail "a click did not select the draggable card of $a: $(app board-selection)"
+  posted drag-control || fail "the app could not drag the control view: $result"
+  if ! wait_for 5 more_drags_than 0; then
+    control=$(app drags)
+    [ "$control" = 0 ] || fail "the app did not report its drag sessions after the control drag: $control"
+    end_app
+    save_shots
+    echo "skip: boarddrag (this SwiftUI starts no drag session from posted mouse events)"
+    return
+  fi
+  control=$(app drags)
+  wait_for 10 posted board-drag "$a" "$b" card || fail "the app could not drag the card of $a: $result"
+  wait_for 5 more_drags_than "$control" || fail "dragging the card of $a started no drag session"
+  end_app
+  save_shots
+  echo "ok: boarddrag (a click selects a draggable card, a card drag starts a drag session)"
+}
+
+if wants boarddrag; then check_boarddrag; fi
+
+# sbd records each start of claude with what caused it, so `sb events` is the evidence.
+check_wake() {
+  check=wake
+  local shots="$home/shots/wake" line got
+  mkdir "$shots"
+  echo "Checking that input in a stopped terminal starts claude…"
+  new_session wake
+  SB_SELECT="$session" SB_WAKE_TEST=1 "$bin_dir/Switchboard" >"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 240 app_gone || fail "the app did not finish the wake check"
+  end_app
+  for line in "after keys: claude runs true" "after click: claude runs true" "after drag: claude runs false" done; do
+    grep -qxF "waketest: $line" "$shots/app.log" || fail "the app did not log: $line"
+  done
+  # The stand-in writes no transcript, so sbd records each start as "started". The first one creates the session.
+  got=$(sb events --session "$session" --json |
+    jq -c -s '[.[] | select(.kind == "started" or .kind == "resumed") | .data.trigger] | .[1:]')
+  [ "$got" = '["open","open"]' ] || fail "claude started again with the triggers $got, not two opens"
+  save_shots
+  echo "ok: wake (keys, click, drag)"
+}
+
+if wants wake; then check_wake; fi
+
+# The rows draw only in the app, so the app's answers to ShellSelfTest commands are the evidence. `anchors` reports
+# whether each row and its Remove button lie inside the side panel and the window, which a layout that overflows
+# the 1024 pt CI window fails.
+check_links() {
+  check=links
+  local shots="$home/shots/links" a b group rfc slack linear design artifact result
+  mkdir "$shots"
+  echo "Checking links in the side panel and the Board…"
+  new_session links-a
+  a=$session
+  # The side panel hides beside an open shell at 1024 pt.
+  sb shell "$a" --close >/dev/null
+  sb link add "$a" https://example.com/rfc/flags --title "Flag RFC" >/dev/null
+  sb link add "$a" https://acme.slack.com/archives/C0123ABCD/p1700000000000100 >/dev/null
+  new_session links-b
+  b=$session
+  sb link add "$b" https://linear.app/acme/issue/ENG-12 >/dev/null
+  group=$(sb group add links-gui "$b" --json | jq -r '.id')
+  sb group link add links-gui https://example.com/design --title "Design doc" >/dev/null
+  sb group link add links-gui https://claude.ai/artifact/LinksGui1 >/dev/null
+  link_id() { sb get "$1" --json | jq -r --arg url "$2" '.links[]? | select(.url == $url) | .id'; }
+  group_link_id() {
+    sb group ls --json | jq -r --arg g "$group" --arg url "$1" '.groups[] | select(.id == $g) | .links[]? | select(.url == $url) | .id'
+  }
+  rfc=$(link_id "$a" https://example.com/rfc/flags)
+  slack=$(link_id "$a" https://acme.slack.com/archives/C0123ABCD/p1700000000000100)
+  linear=$(link_id "$b" https://linear.app/acme/issue/ENG-12)
+  design=$(group_link_id https://example.com/design)
+  artifact=$(group_link_id https://claude.ai/artifact/LinksGui1)
+  [ -n "$rfc" ] && [ -n "$slack" ] && [ -n "$linear" ] && [ -n "$design" ] && [ -n "$artifact" ] ||
+    check=sbd fail "sbd did not list every link the check added"
+  shows() { [ "$(app where)" = "$1" ]; }
+  # Each anchor is followed by :in or :out, so a name followed by :in is not a prefix of another name.
+  all_in() { # <anchors result> <name…>
+    local listed=$1 name
+    shift
+    [[ $listed != *":out"* ]] || return 1
+    for name in "$@"; do [[ ",$listed," == *",$name:in,"* ]] || return 1; done
+  }
+  panel_lists() {
+    result=$(app anchors panel-link- session-side-panel)
+    all_in "$result" "panel-link-$rfc" "panel-link-$rfc-remove" "panel-link-$slack" "panel-link-$slack-remove"
+  }
+  terminal_shows() { [ "$(app panes)" = 1 ]; }
+  only_link_left() { [ "$(sb get "$a" --json | jq -c '[.links[]?.id]')" = "[\"$1\"]" ]; }
+
+  # A launch argument shows the side panel for this run only, whatever the user's saved setting is.
+  SB_SELECT="$a" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -sessionSidePanel YES >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows "session(\"$a\")" || fail "the app did not select $a: $(app where)"
+  # The Claude terminal takes its width once it attaches, so the side panel is measured after that.
+  wait_for 30 terminal_shows || fail "the app did not show the Claude terminal of $a: $(app panes) panes"
+  pinned
+  app snapshot "$shots/side-panel.png" >/dev/null
+  wait_for 10 panel_lists || fail "the side panel does not list both links of $a inside it: $result"
+  # A terminal wider than the space beside the panel would report more columns here than the pane shows.
+  echo "links: the Claude terminal's sizes beside the side panel: $(sb screen "$a" | grep '^sizes ')"
+  wait_for 10 clicked "panel-link-$rfc-remove" || fail "the app could not click Remove on $rfc: $result"
+  wait_for 10 only_link_left "$slack" || fail "Remove did not delete only $rfc: $(sb get "$a" --json | jq -c '.links')"
+  app width restore >/dev/null
+  end_app
+
+  popover_lists() {
+    result=$(app anchors group-link-)
+    all_in "$result" "group-link-$group-$design" "group-link-$group-$design-remove" "group-link-$b-$linear" \
+      "group-link-$b-$linear-remove" && [[ $result != *"$artifact"* ]]
+  }
+  lane_shows() { all_in "$(app anchors "group-links-$group")" "group-links-$group"; }
+  SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -boardLanes group >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
+  pinned
+  wait_for 10 lane_shows || fail "the lane of $group does not show its Links link inside the window: $(app anchors group-links-)"
+  wait_for 10 clicked "group-links-$group" || fail "the app could not click the Links link of $group: $result"
+  wait_for 10 popover_lists || fail "the Links popover does not list the group's link and $b's link, or lists the artifact link: $result"
+  app snapshot "$shots/group-links.png" >/dev/null
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: links (side panel rows and Remove, the group's Links popover, 1024 pt)"
+}
+
+if wants links; then check_links; fi
+
+check_header() {
+  check=header
+  local shots="$home/shots/header" s result size
+  mkdir "$shots"
+  echo "Checking the session header's height and the session's toolbar items…"
+  new_session "Typo-tolerant search with rate-limit headers for the public flags API v2"
+  s=$session
+  # The side panel hides beside an open shell at 1024 pt.
+  sb shell "$s" --close >/dev/null
+  shows() { [ "$(app where)" = "$1" ]; }
+  terminal_shows() { [ "$(app panes)" = 1 ]; }
+  # Each item is followed by :in or :out, so a title followed by :in is not a prefix of another title.
+  toolbar_has() { # <title…>
+    local title
+    result=$(app toolbar)
+    for title in "$@"; do [[ ",$result," == *",$title:in,"* ]] || return 1; done
+  }
+  # The click anchors name the view picker and the filter, which have no label.
+  session_items=("view-picker" "session-filter" "Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
+
+  SB_SELECT="$s" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -sessionSidePanel YES >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows "session(\"$s\")" || fail "the app did not select $s: $(app where)"
+  # On macOS 26 the split view widens once the Claude terminal attaches, so the header is measured after that.
+  wait_for 30 terminal_shows || fail "the app did not show the Claude terminal of $s: $(app panes) panes"
+  pinned
+  app snapshot "$shots/header.png" >/dev/null
+  size=$(app frame session-header)
+  echo "header: the header's size at 1024 pt: $size"
+  echo "header: the toolbar at 1024 pt: $(app toolbar)"
+  echo "header: the view picker's size: $(app frame view-picker), the filter's size: $(app frame session-filter)"
+  [ "$size" != none ] || fail "the session view shows no header"
+  [ "${size#*x}" -le 80 ] || fail "the header is ${size#*x} pt tall, more than 80 pt: $size"
+  wait_for 10 toolbar_has "${session_items[@]}" || fail "the toolbar does not show every session item: $result"
+  result=$(app toolbar-segments)
+  [[ "$result" == Inbox*,Board,Issues*,Loops* ]] || fail "the compact view picker's segments do not name their views: $result"
+  sb stop "$s" >/dev/null
+  # A key or a click in a stopped terminal starts claude again, so the check sends neither.
+  wait_for 10 toolbar_has "Resume Claude" || fail "the toolbar did not offer Resume Claude after sb stop: $result"
+  echo "header: the toolbar after sb stop: $result"
+  app width restore >/dev/null
+  end_app
+
+  sb resume "$s" >/dev/null
+  # The Inbox shows an item's terminals without selecting the session.
+  SB_INBOX="$s" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  app show-terminal >/dev/null
+  wait_for 60 terminal_shows || fail "the Inbox did not show the Claude terminal of $s: $(app panes) panes"
+  pinned
+  app snapshot "$shots/inbox.png" >/dev/null
+  # Claude starts again after sb resume. Only a running claude offers Stop Claude.
+  wait_for 30 toolbar_has "Stop Claude" || fail "the toolbar did not offer Stop Claude beside the Inbox's terminal: $result"
+  wait_for 10 toolbar_has "${session_items[@]}" ||
+    fail "the toolbar does not show the session items beside the Inbox's terminal: $result"
+  echo "header: the toolbar beside the Inbox's terminal: $result"
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: header (height, toolbar items, Resume after a stop, the Inbox's terminal, 1024 pt)"
+}
+
+if wants header; then check_header; fi
+
+check_group() {
+  check=group
+  local shots="$home/shots/group" group rfc notes artifact result
+  mkdir "$shots"
+  echo "Checking a group's description author, links, and notes on the Board…"
+  new_session group-work
+  group=$(sb group add group-context "$session" --json | jq -r '.id')
+  CLAUDECODE=1 sb group describe "$group" "Ship the flag cache." >/dev/null
+  sb group note "$group" "Ask Ana before the deploy." >/dev/null
+  sb group note "$group" "The cache lives in Redis." >/dev/null
+  sb group link add "$group" https://example.com/rfc --title RFC >/dev/null
+  group_json() { sb group ls --json | jq -rc --arg g "$group" ".groups[] | select(.id == \$g) | $1"; }
+  rfc=$(group_json '.links[0].id')
+  notes=$(group_json '[.notes[].id | "group-note-" + . + ":in"] | sort | join(",")')
+  author_is() { [ "$(group_json '.descriptionBy // "you"')" = "$1" ]; }
+  links_are() { [ "$(group_json '[.links[]?.title]')" = "$1" ]; }
+  shows() { [ "$(app where)" = "$1" ]; }
+  # A control can draw a moment after the Board shows, so each first click on it is retried.
+  notes_shown() { [ "$(app anchors group-note-)" = "$notes" ]; }
+  author_is claude || fail "sb did not record Claude as the author: $(group_json .descriptionBy)"
+
+  SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -boardLanes group >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
+  pinned
+  wait_for 10 clicked "group-description-accept-$group" || fail "the app could not click Accept: $result"
+  wait_for 10 author_is you || fail "Accept did not make the description yours: $(group_json .descriptionBy)"
+  [ "$(group_json .description)" = "Ship the flag cache." ] || fail "Accept changed the text: $(group_json .description)"
+  wait_for 10 clicked "group-links-$group" || fail "the app could not open the links: $result"
+  wait_for 5 clicked "group-link-$group-$rfc-remove" || fail "the links popover did not show the RFC link: $result"
+  wait_for 10 links_are '[]' || fail "Remove did not remove the link: $(group_json .links)"
+  [ "$(app fill 'Link URL|https://example.com/design')" = filled ] || fail "the app could not fill the URL field"
+  # On macOS 26 the Add button is not an AppKit button, so a click posted to its view does nothing. Return in the
+  # title field runs the same add as the button.
+  [ "$(app submit 'Link title (optional)|Design doc')" = submitted ] || fail "the app could not submit the title field"
+  wait_for 10 links_are '["Design doc"]' || fail "Add did not add the link: $(group_json .links)"
+  app snapshot "$shots/links.png" >/dev/null
+  # A link to a claude.ai artifact lists under Artifacts, not Links, so Artifacts has to remove it.
+  [ "$(app submit 'Link URL|https://claude.ai/artifact/GroupGui1')" = submitted ] ||
+    fail "the app could not submit the URL field"
+  wait_for 10 links_are '["Design doc","https://claude.ai/artifact/GroupGui1"]' ||
+    fail "Add did not add the artifact link: $(group_json .links)"
+  artifact=$(group_json '.links[] | select(.url == "https://claude.ai/artifact/GroupGui1") | .id')
+  wait_for 10 clicked "group-artifacts-$group" || fail "the app could not open the artifacts: $result"
+  wait_for 5 clicked "group-artifact-$artifact-remove" || fail "the artifacts popover did not offer Remove: $result"
+  wait_for 10 links_are '["Design doc"]' || fail "Remove in Artifacts did not remove the link: $(group_json .links)"
+  wait_for 10 clicked "group-notes-$group" || fail "the app could not open the notes: $result"
+  wait_for 5 notes_shown || fail "the notes popover did not show $notes inside the window: $(app anchors group-note-)"
+  app snapshot "$shots/notes.png" >/dev/null
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: group (Accept, links add and remove, notes, 1024 pt)"
+}
+
+if wants group; then check_group; fi
+
+check_scriptcard() {
+  check=scriptcard
+  local shots="$home/shots/scriptcard" tmux_socket="$home/tmux.sock" card='' result
+  mkdir "$shots"
+  echo "Checking a script card in the session view…"
+  new_session scriptcard
+  sb shell "$session" --open >/dev/null
+  # A shell pane of a work session counts as the session, so its add of a script opens a card instead.
+  tmux -S "$tmux_socket" send-keys -t "=$session-shell:" "'$bin_dir/sb' schedule $session --every 1h --script 'echo from-the-card'" Enter
+  script_card() { sb cards "$session" --json | jq -r '.[] | select(.kind == "script") | .id'; }
+  has_card() { card=$(script_card); [ -n "$card" ]; }
+  wait_for 20 has_card || fail "the shell pane's proposal opened no script card: $(sb cards "$session" --json)"
+  stored() {
+    sb get "$session" --json |
+      jq -e '[.schedules[]? | select(.runner == "script" and .prompt == "echo from-the-card")] | length == 1' >/dev/null
+  }
+  ! stored || fail "the proposal stored the script before Allow"
+  shows() { [ "$(app where)" = "session(\"$session\")" ]; }
+  card_shows() {
+    result=$(app anchors "script-card-$card")
+    [[ $result != *":out"* && ",$result," == *",script-card-$card-command:in,"* && ",$result," == *",script-card-$card-allow:in,"* ]]
+  }
+  SB_SELECT="$session" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows || fail "the app did not select $session: $(app where)"
+  pinned
+  wait_for 10 card_shows || fail "the session view does not show card $card's command and Allow inside the window: $result"
+  app snapshot "$shots/script-card.png" >/dev/null
+  wait_for 10 pressed "script-card-$card-allow" || fail "the app could not click Allow on card $card: $result"
+  wait_for 10 stored || fail "Allow did not store the script: $(sb get "$session" --json | jq -c '.schedules')"
+  [ -z "$(script_card)" ] || fail "card $card stayed open after Allow"
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: scriptcard (the card shows its command, and Allow stores the script, 1024 pt)"
+}
+
+if wants scriptcard; then check_scriptcard; fi
+
+check_loops() {
+  check=loops
+  local shots="$home/shots/loops" id result
+  mkdir "$shots"
+  echo "Checking the loop editor's runners and a script loop's Output…"
+  new_session loops
+  shows() { [ "$(app where)" = "$1" ]; }
+  # Each anchor is followed by :in or :out, so a name followed by :in is not a prefix of another name.
+  all_in() { # <anchors result> <name…>
+    local listed=$1 name
+    shift
+    [[ $listed != *":out"* ]] || return 1
+    for name in "$@"; do [[ ",$listed," == *",$name:in,"* ]] || return 1; done
+  }
+  editor_shows() { result=$(app anchors loop-editor-); all_in "$result" loop-editor-runner-script; }
+  script_fields() {
+    result=$(app anchors loop-editor-)
+    all_in "$result" loop-editor-command loop-editor-timeout && [[ $result != *"loop-editor-account"* ]]
+  }
+  SB_LOOPS=1 SB_SHEET=loop SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows loops || fail "the app did not show the Loops view: $(app where)"
+  pinned
+  wait_for 20 editor_shows || fail "New Loop… did not show its Runs picker inside the window: $result"
+  wait_for 10 pressed loop-editor-runner-script || fail "the app could not pick Script in the Runs picker: $result"
+  wait_for 10 script_fields || fail "the editor does not show the command and timeout fields for a script: $result"
+  app snapshot "$shots/loop-editor-script.png" >/dev/null
+  wait_for 10 pressed loop-editor-cancel || fail "the app could not cancel the loop editor: $result"
+  end_app
+
+  id=$(sb schedule "$session" --every 1h --script 'echo loops-output' --json | jq -r '.schedule.id')
+  [ -n "$id" ] && [ "$id" != null ] || check=sbd fail "sb schedule --script returned no schedule id"
+  sb schedule run "$id" >/dev/null
+  ran() { sb get "$session" --json | jq -e --arg id "$id" '.schedules[]? | select(.id == $id) | .last.outcome == "ran"' >/dev/null; }
+  wait_for 30 ran || check=sbd fail "the script loop did not run: $(sb get "$session" --json | jq -c '.schedules')"
+  row_shows() { result=$(app anchors "loop-output-$id"); all_in "$result" "loop-output-$id"; }
+  sheet_shows() { result=$(app anchors loop-output-); all_in "$result" loop-output-text loop-output-run; }
+  SB_LOOPS=1 SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows loops || fail "the app did not show the Loops view: $(app where)"
+  pinned
+  wait_for 10 row_shows || fail "the loop row of $id shows no Output… button inside the window: $result"
+  wait_for 10 pressed "loop-output-$id" || fail "the app could not click Output… on $id: $result"
+  wait_for 10 sheet_shows || fail "the Output sheet does not show the log and the run picker: $result"
+  app snapshot "$shots/loop-output.png" >/dev/null
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: loops (the editor's Script fields, a script loop's Output sheet, 1024 pt)"
+}
+
+if wants loops; then check_loops; fi

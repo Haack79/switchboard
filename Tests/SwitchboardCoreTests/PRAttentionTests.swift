@@ -56,6 +56,18 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
     #expect(f.pr == nil)
   }
 
+  @Test func prEventsKeepEveryNumberTheSessionHasHad() throws {
+    var first = samplePR()
+    first.number = 26
+    var second = samplePR()
+    second.number = 28
+    let f = facts([
+      try prEvent(1, first), event("pr", 2, ["pr": .null]), try prEvent(3, second), event("pr", 4, ["pr": .null]),
+    ])
+
+    #expect(f.prNumbers == [26, 28])
+  }
+
   @Test func prEventWithoutCommentsKeepsTheComments() throws {
     let f = facts([
       try prEvent(1, samplePR(), comments: [trunkComment()]),
@@ -228,7 +240,7 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
 
   @Test(arguments: [
     (samplePR(base: "haacked/parent", mergedBase: 41), "retarget #42; its base #41 merged"),
-    (samplePR(mergeable: .conflicting), "rebase; #42 conflicts with main"),
+    (samplePR(mergeable: .conflicting), "merge main in; #42 conflicts with main"),
     (
       samplePR(verdicts: [sampleVerdict("alice", "CHANGES_REQUESTED", on: samplePRHead)]),
       "address the changes that alice requested on #42"
@@ -252,13 +264,16 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
     ),
     (
       samplePR(reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED")]),
-      "merge #42, approved by alice"
+      "no checks ran on #42; approved by alice"
     ),
-    (samplePR(reviewDecision: nil, verdicts: [sampleVerdict("alice", "APPROVED")]), "merge #42, approved by alice"),
+    (
+      samplePR(reviewDecision: nil, verdicts: [sampleVerdict("alice", "APPROVED")], reviewDecisionRead: true),
+      "no checks ran on #42; approved by alice"
+    ),
     (
       samplePR(
         reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED"), sampleVerdict("bob", "APPROVED")]),
-      "merge #42, approved by alice and bob"
+      "no checks ran on #42; approved by alice and bob"
     ),
     (
       samplePR(
@@ -266,9 +281,9 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
         verdicts: [
           sampleVerdict("alice", "APPROVED"), sampleVerdict("bob", "APPROVED"), sampleVerdict("carol", "APPROVED"),
         ]),
-      "merge #42, approved by alice and bob and carol"
+      "no checks ran on #42; approved by alice and bob and carol"
     ),
-    (samplePR(reviewDecision: .approved), "merge #42"),
+    (samplePR(reviewDecision: .approved), "no checks ran on #42"),
   ])
   func openPRNeedsYou(_ pr: PullRequest, _ reason: String) throws {
     let f = try prFacts(pr)
@@ -277,17 +292,30 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
   }
 
   @Test(arguments: [
-    ([sampleVerdict("stamphog", "APPROVED")], "enqueue #42, approved by stamphog"),
-    ([sampleVerdict("alice", "APPROVED"), sampleVerdict("bob", "APPROVED")], "enqueue #42, approved by alice and bob"),
-    ([], "enqueue #42"),
+    (
+      [sampleVerdict("stamphog", "APPROVED", on: samplePRHead)], "#42 is ready to merge, approved by stamphog",
+      "Enqueue #42"
+    ),
+    (
+      [sampleVerdict("alice", "APPROVED", on: samplePRHead), sampleVerdict("bob", "APPROVED", on: samplePRHead)],
+      "#42 is ready to merge, approved by alice and bob", "Enqueue #42"
+    ),
+    // GitHub approved, but sbd read no approver. The approval row is then amber.
+    ([], "#42 is ready to merge", "Enqueue #42 anyway"),
   ])
-  func approvedPRThatTrunkManagesIsEnqueued(_ verdicts: [Review], _ reason: String) throws {
+  func approvedPRThatTrunkManagesIsEnqueued(_ verdicts: [Review], _ reason: String, _ label: String) throws {
     let comments = [
       PRComment(id: "IC_gh", author: "github-actions[bot]", createdAt: "2026-10-24T00:00:00Z"), trunkComment(),
     ]
-    let f = try prFacts(samplePR(reviewDecision: .approved, verdicts: verdicts), comments: comments)
+    var pr = samplePR(reviewDecision: .approved, verdicts: verdicts, checks: "SUCCESS", reviewRequests: [])
+    pr.codeOwnerRequests = []
+    pr.mergeDetails = MergeDetails()
+    let f = try prFacts(pr, comments: comments)
 
-    #expect(Attention.evaluate(session(), f, now: Self.now) == Verdict(state: .needsYou, reason: reason))
+    let v = Attention.evaluate(session(), f, now: Self.now)
+
+    #expect(v == Verdict(state: .readyToMerge, reason: reason))
+    #expect(v.options.first?.label == label)
   }
 
   @Test func approvedPRWhoseQueueStatusDidNotLoadNeedsAQueueCheck() throws {
@@ -314,12 +342,19 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
       PRComment(
         id: "IC_dp", author: "deployment-status-posthog[bot]", createdAt: "2026-10-24T00:00:00Z", body: "deployed"),
     ]
-    let f = try prFacts(
-      samplePR(reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED")]), comments: comments)
+    var pr = samplePR(
+      reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED", on: samplePRHead)], checks: "SUCCESS",
+      reviewRequests: [])
+    pr.codeOwnerRequests = []
+    pr.trunkConfig = false
+    pr.mergeQueue = false
+    pr.mergeDetails = MergeDetails()
+    let f = try prFacts(pr, comments: comments)
 
-    #expect(
-      Attention.evaluate(session(), f, now: Self.now)
-        == Verdict(state: .needsYou, reason: "merge #42, approved by alice"))
+    let v = Attention.evaluate(session(), f, now: Self.now)
+
+    #expect(v == Verdict(state: .readyToMerge, reason: "#42 is ready to merge, approved by alice"))
+    #expect(v.options.first?.label == "Merge #42")
   }
 
   @Test(arguments: [
@@ -369,7 +404,7 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
     (PRAttention.everyRule, "retarget #42; its base #41 merged"),
     (
       samplePR(mergeable: .conflicting, reviewDecision: .approved, verdicts: PRAttention.everyRule.verdicts),
-      "rebase; #42 conflicts with main"
+      "merge main in; #42 conflicts with main"
     ),
     (
       samplePR(reviewDecision: .approved, verdicts: PRAttention.everyRule.verdicts),
@@ -387,7 +422,7 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
 
     #expect(
       Attention.evaluate(session(), f, now: Attention.staleAfterMs + 10)
-        == Verdict(state: .needsYou, reason: "rebase; #42 conflicts with main"))
+        == Verdict(state: .needsYou, reason: "merge main in; #42 conflicts with main"))
   }
 
   @Test func openPRRuleWinsOverARunningJob() throws {
@@ -395,7 +430,7 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
 
     #expect(
       Attention.evaluate(session(), f, now: Self.now)
-        == Verdict(state: .needsYou, reason: "rebase; #42 conflicts with main"))
+        == Verdict(state: .needsYou, reason: "merge main in; #42 conflicts with main"))
   }
 
   @Test func openPRRuleWinsOverAnOffer() throws {
@@ -403,7 +438,7 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
 
     #expect(
       Attention.evaluate(session(), f, now: Self.now)
-        == Verdict(state: .needsYou, reason: "rebase; #42 conflicts with main"))
+        == Verdict(state: .needsYou, reason: "merge main in; #42 conflicts with main"))
   }
 
   @Test func openWaitWinsOverAConflictingPR() throws {
@@ -532,7 +567,7 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
   @Test func conflictNeedsYou() throws {
     let v = try verdict(samplePR(mergeable: .conflicting, reviewDecision: .reviewRequired, reviewRequests: Self.alex))
 
-    #expect(v == Verdict(state: .needsYou, reason: "rebase; #42 conflicts with main"))
+    #expect(v == Verdict(state: .needsYou, reason: "merge main in; #42 conflicts with main"))
   }
 
   @Test func changesRequestedOnTheCurrentCommitNeedYou() throws {
@@ -546,7 +581,7 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
     let v = try verdict(
       samplePR(reviewDecision: .approved, verdicts: [sampleVerdict("alex", "APPROVED")], reviewRequests: Self.alex))
 
-    #expect(v == Verdict(state: .needsYou, reason: "merge #42, approved by alex"))
+    #expect(v == Verdict(state: .needsYou, reason: "no checks ran on #42; approved by alex"))
   }
 
   @Test func mergedBaseNeedsYou() throws {

@@ -168,15 +168,16 @@ extension Service {
   /// The turn runs as the group's chat: under its account and in its folder.
   /// Without a chat, it runs under the account that new sessions use, in
   /// the state folder.
-  private func planTurnAccount(_ plan: PlanDocument) -> (account: String, env: [String: String], folder: String) {
-    if let group = plan.group, let chat = chatID(group) {
+  func planTurnAccount(_ plan: PlanDocument) -> (account: String, env: [String: String], folder: String) {
+    if let group = plan.group, let chat = mostRecentChat(of: group) {
       let folder = home.chatFolder(group)
+      let account = headlessAccount(of: chat)
       return (
-        claudeAccount(of: chat), headlessEnv(session: chat, account: nil),
+        account.key, headlessEnv(session: chat, account: account.account),
         FileManager.default.fileExists(atPath: folder) ? folder : home.path
       )
     }
-    return (activeAccount, headlessEnv(session: nil, account: activeAccount), home.path)
+    return (activeAccount.folder, headlessEnv(session: nil, account: activeAccount), home.path)
   }
 
   /// Asks the model for the rows' new status cells, checks its answer, and
@@ -190,17 +191,21 @@ extension Service {
     do {
       var stats = GitHubPoller.Stats()
       let text = try github.queue.sync { try github.readDocument(job.plan.source, stats: &stats) }
-      let output = try runHeadless(
-        PlanUpdates.arguments(model: config.planUpdates.model), input: PlanUpdates.input(rows: job.rows), env: job.env,
-        folder: job.folder, timeout: config.planUpdates.timeoutSeconds)
-      let edits = try PlanUpdates.edits(
-        PlanUpdates.parse(output), rows: job.rows, markdown: text,
-        today: Date(timeIntervalSince1970: Double(now) / 1000))
-      guard !edits.isEmpty else {
-        queue.sync { updatePlan(id) { $0.settled = key } }
-        throw APIError("the model left every row as it was")
-      }
-      try PlanUpdates.verify(old: text, new: try PlanUpdates.apply(text, edits), rows: job.rows)
+      let edits = try headlessCall(
+        .planUpdate, session: nil, arguments: PlanUpdates.arguments(model: config.planUpdates.model),
+        input: PlanUpdates.input(rows: job.rows), env: job.env, folder: job.folder,
+        timeout: config.planUpdates.timeoutSeconds
+      ) { output in
+        let edits = try PlanUpdates.edits(
+          PlanUpdates.parse(output), rows: job.rows, markdown: text,
+          today: Date(timeIntervalSince1970: Double(now) / 1000))
+        guard !edits.isEmpty else {
+          queue.sync { updatePlan(id) { $0.settled = key } }
+          throw APIError("the model left every row as it was")
+        }
+        try PlanUpdates.verify(old: text, new: try PlanUpdates.apply(text, edits), rows: job.rows)
+        return edits
+      }.result.get()
       proposal = try queue.sync {
         guard plans[id] != nil else { throw APIError("\(job.plan.source.text) was detached") }
         let taken = plans.values.compactMap(\.proposal?.id)

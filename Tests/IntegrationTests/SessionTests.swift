@@ -11,9 +11,35 @@ import Testing
     #expect(done.state == .needsYou)
     #expect(done.reason == "read its last reply and decide what's next")
     #expect(
-      sbd.stubArgs().first == "--session-id \(s.claudeSessionId) --settings \(sbd.home.claudeSettings) -- hello there")
+      sbd.stubArgs().first
+        == "--session-id \(s.claudeSessionId) --settings \(sbd.home.claudeSettings(s.id)) --model opus -- hello there")
     try sbd.waitFor(s.id, "claude's pid") { $0.claudePid != nil }
     #expect(try sbd.sb("screen", s.id).contains("⏺ Done: hello there"))
+  }
+
+  /// A new session's id is `swb_` and 5 characters from the id alphabet, and the id names each thing sbd makes for
+  /// the session: the tmux sessions, the pane's `SB_SESSION_ID`, the launcher folder, and the link.
+  @Test func newSessionsGetSwbIds() throws {
+    let sbd = try Instance()
+    let s = try sbd.new(prompt: "hello")
+    try sbd.waitFor(s.id, "claude to start") { $0.live }
+    let id = s.id
+
+    #expect(SessionID.isValid(id) && id.hasPrefix(SessionID.prefix), "\(id)")
+    let byId = try JSONCoding.decode(SessionSummary.self, from: sbd.sb("get", "--json", id))
+    #expect(byId.id == id)
+    #expect(byId.url == "switchboard://session/\(id)")
+    let prefix = String(id.prefix(7))
+    #expect(try JSONCoding.decode(SessionSummary.self, from: sbd.sb("get", "--json", prefix)).id == id, "\(prefix)")
+    let t = try sbd.client.terminals(id)
+    #expect(t.claude == "\(id)-claude")
+    #expect(t.shell == "\(id)-shell")
+    for pane in [t.claude, t.shell] {
+      #expect(try tmux(t, "has-session", "-t", "=\(pane)").status == 0, "\(pane)")
+    }
+    let env = try tmux(t, "show-environment", "-t", "=\(t.claude)", "SB_SESSION_ID")
+    #expect(env.stdout == "SB_SESSION_ID=\(id)\n", "\(text(env))")
+    #expect(FileManager.default.fileExists(atPath: "\(sbd.home.sessionFolder(id))/claude.sh"))
   }
 
   @Test func sortsRepliesIntoQuestionsAndOffers() throws {
@@ -45,11 +71,33 @@ import Testing
     try sbd.waitFor(s.id, "the queued message's reply", timeout: 20) { $0.lastReply == "Done: after the slow one" }
   }
 
+  /// A message that arrives as claude starts waits until claude has drawn its prompt. The test sets the production
+  /// wait after SessionStart.
+  @Test func pastesAMessageThatArrivesAsClaudeStartsOnlyAfterTheWait() throws {
+    let sbd = try Instance(config: Instance.productionPasteSettle)
+    let s = try sbd.new()
+    try sbd.waitFor(s.id, "SessionStart") { $0.live }
+    let start = try #require(try sbd.events(s.id).last { $0.kind == "SessionStart" }?.t)
+
+    let printed = try sbd.sb("send", s.id, "early")
+
+    let sent = try #require(try sbd.events(s.id, "sent", text: "early").first?.t)
+    try #require(
+      sent - start < Instance.productionPasteSettleMs,
+      "the send came \(sent - start) ms after SessionStart, too late to test the wait")
+    #expect(printed == "queued\n")
+    try sbd.waitFor(s.id, "the reply") { $0.lastReply == "Done: early" }
+    let pasting = try #require(try sbd.events(s.id, "pasting", text: "early").first?.t)
+    #expect(pasting - start >= Instance.productionPasteSettleMs, "pasted \(pasting - start) ms after SessionStart")
+  }
+
   @Test func sendsTwoMessagesInARowAsTwoTurns() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(config: Instance.productionPasteSettle)
     let s = try sbd.new(prompt: "hello")
     try sbd.waitFor(s.id, "the first reply") { $0.lastReply == "Done: hello" }
-    try sbd.waitFor("the prompt to settle") { (try sbd.events(s.id).last.map { nowMs() - $0.t > 1600 }) ?? false }
+    try sbd.waitFor("the prompt to settle") {
+      (try sbd.events(s.id).last.map { nowMs() - $0.t > Instance.productionPasteSettleMs + 100 }) ?? false
+    }
     #expect(try sbd.sb("send", s.id, "lag first --model opus") == "pasted\n")
     #expect(try sbd.sb("send", s.id, "second") == "queued\n")
     try sbd.waitFor(s.id, "the second reply", timeout: 20) { $0.lastReply == "Done: second" }
@@ -121,6 +169,20 @@ import Testing
     #expect(try sbd.get(s.id).state != .working)
   }
 
+  @Test func showsATurnThatAnExpiredLoginStoppedInNeedsYouWithTheFailureMessage() throws {
+    let sbd = try Instance()
+    let s = try sbd.new(prompt: "hello")
+    try sbd.waitFor(s.id, "the first reply") { $0.lastReply == "Done: hello" }
+
+    try sbd.sb("send", s.id, "fail authentication_failed")
+
+    let failed = try sbd.waitFor(s.id, "the failed login") { $0.state == .needsYou && $0.reason.contains("expired") }
+    let account = ClaudeAccount(folder: try #require(failed.account)).name
+    #expect(failed.reason.contains(account), "\(failed.reason)")
+    #expect(failed.reason.contains("/login"), "\(failed.reason)")
+    #expect(failed.lastReply == "Login reached its time limit · Please run /login")
+  }
+
   @Test func stopsAnIdleSessionAndResumesItWithTheNextMessage() throws {
     let sbd = try Instance(idleStopSeconds: 2)
     let s = try sbd.new(prompt: "hello")
@@ -129,7 +191,9 @@ import Testing
     // A message that starts with a dash reaches claude as the prompt.
     #expect(try sbd.sb("send", s.id, "- fix A") == "resumed\n")
     try sbd.waitFor(s.id, "the resumed turn") { $0.lastReply == "Done: - fix A" }
-    #expect(sbd.stubArgs().last == "--resume \(s.claudeSessionId) --settings \(sbd.home.claudeSettings) -- - fix A")
+    #expect(
+      sbd.stubArgs().last
+        == "--resume \(s.claudeSessionId) --settings \(sbd.home.claudeSettings(s.id)) --model opus -- - fix A")
   }
 
   @Test func startsAConversationThatClaudeLeftBeforeItsFirstPromptWithItsId() throws {
@@ -141,7 +205,9 @@ import Testing
 
     #expect(try sbd.sb("send", s.id, "begin") == "resumed\n")
     try sbd.waitFor(s.id, "the first turn's reply") { $0.lastReply == "Done: begin" }
-    #expect(sbd.stubArgs().last == "--session-id \(s.claudeSessionId) --settings \(sbd.home.claudeSettings) -- begin")
+    #expect(
+      sbd.stubArgs().last
+        == "--session-id \(s.claudeSessionId) --settings \(sbd.home.claudeSettings(s.id)) --model opus -- begin")
   }
 
   @Test func restartsClaudeWithoutTheVariablesThatItsTmuxSessionKeptFromAnEarlierStart() throws {
@@ -303,7 +369,9 @@ import Testing
     let s = try sbd.new(prompt: "first\nsecond")
     try sbd.waitFor(s.id, "claude") { $0.live }
     #expect(
-      sbd.stubArgs() == ["--session-id \(s.claudeSessionId) --settings \(sbd.home.claudeSettings) -- first\nsecond"])
+      sbd.stubArgs() == [
+        "--session-id \(s.claudeSessionId) --settings \(sbd.home.claudeSettings(s.id)) --model opus -- first\nsecond"
+      ])
   }
 
   @Test func resumesTheConversationThatClearStarted() throws {
@@ -360,10 +428,12 @@ import Testing
   }
 
   @Test func pastesAMessageWithNewLinesAsOnePrompt() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(config: Instance.productionPasteSettle)
     let s = try sbd.new(prompt: "hello")
     try sbd.waitFor(s.id, "the first reply") { $0.lastReply == "Done: hello" }
-    try sbd.waitFor("the prompt to settle") { (try sbd.events(s.id).last.map { nowMs() - $0.t > 1600 }) ?? false }
+    try sbd.waitFor("the prompt to settle") {
+      (try sbd.events(s.id).last.map { nowMs() - $0.t > Instance.productionPasteSettleMs + 100 }) ?? false
+    }
 
     #expect(try sbd.sb("send", s.id, Self.multiline) == "pasted\n")
 
@@ -392,7 +462,8 @@ import Testing
     try expectMultilineAsOnePrompt(sbd, s, after: "hello")
     #expect(
       sbd.stubArgs().last
-        == "--resume \(s.claudeSessionId) --settings \(sbd.home.claudeSettings) -- \(Self.multiline)")
+        == "--resume \(s.claudeSessionId) --settings \(sbd.home.claudeSettings(s.id)) --model opus -- \(Self.multiline)"
+    )
   }
 
   @Test func keepsASessionRunningWhileATerminalIsAttached() throws {
@@ -434,7 +505,7 @@ import Testing
     try sbd.waitFor(s.id, "the first reply") { $0.lastReply != nil }
     try sbd.sb("wait", s.id, "CI", "on", "#12")
     #expect(try sbd.get(s.id).state == .waiting)
-    #expect(try sbd.get(s.id).reason == "CI on #12")
+    #expect(try sbd.get(s.id).reason.hasPrefix("CI on #12 (recheck "))
     try sbd.sb("wait", s.id, "--clear")
     try sbd.sb("done", s.id)
     #expect(try sbd.get(s.id).state == .done)
@@ -474,7 +545,7 @@ import Testing
     let sbd = try Instance()
     let repo = try Repos.create("\(sbd.home.path)/repo")
     let first = try sbd.client.call("new", ["path": .string(repo), "branch": "feature-a"], as: SessionSummary.self)
-    try sbd.sb("stop", first.id)
+    try sbd.stop(first.id)
     _ = try sbd.git(first.cwd, "switch", "-c", "feature-b")
     #expect(throws: APIError.self) {
       try sbd.client.call("new", ["path": .string(repo), "branch": "feature-a"])

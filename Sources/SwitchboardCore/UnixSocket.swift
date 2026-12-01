@@ -34,6 +34,14 @@ public enum UnixSocket {
     }
   }
 
+  /// The pid of the process that connected the socket, as the kernel recorded it at connect.
+  public static func peerPid(_ fd: Int32) -> Int? {
+    var pid: pid_t = 0
+    var length = socklen_t(MemoryLayout<pid_t>.size)
+    guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 else { return nil }
+    return Int(pid)
+  }
+
   /// Sets the read and write timeout, and makes a write to a closed peer
   /// fail with EPIPE instead of raising SIGPIPE.
   public static func configure(_ fd: Int32, timeout: TimeInterval) {
@@ -73,8 +81,13 @@ public enum UnixSocket {
     /// such as a request with an image, then takes one scan.
     var scanned = 0
     var chunk = [UInt8](repeating: 0, count: 65536)
+    /// The most bytes that a line may hold, or nil for no limit.
+    let maxLineBytes: Int?
 
-    public init(fd: Int32) { self.fd = fd }
+    public init(fd: Int32, maxLineBytes: Int? = nil) {
+      self.fd = fd
+      self.maxLineBytes = maxLineBytes
+    }
 
     /// The next line, without its newline, or nil at the end of the stream.
     public mutating func next() throws -> Data? {
@@ -86,6 +99,7 @@ public enum UnixSocket {
           return line
         }
         scanned = buffer.count
+        if let maxLineBytes, scanned > maxLineBytes { throw APIError("a line holds more than \(maxLineBytes) bytes") }
         let n = read(fd, &chunk, chunk.count)
         if n == 0 {
           guard !buffer.isEmpty else { return nil }
@@ -104,7 +118,8 @@ public enum UnixSocket {
     }
   }
 
-  private static func withAddress(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32) throws -> Int32
+  /// Calls `body` with the socket address of `path`. It throws for a path that is too long for one.
+  public static func withAddress(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32) throws -> Int32
   {
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
@@ -121,5 +136,5 @@ public enum UnixSocket {
     }
   }
 
-  public static func errnoText() -> String { String(cString: strerror(errno)) }
+  public static func errnoText(_ code: Int32 = errno) -> String { String(cString: strerror(code)) }
 }

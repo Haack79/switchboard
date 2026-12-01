@@ -25,6 +25,15 @@ extension Instance {
   }
 }
 
+/// A real reply that asks the user to make six decisions.
+let decisionsReply = Instance.root.appendingPathComponent("Tests/SwitchboardCoreTests/Fixtures/replies/decisions.md")
+  .path
+
+/// The plan's example reply, which ends by offering to delete a branch.
+let offerDeleteBranchReply = Instance.root.appendingPathComponent(
+  "Tests/SwitchboardCoreTests/Fixtures/replies/offer-delete-branch.md"
+).path
+
 @Suite(.blocking(timeLimit: .seconds(120))) struct TriageTests {
   @Test func summarizesATurnThatEndsInProse() throws {
     let sbd = try Instance()
@@ -140,6 +149,30 @@ extension Instance {
     #expect(try sbd.events(m.id).allSatisfy { $0.kind != "triage" })
   }
 
+  @Test func aManagersPermissionPromptIsInTriage() throws {
+    let sbd = try Instance()
+    let m = try JSONCoding.decode(SessionSummary.self, from: sbd.sb("manager", "--json"))
+    try sbd.waitFor(m.id, "the stub") { $0.live }
+    try sbd.sb("send", m.id, "perm touch x")
+    try sbd.waitFor(m.id, "the card") { !$0.cards.isEmpty }
+
+    let triage = try sbd.triage()
+    let result = try JSON.parse(sbd.sb("choose", "--json", m.id, "allow"))
+
+    #expect(triage.map(\.id) == [m.id])
+    #expect(triage.first?.triage?.source == .card)
+    #expect(triage.first?.triage?.title == "Approve `touch x`")
+    #expect(result?["delivery"]?.string == "hook")
+    try sbd.waitFor(m.id, "the command's reply") { $0.lastReply == "Ran touch x" }
+    // The other session's call runs after the Manager's would have, so the
+    // log holds both calls by the time its summary arrives.
+    let s = try sbd.new(prompt: "ask", name: "review-code")
+    try sbd.waitForTriageEvent(s.id)
+    #expect(sbd.summaryCalls().count == 1)
+    #expect(try sbd.events(m.id).allSatisfy { $0.kind != "triage" })
+    #expect(try !sbd.triage().map(\.id).contains(m.id))
+  }
+
   @Test func summarizesAgainAfterARestartThatLostTheCall() throws {
     let sbd = try Instance()
     let s = try sbd.new(prompt: "ask", name: "FAIL-SUMMARY")
@@ -219,6 +252,55 @@ extension Instance {
     #expect(item.kind == .question)
   }
 
+  @Test func aFailedSummaryOfDecisionsFallsBackToTheirList() throws {
+    let sbd = try Instance()
+    try FileManager.default.copyItem(atPath: decisionsReply, toPath: "\(sbd.home.path)/decisions.md")
+    let s = try sbd.new(prompt: "reply decisions", name: "FAIL-SUMMARY")
+    try sbd.waitForTriageEvent(s.id)
+    let item = try #require(try sbd.get(s.id).triage)
+    #expect(item.source == .fallback)
+    #expect(item.summary.hasPrefix("Decisions I need from you:\n1. Should a due follow-up"))
+  }
+
+  @Test func keepsEachLineOfASummaryThatListsDecisions() throws {
+    let sbd = try Instance()
+    try FileManager.default.copyItem(atPath: decisionsReply, toPath: "\(sbd.home.path)/decisions.md")
+    let summary =
+      (["It planned follow-ups."] + (1...6).map { "\($0). Decision \($0)? It recommends yes." }
+      + ["It needs all six."]).joined(separator: "\n")
+    let answer: JSON = [
+      "title": "Answer six design choices", "kind": "decision", "summary": .string(summary), "options": [],
+    ]
+    try answer.text.write(toFile: "\(sbd.home.path)/summary-answer.json", atomically: true, encoding: .utf8)
+    let s = try sbd.new(prompt: "reply decisions")
+    let item = try sbd.waitFor(s.id, "the summary") { $0.triage?.source == .summary }.triage!
+    #expect(item.kind == .decision)
+    #expect(item.summary == summary)
+  }
+
+  /// The budget skips the summary, so the item comes from the reply's offer.
+  @Test func anOfferWithoutASummaryGetsYesNoAndANamedTitle() throws {
+    let sbd = try Instance(config: ["triage": ["perHour": 0]])
+    try FileManager.default.copyItem(atPath: offerDeleteBranchReply, toPath: "\(sbd.home.path)/offer-delete-branch.md")
+    let s = try sbd.new(prompt: "reply offer-delete-branch")
+
+    let event = try sbd.waitForTriageEvent(s.id)
+
+    #expect(event.data["skipped"]?.string?.contains("summaries in the last hour") == true)
+    let got = try #require(JSON.parse(try sbd.sb("get", "--json", s.id)))
+    let item = try #require(got["triage"])
+    #expect(item["source"]?.string == "fallback")
+    #expect(item["title"]?.string == "Delete the branch haacked/round-trip-drop-old-bounds-v2?")
+    #expect(item["options"]?.array?.compactMap { $0["label"]?.string } == ["Yes", "No"])
+    #expect(item["options"]?.array?.compactMap { $0["message"]?.string } == ["Yes", "No"])
+    #expect(item["message"]?["action"]?["primary"] == .null)
+    #expect(got["reason"]?.string == "offered: Do you want me to delete it?")
+
+    try sbd.sb("choose", s.id, "No")
+
+    try sbd.waitFor("the sent No") { try sbd.events(s.id).contains { $0.kind == "sent" && $0.data["text"] == "No" } }
+  }
+
   @Test func aSummaryThatTimesOutFallsBack() throws {
     let sbd = try Instance(config: ["triage": ["timeoutSeconds": 1]])
     let s = try sbd.new(prompt: "ask", name: "SLOW-SUMMARY")
@@ -278,7 +360,7 @@ extension Instance {
     try sbd.sb("send", s.id, "again")
     try sbd.waitFor(s.id, "the second reply") { $0.lastReply == "Done: again" }
     let stop = try #require(try sbd.lastStop(s.id))
-    #expect(try sbd.get(s.id).reason == "rebase; #18303 conflicts with main")
+    #expect(try sbd.get(s.id).reason == "merge main in; #18303 conflicts with main")
     #expect(try sbd.events(s.id).allSatisfy { $0.kind != "triage" || $0.id < stop })
 
     github.change(MergeTests.number) { $0["mergeable"] = "MERGEABLE" }
@@ -321,7 +403,7 @@ extension Instance {
   @Test func turnsSummariesOff() throws {
     let sbd = try Instance(config: ["triage": ["enabled": false]])
     let s = try sbd.new(prompt: "ask")
-    let after = try sbd.waitFor(s.id, "the reply") { $0.lastReply != nil && $0.state == .needsYou }
+    let after = try sbd.waitForReply(s)
     #expect(after.triage?.source == .fallback)
     #expect(sbd.summaryCalls().isEmpty)
     #expect(try sbd.events(s.id).allSatisfy { $0.kind != "triage" })
@@ -451,5 +533,77 @@ extension Instance {
     let s = try sbd.new(prompt: "hello")
     try sbd.waitFor(s.id, "the reply") { $0.lastReply == "Done: hello" }
     #expect(sbd.stubArgs().allSatisfy { !$0.contains("--append-system-prompt") })
+  }
+}
+
+/// Summaries from the installed claude with Haiku, with the prompt and the
+/// parser that sbd uses. A run prints what the model wrote.
+@Suite(.enabled(if: ClaudeTier.enabled, "bin/test --claude runs it"), .serialized, .blocking(timeLimit: .seconds(300)))
+struct TriageClaudeTests {
+  func summarize(_ reply: String) throws -> TriageSummary {
+    let claude = try #require(ClaudeTier.claude, "can't find claude. Set SB_TEST_CLAUDE_PATH to its path")
+    let session = SessionSummary(
+      id: "s1", name: "followup-notes", cwd: "/tmp", repo: "haacked/switchboard", branch: "haacked/followup-notes",
+      claudeSessionId: "u", state: .needsYou, reason: "read its last reply and decide what's next", since: 0,
+      lastActivity: 0, live: true, claudePid: nil, attached: false, lastReply: nil, waits: [], notes: [])
+    let input = TriageSummarizer.input(session: session, reply: reply)
+    let result = try runCommand(
+      claude, TriageSummarizer.arguments(model: "haiku"), input: Data(input.utf8), timeout: 120,
+      cwd: NSTemporaryDirectory())
+    let summary = try TriageSummarizer.parse(result.stdout, reply: reply)
+    print("Haiku wrote (\(summary.kind.rawValue)): \(summary.title)\n\(summary.summary)")
+    return summary
+  }
+
+  @Test func listsEachDecisionWithItsRecommendation() throws {
+    let summary = try summarize(try String(contentsOfFile: decisionsReply, encoding: .utf8))
+    #expect(summary.kind == .decision)
+    let lines = summary.summary.lowercased().components(separatedBy: "\n")
+    // A word of each decision's recommended answer.
+    let answers = ["yes", "to-do", "table", "refus", "dim", "no"]
+    for (i, answer) in answers.enumerated() {
+      let line = lines.first { $0.hasPrefix("\(i + 1).") }
+      #expect(line?.contains(answer) == true, "decision \(i + 1) lacks \"\(answer)\": \(line ?? "no line")")
+    }
+  }
+
+  @Test func aListOfChangesIsNotADecision() throws {
+    let reply = """
+      I fixed the retry loop.
+
+      Changes I made:
+
+      1. Added a backoff to `retry()`, which doubles the wait up to 30 s.
+      2. Wrote a test for the timeout.
+      3. Renamed `attempts` to `maxAttempts`.
+
+      The tests pass.
+      """
+    let summary = try summarize(reply)
+    #expect(summary.kind != .decision)
+    #expect(summary.options.isEmpty)
+  }
+
+  @Test func copiesAQuotedDraftAsTheReplyWroteIt() throws {
+    let message = """
+      Could someone from HogQL review https://github.com/PostHog/posthog/pull/131397? It needs a code-owner \
+      approval because it touches `posthog/hogql/flag_called_warnings.py` and `metadata.py`.
+
+      It narrows the SQL editor's `$feature_flag_called` warnings to queries that will fail once flag calls move \
+      to `flag_evaluations`. It doesn't change the swap or the union, and the warning code comes out once every \
+      org has moved.
+      """
+    let quoted = message.split(separator: "\n", omittingEmptySubsequences: false)
+      .map { $0.isEmpty ? ">" : "> \($0)" }.joined(separator: "\n")
+    let summary = try summarize("Here's a draft you can paste:\n\n\(quoted)")
+    #expect(summary.drafts.map(\.text) == [message])
+  }
+
+  @Test func aReplyWithoutAMessageHasNoDraft() throws {
+    let reply = """
+      I pushed the fix to haacked/fix-retry. The commit message is "Fix the retry backoff".
+      CI is running.
+      """
+    #expect(try summarize(reply).drafts.isEmpty)
   }
 }

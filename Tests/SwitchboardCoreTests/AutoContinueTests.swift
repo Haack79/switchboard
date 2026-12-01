@@ -68,7 +68,7 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
         card.deferred = true
         input.facts.cards = [card]
       case .sessionCard:
-        input.facts.sessionSummary = sessionCard
+        input.facts.sessionSummary = Box(sessionCard)
       case .permission:
         input.facts.openPermission = ToolCall(tool: "Bash", summary: "`rm -rf build`", since: now - hourMs)
       case .question:
@@ -76,6 +76,47 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
       }
     }
     #expect(reason == "an open card")
+  }
+
+  /// Design A test 13. A continue would answer the reply while the user works through its decisions.
+  @Test func aSummaryWithDecisionsHoldsItBack() throws {
+    let summary = try JSONCoding.convert(decisionSummaryJSON, to: TriageSummary.self)
+
+    let reason = blocker { input in
+      input.verdict.source = .reply
+      input.facts.triage = Box(summary)
+    }
+
+    #expect(reason != nil)
+  }
+
+  /// A lone decision makes no list, so nothing waits for the user to step through it.
+  @Test func aSummaryWithOneDecisionDoesNotHoldItBack() throws {
+    var json = try #require(decisionSummaryJSON.object)
+    json["decisions"] = .array(Array(try #require(threeDecisions.array).prefix(1)))
+    let summary = try JSONCoding.convert(JSON.object(json), to: TriageSummary.self)
+
+    let reason = blocker { input in
+      input.verdict.source = .reply
+      input.facts.triage = Box(summary)
+    }
+
+    #expect(reason == nil)
+  }
+
+  @Test func anOpenDecisionListHoldsItBack() {
+    #expect(
+      blocker { $0.facts.apply(decisionsOpened(10, t: now - 2 * hourMs + 2000, ref: "stop:2")) } != nil)
+  }
+
+  @Test(arguments: ["decisions_submitted", "decisions_discarded"])
+  func aClosedDecisionListNoLongerHoldsItBack(_ kind: String) {
+    let reason = blocker { input in
+      input.facts.apply(decisionsOpened(10, t: now - 2 * hourMs + 2000, ref: "stop:2"))
+      input.facts.apply(Event(id: 11, session: "s1", t: now - 2 * hourMs + 3000, kind: kind, data: ["message": "x"]))
+    }
+
+    #expect(reason == nil)
   }
 
   @Test func anOpenWaitHoldsItBack() {
@@ -124,17 +165,17 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
   }
 
   @Test func theLastTickOnScreenCountsAsATouch() {
-    #expect(blocker { $0.lastOnScreen = now - 30_000 } == "you touched it 30 s ago")
+    #expect(blocker { $0.lastViewed = now - 30_000 } == "you touched it 30 s ago")
   }
 
   @Test func theLaterOfTheTouchAndTheTickOnScreenCounts() {
     let touchedLater = blocker {
       $0.facts.lastTouched = now - 20_000
-      $0.lastOnScreen = now - 100_000
+      $0.lastViewed = now - 100_000
     }
     let onScreenLater = blocker {
       $0.facts.lastTouched = now - 100_000
-      $0.lastOnScreen = now - 20_000
+      $0.lastViewed = now - 20_000
     }
     #expect(touchedLater == "you touched it 20 s ago")
     #expect(onScreenLater == "you touched it 20 s ago")
@@ -217,16 +258,6 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
     #expect(stopped(live: 1, cap: 1) == "the live cap of 1 is full")
   }
 
-  @Test func aStoppedSessionGoesWhenThereIsNoLimit() {
-    let reason = blocker {
-      $0.process = .stopped
-      $0.facts.live = false
-      $0.live = 500
-      $0.liveCap = nil
-    }
-    #expect(reason == nil)
-  }
-
   @Test func aRunningSessionIgnoresAFullLiveCap() {
     let reason = blocker {
       $0.process = .running
@@ -250,7 +281,7 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
     input.session.manager = true
     input.session.chat = "g1"
     input.facts.cards = [Card(event("PermissionRequest", now - hourMs, tool("Bash", ["command": "ls"])))]
-    input.facts.sessionSummary = sessionCard
+    input.facts.sessionSummary = Box(sessionCard)
     input.facts.turnRunning = true
     input.busy = true
     input.facts.live = false
@@ -259,7 +290,6 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
     input.process = .starting
     input.onScreen = true
     input.live = 12
-    input.liveCap = 12
     input.account = "/a"
     input.hasBudget = false
     let fixes: [(String, (inout AutoContinueInput) -> Void)] = [
@@ -287,22 +317,180 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
   }
 }
 
+extension AutoContinueGuardTests.OpenPrompt {
+  func open(in f: inout SessionFacts, since: Int64) {
+    let request = event("PermissionRequest", since, tool("Bash", ["command": "rm -rf build"]))
+    switch self {
+    case .card:
+      f.cards = [Card(request)]
+    case .deferredCard:
+      var card = Card(request)
+      card.deferred = true
+      f.cards = [card]
+    case .sessionCard:
+      f.sessionSummary = Box(SwitchboardCoreTests.sessionCard)
+    case .permission:
+      f.openPermission = ToolCall(tool: "Bash", summary: "`rm -rf build`", since: since)
+    case .question:
+      f.openQuestion = ToolCall(tool: "AskUserQuestion", summary: "Which fruit?", since: since)
+    }
+  }
+}
+
+/// Pins which reason wins when several guards hold at once. The card check,
+/// the decision and wait checks, and the turn checks must keep this order.
+@Suite struct AutoContinueGuardOrderTests {
+  @Test(arguments: AutoContinueGuardTests.OpenPrompt.allCases)
+  func aCardAndARunningTurnReportTheOpenCard(_ open: AutoContinueGuardTests.OpenPrompt) {
+    let reason = blocker {
+      open.open(in: &$0.facts, since: now - hourMs)
+      $0.facts.turnRunning = true
+    }
+
+    #expect(reason == "an open card")
+  }
+
+  @Test(arguments: AutoContinueGuardTests.OpenPrompt.allCases)
+  func aCardAndAMessageOnItsWayReportTheOpenCard(_ open: AutoContinueGuardTests.OpenPrompt) {
+    let reason = blocker {
+      open.open(in: &$0.facts, since: now - hourMs)
+      $0.busy = true
+    }
+
+    #expect(reason == "an open card")
+  }
+
+  @Test(arguments: AutoContinueGuardTests.OpenPrompt.allCases)
+  func aCardAndAnOpenWaitReportTheOpenCard(_ open: AutoContinueGuardTests.OpenPrompt) {
+    let reason = blocker {
+      $0.session = session(wait: "CI on #12")
+      open.open(in: &$0.facts, since: now - hourMs)
+    }
+
+    #expect(reason == "an open card")
+  }
+
+  @Test func anOpenDecisionListAndARunningTurnReportDecisionsToAnswer() {
+    let reason = blocker {
+      $0.facts.apply(decisionsOpened(10, t: now - 2 * hourMs + 2000, ref: "stop:2"))
+      $0.facts.turnRunning = true
+    }
+
+    #expect(reason == "decisions to answer")
+  }
+
+  @Test func aSummaryWithDecisionsAndARunningTurnReportDecisionsToAnswer() throws {
+    let summary = try JSONCoding.convert(decisionSummaryJSON, to: TriageSummary.self)
+
+    let reason = blocker {
+      $0.verdict.source = .reply
+      $0.facts.triage = Box(summary)
+      $0.facts.turnRunning = true
+    }
+
+    #expect(reason == "decisions to answer")
+  }
+
+  @Test func anOpenDecisionListAndAMessageOnItsWayReportDecisionsToAnswer() {
+    let reason = blocker {
+      $0.facts.apply(decisionsOpened(10, t: now - 2 * hourMs + 2000, ref: "stop:2"))
+      $0.busy = true
+    }
+
+    #expect(reason == "decisions to answer")
+  }
+
+  @Test func anOpenWaitAndAMessageOnItsWayReportTheOpenWait() {
+    let reason = blocker {
+      $0.session = session(wait: "CI on #12")
+      $0.busy = true
+    }
+
+    #expect(reason == "an open wait")
+  }
+
+  @Test func anOpenWaitAndARunningTurnReportTheOpenWait() {
+    let reason = blocker {
+      $0.session = session(wait: "CI on #12")
+      $0.facts.turnRunning = true
+    }
+
+    #expect(reason == "an open wait")
+  }
+
+  @Test func anOpenWaitAndClaudeStartingReportTheOpenWait() {
+    let reason = blocker {
+      $0.session = session(wait: "CI on #12")
+      $0.process = .starting
+    }
+
+    #expect(reason == "an open wait")
+  }
+
+  @Test func aRunningTurnAndAMessageOnItsWayReportTheRunningTurn() {
+    let reason = blocker {
+      $0.facts.turnRunning = true
+      $0.busy = true
+    }
+
+    #expect(reason == "a turn is running")
+  }
+
+  @Test func aRunningTurnAndClaudeStartingReportTheRunningTurn() {
+    let reason = blocker {
+      $0.facts.turnRunning = true
+      $0.process = .starting
+      $0.facts.live = false
+    }
+
+    #expect(reason == "a turn is running")
+  }
+
+  @Test func aMessageOnItsWayAndClaudeStartingReportTheMessage() {
+    let reason = blocker {
+      $0.busy = true
+      $0.process = .starting
+    }
+
+    #expect(reason == "a message is on its way")
+  }
+
+  @Test func aMessageOnItsWayAndClaudeExitingReportTheMessage() {
+    let reason = blocker {
+      $0.busy = true
+      $0.process = .running
+      $0.facts.live = false
+    }
+
+    #expect(reason == "a message is on its way")
+  }
+
+  @Test func claudeStartingWithNoLiveSessionHoldsItBack() {
+    let reason = blocker {
+      $0.process = .starting
+      $0.facts.live = false
+    }
+
+    #expect(reason == "claude is starting or stopping")
+  }
+
+  @Test func claudeStartingAndOnScreenReportsStarting() {
+    let reason = blocker {
+      $0.process = .starting
+      $0.onScreen = true
+    }
+
+    #expect(reason == "claude is starting or stopping")
+  }
+}
+
 @Suite struct AutoContinueSettingsTests {
   @Test func defaultsSendYesGoAheadAfterTenQuietMinutes() {
     let settings = Config().autoContinue
     #expect(settings.message == "Yes, go ahead.")
     #expect(settings.quietSeconds == 600)
     #expect(settings.perHour == 3)
-    #expect(Config().liveCap == nil)
-  }
-
-  @Test(arguments: [
-    (#"{"liveCap": 3}"#, 3 as Int?), (#"{}"#, nil), (#"{"liveCap": 0}"#, nil), (#"{"liveCap": -1}"#, nil),
-    (#"{"liveCap": 2.5}"#, nil), (#"{"liveCap": 1e19}"#, nil), (#"{"liveCap": "4"}"#, nil),
-    (#"{"liveCap": null}"#, nil),
-  ])
-  func theLimitIsAWholeNumberOfAtLeastOneOrNothing(_ text: String, _ expected: Int?) throws {
-    #expect(try JSONCoding.decode(Config.self, from: text).liveCap == expected)
+    #expect(Config().liveCap == 10)
   }
 
   @Test(arguments: [#"{}"#, #"{"autoContinue": {}}"#])
@@ -363,6 +551,32 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
       event("UserPromptSubmit", 5100, ["prompt": "Yes, go ahead."]),
     ])
     #expect(f.lastTouched == 1000)
+  }
+
+  @Test(arguments: [peerMessage, "\(peerMessage)\n"])
+  func aMessageFromAnotherSessionIsNotATouch(_ prompt: String) {
+    let f = facts([
+      event("UserPromptSubmit", 1000, ["prompt": "go"]),
+      event("UserPromptSubmit", 5000, ["prompt": .string(prompt)]),
+    ])
+    #expect(f.lastTouched == 1000)
+  }
+
+  /// Each prompt carries the block, but not as the whole prompt that claude
+  /// sends for a message from another session.
+  @Test(arguments: [
+    "<cross-session-message from=\"uds:/tmp/cc-socks/1.sock\">\nRebase please.",
+    "Another Claude session sent a message:\n\(peerMessage)",
+    " \(peerMessage)",
+    "\(peerMessage)\nAlso merge it.",
+    "\(peerMessage)\nAlso merge it.\n\(peerMessage)",
+  ])
+  func aPromptThatIsNotExactlyOnePeerBlockIsATouch(_ prompt: String) {
+    let f = facts([
+      event("UserPromptSubmit", 1000, ["prompt": "go"]), event("UserPromptSubmit", 5000, ["prompt": .string(prompt)]),
+    ])
+    #expect(f.lastTouched == 5000)
+    #expect(f.prompts == 2)
   }
 
   @Test func theUserTypingTheSameTextAsSbdsReportedMessageIsATouch() {

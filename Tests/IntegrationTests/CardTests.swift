@@ -10,8 +10,7 @@ extension Instance {
   /// Types a line into the session's Claude pane, where the stub's dialog
   /// reads the terminal's answer.
   func type(_ id: String, _ line: String) throws {
-    let t = try client.terminals(id)
-    #expect(try runCommand(t.tmux, ["-S", t.socket, "send-keys", "-t", "=\(t.claude):", "-l", line]).status == 0)
+    try typeDraft(id, line)
     try press(id, "Enter")
   }
 
@@ -25,6 +24,19 @@ extension Instance {
   func heldHookRuns() -> Bool {
     guard let pid = stubPid("held-hook.pid") else { return false }
     return kill(pid, 0) == 0
+  }
+
+  /// A new session whose stub asks to edit notes.txt, once its card is open.
+  func newEdit() throws -> SessionSummary {
+    try "alpha\nbeta\n".write(toFile: "\(work)/notes.txt", atomically: true, encoding: .utf8)
+    let s = try new(prompt: "edit notes.txt beta BETA")
+    return try waitFor(s.id, "the card") { !$0.cards.isEmpty }
+  }
+
+  /// Waits for the stub to make the edit that `newEdit` asked for.
+  @discardableResult
+  func waitForEdit(_ id: String) throws -> SessionSummary {
+    try waitFor(id, "the edit's reply") { $0.lastReply?.hasPrefix("Edited") == true && $0.cards.isEmpty }
   }
 }
 
@@ -96,11 +108,27 @@ func timedOut(_ prompt: String, idleStopSeconds: Int = 600) throws -> (Instance,
 
   @Test func subscribesClaudeToEveryHookAndHoldsThePermissionRequestForADay() throws {
     let sbd = try Instance()
-    let settings = try #require(JSON.parse(try String(contentsOfFile: sbd.home.claudeSettings, encoding: .utf8)))
+    let s = try sbd.new(prompt: "hello")
+    try sbd.waitFor(s.id, "the reply") { $0.lastReply == "Done: hello" }
+    let settings = try #require(JSON.parse(try String(contentsOfFile: sbd.home.claudeSettings(s.id), encoding: .utf8)))
     let timeout = { (event: String) in settings["hooks"]?[event]?.array?.first?["hooks"]?.array?.first?["timeout"] }
     #expect(timeout("PermissionRequest") == .number(Double(Card.holdSeconds)))
     #expect(timeout("Stop") == 30)
     #expect(Set(settings["hooks"]?.object?.keys.map { $0 } ?? []) == Set(SessionFacts.hookKinds))
+  }
+
+  @Test func keepsTheSharedSettingsFileThatClaudesFromAnEarlierSbdRead() throws {
+    let sbd = try Instance()
+    let shared = "\(sbd.home.path)/claude-settings.json"
+    let earlier = #"{"hooks":{"Stop":[]}}"#
+    try earlier.write(toFile: shared, atomically: true, encoding: .utf8)
+    sbd.stopSbd()
+    try sbd.startSbd()
+
+    let s = try sbd.new(prompt: "hello")
+    try sbd.waitFor(s.id, "the reply") { $0.lastReply == "Done: hello" }
+
+    #expect(try String(contentsOfFile: shared, encoding: .utf8) == earlier)
   }
 
   @Test func answersTwoQuestionsWithTheChosenLabels() throws {
@@ -167,8 +195,9 @@ func timedOut(_ prompt: String, idleStopSeconds: Int = 600) throws -> (Instance,
     let after = try sbd.waitFor(s.id, "the removed card") { $0.cards.isEmpty }
     // The turn stays until claude reports it idle, and the prompt with it.
     #expect(after.reason == "approve `touch z`")
+    // sbd records card_closed after the card goes, once it confirms that Claude Code closed the hook.
+    try sbd.waitFor("the card_closed event") { try sbd.events(s.id).contains { $0.kind == "card_closed" } }
     let events = try sbd.events(s.id)
-    #expect(events.contains { $0.kind == "card_closed" })
     #expect(events.contains { $0.kind == "dialog_closed" && $0.data["allowed"] == nil })
   }
 
@@ -205,6 +234,33 @@ func timedOut(_ prompt: String, idleStopSeconds: Int = 600) throws -> (Instance,
     try sbd.waitFor("the cursor on No") { try sbd.highlighted(s.id)?.contains("No") == true }
     try sbd.sb("allow", s.id)
     try sbd.waitFor(s.id, "the command's reply") { $0.lastReply == "Ran touch u" }
+  }
+
+  @Test func allowTypesYesIntoAnEditDialogAfterTheHookTimesOut() throws {
+    let sbd = try Instance()
+    try "alpha\nbeta\n".write(toFile: "\(sbd.work)/notes.txt", atomically: true, encoding: .utf8)
+    let s = try sbd.new(prompt: "edit notes.txt beta BETA")
+    try sbd.waitFor(s.id, "the card") { !$0.cards.isEmpty }
+    try sbd.type(s.id, "timeout")
+    try sbd.waitFor(s.id, "the closed hook") { $0.cards.first?.hookClosed == true }
+    let answer = try JSON.parse(sbd.sb("allow", "--json", s.id))
+    #expect(answer?["delivery"]?.string == "terminal")
+    try sbd.waitFor(s.id, "the edit's reply") { $0.lastReply?.hasPrefix("Edited") == true && $0.cards.isEmpty }
+    #expect(try String(contentsOfFile: "\(sbd.work)/notes.txt", encoding: .utf8) == "alpha\nBETA\n")
+  }
+
+  @Test func removesAnEditCardWhenEscapeRefusesInTheTerminal() throws {
+    let sbd = try Instance()
+    try "alpha\nbeta\n".write(toFile: "\(sbd.work)/notes.txt", atomically: true, encoding: .utf8)
+    let s = try sbd.new(prompt: "edit notes.txt beta BETA")
+    try sbd.waitFor(s.id, "the card") { !$0.cards.isEmpty }
+    try sbd.waitFor("the Edit dialog") { try sbd.screen(s.id).contains(" Edit file") }
+    try sbd.press(s.id, "Escape")
+    try sbd.waitFor(s.id, "the removed card") { $0.cards.isEmpty }
+    // sbd records card_closed after the card goes, once it confirms that Claude Code closed the hook.
+    try sbd.waitFor("the card_closed event") { try sbd.events(s.id).contains { $0.kind == "card_closed" } }
+    let events = try sbd.events(s.id)
+    #expect(events.contains { $0.kind == "dialog_closed" && $0.data["allowed"] == nil })
   }
 
   @Test func denyInterruptsAfterTheHookTimesOut() throws {
@@ -271,7 +327,7 @@ func timedOut(_ prompt: String, idleStopSeconds: Int = 600) throws -> (Instance,
     try sbd.sb("wait", s.id, "--kind", "merge", "--target", "1190")
     try sbd.sb("send", s.id, "pick")
     try sbd.waitFor(s.id, "the card") { !$0.cards.isEmpty }
-    // A session with an open wait stops 2 s after its turn. A question waits for idleStopSeconds.
+    // The idle stop and the deferral both wait for idleStopSeconds. An open wait does not shorten either.
     sleep(3)
     #expect(try sbd.get(s.id).cards.map(\.deferred) == [false])
   }
@@ -322,17 +378,64 @@ func timedOut(_ prompt: String, idleStopSeconds: Int = 600) throws -> (Instance,
     #expect(try sbd.cards().isEmpty)
   }
 
-  @Test func dropsAHeldCardWhenSbdRestarts() throws {
+  /// The restart ends the held hook. Claude Code's own dialog still waits.
+  @Test func keepsAHeldCardWithItsHookClosedWhenSbdRestarts() throws {
     let sbd = try Instance()
     let s = try sbd.new(prompt: "perm touch w")
     try sbd.waitFor(s.id, "the card") { !$0.cards.isEmpty }
     sbd.stopSbd()
     try sbd.startSbd()
     let after = try sbd.get(s.id)
-    #expect(after.cards.isEmpty)
-    // Claude Code's own dialog still waits, so the session still needs you.
+    #expect(after.cards.map(\.hookClosed) == [true])
     #expect(after.reason == "approve `touch w`")
-    try sbd.type(s.id, "y")
-    try sbd.waitFor(s.id, "the command's reply") { $0.lastReply == "Ran touch w" }
+    let answer = try JSON.parse(sbd.sb("allow", "--json", s.id))
+    #expect(answer?["delivery"]?.string == "terminal")
+    try sbd.waitFor(s.id, "the command's reply") { $0.lastReply == "Ran touch w" && $0.cards.isEmpty }
+  }
+
+  /// The restart ends the held hook. sbd can't read a WebFetch dialog on the
+  /// screen, so the card goes while Claude Code's dialog still waits. The
+  /// Inbox item says why it has no card.
+  @Test func explainsAPromptWhoseCardWentWhenSbdRestarts() throws {
+    let sbd = try Instance()
+    let s = try sbd.new(prompt: "fetch https://example.com")
+    let asked = try sbd.waitFor(s.id, "the card") { !$0.cards.isEmpty }
+    #expect(asked.cards.map(\.tool) == ["WebFetch"])
+    sbd.stopSbd()
+    try sbd.startSbd()
+    let after = try sbd.waitFor(s.id, "the prompt without a card") { $0.cards.isEmpty && $0.openPrompt }
+    #expect(after.triage?.summary.contains("can't read this tool's dialog") == true)
+    #expect(after.triage?.title.contains("WebFetch") == true)
+    let shown = try JSON.parse(sbd.sb("get", "--json", s.id))
+    #expect(shown?["triage"]?["summary"]?.string?.contains("can't read this tool's dialog") == true)
+  }
+
+  /// The restart ends the held hook while the pane is too short for the
+  /// dialog's title and path. sbd can't match the dialog to the card then,
+  /// so the card stays, and sbd types its answer once the pane shows the
+  /// whole dialog again.
+  @Test func keepsAnEditCardWhoseDialogTopScrolledOffWhenSbdRestarts() throws {
+    let sbd = try Instance()
+    let s = try sbd.newEdit()
+    try sbd.waitFor("the Edit dialog") { try sbd.screen(s.id).contains(" Edit file") }
+    try sbd.resize(s.id, rows: 8)
+    try sbd.waitFor("the dialog's title to scroll off") { try !sbd.screen(s.id).contains(" Edit file") }
+    sbd.stopSbd()
+    try sbd.startSbd()
+    // Each clock advance runs a tick, and each tick checks the screen.
+    for _ in 0..<10 { try sbd.advanceClock(200) }
+    #expect(try !sbd.screen(s.id).contains(" Edit file"))
+    #expect(try sbd.get(s.id).cards.map(\.hookClosed) == [true])
+    #expect(try !sbd.events(s.id).contains { $0.kind == "dialog_closed" })
+    let refused = try sbd.run("allow", s.id)
+    #expect(refused.status != 0)
+    #expect(refused.stderr.contains("scrolled off the terminal"))
+    #expect(try sbd.cards().count == 1)
+    try sbd.resize(s.id, rows: 50)
+    try sbd.waitFor("the whole Edit dialog") { try sbd.screen(s.id).contains(" Edit file") }
+    let answer = try JSON.parse(sbd.sb("allow", "--json", s.id))
+    #expect(answer?["delivery"]?.string == "terminal")
+    try sbd.waitForEdit(s.id)
+    #expect(try String(contentsOfFile: "\(sbd.work)/notes.txt", encoding: .utf8) == "alpha\nBETA\n")
   }
 }

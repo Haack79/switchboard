@@ -6,7 +6,7 @@ import SwitchboardCore
 /// opens one. The Claude pane never changes here.
 extension Service {
   /// The `shell` request: `open` true starts the shell pane, and false ends it.
-  func shellRequest(_ args: JSON) throws -> JSON {
+  func shellRequest(_ args: JSON, origin: RequestOrigin = .mac) throws -> JSON {
     let id = try lookup(args)
     guard let open = args["open"]?.bool else { throw APIError("shell needs open true or false") }
     guard let session = entries[id]?.session else { throw APIError("no session \(id)") }
@@ -17,18 +17,17 @@ extension Service {
     } else {
       try closeShell(id)
     }
-    return try JSON(encoding: summary(id))
+    return try JSON(encoding: summary(id, for: origin))
   }
 
   /// Records the shell as closed and ends its tmux session, which also ends
   /// each terminal attached to it. A snapshot that began before the kill can
-  /// no longer replace the pane list, so it can't show the pane again.
+  /// no longer replace the pane list, so it can't show the pane again. On a
+  /// host, the pane stays in the snapshot unless the host answered the close.
   func closeShell(_ id: String) throws {
     if entries[id]?.session.shellClosed != true { try update(id) { $0.shellClosed = true } }
-    let name = paneName(id, .shell)
-    host.kill(name)
-    snapshot.panes[name] = nil
-    snapshot.taken = nowMs()
+    try closePane(id, .shell, at: site(of: id))
+    markKilled(paneName(id, .shell))
   }
 
   /// Starts the shell, then records it as open. A shell that fails to start stays closed.
@@ -41,20 +40,27 @@ extension Service {
   func startShell(_ id: String) throws {
     guard let session = entries[id]?.session else { throw APIError("no session \(id)") }
     let name = paneName(id, .shell)
-    switch snapshot.panes[name] {
+    let terminals = try site(for: session).terminals()
+    switch paneRow(id, .shell) {
     case nil:
-      try host.create(name, cwd: session.cwd, env: paneEnv(id))
+      try terminals.create(name, cwd: session.cwd, env: newPaneEnv(id))
     case let row? where row.dead:
-      try host.respawn(name, cwd: session.cwd, env: paneEnv(id), command: nil)
+      try terminals.respawn(name, cwd: session.cwd, env: newPaneEnv(id), command: nil)
     default:
       return
     }
     markStarting(name)
   }
 
+  /// Records a closed shell on a session that starts for the first time while the open-shell setting is off. A
+  /// follow-up calls it when it starts, not when it is added, so it takes the setting of that moment.
+  func applyOpenShellSetting(to session: inout Session) {
+    if !openShellByDefault { session.shellClosed = true }
+  }
+
   /// Closes each shell pane whose shell exited.
   func closeExitedShells() {
-    for id in entries.keys where snapshot.panes[paneName(id, .shell)]?.dead == true {
+    for id in entries.keys where paneRow(id, .shell)?.dead == true {
       try? closeShell(id)
     }
   }

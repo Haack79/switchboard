@@ -41,7 +41,7 @@ extension Instance {
   }
 
   /// The runs of the stub claude that asked it to refresh a token.
-  func refreshCalls() -> [(account: String, agent: String, args: String)] {
+  func refreshCalls() -> [Instance.StubCall] {
     stubCalls().filter { $0.args.hasPrefix("mcp get") }
   }
 }
@@ -52,7 +52,7 @@ extension Instance {
     let sbd = try Instance.withUsage(fake)
     try sbd.signIn("A", token: "token-a")
     try #"{"oauthAccount":{"emailAddress":"a@example.com"}}"#.write(
-      toFile: ClaudeAccount.configFile(sbd.account("A")), atomically: true, encoding: .utf8)
+      toFile: ClaudeAccount(folder: sbd.account("A")).configFile, atomically: true, encoding: .utf8)
 
     let a = try sbd.usage(of: "A")
 
@@ -62,6 +62,40 @@ extension Instance {
     #expect(a.limits.map(\.label) == ["Session (5h)", "Week (all models)", "Week (Fable)"])
     #expect(a.limits.map(\.percent) == [47, 20, 0])
     #expect(a.checked != nil)
+  }
+
+  /// The endpoint reports no session for an Ultra plan. sbd reads the plan
+  /// from the account's .claude.json and adds the unused session only for
+  /// other plans. C shows that sbd keeps a session the endpoint reports.
+  @Test func anUltraAccountReportsNoSessionLimit() throws {
+    let fake = try FakeUsage()
+    let sbd = try Instance.withUsage(fake, accounts: ["A", "B", "C"])
+    let plans = ["A": #","planDisplayName":"Ultra""#, "B": "", "C": #","planDisplayName":"Ultra""#]
+    for (account, plan) in plans {
+      try sbd.signIn(account, token: "token-\(account)")
+      try #"{"oauthAccount":{"emailAddress":"\#(account)@example.com"\#(plan)}}"#.write(
+        toFile: ClaudeAccount(folder: sbd.account(account)).configFile, atomically: true, encoding: .utf8)
+    }
+    fake.reply(try FakeUsage.recorded("no-session"))
+    fake.reply(to: "token-C", try FakeUsage.recorded("with-session"))
+
+    let readings = try sbd.usage()
+    let text = try sbd.sb("usage")
+
+    func reading(_ account: String) throws -> AccountUsage {
+      try #require(readings.first { $0.folder == sbd.account(account) })
+    }
+    #expect(try reading("A").email == "A@example.com")
+    #expect(try reading("A").limits.map(\.kind) == ["weekly_all", "weekly_scoped"])
+    #expect(try reading("B").limits.map(\.kind) == ["session", "weekly_all", "weekly_scoped"])
+    #expect(try reading("C").limits.map(\.kind) == ["session", "weekly_all", "weekly_scoped"])
+    let blocks = text.components(separatedBy: "\n\n")
+    func block(_ account: String) throws -> String {
+      try #require(blocks.first { $0.contains("\(account)@example.com") })
+    }
+    #expect(try !block("A").contains("Session (5h)"))
+    #expect(try block("A").contains("Week (all models)"))
+    #expect(try block("B").contains("Session (5h)"))
   }
 
   @Test func sendsTheAccountsTokenAsABearerWithTheOAuthBetaHeader() throws {
@@ -151,6 +185,7 @@ extension Instance {
     let a = try sbd.usage(of: "A")
 
     #expect(a.error?.contains("not signed in") == true)
+    #expect(a.signedOut == true)
     #expect(a.limits.isEmpty)
     #expect(fake.requests.isEmpty)
   }
@@ -166,6 +201,7 @@ extension Instance {
     let a = try sbd.usage(of: "A")
 
     #expect(a.error != nil)
+    #expect(a.signedOut == true)
     #expect(fake.requests.isEmpty)
   }
 
@@ -178,6 +214,7 @@ extension Instance {
     let a = try sbd.usage(of: "A")
 
     #expect(a.error?.contains("429") == true)
+    #expect(a.signedOut == nil)
   }
 
   @Test func aFailedReadKeepsTheLimitsOfTheReadBeforeIt() throws {
@@ -244,6 +281,7 @@ extension Instance {
     #expect(sbd.refreshCalls().count == 1)
     #expect(fake.requests.isEmpty)
     #expect(a.error?.contains("could not refresh") == true)
+    #expect(a.signedOut == nil)
     #expect(a.limits.isEmpty)
   }
 

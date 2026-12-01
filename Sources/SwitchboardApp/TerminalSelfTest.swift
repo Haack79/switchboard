@@ -43,7 +43,13 @@ enum TerminalSelfTest {
 
   private static func claudePane() -> TerminalView? { panes().first }
 
-  static var window: NSWindow? { NSApp.windows.first { $0.isVisible && $0.title == "Switchboard" } }
+  static var window: NSWindow? { NSApp.switchboardWindow }
+
+  /// The text field under `view`, `view` included, whose placeholder is `placeholder`.
+  static func textField(placeholder: String, in view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.placeholderString == placeholder { return field }
+    return view.subviews.lazy.compactMap { textField(placeholder: placeholder, in: $0) }.first
+  }
 
   /// The window's terminals from left to right.
   static func panes() -> [TerminalView] {
@@ -66,14 +72,20 @@ enum TerminalSelfTest {
 
   /// The key code that types `char` on the current keyboard layout, so the script
   /// works on a Dvorak keyboard too. Keys that aren't characters keep their fixed code.
-  static func code(for char: String) -> UInt16 {
-    for code in UInt16(0)..<UInt16(50) {
-      let probe = NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)
-      if probe?.characters(byApplyingModifiers: []) == char { return code }
+  static func code(for char: String) -> UInt16 { keystroke(for: char).code }
+
+  /// The key for `char`, as `code(for:)` finds it, and whether it needs ⇧, as "}" does on a US keyboard. A key
+  /// that types `char` without ⇧ wins.
+  static func keystroke(for char: String) -> (code: UInt16, shift: Bool) {
+    for shift in [false, true] {
+      for code in UInt16(0)..<UInt16(50) {
+        let probe = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+          characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)
+        if probe?.characters(byApplyingModifiers: shift ? .shift : []) == char { return (code, shift) }
+      }
     }
-    return 0
+    return (0, false)
   }
 
   static func key(
@@ -92,6 +104,26 @@ enum TerminalSelfTest {
     }
   }
 
+  /// Sends a left click at `point` in the window's coordinates, as a click of the mouse arrives. A mouse-down can
+  /// start a tracking loop that reads events from the queue until a mouse-up arrives. The mouse-up therefore goes
+  /// to the queue before the mouse-down goes to the window, so the call returns whether or not such a loop runs.
+  /// Returns false when AppKit makes no event. With `view`, the mouse-down goes to that view instead of the window.
+  /// `count` is the click's number in a series, such as 2 for the second click of a double click.
+  @discardableResult
+  static func click(
+    at point: NSPoint, in window: NSWindow, on view: NSView? = nil, count: Int = 1, flags: NSEvent.ModifierFlags = []
+  ) -> Bool {
+    func mouse(_ type: NSEvent.EventType) -> NSEvent? {
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)
+    }
+    guard let down = mouse(.leftMouseDown), let up = mouse(.leftMouseUp) else { return false }
+    NSApp.postEvent(up, atStart: false)
+    if let view { view.mouseDown(with: down) } else { window.sendEvent(down) }
+    return true
+  }
+
   /// A modifier key on its own, which AppKit reports as flagsChanged. `flags` are the modifiers held after the change.
   private static func modifier(_ view: NSView, code: UInt16, flags: NSEvent.ModifierFlags) {
     guard let window = view.window,
@@ -104,8 +136,9 @@ enum TerminalSelfTest {
   }
 
   /// Marked text, a dead key, and modifier keys on their own. The checks that read the pane's state log a
-  /// result here. What reaches the program shows in `sb screen`: é (c3 a9) after the dead key, and, for a
-  /// program that asked for the Kitty keyboard protocol's "report all keys" level, the modifier events.
+  /// result here. What reaches the program shows in `sb screen`: é (c3 a9) after the dead key, SwiftTerm's CR for
+  /// a Shift-Return during marked text, and, for a program that asked for the Kitty keyboard protocol's "report
+  /// all keys" level, the modifier events.
   ///
   /// Synthetic key events reach the input context, but they don't start a dead key, because the keyboard
   /// layout's state machine only runs for events from the keyboard. So the check starts the composition
@@ -131,6 +164,12 @@ enum TerminalSelfTest {
     key(pane, "é", "e", code: code(for: "e"))
     log("dead key then e: composing \(pane.hasMarkedText())")
     await pause()
+
+    pane.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+    key(pane, "\r", code: 36, mods: .shift)
+    await pause()
+    log("shift-return while composing: composing \(pane.hasMarkedText())")
+    pane.unmarkText()
 
     modifier(pane, code: 0x38, flags: .shift)
     modifier(pane, code: 0x38, flags: [])
@@ -195,6 +234,10 @@ enum TerminalSelfTest {
     key(pane, "\r", code: 36)
     await pause()
     log("typed abc, return")
+    key(pane, "\r", code: 36, mods: .shift)
+    key(pane, "\r", code: 36, mods: .option)
+    await pause()
+    log("shift-return, option-return")
     key(pane, "\u{03}", "c", code: code(for: "c"), mods: .control)
     await pause()
     log("ctrl-c")
@@ -239,7 +282,7 @@ enum TerminalSelfTest {
       await pause(1)
     }
     png(pane, to: "\(folder)/pane-end.png")
-    if let padded = pane.superview?.superview as? PaddedTerminalView {
+    if let padded = PaddedTerminalView.containing(pane) {
       png(padded, to: "\(folder)/pane-padded.png")
       // SwiftTerm's computeFontDimensions measures a cell the same way: the advance of the "W" glyph, rounded
       // to the backing pixel grid.

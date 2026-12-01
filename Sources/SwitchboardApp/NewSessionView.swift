@@ -2,56 +2,180 @@ import AppKit
 import SwiftUI
 import SwitchboardCore
 
-/// The new session sheet: a folder, or a repo and a branch for a new
-/// worktree, and an optional first prompt.
+/// One opening of the New Session sheet. Each opening has a new id, so the sheet starts from a new form.
+struct NewSessionRequest: Identifiable {
+  let id = UUID()
+  /// The id of the group that the sheet starts with.
+  var group: String?
+  /// The owner/name of the repository that the sheet starts with, as the Issues view's Edit the Prompt First sets it.
+  var repo: String?
+  var branch: String?
+  var prompt: String?
+  /// The issue that the session works on.
+  var issue: IssueRef?
+  /// True starts the session in manual mode, whatever the settings say, as for an issue that someone outside the
+  /// team wrote.
+  var manualMode = false
+  /// The id of the Manager conversation that starts the new session, from its pane's New Task button.
+  var parent: String?
+  /// The request comes from a work-skill offer in `parent`'s pane. The sheet selects the repository that `prompt`
+  /// names, or none, in place of the group's preferred one. Start empties `parent`'s draft unless the user changed
+  /// it from `prompt`.
+  var fromOffer = false
+}
+
+/// The new session sheet: a repository, a branch for a new worktree, and an optional first prompt.
 struct NewSessionView: View {
-  /// See SessionViewState for why this isn't `@State`.
   final class Form: ObservableObject {
+    @Published private(set) var repo: KnownRepo?
+    /// The user chose `repo`, so a newer list does not replace it.
+    private(set) var picked = false
     @Published var branch = ""
     @Published var name = ""
     @Published var prompt = ""
+    @Published var planMode = false
     /// The folder of the chosen account, or empty for the active one.
     @Published var account = ""
+    /// The id of the group that the session joins, or nil for none.
+    @Published private(set) var group: String?
+    /// The owner/name that the sheet starts with, which wins over the group's preferred repository.
+    private let repoName: String?
+    /// The issue that the session works on.
+    let issue: IssueRef?
+    let manualMode: Bool
+    /// The id of the conversation that starts the session, or nil for none.
+    let parent: String?
+    /// The request's prompt, when the sheet selects the repository that it names.
+    private let repoPrompt: String?
+    /// The conversation whose draft Start empties, and the text that the draft held.
+    let clearsDraft: (session: String, text: String)?
+    /// The last offer, which a group change selects from again.
+    private var offered: (repos: [KnownRepo]?, sessions: [SessionSummary]) = (nil, [])
+
+    convenience init(group: String? = nil, parent: String? = nil) {
+      self.init(request: NewSessionRequest(group: group, parent: parent))
+    }
+
+    init(request: NewSessionRequest) {
+      group = request.group
+      parent = request.parent
+      repoName = request.repo
+      issue = request.issue
+      manualMode = request.manualMode
+      branch = request.branch ?? ""
+      let requested = request.prompt ?? ""
+      prompt = requested
+      repoPrompt = request.fromOffer ? requested : nil
+      clearsDraft = request.fromOffer ? request.parent.map { ($0, requested) } : nil
+    }
+
+    func pick(_ repo: KnownRepo?) {
+      self.repo = repo
+      picked = true
+    }
+
+    /// Selects the repository that the request names, or the one that the request's prompt names when
+    /// `fromOffer` is set, or else the one that `KnownRepos.preferred` names for the group, until the user
+    /// picks one. A named repository with no known checkout, or a prompt that names none, selects none, so Start
+    /// waits for the user's pick. The sheet first offers the list that the app kept from its last opening, then the
+    /// list that sbd answers.
+    func offer(_ repos: [KnownRepo]?, sessions: [SessionSummary] = []) {
+      offered = (repos, sessions)
+      guard !picked else { return }
+      if let repoName {
+        repo = repos?.first { Dependencies.sameRepo($0.name, repoName) }
+      } else if let repoPrompt {
+        repo = repos.flatMap { PromptRepo.named(in: repoPrompt, repos: $0) }
+      } else {
+        repo = repos.flatMap { KnownRepos.preferred($0, group: group, sessions: sessions) }
+      }
+    }
+
+    func choose(group: String?) {
+      self.group = group
+      offer(offered.repos, sessions: offered.sessions)
+    }
+
+    /// The account folder of the chosen group, or nil when it names none.
+    func groupAccount(_ groups: [GroupSummary]) -> String? {
+      groups.first { $0.id == group }?.account
+    }
+
+    /// What Start sends, or nil before a repository is chosen. The branch goes only with a worktree. A group
+    /// with an account gets no account, because sbd refuses one that differs from the group's.
+    func request(worktree: Bool, groups: [GroupSummary]) -> NewSession? {
+      guard let repo else { return nil }
+      func optional(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+      }
+      return NewSession(
+        path: repo.path, branch: worktree ? optional(branch) : nil, name: optional(name), worktree: worktree,
+        prompt: optional(prompt), parent: parent, account: groupAccount(groups) == nil ? optional(account) : nil,
+        group: group, planMode: planMode ? true : nil, manualMode: manualMode ? true : nil, issue: issue)
+    }
   }
 
   @EnvironmentObject var model: BoardModel
   @Environment(\.dismiss) private var dismiss
-  @AppStorage("lastFolder") private var folder = NSHomeDirectory()
-  @AppStorage("createWorktree") private var createWorktree = false
-  @StateObject private var form = Form()
+  static let createWorktreeKey = "createWorktree"
+  /// The user's last choice of the toggle, which a later sheet starts from.
+  @AppStorage(Self.createWorktreeKey) private var createWorktree = false
+  @StateObject private var form: Form
+  /// This sheet's toggle. A request that names a branch starts with it on and leaves the saved choice alone.
+  @State private var worktree: Bool
 
-  /// Whether the folder or one of its parents holds a `.git`.
-  private var folderIsRepo: Bool {
-    var url = URL(fileURLWithPath: folder.expandingTilde).standardizedFileURL
-    while url.path != "/" {
-      if FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path) { return true }
-      url.deleteLastPathComponent()
-    }
-    return false
+  init(request: NewSessionRequest) {
+    _form = StateObject(wrappedValue: Form(request: request))
+    _worktree = State(initialValue: request.branch != nil || UserDefaults.standard.bool(forKey: Self.createWorktreeKey))
   }
 
   var body: some View {
-    let isRepo = folderIsRepo
-    let makesWorktree = createWorktree && isRepo
-    return VStack(alignment: .leading, spacing: 12) {
-      Text("New Session").font(.title2.bold())
+    let parentSession = form.parent.flatMap(model.summary)
+    VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text("New Session").font(.title2.bold())
+        if let parentSession { Text("Started by \(parentSession.name)").foregroundStyle(.secondary) }
+      }
       SwiftUI.Form {
-        HStack {
-          TextField("Folder", text: $folder)
-          Button("Choose…", action: choose)
+        LabeledContent("Repository") {
+          RepoPicker(selection: Binding(get: { form.repo }, set: { form.pick($0) }))
         }
-        Toggle("Create a worktree", isOn: Binding(get: { makesWorktree }, set: { createWorktree = $0 }))
-          .disabled(!isRepo)
-          .help(isRepo ? "Start in a new worktree of the folder's repo" : "The folder isn't in a git repo")
-        if makesWorktree {
+        Toggle(
+          "Create a worktree",
+          isOn: Binding(
+            get: { worktree },
+            set: {
+              worktree = $0
+              createWorktree = $0
+            })
+        )
+        .help("Start in a new worktree of the repository")
+        if worktree {
           TextField("Branch", text: $form.branch, prompt: Text("optional: made from the name when blank"))
         }
         TextField("Name", text: $form.name, prompt: Text("optional: the branch or folder name"))
-        if model.accounts.count > 1 {
-          Picker("Account", selection: $form.account) {
-            Text("Active (\(model.accounts.first(where: \.active)?.name ?? "default"))").tag("")
-            ForEach(model.accounts) { Text($0.name).tag($0.folder) }
+        if !model.groups.isEmpty || form.group != nil {
+          Picker("Group", selection: Binding(get: { form.group }, set: { form.choose(group: $0) })) {
+            Text("None").tag(String?.none)
+            ForEach(model.groups) { Text($0.name).tag(Optional($0.id)) }
           }
+        }
+        if let account = form.groupAccount(model.groups) {
+          Text(GroupAccountMenu.label(account, accounts: model.accounts, usage: model.usage))
+            .help("This group runs its sessions under this account")
+        } else if model.sessionAccounts.count > 1 {
+          Picker("Account", selection: $form.account) {
+            Text(Self.defaultAccountLabel(parent: parentSession, active: model.activeAccount)).tag("")
+            ForEach(model.sessionAccounts) { Text($0.name).tag($0.folder) }
+          }
+        }
+        Toggle("Start in plan mode", isOn: $form.planMode)
+          .help("Claude writes a plan and waits for your approval before it edits a file")
+        if form.manualMode {
+          Text("Starts in manual mode, because someone outside your team wrote the issue.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         VStack(alignment: .leading) {
           Text("First prompt")
@@ -66,35 +190,38 @@ struct NewSessionView: View {
         Button("Cancel", role: .cancel) { dismiss() }
           .keyboardShortcut(.cancelAction)
         Button("Start") {
-          start(worktree: makesWorktree)
+          start()
           dismiss()
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(folder.trimmingCharacters(in: .whitespaces).isEmpty)
+        .disabled(form.repo == nil)
       }
     }
     .padding(20)
     .frame(width: 560)
-  }
-
-  private func choose() {
-    if let path = chooseFolder(at: folder) { folder = path }
-  }
-
-  private func start(worktree: Bool) {
-    func optional(_ s: String) -> String? {
-      let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-      return t.isEmpty ? nil : t
+    .onAppear {
+      form.offer(model.knownRepos, sessions: model.allSessions)
+      model.loadRepos()
     }
-    model.create(
-      NewSession(
-        path: folder.expandingTilde, branch: worktree ? optional(form.branch) : nil, name: optional(form.name),
-        worktree: worktree,
-        prompt: optional(form.prompt), account: optional(form.account)))
+    .onChange(of: model.knownRepos) { form.offer(model.knownRepos, sessions: model.allSessions) }
+  }
+
+  private func start() {
+    if let session = form.request(worktree: worktree, groups: model.groups) {
+      model.create(session, clearingDraft: form.clearsDraft)
+    }
+  }
+
+  /// sbd runs a session that names no account under its parent's account, or else under the active one.
+  static func defaultAccountLabel(parent: SessionSummary?, active: AccountInfo?) -> String {
+    guard let parent else { return "Active (\(active?.name ?? "default"))" }
+    guard let account = parent.account else { return "Same as \(parent.name)" }
+    return "Same as \(parent.name) (\(Account.name(ofFolder: account)))"
   }
 }
 
 /// Asks for a folder, or returns nil when the user cancels.
+@MainActor
 func chooseFolder(message: String? = nil, at start: String? = nil) -> String? {
   let panel = NSOpenPanel()
   panel.canChooseDirectories = true

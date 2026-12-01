@@ -32,6 +32,37 @@ import Testing
 
   // MARK: The resolution order
 
+  /// A close, or a merge in a repo without a deploy signal, settles a deploy wait at the time GitHub gives. A
+  /// deploy comment settles it at a time the PR doesn't carry.
+  @Test func aDeployWaitCarriesTheTimeOfTheMergeOrCloseThatSettledIt() throws {
+    var closed = pr(.closed)
+    closed.closedAt = "2026-10-23T00:00:00Z"
+    var charts = pr(repo: "PostHog/charts")
+    charts.mergedAt = "2026-10-23T01:00:00Z"
+    var posthog = pr()
+    posthog.mergedAt = "2026-10-23T01:00:00Z"
+
+    #expect(
+      wait().deploySettlement(of: closed, comments: [])?.changedAt == Transcript.milliseconds("2026-10-23T00:00:00Z"))
+    #expect(
+      wait().deploySettlement(of: charts, comments: [])?.changedAt == Transcript.milliseconds("2026-10-23T01:00:00Z"))
+    let deployed = try #require(wait().deploySettlement(of: posthog, comments: [try comment("comment-deployed.md")]))
+    #expect(deployed.changedAt == nil)
+  }
+
+  /// Only a deploy that reached the named environments meets the wait. A close, a merge that sbd can't see
+  /// deploy, and a stuck service deploy do not.
+  @Test func aDeploySettlementIsMetOnlyWhenTheDeployReachedTheEnvironments() throws {
+    #expect(wait().deploySettlement(of: pr(), comments: [try comment("comment-deployed.md")])?.met == true)
+    #expect(wait().deploySettlement(of: pr(.closed), comments: [])?.met == false)
+    #expect(wait().deploySettlement(of: pr(repo: "PostHog/charts"), comments: [])?.met == false)
+    #expect(wait().deploySettlement(of: pr(repo: "PostHog/other"), comments: [])?.met == false)
+    let w = wait(service: "feature-flags")
+    #expect(w.serviceDeploySettlement(service(), pr: pr(), environments: each(.deployed))?.met == true)
+    #expect(w.serviceDeploySettlement(nil, pr: pr(), environments: [:])?.met == false)
+    #expect(w.serviceDeploySettlement(service(), pr: pr(), environments: each(.failed))?.met == false)
+  }
+
   /// A deploy wait is usually set after its PR merged, so an earlier merge
   /// counts. An earlier PR of a reused branch that closed without merging
   /// still doesn't.
@@ -43,8 +74,8 @@ import Testing
     var merged = pr()
     merged.mergedAt = "2026-10-23T00:00:00Z"
 
-    #expect(w.finishedBeforeSet(closed))
-    #expect(!w.finishedBeforeSet(merged))
+    #expect(w.finishedBeforeItCounts(closed))
+    #expect(!w.finishedBeforeItCounts(merged))
   }
 
   @Test(arguments: ["PostHog/posthog", "PostHog/charts", "PostHog/posthog.com"], [nil, "feature-flags"])
@@ -188,11 +219,9 @@ import Testing
 
   // MARK: A named service
 
-  func service(
-    _ name: String = "feature-flags", repository: String? = "PostHog/posthog", approval: Bool = false
-  ) -> ServiceDeployState {
+  func service(repository: String? = "PostHog/posthog", approval: Bool = false) -> ServiceDeployState {
     ServiceDeployState(
-      service: name, repository: repository, devCommit: "a706fcc2eda17bb6ebafa270285bc39b7a2db629",
+      repository: repository, devCommit: "a706fcc2eda17bb6ebafa270285bc39b7a2db629",
       prodCommit: "a706fcc2eda17bb6ebafa270285bc39b7a2db629", requiresProdApproval: approval)
   }
 
@@ -203,7 +232,7 @@ import Testing
   @Test func aServiceWithNoStateFileResolvesTheWait() {
     let w = wait(service: "feature-flag")
 
-    let outcome = w.serviceDeployResolution(nil, pr: pr(), environments: [:])
+    let outcome = w.serviceDeploySettlement(nil, pr: pr(), environments: [:])?.outcome
 
     #expect(outcome == "PostHog/charts has no state/feature-flag.yaml")
   }
@@ -213,7 +242,7 @@ import Testing
       ServiceDeployState.parse(service: "duckgres", yaml: try deployFixture("state-duckgres.yaml")))
     let w = wait(service: "duckgres")
 
-    let outcome = w.serviceDeployResolution(duckgres, pr: pr(), environments: [:])
+    let outcome = w.serviceDeploySettlement(duckgres, pr: pr(), environments: [:])?.outcome
 
     #expect(outcome == "duckgres deploys from PostHog/duckgres, not PostHog/posthog")
   }
@@ -223,8 +252,8 @@ import Testing
   @Test func anotherRepositoryWinsOverDeployedEnvironments() {
     let w = wait(service: "feature-flags")
 
-    let outcome = w.serviceDeployResolution(
-      service(repository: "PostHog/posthog-flags"), pr: pr(), environments: each(.deployed))
+    let outcome = w.serviceDeploySettlement(
+      service(repository: "PostHog/posthog-flags"), pr: pr(), environments: each(.deployed))?.outcome
 
     #expect(outcome == "feature-flags deploys from PostHog/posthog-flags, not PostHog/posthog")
   }
@@ -233,8 +262,8 @@ import Testing
   func theServiceRepositoryComparesWithoutCase(repository: String) {
     let w = wait(service: "feature-flags")
 
-    let outcome = w.serviceDeployResolution(
-      service(repository: repository), pr: pr(repo: "PostHog/posthog"), environments: each(.deployed))
+    let outcome = w.serviceDeploySettlement(
+      service(repository: repository), pr: pr(repo: "PostHog/posthog"), environments: each(.deployed))?.outcome
 
     #expect(outcome == "it deployed to prod-us and prod-eu")
   }
@@ -248,7 +277,7 @@ import Testing
   func everyNamedEnvironmentDeployedResolvesTheWait(environment: String, outcome: String) {
     let w = wait(environment, service: "feature-flags")
 
-    #expect(w.serviceDeployResolution(service(), pr: pr(), environments: each(.deployed)) == outcome)
+    #expect(w.serviceDeploySettlement(service(), pr: pr(), environments: each(.deployed))?.outcome == outcome)
   }
 
   @Test(arguments: [DeployState.pending, .deploying, .unknown])
@@ -259,7 +288,7 @@ import Testing
       .prodEU: EnvironmentDeploy(state: state),
     ]
 
-    #expect(w.serviceDeployResolution(service(), pr: pr(), environments: environments) == nil)
+    #expect(w.serviceDeploySettlement(service(), pr: pr(), environments: environments)?.outcome == nil)
   }
 
   @Test(arguments: [DeployEnvironment.prodUS, .prodEU])
@@ -268,13 +297,13 @@ import Testing
     var environments = each(.deployed)
     environments[missing] = nil
 
-    #expect(w.serviceDeployResolution(service(), pr: pr(), environments: environments) == nil)
+    #expect(w.serviceDeploySettlement(service(), pr: pr(), environments: environments)?.outcome == nil)
   }
 
   @Test func noDecidedEnvironmentKeepsTheWaitOpen() {
     let w = wait("prod", service: "feature-flags")
 
-    #expect(w.serviceDeployResolution(service(), pr: pr(), environments: [:]) == nil)
+    #expect(w.serviceDeploySettlement(service(), pr: pr(), environments: [:])?.outcome == nil)
   }
 
   @Test func aFailedEnvironmentResolvesWithItsRun() {
@@ -284,7 +313,7 @@ import Testing
       .prodEU: EnvironmentDeploy(state: .failed, run: DeployWaitTests.run),
     ]
 
-    let outcome = w.serviceDeployResolution(service(), pr: pr(), environments: environments)
+    let outcome = w.serviceDeploySettlement(service(), pr: pr(), environments: environments)?.outcome
 
     #expect(outcome == "the deploy to prod-eu failed: \(DeployWaitTests.run)")
   }
@@ -292,8 +321,8 @@ import Testing
   @Test func aFailedEnvironmentWithNoKnownRunResolvesWithoutOne() {
     let w = wait("prod-us", service: "feature-flags")
 
-    let outcome = w.serviceDeployResolution(
-      service(), pr: pr(), environments: [.prodUS: EnvironmentDeploy(state: .failed)])
+    let outcome = w.serviceDeploySettlement(
+      service(), pr: pr(), environments: [.prodUS: EnvironmentDeploy(state: .failed)])?.outcome
 
     #expect(outcome == "the deploy to prod-us failed")
   }
@@ -305,7 +334,7 @@ import Testing
       .prodUS: EnvironmentDeploy(state: other), .prodEU: EnvironmentDeploy(state: .failed, run: DeployWaitTests.run),
     ]
 
-    let outcome = w.serviceDeployResolution(service(), pr: pr(), environments: environments)
+    let outcome = w.serviceDeploySettlement(service(), pr: pr(), environments: environments)?.outcome
 
     #expect(outcome == "the deploy to prod-eu failed: \(DeployWaitTests.run)")
   }
@@ -314,7 +343,7 @@ import Testing
   func anOffBranchMergeResolvesWithTheBaseBranch(base: String) {
     let w = wait("prod", service: "feature-flags")
 
-    let outcome = w.serviceDeployResolution(service(), pr: pr(base: base), environments: each(.offBranch))
+    let outcome = w.serviceDeploySettlement(service(), pr: pr(base: base), environments: each(.offBranch))?.outcome
 
     #expect(outcome == "it merged into \(base), which feature-flags doesn't deploy from")
   }
@@ -325,7 +354,7 @@ import Testing
       .prodUS: EnvironmentDeploy(state: .deploying), .prodEU: EnvironmentDeploy(state: .offBranch),
     ]
 
-    let outcome = w.serviceDeployResolution(service(), pr: pr(), environments: environments)
+    let outcome = w.serviceDeploySettlement(service(), pr: pr(), environments: environments)?.outcome
 
     #expect(outcome == "it merged into master, which feature-flags doesn't deploy from")
   }
@@ -343,9 +372,10 @@ import Testing
     ]
 
     #expect(
-      prod.serviceDeployResolution(service(), pr: pr(), environments: failedDev) == "it deployed to prod-us and prod-eu"
+      prod.serviceDeploySettlement(service(), pr: pr(), environments: failedDev)?.outcome
+        == "it deployed to prod-us and prod-eu"
     )
-    #expect(dev.serviceDeployResolution(service(), pr: pr(), environments: failedProd) == nil)
+    #expect(dev.serviceDeploySettlement(service(), pr: pr(), environments: failedProd)?.outcome == nil)
   }
 
   // MARK: How often the PR polls
@@ -358,6 +388,8 @@ import Testing
     #expect(wait(service: "feature-flags").readsPRWhilePending(nil))
     #expect(wait().readsPRWhilePending(pr()))
     #expect(waitOn(.ci).readsPRWhilePending(pr()))
+    #expect(wait(service: "feature-flags").needs(for: pr()) == [])
+    #expect(wait(service: "feature-flags").needs(for: pr(.open)) == Wait.Kind.deploy.needs)
   }
 
   // MARK: One environment's state
@@ -406,12 +438,13 @@ import Testing
   // MARK: From the recorded responses
 
   /// The states that the poller would give each environment of `service`,
-  /// from a recorded jobs response and one ancestry for every environment.
-  func environments(_ service: ServiceDeployState, jobs fixture: String, ancestry: DeployedAncestry) throws
-    -> [DeployEnvironment: EnvironmentDeploy]
-  {
+  /// whose charts app is `app`, from a recorded jobs response and one
+  /// ancestry for every environment.
+  func environments(
+    _ service: ServiceDeployState, app: String, jobs fixture: String, ancestry: DeployedAncestry
+  ) throws -> [DeployEnvironment: EnvironmentDeploy] {
     let jobs = try #require(JSON.parse(try deployFixture(fixture)))
-    let syncs = ChartsDeployJobs.states(jobs, app: service.service)
+    let syncs = ChartsDeployJobs.states(jobs, app: app)
     return Dictionary(
       uniqueKeysWithValues: DeployEnvironment.allCases.map { e in
         (
@@ -427,30 +460,34 @@ import Testing
       ServiceDeployState.parse(service: "feature-flags", yaml: try deployFixture("state-feature-flags.yaml")))
     let w = wait("prod", service: "feature-flags")
 
-    let envs = try environments(flags, jobs: "jobs-feature-flags-deployed.json", ancestry: .contains)
+    let envs = try environments(
+      flags, app: "feature-flags", jobs: "jobs-feature-flags-deployed.json", ancestry: .contains)
 
-    #expect(w.serviceDeployResolution(flags, pr: pr(), environments: envs) == "it deployed to prod-us and prod-eu")
+    #expect(
+      w.serviceDeploySettlement(flags, pr: pr(), environments: envs)?.outcome == "it deployed to prod-us and prod-eu")
   }
 
   @Test func aRecordedRunWithProdUSSyncingKeepsAProdWaitOpen() throws {
     let posthog = try #require(
       ServiceDeployState.parse(service: "posthog", yaml: try deployFixture("state-posthog.yaml")))
-    let envs = try environments(posthog, jobs: "jobs-posthog-prod-us-running.json", ancestry: .contains)
+    let envs = try environments(posthog, app: "posthog", jobs: "jobs-posthog-prod-us-running.json", ancestry: .contains)
 
-    #expect(wait("prod", service: "posthog").serviceDeployResolution(posthog, pr: pr(), environments: envs) == nil)
     #expect(
-      wait("prod-eu", service: "posthog").serviceDeployResolution(posthog, pr: pr(), environments: envs)
+      wait("prod", service: "posthog").serviceDeploySettlement(posthog, pr: pr(), environments: envs)?.outcome == nil)
+    #expect(
+      wait("prod-eu", service: "posthog").serviceDeploySettlement(posthog, pr: pr(), environments: envs)?.outcome
         == "it deployed to prod-eu")
   }
 
   @Test func aRecordedRunWhoseProdEUSyncFailedResolvesWithTheFailure() throws {
-    let app = service("temporal-worker-tasks-agent")
+    let agent = service()
     let w = wait("prod", service: "temporal-worker-tasks-agent")
 
-    let envs = try environments(app, jobs: "jobs-prod-eu-sync-failed.json", ancestry: .contains)
+    let envs = try environments(
+      agent, app: "temporal-worker-tasks-agent", jobs: "jobs-prod-eu-sync-failed.json", ancestry: .contains)
 
     #expect(
-      w.serviceDeployResolution(app, pr: pr(), environments: envs)
+      w.serviceDeploySettlement(agent, pr: pr(), environments: envs)?.outcome
         == "the deploy to prod-eu failed: \(DeployWaitTests.run)")
   }
 
@@ -460,10 +497,10 @@ import Testing
       ServiceDeployState.parse(service: "duckgres", yaml: try deployFixture("state-duckgres.yaml")))
     let w = wait("prod", service: "duckgres")
 
-    let envs = try environments(duckgres, jobs: "jobs-cancelled.json", ancestry: .contains)
+    let envs = try environments(duckgres, app: "duckgres", jobs: "jobs-cancelled.json", ancestry: .contains)
 
     #expect(
-      w.serviceDeployResolution(duckgres, pr: pr(repo: "PostHog/duckgres"), environments: envs)
+      w.serviceDeploySettlement(duckgres, pr: pr(repo: "PostHog/duckgres"), environments: envs)?.outcome
         == "it deployed to prod-us and prod-eu")
   }
 

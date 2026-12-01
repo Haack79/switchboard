@@ -5,21 +5,65 @@ import Foundation
 public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
   public var id: String
   public var name: String
-  /// One short statement of what the group is for, written by the user.
+  /// One short statement of what the group is for.
   public var description: String?
+  /// Who wrote the description. Nil reads as `you`, which covers every description that an older sbd stored.
+  public var descriptionBy: Author?
   public var notes: [Note]
   /// Milliseconds since the epoch.
   public var created: Int64
+  /// The normalized config folder of the Claude account that the group's
+  /// sessions run under, or nil when they use the account Switchboard picks.
+  public var account: String?
+  /// Artifact rows that outlive their session on this group: those of removed sessions and of a merged group's
+  /// chat. Nil in a group that an older sbd stored.
+  public var keptArtifacts: [GroupArtifact]?
+  /// The links that the user added, in the order they were added. A merge puts the other group's links after this
+  /// group's. Nil in a group that has none.
+  public var links: [ExternalLink]?
 
   /// The longest description, in characters.
   public static let descriptionLimit = 280
 
-  public init(id: String, name: String, description: String? = nil, notes: [Note] = [], created: Int64) {
+  public init(
+    id: String, name: String, description: String? = nil, descriptionBy: Author? = nil, notes: [Note] = [],
+    created: Int64, account: String? = nil, links: [ExternalLink]? = nil
+  ) {
     self.id = id
     self.name = name
-    self.description = description
     self.notes = notes
     self.created = created
+    self.account = account
+    self.links = links
+    describe(description, by: descriptionBy)
+  }
+
+  /// Sets the description and its author together. A nil description has no author.
+  public mutating func describe(_ text: String?, by author: Author?) {
+    description = text
+    descriptionBy = text == nil ? nil : author
+  }
+
+  /// Adds `link` after the group's links, under a new id when the group already uses its id. It adds nothing and
+  /// returns false when the group already has a link to the same URL, or to the same claude.ai artifact in another
+  /// form.
+  @discardableResult public mutating func addLink(_ link: ExternalLink) -> Bool {
+    var all = links ?? []
+    let target = link.target
+    guard !all.contains(where: { $0.target == target }) else { return false }
+    var link = link
+    if all.contains(where: { $0.id == link.id }) { link.id = shortId("l", taken: all.map(\.id)) }
+    all.append(link)
+    links = all
+    return true
+  }
+
+  /// Removes the link with the id. It returns false when the group has no such link.
+  public mutating func removeLink(id: String) -> Bool {
+    guard let all = links, all.contains(where: { $0.id == id }) else { return false }
+    let rest = all.filter { $0.id != id }
+    links = rest.isEmpty ? nil : rest
+    return true
   }
 
   /// The text on one line, with each whitespace run, line breaks included, as one space.
@@ -27,35 +71,69 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
 
-  /// The description with its whitespace runs joined into single spaces, or
-  /// nil when nothing remains. It refuses text over `descriptionLimit`.
-  public static func cleanDescription(_ text: String?) throws -> String? {
+  /// The text as a one-line Markdown quote. A line break would end the quote, so every whitespace run becomes one
+  /// space.
+  static func quoted(_ text: String) -> String { "> " + collapsingWhitespace(text) }
+
+  /// The text on one line, or nil when nothing remains. It refuses text over `limit` characters.
+  /// The refusal names the text as `noun`.
+  static func cleanLine(_ text: String?, limit: Int, noun: String) throws -> String? {
     guard let text else { return nil }
     let clean = collapsingWhitespace(text)
-    guard clean.count <= descriptionLimit else {
-      throw APIError("a group description has at most \(descriptionLimit) characters, and this one has \(clean.count)")
+    guard clean.count <= limit else {
+      throw APIError("\(noun) has at most \(limit) characters, and this one has \(clean.count)")
     }
     return clean.isEmpty ? nil : clean
   }
 
+  /// The description with its whitespace runs joined into single spaces, or
+  /// nil when nothing remains. It refuses text over `descriptionLimit`.
+  public static func cleanDescription(_ text: String?) throws -> String? {
+    try cleanLine(text, limit: descriptionLimit, noun: "a group description")
+  }
+
+  /// The group with `rows` added after its kept artifact rows. No rows leave the group unchanged.
+  public func keeping(_ rows: [GroupArtifact]) -> SessionGroup {
+    guard !rows.isEmpty else { return self }
+    var kept = self
+    kept.keptArtifacts = (keptArtifacts ?? []) + rows
+    return kept
+  }
+
   /// This group with `other`'s notes added, oldest first. A note of `other`
   /// whose id this group already uses gets a new id. This group keeps its
-  /// description. Without one, it takes `other`'s, or a line that names both
-  /// groups when neither has one. When both have one, `other`'s becomes a
-  /// note at `now`, so no text is lost.
+  /// description. Without one, it takes `other`'s with its author, or a line
+  /// that names both groups when neither has one. When both have one,
+  /// `other`'s becomes a note at `now` by its author, so no text is lost.
+  /// This group keeps its account and never takes `other`'s. It adds
+  /// `other`'s kept artifact rows after its own, and `other`'s links after
+  /// its own, leaving out each link that `addLink` refuses. A link of yours
+  /// replaces Claude's link to the same artifact, so the merge keeps your title.
   public func absorbing(_ other: SessionGroup, now: Int64) -> SessionGroup {
-    var kept = self
+    var kept = keeping(other.keptArtifacts ?? [])
     for var note in other.notes {
       if kept.notes.contains(where: { $0.id == note.id }) { note.id = shortId("n", taken: kept.notes.map(\.id)) }
       kept.notes.append(note)
     }
+    for link in other.links ?? [] {
+      guard !kept.addLink(link), link.by == .you,
+        let claudes = kept.links?.first(where: { $0.by == .claude && $0.target == link.target })
+      else { continue }
+      _ = kept.removeLink(id: claudes.id)
+      kept.addLink(link)
+    }
     if kept.description == nil {
-      kept.description = other.description ?? (try? Self.cleanDescription("Merged from \(name) and \(other.name)"))
+      if let theirs = other.description {
+        kept.describe(theirs, by: other.descriptionBy)
+      } else {
+        // Sessions can choose both group names.
+        kept.describe(try? Self.cleanDescription("Merged from \(name) and \(other.name)"), by: .claude)
+      }
     } else if let theirs = other.description, theirs != kept.description {
       kept.notes.append(
         Note(
-          id: shortId("n", taken: kept.notes.map(\.id)), text: "Description of \(other.name): \(theirs)", by: .you,
-          t: now))
+          id: shortId("n", taken: kept.notes.map(\.id)), text: "Description of \(other.name): \(theirs)",
+          by: other.descriptionBy ?? .you, t: now))
     }
     kept.notes.sort { $0.t < $1.t }
     return kept
@@ -67,18 +145,27 @@ public struct GroupSummary: Codable, Equatable, Sendable, Identifiable {
   public var id: String
   public var name: String
   public var description: String?
+  public var descriptionBy: Author?
   public var notes: [Note]
   public var created: Int64
+  public var account: String?
   public var sessions: [String]
   /// The plans attached to the group, or nil when it has none.
   public var plans: [PlanSummary]?
+  /// The artifacts of the group's sessions, its chat, its removed sessions, and its links to claude.ai artifacts,
+  /// newest first, or nil when it has none.
+  public var artifacts: [GroupArtifact]?
+  public var links: [ExternalLink]?
 
   public init(_ group: SessionGroup, sessions: [String]) {
     id = group.id
     name = group.name
     description = group.description
+    descriptionBy = group.descriptionBy
+    links = group.links
     notes = group.notes
     created = group.created
+    account = group.account
     self.sessions = sessions
   }
 }
@@ -146,11 +233,10 @@ public struct GroupSuggestion: Codable, Equatable, Sendable, Identifiable {
     return group == nil ? "new group \(name)" : "join \(name)"
   }
 
-  /// Such as `s1, s2 stay, placed by hand`, with each session's id passed
-  /// through `name`. Nil when no session stays.
-  public func staying(_ name: (String) -> String = { $0 }) -> String? {
+  /// Such as `s1, s2 stay, placed by hand`. Nil when no session stays.
+  public func staying() -> String? {
     guard let stays, !stays.isEmpty else { return nil }
-    return "\(stays.map(name).joined(separator: ", ")) \(stays.count == 1 ? "stays" : "stay"), placed by hand"
+    return "\(stays.joined(separator: ", ")) \(stays.count == 1 ? "stays" : "stay"), placed by hand"
   }
 }
 
@@ -203,7 +289,7 @@ public struct GroupSend: Codable, Equatable, Sendable {
   }
 }
 
-/// Proposes groups from dependencies between sessions, branch names, and PR titles.
+/// Proposes groups from dependencies between sessions, branch name prefixes, and PR title scopes.
 public enum GroupSuggestions {
   public struct Candidate: Sendable {
     public var id: String
@@ -217,10 +303,13 @@ public enum GroupSuggestions {
     /// The number of the session's PR.
     public var pr: Int?
     public var dependencies: [Dependency]
+    /// True once the session's work is over: its state is Done or its PR
+    /// merged. A join or a new group never moves it.
+    public var finished: Bool
 
     public init(
       id: String, branch: String?, prTitle: String?, group: String?, placedByHand: Bool, repo: String? = nil,
-      pr: Int? = nil, dependencies: [Dependency] = []
+      pr: Int? = nil, dependencies: [Dependency] = [], finished: Bool = false
     ) {
       self.id = id
       self.branch = branch
@@ -230,17 +319,17 @@ public enum GroupSuggestions {
       self.repo = repo
       self.pr = pr
       self.dependencies = dependencies
+      self.finished = finished
     }
 
-    /// In no group, and not placed there by hand.
-    var open: Bool { group == nil && !placedByHand }
+    /// In no group, not placed there by hand, and not finished.
+    var open: Bool { group == nil && !placedByHand && !finished }
   }
 
   /// Ranked from the strongest signal to the weakest.
   enum Kind: Comparable {
     case prefix
     case scope
-    case word
   }
 
   struct Key: Hashable {
@@ -282,19 +371,22 @@ public enum GroupSuggestions {
     return scope.isEmpty ? nil : scope
   }
 
+  /// A one-word prefix such as `board` matches sessions that have nothing
+  /// else in common.
+  static let minPrefixWords = 2
+
+  /// The most suggestions shown at once.
+  public static let defaultLimit = 3
+
   static func keys(branch: String?, prTitle: String?) -> Set<Key> {
     var keys: Set<Key> = []
     if let branch {
       let w = branchWords(branch)
-      for n in stride(from: 1, to: w.count, by: 1) where w.prefix(n).contains(where: significant) {
+      for n in stride(from: minPrefixWords, to: w.count, by: 1) where w.prefix(n).contains(where: significant) {
         keys.insert(Key(kind: .prefix, text: w.prefix(n).joined(separator: "-")))
       }
-      for word in w where significant(word) { keys.insert(Key(kind: .word, text: word)) }
     }
-    if let prTitle {
-      if let scope = scope(prTitle) { keys.insert(Key(kind: .scope, text: scope)) }
-      for word in words(prTitle) where significant(word) { keys.insert(Key(kind: .word, text: word)) }
-    }
+    if let scope = prTitle.flatMap(scope) { keys.insert(Key(kind: .scope, text: scope)) }
     return keys
   }
 
@@ -302,7 +394,6 @@ public enum GroupSuggestions {
     switch key.kind {
     case .prefix: "branches start with \(key.text)"
     case .scope: "PR titles have the scope \(key.text)"
-    case .word: "branches or PR titles share the word \(key.text)"
     }
   }
 
@@ -315,18 +406,19 @@ public enum GroupSuggestions {
   /// The suggestions, strongest first: merges of groups that a dependency
   /// links, then joins from a dependency, then joins and new groups from
   /// keys. A session in no group that the user didn't place there by hand
-  /// appears in at most one join or new group. A suggestion whose id is in
-  /// `declined` is left out.
-  public static func make(candidates: [Candidate], groups: [SessionGroup], declined: Set<String> = [])
-    -> [GroupSuggestion]
-  {
+  /// appears in at most one join or new group, and a finished session in
+  /// none. A suggestion whose id is in `declined` is left out. At most
+  /// `limit` suggestions come back, so declining one lets the next appear.
+  public static func make(
+    candidates: [Candidate], groups: [SessionGroup], declined: Set<String> = [], limit: Int = defaultLimit
+  ) -> [GroupSuggestion] {
     let links = Links(candidates: candidates, groups: groups)
     let merges = links.merges(declined: declined)
     let kept = keptGroups(merges)
     let joins = links.joins(declined: declined, kept: kept)
     let taken = Set(joins.flatMap(\.sessions))
     let open = candidates.filter { $0.open && !taken.contains($0.id) }
-    return merges + joins + keyed(open, candidates, groups, declined: declined, kept: kept)
+    return Array((merges + joins + keyed(open, candidates, groups, declined: declined, kept: kept)).prefix(limit))
   }
 
   /// Joins and new groups from keys. A join to a group in `kept` goes to the
@@ -409,8 +501,14 @@ public enum BoardRows {
   public static func make(sessions: [SessionSummary], groups: [GroupSummary]) -> [Row] {
     let known = Set(groups.map(\.id))
     var rows = groups.map { g in Row(title: g.name, group: g.id, sessions: sessions.filter { $0.group == g.id }) }
-    let ungrouped = sessions.filter { $0.group.map { !known.contains($0) } ?? true }
+    let ungrouped = sessions.filter { group(of: $0, known: known) == nil }
     if !ungrouped.isEmpty { rows.append(Row(title: ungroupedTitle, group: nil, sessions: ungrouped)) }
     return rows
+  }
+
+  /// The group of the session's row, or nil for the Ungrouped row. A group
+  /// that is not in `known` counts as no group.
+  public static func group(of session: SessionSummary, known: Set<String>) -> String? {
+    session.group.flatMap { known.contains($0) ? $0 : nil }
   }
 }

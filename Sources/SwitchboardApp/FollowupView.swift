@@ -1,18 +1,17 @@
 import SwiftUI
 import SwitchboardCore
 
-/// See SessionViewState for why this isn't `@State`.
-final class FollowupViewState: ObservableObject {
-  @Published var confirmingRemove = false
-}
-
 /// A follow-up that hasn't started: its prompt, where it came from, and the
 /// button that makes its worktree and starts claude.
 struct FollowupView: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
   let followup: Followup
-  @StateObject private var ui = FollowupViewState()
+  @State private var removal: TodoDeletion?
+
+  private var isConfirmingRemove: Binding<Bool> {
+    Binding(get: { removal != nil }, set: { if !$0 { removal = nil } })
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -22,16 +21,16 @@ struct FollowupView: View {
             Text(session.name).font(.title3.bold()).textSelection(.enabled)
             StateBadge(state: session.state)
           }
-          Text(session.reason).foregroundStyle(.secondary)
+          InlineText(plain: session.reason).foregroundStyle(.secondary)
         }
         Spacer()
         StartButton(session: session)
           .buttonStyle(.borderedProminent)
-          .keyboardShortcut(.return, modifiers: [.command])
+          .shortcut(.startFollowup)
         if followup.repository != nil { StartButton(session: session, inFolder: true) }
         Button(session.markedDone ? "Not Done" : "Done") { model.setDone(session.id, !session.markedDone) }
         Button(role: .destructive) {
-          ui.confirmingRemove = true
+          removal = TodoDeletion(session)
         } label: {
           Image(systemName: "trash")
         }
@@ -56,10 +55,10 @@ struct FollowupView: View {
         if let parent = session.parent {
           GridRow {
             Text("Parent").foregroundStyle(.secondary)
-            if let p = model.board.first(where: { $0.id == parent }) {
+            if let p = model.sessionNames.entry(parent), !p.removed {
               Button(p.name) { model.selection = parent }.buttonStyle(.link)
             } else {
-              Text("\(parent) (removed)").foregroundStyle(.secondary)
+              Text("\(model.sessionNames.name(parent)) (removed)").foregroundStyle(.secondary)
             }
           }
         }
@@ -68,17 +67,18 @@ struct FollowupView: View {
       .font(.callout)
       Divider()
       ScrollView {
-        Text(followup.prompt)
+        InlineText(plain: followup.prompt)
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
     .padding(16)
-    .confirmationDialog("Remove \(session.name)?", isPresented: $ui.confirmingRemove) {
-      Button("Remove Follow-up", role: .destructive) { model.remove(session.id) }
-    } message: {
-      Text("An import of Followups.md won't add it again.")
+    .confirmationDialog("Remove \(session.name)?", isPresented: isConfirmingRemove, presenting: removal) { todos in
+      Button(todos.button("Remove Follow-up"), role: .destructive) { model.remove(session.id, resolve: todos.ids) }
+    } message: { todos in
+      Text(model.sessionNames.replacingIDs(in: todos.message(before: "An import of Followups.md won't add it again.")))
     }
+    .referenceRepo(session)
   }
 
   private func detail(_ label: String, _ value: String) -> some View { DetailRow(label: label, value: value) }

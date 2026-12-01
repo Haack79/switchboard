@@ -91,7 +91,7 @@ public struct MCPServer: Codable, Equatable, Sendable {
   /// exit restarts at once. Each further one doubles the wait from 1 s up to
   /// 60 s.
   public static func restartDelayMs(exitsInARow: Int) -> Int64 {
-    exitsInARow <= 1 ? 0 : min(60_000, 1000 << min(exitsInARow - 2, 6))
+    retryDelayMs(failuresInARow: exitsInARow)
   }
 
   /// A port for each server: its fixed port, else its port in `previous`
@@ -164,10 +164,12 @@ public struct MCPServerStatus: Codable, Equatable, Sendable {
   public var lastExit: String?
   /// The last lines that its last run printed.
   public var lastOutput: [String]?
+  /// How many requests sbd holds until the server accepts connections.
+  public var waiting: Int
 
   public init(
     name: String, type: MCPServer.Transport, url: String, state: State, pid: Int?, restarts: Int,
-    restartAt: Int64?, lastExit: String?, lastOutput: [String]?
+    restartAt: Int64?, lastExit: String?, lastOutput: [String]?, waiting: Int
   ) {
     self.name = name
     self.type = type
@@ -178,5 +180,6 @@ public struct MCPServerStatus: Codable, Equatable, Sendable {
     self.restartAt = restartAt
     self.lastExit = lastExit
     self.lastOutput = lastOutput
+    self.waiting = waiting
   }
 }

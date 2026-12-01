@@ -155,6 +155,26 @@ let sessionCard = TriageSummary(
     #expect(wait.by == nil)
   }
 
+  /// Each wait here is one that `makeWait` accepts, so only its action drops it.
+  @Test(arguments: [
+    JSON.object(["kind": "session", "target": "kid", "state": "ready_to_merge", "then": "merge"]),
+    .object(["kind": "session", "target": "kid", "state": "done", "then": "rm-worktree"]),
+    .object(["kind": "session", "target": "kid", "state": "done", "then": "rm"]),
+    .object(["kind": "session", "target": "kid", "state": "needs_you", "then": "report", "note": "tell the user"]),
+  ])
+  func dropsAWaitOptionThatArmsAnAction(_ wait: JSON) throws {
+    let then = try #require(wait["then"]?.string)
+    let request = try JSONCoding.convert(wait, to: WaitRequest.self)
+    _ = try request.makeWait(id: "w", waiter: "", now: 0) { Wait.SessionTarget(id: $0, name: $0) }
+    let raw = card(options: [["label": "Wait", "action": "wait", "wait": wait]])
+
+    let result = try cleaned(raw)
+
+    #expect(result.card.options.isEmpty)
+    #expect(result.dropped.count == 1)
+    #expect(result.dropped.first?.contains("can't take then \(then)") == true, "\(result.dropped)")
+  }
+
   @Test(arguments: [nil, "", "  \n "] as [String?])
   func aSendWithoutAMessageSendsItsLabel(_ message: String?) throws {
     var option: [String: JSON] = ["label": "Go on", "action": "send"]
@@ -219,10 +239,10 @@ let sessionCard = TriageSummary(
   }
 
   @Test(arguments: ["a\n\nb\nc\n\n\nd\ne\nf", "a\r\nb\r\n\r\nc\r\nd\r\ne", "  a  \n b\n\nc\nd\ne"])
-  func keepsTheFirstFourNonEmptyLines(_ summary: String) throws {
+  func keepsTheFirstThreeNonEmptyLines(_ summary: String) throws {
     let result = try cleaned(card(summary: summary))
 
-    #expect(result.card.summary == "a\nb\nc\nd")
+    #expect(result.card.summary == "a\nb\nc")
   }
 
   @Test func cutsEachLineToTwoHundredCharacters() throws {
@@ -397,7 +417,7 @@ let sessionCard = TriageSummary(
       event("UserPromptSubmit", 0, ["prompt": "go"]), stop(2, 1, proseQuestion), try summaryEvent(3, 2, sessionCard),
     ])
 
-    #expect(f.sessionSummary == sessionCard)
+    #expect(f.sessionSummary?.value == sessionCard)
     #expect(item(f)?.source == .session)
   }
 
@@ -474,7 +494,7 @@ let sessionCard = TriageSummary(
     let item = try #require(itemOf(f))
 
     #expect(item.source == .session)
-    #expect(item.options.map(\.label) == sessionCard.options.map(\.label) + ["Rebase"])
+    #expect(item.options.map(\.label) == sessionCard.options.map(\.label) + ["Merge main"])
     #expect(item.primary == sessionCard.options.first)
     let lead = try #require(item.callouts.first)
     #expect(lead.kind == .warning)
@@ -553,7 +573,7 @@ let sessionCard = TriageSummary(
     let item = try #require(itemOf(f))
 
     #expect(item.source == .rule)
-    #expect(item.options.map(\.label) == ["Rebase"])
+    #expect(item.options.map(\.label) == ["Merge main"])
   }
 
   @Test func theModelsSummaryWinsOverTheFallback() {
@@ -599,6 +619,199 @@ let sessionCard = TriageSummary(
   }
 }
 
+// MARK: The card ends with its turn
+
+private let cardPrompt = event("UserPromptSubmit", 0, ["prompt": "go"])
+
+/// A `Stop` that Claude Code sends after a Stop hook blocked the stop, which continues the same turn.
+private func hookStop(_ id: Int64, _ t: Int64, _ reply: String = "Still on it.") -> Event {
+  Event(
+    id: id, session: "s1", t: t, kind: "Stop",
+    data: ["last_assistant_message": .string(reply), "stop_hook_active": .bool(true)])
+}
+
+private func subagentStop(_ id: Int64, _ t: Int64, kind: String = "Stop") -> Event {
+  Event(id: id, session: "s1", t: t, kind: kind, data: ["agent_id": "a1", "last_assistant_message": "Searched."])
+}
+
+/// A tool call that starts a turn without a prompt, as a turn that reports a background job does.
+private func toolStart(_ id: Int64, _ t: Int64) -> Event {
+  Event(id: id, session: "s1", t: t, kind: "PreToolUse", data: .object(tool("Bash", ["command": "ls"], id: "b\(id)")))
+}
+
+private let secondCard = TriageSummary(
+  title: "Pick a release day", kind: .decision, summary: "Tagged v2.\nIt needs a day.",
+  options: [TriageOption(label: "Friday", action: .send, message: "Friday.", recommended: true)])
+
+/// The events after a card, and whether the card must still be the session's.
+struct StaleCardShape: CustomTestStringConvertible, Sendable {
+  var name: String
+  var events: @Sendable () throws -> [Event]
+  var keeps: Bool
+  var testDescription: String { name }
+}
+
+let staleCardShapes: [StaleCardShape] = [
+  StaleCardShape(
+    name: "card, Stop", events: { [cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion)] },
+    keeps: true),
+  StaleCardShape(
+    name: "card, Stop, Stop",
+    events: {
+      [cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion), stop(4, 3, "The job finished.")]
+    }, keeps: false),
+  StaleCardShape(
+    name: "card, Stop, PreToolUse, Stop",
+    events: {
+      [
+        cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion), toolStart(4, 3),
+        stop(5, 4, "The job finished."),
+      ]
+    }, keeps: false),
+  StaleCardShape(
+    name: "card, Stop with stop_hook_active, Stop",
+    events: {
+      [cardPrompt, try summaryEvent(2, 1, sessionCard), hookStop(3, 2), stop(4, 3, proseQuestion)]
+    }, keeps: true),
+  StaleCardShape(
+    name: "card, Stop, Stop with stop_hook_active",
+    events: {
+      [cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion), hookStop(4, 3, proseQuestion)]
+    }, keeps: true),
+  StaleCardShape(
+    name: "card, subagent Stop",
+    events: { [cardPrompt, try summaryEvent(2, 1, sessionCard), subagentStop(3, 2)] }, keeps: true),
+  StaleCardShape(
+    name: "card, subagent Stop, Stop",
+    events: { [cardPrompt, try summaryEvent(2, 1, sessionCard), subagentStop(3, 2), stop(4, 3, proseQuestion)] },
+    keeps: true),
+  StaleCardShape(
+    name: "card, Stop, subagent Stop",
+    events: { [cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion), subagentStop(4, 3)] },
+    keeps: true),
+  StaleCardShape(
+    name: "card, Stop, SubagentStop",
+    events: {
+      [
+        cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion),
+        subagentStop(4, 3, kind: "SubagentStop"),
+      ]
+    }, keeps: true),
+  StaleCardShape(
+    name: "card, UserPromptSubmit",
+    events: {
+      [
+        cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion),
+        event("UserPromptSubmit", 4, ["prompt": "Fix it."]),
+      ]
+    }, keeps: false),
+]
+
+@Suite struct TriageStaleCard {
+  @Test(arguments: staleCardShapes)
+  func theCardStaysOnlyUntilASecondMainStop(_ shape: StaleCardShape) throws {
+    let f = facts(try shape.events())
+
+    #expect((f.sessionSummary != nil) == shape.keeps, "\(f.sessionSummary?.title ?? "no card")")
+  }
+
+  @Test(arguments: staleCardShapes)
+  func aDroppedCardDropsItsRefToo(_ shape: StaleCardShape) throws {
+    let f = facts(try shape.events())
+
+    #expect((Triage.sessionSummaryRef(f) != nil) == shape.keeps)
+  }
+
+  /// A dropped card falls back to the summary of the newer reply.
+  @Test func aTurnThatEndsWithoutAPromptShowsItsReplyNotTheOldCard() throws {
+    let f = facts([
+      cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, "Started the build."),
+      stop(4, 3, proseQuestion),
+    ])
+
+    let item = try #require(itemOf(f))
+
+    #expect(item.source == .fallback)
+    #expect(item.title != sessionCard.title)
+  }
+
+  @Test func aTurnThatStartsWithAToolCallShowsItsReplyNotTheOldCard() throws {
+    let f = facts([
+      cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, "Started the build."), toolStart(4, 3),
+      stop(5, 4, proseQuestion),
+    ])
+
+    #expect(try #require(itemOf(f)).source == .fallback)
+  }
+
+  /// A card written after the first Stop belongs to the turn that follows it, so it outlives that turn's Stop.
+  @Test func aSecondCardAfterTheFirstStopStaysThroughTheNextStop() throws {
+    let f = facts([
+      cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, "Started the build."), toolStart(4, 3),
+      try summaryEvent(5, 4, secondCard), stop(6, 5, proseQuestion),
+    ])
+
+    #expect(f.sessionSummary?.value == secondCard)
+    #expect(itemOf(f)?.title == secondCard.title)
+  }
+
+  @Test func theSecondCardGoesAtTheStopAfterItsOwn() throws {
+    let f = facts([
+      cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, "Started the build."), toolStart(4, 3),
+      try summaryEvent(5, 4, secondCard), stop(6, 5, proseQuestion), stop(7, 6, "The build passed."),
+    ])
+
+    #expect(f.sessionSummary == nil)
+  }
+
+  /// The guard's property: no main Stop since the Stop that ended the card's turn. A card recorded after the Stop
+  /// belongs to the turn that Stop ended (`aCardSetAfterTheStopBelongsToThatTurn`), so the next Stop ends a newer turn.
+  @Test func aCardRecordedAfterItsTurnsStopGoesAtTheNextStop() throws {
+    let f = facts([cardPrompt, stop(2, 1, proseQuestion), try summaryEvent(3, 2, sessionCard), stop(4, 3, "Done.")])
+
+    #expect(f.sessionSummary == nil)
+  }
+
+  /// sbd restores a snapshot of the facts and applies the events after it. A snapshot taken at any point gives the
+  /// card that a full replay gives.
+  @Test(arguments: staleCardShapes)
+  func aSnapshotAtEveryPointGivesTheCardOfAFullReplay(_ shape: StaleCardShape) throws {
+    let events = try shape.events()
+    let replayed = facts(events)
+
+    for k in 0...events.count {
+      var restored = try JSONCoding.convert(JSON(encoding: facts(Array(events[..<k]))), to: SessionFacts.self)
+      for e in events[k...] { restored.apply(e) }
+
+      #expect(restored.sessionSummary == replayed.sessionSummary, "snapshot after \(k) events")
+      #expect(restored == replayed, "snapshot after \(k) events")
+    }
+  }
+
+  /// sbd restores a snapshot of the facts and then applies the events after it.
+  @Test func aSnapshotAfterTheFirstStopStillDropsTheCardAtTheSecond() throws {
+    let head = [cardPrompt, try summaryEvent(2, 1, sessionCard), stop(3, 2, proseQuestion)]
+    let tail = [stop(4, 3, "The job finished.")]
+    var restored = try JSONCoding.convert(JSON(encoding: facts(head)), to: SessionFacts.self)
+
+    for e in tail { restored.apply(e) }
+
+    #expect(restored.sessionSummary == nil)
+    #expect(restored == facts(head + tail))
+  }
+
+  @Test func aSnapshotBeforeTheFirstStopKeepsTheCardThroughIt() throws {
+    let head = [cardPrompt, try summaryEvent(2, 1, sessionCard)]
+    let tail = [stop(3, 2, proseQuestion)]
+    var restored = try JSONCoding.convert(JSON(encoding: facts(head)), to: SessionFacts.self)
+
+    for e in tail { restored.apply(e) }
+
+    #expect(restored.sessionSummary?.value == sessionCard)
+    #expect(restored == facts(head + tail))
+  }
+}
+
 // MARK: PR rules attach options
 
 @Suite struct TriageRuleCards {
@@ -615,7 +828,9 @@ let sessionCard = TriageSummary(
   }
 
   @Test func readyToMergeOffersMergeAndAcknowledge() throws {
-    let f = ended(samplePR(checks: "SUCCESS"))
+    var f = ended(samplePR(checks: "SUCCESS", reviewRequests: []))
+    f.pr?.codeOwnerRequests = []
+    f.pr?.mergeDetails = MergeDetails()
 
     let item = try #require(itemOf(f))
 
@@ -646,22 +861,38 @@ let sessionCard = TriageSummary(
     #expect(!item.callouts.contains { ($0.title + " " + $0.body).contains("stale error") })
   }
 
-  @Test func aConflictOffersARebaseAndWarns() throws {
+  @Test func aConflictOffersAMergeOfTheBaseAndWarns() throws {
     let f = ended(samplePR(mergeable: .conflicting))
 
     let item = try #require(itemOf(f))
 
     #expect(item.source == .rule)
-    #expect(item.options.map(\.label) == ["Rebase"])
+    #expect(item.options.map(\.label) == ["Merge main"])
     #expect(item.options.map(\.action) == [.send])
-    #expect(item.options.first?.message == "Rebase onto main, resolve the conflicts, and push.")
+    #expect(
+      item.options.first?.message
+        == "Merge origin/main into this branch, resolve the conflicts, run the tests, and push.")
     #expect(item.callouts.first?.kind == .warning)
   }
 
-  @Test func aConflictsRebaseNamesThePRsBase() throws {
+  @Test func aConflictsMergeNamesThePRsBase() throws {
     let f = ended(samplePR(base: "release-2", mergeable: .conflicting))
 
-    #expect(item(f)?.options.first?.message == "Rebase onto release-2, resolve the conflicts, and push.")
+    #expect(
+      item(f)?.options.first?.message
+        == "Merge origin/release-2 into this branch, resolve the conflicts, run the tests, and push.")
+  }
+
+  @Test func aConflictsOptionSendsTheMergeBaseMessage() throws {
+    let f = ended(samplePR(base: "develop", mergeable: .conflicting))
+
+    #expect(item(f)?.options.first?.message == Attention.mergeBaseMessage(base: "develop"))
+  }
+
+  @Test func mergeBaseMessageMergesTheBaseFromOrigin() {
+    #expect(
+      Attention.mergeBaseMessage(base: "develop")
+        == "Merge origin/develop into this branch, resolve the conflicts, run the tests, and push.")
   }
 
   enum OneStep: String, CaseIterable, CustomTestStringConvertible {
@@ -857,7 +1088,7 @@ let sessionCard = TriageSummary(
       "callouts": [["kind": "info", "title": "SQLite is faster here", "body": "For one writer."]],
     ]
 
-    let summary = try TriageSummarizer.parse(envelope(payload))
+    let summary = try TriageSummarizer.parse(envelope(payload), reply: "")
 
     #expect(summary.options.map(\.action) == [.send, .reply])
     #expect(summary.options.last?.placeholder == "Which one?")
@@ -876,7 +1107,7 @@ let sessionCard = TriageSummary(
       "options": [.object(option), ["label": "Fine", "action": "send", "message": "Fine."]],
     ]
 
-    let summary = try TriageSummarizer.parse(envelope(payload))
+    let summary = try TriageSummarizer.parse(envelope(payload), reply: "")
 
     #expect(summary.options.map(\.label) == ["Fine"])
   }
@@ -899,7 +1130,7 @@ let sessionCard = TriageSummary(
       "callouts": [["kind": "info", "title": "null", "body": "x \"y\""], ["kind": "nope", "title": "z"]],
     ]
 
-    let parsed = try TriageSummarizer.parse(envelope(payload))
+    let parsed = try TriageSummarizer.parse(envelope(payload), reply: "")
     let card = try TriageCard.clean(payload, actions: TriageSummarizer.actions).card
 
     #expect(parsed.options == card.options)
@@ -918,6 +1149,209 @@ let sessionCard = TriageSummary(
     let structured = JSON.object(["is_error": false, "structured_output": payload]).text
     let fenced = JSON.object(["is_error": false, "result": .string("```json\n\(payload.text)\n```")]).text
 
-    #expect(try TriageSummarizer.parse(structured) == TriageSummarizer.parse(fenced))
+    #expect(try TriageSummarizer.parse(structured, reply: "") == TriageSummarizer.parse(fenced, reply: ""))
+  }
+}
+
+// MARK: Draft reply targets
+
+/// A card's draft can name, in `replyTo`, the GitHub comment that it answers.
+/// The card keeps the string as written and parses it only when it builds
+/// the item, so a bad URL becomes a copy-only reason instead of a lost draft.
+@Suite struct TriageCardTests {
+  static let url = "https://github.com/acme/widgets/pull/42#discussion_r1001"
+
+  func replyCard(_ replyTo: JSON) -> JSON {
+    ["summary": "Drafted a reply.\nPost it.", "drafts": [["label": "Reply", "text": "Thanks!", "replyTo": replyTo]]]
+  }
+
+  @Test func keepsReplyTo() throws {
+    let result = try TriageCard.clean(replyCard(.string(Self.url)))
+
+    #expect(result.card.drafts == [TriageDraft(label: "Reply", text: "Thanks!", replyTo: Self.url)])
+    #expect(result.dropped.isEmpty)
+  }
+
+  @Test func trimsReplyTo() throws {
+    let result = try TriageCard.clean(replyCard(.string("  \(Self.url)\n")))
+
+    #expect(result.card.drafts.first?.replyTo == Self.url)
+  }
+
+  /// Parsing happens when sbd builds the item, so the card keeps a URL that won't parse.
+  @Test(arguments: [
+    "https://example.com/x", "https://github.com/acme/widgets/pull/42", "not a url", "null", "42",
+  ])
+  func keepsAReplyToThatDoesNotParse(_ replyTo: String) throws {
+    let result = try TriageCard.clean(replyCard(.string(replyTo)))
+
+    #expect(result.card.drafts.first?.replyTo == replyTo)
+  }
+
+  @Test func keepsAReplyToOfExactlyFiveHundredCharacters() throws {
+    let long = Self.url + "?" + String(repeating: "x", count: 500 - Self.url.count - 1)
+    try #require(long.count == 500)
+
+    let result = try TriageCard.clean(replyCard(.string(long)))
+
+    #expect(result.card.drafts.first?.replyTo == long)
+  }
+
+  /// The draft's text is still worth copying, so only its target goes.
+  @Test func dropsAReplyToLongerThanFiveHundredCharactersWithALine() throws {
+    let long = Self.url + "?" + String(repeating: "x", count: 501 - Self.url.count - 1)
+    try #require(long.count == 501)
+
+    let result = try TriageCard.clean(replyCard(.string(long)))
+
+    #expect(result.card.drafts.map(\.text) == ["Thanks!"])
+    #expect(result.card.drafts.first?.replyTo == nil)
+    #expect(result.dropped.count == 1)
+  }
+
+  @Test(arguments: [JSON.number(1001), .bool(true), .array([.string(url)]), .object(["url": .string(url)])])
+  func dropsAReplyToThatIsNotAString(_ replyTo: JSON) throws {
+    let result = try TriageCard.clean(replyCard(replyTo))
+
+    #expect(result.card.drafts.allSatisfy { $0.replyTo == nil })
+    #expect(result.dropped.count == 1)
+  }
+
+  /// The text is still worth copying, so only the target goes.
+  @Test func dropsAReplyToWithANulWithALine() throws {
+    let result = try TriageCard.clean(replyCard(.string(Self.url + "\u{0}")))
+
+    #expect(result.card.drafts.map(\.text) == ["Thanks!"])
+    #expect(result.card.drafts.first?.replyTo == nil)
+    #expect(result.dropped.count == 1)
+  }
+
+  /// gh can't post a text with a NUL, so the card drops the draft.
+  @Test(arguments: ["Thanks\u{0}!", "\u{0}", "Thanks!\u{0}\u{301}"])
+  func dropsADraftWhoseTextHasANul(_ text: String) throws {
+    let card: JSON = [
+      "summary": "Drafted replies.\nPost them.",
+      "drafts": [["label": "Reply", "text": .string(text), "replyTo": .string(Self.url)], "Kept."],
+    ]
+
+    let result = try TriageCard.clean(card)
+
+    #expect(result.card.drafts.map(\.text) == ["Kept."])
+    #expect(result.dropped.count == 1)
+  }
+
+  @Test func aNullReplyToLeavesNone() throws {
+    let result = try TriageCard.clean(replyCard(.null))
+
+    #expect(result.card.drafts.map(\.text) == ["Thanks!"])
+    #expect(result.card.drafts.first?.replyTo == nil)
+  }
+
+  @Test func aDraftWithoutReplyToHasNone() throws {
+    let result = try TriageCard.clean(["summary": "Drafted one.", "drafts": ["Plain draft."]])
+
+    #expect(result.card.drafts.first?.replyTo == nil)
+  }
+
+  @Test func theSummaryEventRoundTripsReplyTo() throws {
+    var summary = sessionCard
+    summary.drafts = [TriageDraft(label: "Reply", text: "Thanks!", replyTo: Self.url)]
+
+    let decoded = try JSONCoding.convert(try JSON(encoding: summary), to: TriageSummary.self)
+
+    #expect(decoded == summary)
+  }
+
+  @Test func theInstructionsDocumentReplyTo() {
+    #expect(TriageCard.instructions.contains("replyTo"))
+    #expect(TriageCard.instructions.contains("html_url"))
+  }
+
+  @Test func theDefaultSystemPromptAsksForReplyTo() {
+    let prompt = TriageSettings().systemPrompt
+
+    #expect(prompt.contains("replyTo"))
+    #expect(prompt.contains("html_url"))
+    #expect(prompt.contains("sb summary set"))
+  }
+}
+
+/// The Inbox item of a `script` card. Allow stores the schedule only after sbd checks
+/// that the user sent it, so the item recommends neither option.
+@Suite struct ScriptProposalTriageCardTests {
+  /// A work session whose turn ended after it proposed `command`.
+  func proposedFacts(_ command: String = "git fetch", schedule: String? = nil, before: (String, Int64?)? = nil)
+    -> SessionFacts
+  {
+    facts([
+      event("UserPromptSubmit", 0, ["prompt": "go"]),
+      scriptProposed(command: command, schedule: schedule, before: before.map { (command: $0.0, timeout: $0.1) }),
+      event("Stop", 11, ["last_assistant_message": "I proposed a script."]),
+    ])
+  }
+
+  func scriptItem(_ f: SessionFacts) throws -> TriageItem { try #require(item(f, now: 12)) }
+
+  /// Every text of the item that the user reads before deciding.
+  func texts(_ item: TriageItem) -> String {
+    ([item.title, item.summary, item.details.toolInput?.text ?? ""] + item.details.notes
+      + item.callouts.flatMap { [$0.title, $0.body] }).joined(separator: "\n")
+  }
+
+  @Test func theScriptCardIsTheItem() throws {
+    let item = try scriptItem(proposedFacts())
+
+    #expect(item.source == .card)
+    #expect(item.kind == .approval)
+    #expect(item.ref == "card:13")
+  }
+
+  @Test func theItemOffersAllowAndDenyAndRecommendsNeither() throws {
+    let item = try scriptItem(proposedFacts())
+
+    #expect(item.options.map(\.label) == ["Allow", "Deny"])
+    #expect(item.options.map(\.action) == [.allow, .deny])
+    #expect(item.options.map(\.recommended) == [false, false])
+  }
+
+  @Test(arguments: scriptCommands) func theItemsToolInputIsTheCommandExactly(_ command: String) throws {
+    let item = try scriptItem(proposedFacts(command))
+
+    #expect(item.details.toolInput?.text == command)
+    #expect(item.details.openByDefault)
+  }
+
+  @Test func theItemNamesTheTargetItsFolderAndTheInterval() throws {
+    let text = texts(try scriptItem(proposedFacts()))
+
+    #expect(text.contains("alpha"), "\(text)")
+    #expect(text.contains("/w/alpha"), "\(text)")
+    #expect(text.contains("1h"), "\(text)")
+  }
+
+  @Test func theItemHoldsTheReason() throws {
+    let text = texts(try scriptItem(proposedFacts()))
+
+    #expect(text.contains("Keep the branch fresh."), "\(text)")
+  }
+
+  /// Decision 3: a command that runs a file in the worktree runs code that the session's Claude can edit.
+  @Test func theItemWarnsThatTheSessionsClaudeCanEditWhatTheCommandRuns() throws {
+    let text = texts(try scriptItem(proposedFacts())).lowercased()
+
+    #expect(text.contains("claude can edit"), "\(text)")
+  }
+
+  @Test func anEditsItemShowsTheOldCommand() throws {
+    let text = texts(try scriptItem(proposedFacts("git pull", schedule: "r7", before: ("git fetch --prune", nil))))
+
+    #expect(text.contains("git fetch --prune"), "\(text)")
+    #expect(text.contains("git pull"), "\(text)")
+  }
+
+  @Test(arguments: scriptCommands) func theTitleHoldsNoControlCharacter(_ command: String) throws {
+    let title = try scriptItem(proposedFacts(command)).title
+
+    #expect(!title.unicodeScalars.contains { $0.properties.generalCategory == .control }, "\(title)")
   }
 }

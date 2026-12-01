@@ -82,20 +82,24 @@ struct OptionCardLabel: View {
       }
       VStack(alignment: .leading, spacing: 2) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(title).fontWeight(.semibold)
+          InlineText(plain: title, links: false).fontWeight(.semibold)
           if let tag {
             Text(tag).font(.caption2.bold()).padding(.horizontal, 5).padding(.vertical, 1)
               .overlay(Capsule().strokeBorder(.secondary))
               .foregroundStyle(.secondary)
           }
         }
-        if let description, !description.isEmpty { Text(description).font(.callout).foregroundStyle(.secondary) }
-        if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+        if let description, !description.isEmpty {
+          InlineText(plain: description, links: false).font(.callout).foregroundStyle(.secondary)
+        }
+        if let note { InlineText(plain: note, links: false).font(.caption).foregroundStyle(.secondary) }
       }
       .multilineTextAlignment(.leading)
       .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
-      if shortcut { Text("⇧⌘↩").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) }
+      if shortcut {
+        Text(AppShortcut.primaryAction.glyphs).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+      }
       if case .go = mark {
         Image(systemName: "chevron.right").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
           .accessibilityHidden(true)
@@ -112,11 +116,8 @@ struct OptionCardLabel: View {
 }
 
 extension View {
-  /// Gives the view ⌘⇧Return when `on`. One control per card owns it.
-  @ViewBuilder
-  func primaryShortcut(_ on: Bool) -> some View {
-    if on { keyboardShortcut(OptionButton.primaryShortcut) } else { self }
-  }
+  /// Gives the view ⇧⌘Return when `on`. One control per card owns it.
+  func primaryShortcut(_ on: Bool) -> some View { shortcut(on ? .primaryAction : nil) }
 }
 
 /// The ticked options of a multi-select card, by 1-based number. The picks
@@ -171,6 +172,8 @@ struct OptionList: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
   let item: TriageItem
+  /// False when another control on the card answers ⌘⇧Return.
+  var takesShortcut = true
   /// Typed replies by item ref and option index. The view outlives its item,
   /// so a reply that sbd refused as stale would otherwise fill the next item's field.
   @State private var replies: [String: String] = [:]
@@ -193,6 +196,11 @@ struct OptionList: View {
     return item.primaryIndex.map(ShortcutOwner.option) ?? .none
   }
 
+  /// Whether `control` answers ⌘⇧Return on this list.
+  static func claimsShortcut(_ control: ShortcutOwner, item: TriageItem, takesShortcut: Bool) -> Bool {
+    takesShortcut && shortcutOwner(item) == control
+  }
+
   var body: some View {
     let owner = Self.shortcutOwner(item)
     let primary = item.primaryIndex
@@ -209,11 +217,11 @@ struct OptionList: View {
         } else if option.action == .requestReview {
           RequestReviewOption(
             session: session, ref: item.ref, number: i + 1, option: option, primary: i == primary,
-            shortcut: owner == .option(i))
+            shortcut: Self.claimsShortcut(.option(i), item: item, takesShortcut: takesShortcut))
         } else {
           OptionButton(
             session: session, ref: item.ref, number: i + 1, option: option, primary: i == primary,
-            shortcut: owner == .option(i))
+            shortcut: Self.claimsShortcut(.option(i), item: item, takesShortcut: takesShortcut))
         }
       }
       if owner == .submit { submit }
@@ -246,7 +254,7 @@ struct OptionList: View {
     }
     .buttonStyle(OptionCardStyle(prominent: picks.canSubmit))
     .disabled(!picks.canSubmit || model.choosing.contains("\(session.id)/picks"))
-    .primaryShortcut(true)
+    .primaryShortcut(takesShortcut)
   }
 }
 
@@ -262,8 +270,6 @@ struct OptionButton: View {
   let primary: Bool
   var shortcut = false
   var onClick: (() -> Void)?
-
-  static let primaryShortcut = KeyboardShortcut(.return, modifiers: [.command, .shift])
 
   var body: some View {
     let effect = option.effect(mergeMethod: session.pr?.mergeMethod)
@@ -304,9 +310,9 @@ struct ReplyOption: View {
         // The text field reads the whole label.
         OptionCardLabel(mark: .none, title: option.label, description: option.detail).accessibilityHidden(true)
         HStack {
-          TextField(option.placeholder ?? option.label, text: $text)
+          TextField(option.placeholder ?? option.label, text: $text, axis: .vertical)
             .textFieldStyle(.roundedBorder)
-            .onSubmit(send)
+            .sendsOnReturn(send)
             .accessibilityLabel(option.label)
             .accessibilityHint(option.detail ?? "")
           Button("Send", action: send)

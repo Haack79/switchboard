@@ -4,58 +4,60 @@ import Testing
 
 @testable import SwitchboardApp
 
-struct Boom: Error {}
-
-/// Waits for the main-actor work that `perform` queues after the request ends.
-@MainActor func settle(_ done: () -> Bool) async {
-  for _ in 0..<300 where !done() { try? await Task.sleep(nanoseconds: 10_000_000) }
-}
-
+/// A work session, a group chat, a Manager conversation, and the operator all send the same way.
 @MainActor
 @Suite struct BoardModelSend {
 
-  @Test func doesNotReportASendThatFailed() async {
-    let model = offlineModel()
-    model.send = { _, _ in throw Boom() }
+  @Test(arguments: ["a", "c", "m", "op"])
+  func aRefusedSendShowsTheErrorBannerAndDoesNotReportTheSend(_ session: String) async {
+    let (model, _) = recordingModel(everyKind) { op, _ in op == "send" ? "the session is gone" : nil }
     let sent = Counter()
-    model.send("a", "hello") { sent.increment() }
+
+    model.send(session, "hello") { sent.increment() }
     await settle { model.actionError != nil }
-    #expect(model.actionError != nil)
+    try? await Task.sleep(nanoseconds: 100_000_000)
+
+    #expect(model.actionError == "send: the session is gone")
     #expect(sent.value == 0)
   }
 
-  @Test func reportsASendThatSucceeded() async {
-    let model = offlineModel()
-    model.send = { _, _ in .null }
+  @Test(arguments: ["a", "c", "m", "op"])
+  func anAcceptedSendReportsTheSendOnceAndClearsAnEarlierErrorBanner(_ session: String) async {
+    let (model, _) = recordingModel(everyKind)
+    model.actionError = "merge: refused"
     let sent = Counter()
-    model.send("a", "hello") { sent.increment() }
+
+    model.send(session, "hello") { sent.increment() }
     await settle { sent.value > 0 }
+    await settle { !model.sending.contains(session) }
+    try? await Task.sleep(nanoseconds: 100_000_000)
+
     #expect(sent.value == 1)
+    #expect(model.actionError == nil)
   }
 
-  @Test func ignoresASecondSendWhileTheFirstIsPending() async {
-    let model = offlineModel()
-    let requests = Counter()
-    model.send = { _, _ in
-      requests.increment()
-      Thread.sleep(forTimeInterval: 0.2)
-      return .null
-    }
+  @Test(arguments: ["a", "c", "m", "op"])
+  func ignoresASecondSendWhileTheFirstIsPending(_ session: String) async {
+    let (model, release, requests) = heldModel(everyKind)
     let sent = Counter()
-    model.send("a", "hello") { sent.increment() }
-    model.send("a", "hello") { sent.increment() }
-    #expect(model.sending == ["a"])
+
+    model.send(session, "hello") { sent.increment() }
+    model.send(session, "hello") { sent.increment() }
+    #expect(model.sending == [session])
+    await settle { requests.value == 1 }
+    release.signal()
     await settle { sent.value > 0 }
     await settle { model.sending.isEmpty }
+
     #expect(requests.value == 1)
     #expect(sent.value == 1)
     #expect(model.sending.isEmpty)
   }
 
-  @Test func allowsASendAfterAFailedOne() async {
-    let model = offlineModel()
-    model.send = { _, _ in throw Boom() }
-    model.send("a", "hello")
+  @Test(arguments: ["a", "c", "m", "op"])
+  func allowsASendAfterAFailedOne(_ session: String) async {
+    let (model, _) = recordingModel(everyKind) { _, _ in "the session is gone" }
+    model.send(session, "hello")
     await settle { model.actionError != nil }
     await settle { model.sending.isEmpty }
     #expect(model.sending.isEmpty)
@@ -104,6 +106,86 @@ struct Boom: Error {}
     draft.submit("a", to: model)
     for _ in 0..<300 where !draft.text.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
     #expect(draft.text.isEmpty)
+  }
+
+  // MARK: submit(then:)
+
+  /// Work session `a` and chat `c`.
+  static let targets = [needsItem("a"), chatItem("c", group: "g1")]
+
+  @Test(arguments: ["a", "c"])
+  func submitRunsThenOnceWhenSbdAcceptsTheSend(_ session: String) async {
+    let model = appliedModel(Self.targets)
+    model.send = { _, _ in .null }
+    let draft = MessageField.Draft()
+    draft.text = "hello"
+    let ran = Counter()
+
+    draft.submit(session, to: model) { ran.increment() }
+    await settle { !model.sending.contains(session) }
+
+    #expect(ran.value == 1)
+  }
+
+  /// The terminal view hides the field in `then`. An empty draft lets it hide.
+  @Test func submitRunsThenAfterTheDraftClears() async {
+    let model = offlineModel()
+    model.send = { _, _ in .null }
+    let draft = MessageField.Draft()
+    draft.text = "hello"
+    let seen = Field("unset")
+
+    draft.submit("a", to: model) { seen.text = draft.text }
+    await settle { seen.text != "unset" }
+
+    #expect(seen.text.isEmpty)
+  }
+
+  @Test func submitDoesNotRunThenBeforeSbdAnswers() async {
+    let (model, release, requests) = heldModel()
+    let draft = MessageField.Draft()
+    draft.text = "hello"
+    let ran = Counter()
+
+    draft.submit("a", to: model) { ran.increment() }
+    await settle { requests.value == 1 }
+    let early = ran.value
+    release.signal()
+    await settle { ran.value > 0 }
+
+    #expect(early == 0)
+    #expect(ran.value == 1)
+  }
+
+  @Test(arguments: ["a", "c"])
+  func submitDoesNotRunThenWhenTheSendFails(_ session: String) async {
+    let model = appliedModel(Self.targets)
+    model.send = { _, _ in throw Boom() }
+    let draft = MessageField.Draft()
+    draft.text = "hello"
+    let ran = Counter()
+
+    draft.submit(session, to: model) { ran.increment() }
+    await settle { !model.sending.contains(session) }
+
+    #expect(ran.value == 0)
+  }
+
+  @Test func submitOfAnEmptyDraftDoesNotRunThen() async {
+    let model = offlineModel()
+    let requests = Counter()
+    model.send = { _, _ in
+      requests.increment()
+      return .null
+    }
+    let draft = MessageField.Draft()
+    let ran = Counter()
+
+    draft.submit("a", to: model) { ran.increment() }
+    try? await Task.sleep(nanoseconds: 50_000_000)
+
+    #expect(requests.value == 0)
+    #expect(ran.value == 0)
   }
 }
 

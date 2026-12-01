@@ -29,7 +29,7 @@ extension ServiceDeployState {
   /// Whether the service builds from `repository`. A state file that names no
   /// repository builds from any.
   public func builds(from repository: String) -> Bool {
-    self.repository.map { Wait.sameRepository($0, repository) } ?? true
+    self.repository.map { Dependencies.sameRepo($0, repository) } ?? true
   }
 }
 
@@ -62,57 +62,85 @@ extension Wait {
 
   /// What happened, when a deploy wait can resolve from the PR and its
   /// comments, or nil while it stays open. A merged PR of a wait that names a
-  /// service returns nil, because `serviceDeployResolution` decides it.
+  /// service returns nil, because `serviceDeploySettlement` decides it.
   ///
   /// The deploy comment covers only the main posthog app. It decides a
   /// PostHog/posthog PR. Nothing that sbd reads shows a PostHog/charts PR or a
   /// PR in another repository deploy. Those resolve when they merge.
   public func deployResolution(of pr: SwitchboardCore.PullRequest, comments: [PRComment]) -> String? {
+    deploySettlement(of: pr, comments: comments)?.outcome
+  }
+
+  /// `deployResolution(of:comments:)` with the time, in ms, of the merge or close that settled the wait. The time
+  /// is nil when a deploy comment settled it. A merge that sbd can't see deploy is not met.
+  public func deploySettlement(of pr: SwitchboardCore.PullRequest, comments: [PRComment]) -> Settlement? {
     switch pr.state {
     case .open: return nil
-    case .closed: return "it closed without merging"
+    case .closed: return Settlement("it closed without merging", changedAt: pr.endedAt, met: false)
     case .merged: break
     }
     if service != nil { return nil }
-    if Wait.sameRepository(pr.repo, Wait.posthogRepository) {
+    if Dependencies.sameRepo(pr.repo, Wait.posthogRepository) {
       let comment = comments.lazy.filter { $0.author == DeployComment.author }
         .compactMap { $0.body.flatMap(DeployComment.parse) }.last
-      guard let comment, deployEnvironments.allSatisfy({ comment.state(in: $0) == .deployed }) else { return nil }
-      return deployedOutcome
+      guard let comment, comment.deployed(to: deployEnvironments) else { return nil }
+      return Settlement(deployedOutcome, met: true)
     }
-    if Wait.sameRepository(pr.repo, Wait.chartsRepository) {
-      return "it merged, and Switchboard can't read ArgoCD to see it deploy"
+    if Dependencies.sameRepo(pr.repo, Wait.chartsRepository) {
+      return Settlement(
+        "it merged, and Switchboard can't read ArgoCD to see it deploy", changedAt: pr.endedAt, met: false)
     }
-    return "it merged, and Switchboard has no deploy signal for \(pr.repo)"
+    return Settlement(
+      "it merged, and Switchboard has no deploy signal for \(pr.repo)", changedAt: pr.endedAt, met: false)
   }
 
   /// What happened, when a deploy wait that names a service can resolve, or
   /// nil while it stays open. `state` is the parsed state file, or nil when
   /// PostHog/charts has no state file for the service. `environments` holds
   /// each environment that the poller could decide. A missing entry keeps the
-  /// wait open.
-  public func serviceDeployResolution(
+  /// wait open. A stuck deploy is not met.
+  public func serviceDeploySettlement(
     _ state: ServiceDeployState?, pr: SwitchboardCore.PullRequest,
     environments: [DeployEnvironment: EnvironmentDeploy]
-  ) -> String? {
-    let name = service ?? ""
-    guard let state else { return "\(Wait.chartsRepository) has no state/\(name).yaml" }
-    if let repository = state.repository, !Wait.sameRepository(repository, pr.repo) {
-      return "\(name) deploys from \(repository), not \(pr.repo)"
+  ) -> Settlement? {
+    switch ServiceDeployVerdict.of(
+      service: service ?? "", state, pr: pr, environments: deployEnvironments, progress: environments)
+    {
+    case .deployed?: Settlement(deployedOutcome, met: true)
+    case .stuck(let reason)?: Settlement(reason, met: false)
+    case nil: nil
     }
-    let named = deployEnvironments
-    if let failed = named.first(where: { environments[$0]?.state == .failed }) {
-      return "the deploy to \(failed.rawValue) failed" + (environments[failed]?.run.map { ": \($0)" } ?? "")
-    }
-    if named.contains(where: { environments[$0]?.state == .offBranch }) {
-      return "it merged into \(pr.base), which \(name) doesn't deploy from"
-    }
-    return named.allSatisfy({ environments[$0]?.state == .deployed }) ? deployedOutcome : nil
   }
 
   private var deployedOutcome: String {
     "it deployed to " + deployEnvironments.map(\.rawValue).joined(separator: " and ")
   }
+}
 
-  public static func sameRepository(_ a: String, _ b: String) -> Bool { a.lowercased() == b.lowercased() }
+/// Whether a PR's change reached the environments of a service that
+/// PostHog/charts deploys. nil means the deploy may still finish.
+public enum ServiceDeployVerdict: Equatable, Sendable {
+  case deployed
+  /// The deploy can't finish as named, for the reason given.
+  case stuck(String)
+
+  /// `state` is the parsed state file, or nil when PostHog/charts has no
+  /// state file for `service`. `progress` holds each environment that the
+  /// poller could decide. A missing entry keeps the deploy open.
+  public static func of(
+    service: String, _ state: ServiceDeployState?, pr: SwitchboardCore.PullRequest,
+    environments: [DeployEnvironment], progress: [DeployEnvironment: EnvironmentDeploy]
+  ) -> ServiceDeployVerdict? {
+    guard let state else { return .stuck("\(Wait.chartsRepository) has no state/\(service).yaml") }
+    if let repository = state.repository, !Dependencies.sameRepo(repository, pr.repo) {
+      return .stuck("\(service) deploys from \(repository), not \(pr.repo)")
+    }
+    if let failed = environments.first(where: { progress[$0]?.state == .failed }) {
+      return .stuck("the deploy to \(failed.rawValue) failed" + (progress[failed]?.run.map { ": \($0)" } ?? ""))
+    }
+    if environments.contains(where: { progress[$0]?.state == .offBranch }) {
+      return .stuck("it merged into \(pr.base), which \(service) doesn't deploy from")
+    }
+    return environments.allSatisfy({ progress[$0]?.state == .deployed }) ? .deployed : nil
+  }
 }

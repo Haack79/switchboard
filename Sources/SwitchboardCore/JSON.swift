@@ -78,6 +78,13 @@ public enum JSON: Codable, Equatable, Sendable {
     return nil
   }
 
+  /// The value as a list of strings, or nil unless it is a list whose every item is a string.
+  public var strings: [String]? {
+    guard let items = array else { return nil }
+    let strings = items.compactMap(\.string)
+    return strings.count == items.count ? strings : nil
+  }
+
   /// The value as compact JSON text.
   public var text: String {
     let data = (try? JSONCoding.encoder.encode(self)) ?? Data()
@@ -93,6 +100,12 @@ public enum JSON: Codable, Equatable, Sendable {
 
   public static func parse(_ text: String) -> JSON? {
     try? JSONCoding.decoder.decode(JSON.self, from: Data(text.utf8))
+  }
+
+  /// Decodes `data` as UTF-8 before it parses. A byte that isn't valid UTF-8
+  /// becomes U+FFFD and does not fail the parse.
+  public static func parse(_ data: Data) -> JSON? {
+    parse(String(decoding: data, as: UTF8.self))
   }
 }
 

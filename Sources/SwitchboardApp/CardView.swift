@@ -1,9 +1,10 @@
 import SwiftUI
 import SwitchboardCore
 
-/// A permission prompt, a question, or a group message, answered without opening the session.
+/// A permission prompt, a question, a group message, a folder trust prompt, an MCP server request, or a script
+/// proposal, answered without opening the session.
 struct CardView: View {
-  /// See SessionViewState for why this isn't `@State`.
+  /// What the user picked or typed on the card and has not sent. BoardModel keeps one per card, so it outlives the view.
   final class Draft: ObservableObject {
     @Published var message = ""
     /// The labels picked for each question, by the question's index.
@@ -15,25 +16,42 @@ struct CardView: View {
   @EnvironmentObject var model: BoardModel
   let card: Card
   @ObservedObject var draft: Draft
+  /// Leaves out the tool call and the group message's text and targets,
+  /// which the Inbox's Details section shows.
+  var compact = false
+  /// Offers Open Terminal beside a hook-closed card's caption. The Inbox
+  /// shows the session's summary in place of its terminal.
+  var offersTerminal = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       if card.hookClosed {
-        Label(
-          card.kind == .permission
-            ? "Claude Code stopped waiting on Switchboard. Your answer is typed into the terminal."
-            : "Claude Code stopped waiting on Switchboard. Answering cancels the terminal's question and sends your answers as a message.",
-          systemImage: "keyboard"
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline) {
+          Label(
+            card.kind == .permission
+              ? "Claude Code stopped waiting on Switchboard. Your answer is typed into the terminal."
+              : "Claude Code stopped waiting on Switchboard. Answering cancels the terminal's question and sends your answers as a message.",
+            systemImage: "keyboard"
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          if offersTerminal {
+            Spacer(minLength: 8)
+            OpenTerminalButton().controlSize(.small)
+          }
+        }
       }
       switch card.kind {
       case .permission: permission
       case .question: questions
       case .send: groupMessage
+      case .trust: trust
+      case .mcp: mcpRequest
+      case .script: scriptProposal
       }
+      RefusalLabel(refusal: model.cardErrors[card.id])
     }
+    .announcesRefusal(model.cardErrors[card.id])
     .disabled(model.answering.contains(card.id))
     .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -42,48 +60,121 @@ struct CardView: View {
   }
 
   private var permission: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    let extras = card.offeredExtras.map { (extra: $0, note: card.note($0)) }
+    return VStack(alignment: .leading, spacing: 8) {
       Text("Claude wants to use \(card.tool)").font(.headline)
       if let description = card.input["description"]?.string {
-        Text(description).foregroundStyle(.secondary)
+        InlineText(plain: description).foregroundStyle(.secondary)
       }
-      textBox(card.details, maxHeight: 160)
+      if !compact {
+        ToolInputBox(text: card.details, markdown: card.markdown, maxHeight: 160)
+      }
       HStack {
         Button("Allow") { model.answer(card, behavior: "allow") }
           .buttonStyle(.borderedProminent)
-        if card.offersAutoMode {
-          Button(PermissionMode.approveLabel) { model.answer(card, behavior: "allow", autoMode: true) }
-            .help(PermissionMode.autoModeNote)
+        ForEach(extras, id: \.extra) { extra, note in
+          Button(extra.label) { model.answer(card, behavior: "allow", extra: extra) }
+            .help(note ?? "")
         }
         Button("Deny", action: deny)
-        TextField("Message for Claude (optional)", text: $draft.message)
+        TextField("Message for Claude (optional)", text: $draft.message, axis: .vertical)
           .textFieldStyle(.roundedBorder)
-          .onSubmit { if !draft.message.isEmpty { deny() } }
+          .sendsOnReturn { if Self.deniesOnReturn(draft.message) { deny() } }
       }
       Text("Deny without a message stops the turn. With a message, Claude reads it and goes on.")
         .font(.caption)
         .foregroundStyle(.secondary)
-      if card.offersAutoMode {
-        Text(PermissionMode.autoModeNote).font(.caption).foregroundStyle(.secondary)
+      ForEach(extras.compactMap(\.note), id: \.self) { note in
+        Text(note).font(.caption).foregroundStyle(.secondary)
       }
     }
   }
 
-  /// The text verbatim, in a box that scrolls past `maxHeight`.
-  private func textBox(_ text: String, maxHeight: CGFloat) -> some View {
-    ScrollView {
-      Text(verbatim: text)
-        .font(.body.monospaced())
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+  private var trust: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Claude Code asks whether you trust this folder").font(.headline)
+      Self.textBox(card.summary, maxHeight: 80)
+      HStack {
+        Button("Trust") { model.answer(card, behavior: "allow") }
+          .buttonStyle(.borderedProminent)
+        Button("Exit") { model.answer(card, behavior: "deny") }
+      }
+      Text(
+        "Trust lets Claude Code read, edit, and run files here. Exit stops it and keeps your message for the next start."
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
     }
-    .frame(maxHeight: maxHeight)
-    .fixedSize(horizontal: false, vertical: true)
-    .padding(8)
-    .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
   }
 
-  private func deny() { model.answer(card, behavior: "deny", message: draft.message) }
+  /// Claude wrote the reason. It can quote PR comments or logs, so it shows verbatim and is never read as
+  /// Markdown.
+  private var mcpRequest: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(verbatim: Triage.capitalized(card.summary)).font(.headline)
+      if !compact, let reason = card.mcpRequest?.reason { Self.textBox(reason, maxHeight: 80) }
+      HStack {
+        Button("Allow") { model.answer(card, behavior: "allow") }
+          .buttonStyle(.borderedProminent)
+        Button("Deny") { model.answer(card, behavior: "deny") }
+      }
+      Text(card.mcpRequest?.effect ?? "")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+  }
+
+  /// Claude wrote the command and the reason. Allow stores the command as shown, so it shows in full, with each
+  /// control character as an escape, and never as Markdown.
+  @ViewBuilder
+  private var scriptProposal: some View {
+    if let proposal = card.scriptProposal?.value {
+      VStack(alignment: .leading, spacing: 8) {
+        let asker = model.allSessions.first { $0.id == card.session }?.name ?? card.session
+        Text(verbatim: "\(asker) wants to \(proposal.whatText)").font(.headline)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(verbatim: "In \(proposal.targetName) · \(proposal.folder)")
+          Text(verbatim: proposal.timingText)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        // The Inbox's Details shows the command verbatim, so even the compact card shows it with escapes.
+        Self.textBox(proposal.command.printableLines, maxHeight: 160)
+          .accessibilityLabel("Command: \(proposal.command.printable)")
+          .clickAnchor("script-card-\(card.id)-command")
+        if !compact {
+          if let before = proposal.before {
+            Text("Replaces").font(.caption).foregroundStyle(.secondary)
+            Self.textBox(before.command.printableLines, maxHeight: 80)
+              .accessibilityLabel("Replaces: \(before.command.printable)")
+          }
+          if !proposal.reason.isEmpty { Self.textBox(proposal.reason, maxHeight: 60) }
+        }
+        HStack {
+          Button("Allow") { model.answer(card, behavior: "allow") }
+            .help("Store the loop. Its command then runs on the interval with no permission prompt.")
+            .clickAnchor("script-card-\(card.id)-allow")
+          Button("Deny") { model.answer(card, behavior: "deny") }
+          Spacer()
+          ExpiryLabel(ms: proposal.expires)
+        }
+        Text("Nothing runs until you allow it. \(ScriptProposal.worktreeNote)")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  static func textBox(_ text: String, maxHeight: CGFloat) -> some View { TextBox(text: text, maxHeight: maxHeight) }
+
+  /// Whether Return in the deny message denies. A blank message does not, because a deny without a
+  /// message stops Claude's turn.
+  static func deniesOnReturn(_ message: String) -> Bool { !ReplyOption.trimmed(message).isEmpty }
+
+  private var denyMessage: String { ReplyOption.trimmed(draft.message) }
+
+  private func deny() { model.answer(card, behavior: "deny", message: denyMessage) }
 
   /// Claude wrote the text. It can quote PR comments or logs, so it shows
   /// verbatim and is never read as Markdown.
@@ -92,29 +183,26 @@ struct CardView: View {
     if let message = card.send {
       VStack(alignment: .leading, spacing: 8) {
         // The Inbox lists other sessions' send cards in this session's pane.
-        let asker = model.sessions.first { $0.id == card.session }?.name ?? card.session
+        let asker = model.allSessions.first { $0.id == card.session }?.name ?? card.session
         Text(verbatim: "\(asker) wants to send \(message.summary)").font(.headline)
-        VStack(alignment: .leading, spacing: 2) {
-          ForEach(message.targets, id: \.id) { target in
-            HStack(spacing: 6) {
-              Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).accessibilityHidden(true)
-              Text(verbatim: target.name)
-              Text(verbatim: target.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+        if !compact {
+          VStack(alignment: .leading, spacing: 2) {
+            ForEach(message.targets, id: \.id) { target in
+              HStack(spacing: 6) {
+                Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(verbatim: target.name)
+                Text(verbatim: target.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+              }
             }
           }
+          Self.textBox(message.text, maxHeight: 200)
         }
-        textBox(message.text, maxHeight: 200)
         HStack {
           Button("Send") { model.answer(card, behavior: "allow") }
             .buttonStyle(.borderedProminent)
           Button("Cancel") { model.answer(card, behavior: "deny") }
           Spacer()
-          HStack(spacing: 4) {
-            Text("Expires in")
-            Text(Date(timeIntervalSince1970: Double(message.expires) / 1000), style: .relative)
-          }
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          ExpiryLabel(ms: message.expires)
         }
         Text(
           "Nothing is sent until you send it. The text can quote PR comments or logs, so read it before you send it."
@@ -137,13 +225,10 @@ struct CardView: View {
         VStack(alignment: .leading, spacing: 6) {
           HStack(spacing: 6) {
             if let header = q.header {
-              Text(header)
-                .font(.caption.bold())
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(AttentionState.needsYou.color.opacity(0.18)))
+              InlineText(plain: header)
+                .pill(AttentionState.needsYou.color, size: .regular, plainText: true)
             }
-            Text(q.question).fontWeight(.medium)
+            InlineText(plain: q.question).fontWeight(.medium)
             if q.multiSelect { Text("pick any").font(.caption).foregroundStyle(.secondary) }
           }
           ForEach(q.options, id: \.label) { option in
@@ -165,11 +250,12 @@ struct CardView: View {
           HStack {
             TextField(
               "Or type an answer",
-              text: Binding(get: { draft.typed[i] ?? "" }, set: { draft.typed[i] = $0 })
+              text: Binding(get: { draft.typed[i] ?? "" }, set: { draft.typed[i] = $0 }),
+              axis: .vertical
             )
             .textFieldStyle(.roundedBorder)
             .frame(maxWidth: 360)
-            .onSubmit { if oneClick { submit(answers) } }
+            .sendsOnReturn { if oneClick { submit(answers) } }
             // A click on a box answers this question, so only typed text needs a button.
             if oneClick { Button("Send") { submit(answers) }.disabled(answers[0].isEmpty) }
           }
@@ -217,7 +303,7 @@ struct CardView: View {
   /// One answer per question: its typed text, or its picks in the options' order.
   private var answers: [String] {
     card.questions.enumerated().map { i, q in
-      let typed = (draft.typed[i] ?? "").trimmingCharacters(in: .whitespaces)
+      let typed = ReplyOption.trimmed(draft.typed[i] ?? "")
       if !typed.isEmpty { return typed }
       let picked = draft.picks[i] ?? []
       return q.options.map(\.label).filter(picked.contains).joined(separator: ", ")
@@ -243,5 +329,81 @@ struct CardList: View {
       .fixedSize(horizontal: false, vertical: true)
       Divider()
     }
+  }
+}
+
+/// The text verbatim, in a box that scrolls past `maxHeight`.
+private struct TextBox: View {
+  let text: String
+  let maxHeight: CGFloat
+
+  var body: some View {
+    ScrollBox(maxHeight: maxHeight) {
+      Text(verbatim: text)
+        .font(.body.monospaced())
+        .textSelection(.enabled)
+    }
+  }
+}
+
+/// A box that scrolls past `maxHeight`. In the Inbox's detail pane, which scrolls, the box takes the content's full
+/// height.
+private struct ScrollBox<Content: View>: View {
+  @Environment(\.detailScroll) private var detailScroll
+  let maxHeight: CGFloat
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    let content = content.frame(maxWidth: .infinity, alignment: .leading)
+    Group {
+      if detailScroll == nil {
+        ScrollView { content }
+          .frame(maxHeight: maxHeight)
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        content
+      }
+    }
+    .padding(8)
+    .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
+  }
+}
+
+/// A tool call's input. The part that `Card.markdown(tool:input:)` names draws as Markdown. A button
+/// switches to the whole input verbatim. An input without that part shows verbatim.
+struct ToolInputBox: View {
+  let text: String
+  let markdown: String?
+  let maxHeight: CGFloat
+  @State private var showsRaw = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if markdown != nil {
+        Button(showsRaw ? "Show formatted" : "Show raw input") { showsRaw.toggle() }
+          .buttonStyle(.link)
+          .accessibilityHint(
+            showsRaw ? "Draws the call's text as formatted Markdown" : "Shows the call's whole input as JSON")
+      }
+      if let markdown, !showsRaw {
+        ScrollBox(maxHeight: maxHeight) { MarkdownView(text: markdown) }
+      } else {
+        TextBox(text: text, maxHeight: maxHeight)
+      }
+    }
+  }
+}
+
+/// `Expires in` and the time left until `ms`, in milliseconds since the epoch, which counts down as it shows.
+struct ExpiryLabel: View {
+  let ms: Int64
+
+  var body: some View {
+    HStack(spacing: 4) {
+      Text("Expires in")
+      Text(Date(timeIntervalSince1970: Double(ms) / 1000), style: .relative)
+    }
+    .font(.caption)
+    .foregroundStyle(.secondary)
   }
 }

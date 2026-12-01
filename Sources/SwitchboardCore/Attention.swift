@@ -13,6 +13,17 @@ public struct ToolCall: Codable, Equatable, Sendable {
   public var input: JSON?
 }
 
+/// Why sbd can't read a session's host, and what the session looked like when that began.
+public struct UnreadHost: Codable, Equatable, Sendable {
+  /// When the `link_down` was recorded.
+  public var since: Int64
+  public var host: String
+  /// The link's error, or nil when the link gave none.
+  public var why: String?
+  /// The session's state when the link dropped, which the session keeps until `link_up`.
+  public var state: AttentionState?
+}
+
 /// What a session's events say about it. sbd applies each event as it
 /// arrives. At startup, sbd applies the whole event log again.
 public struct SessionFacts: Codable, Equatable, Sendable {
@@ -27,7 +38,19 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// arrives as a prompt. This count leaves it out.
   public var prompts = 0
   public var lastReply: String?
+  /// Whether a prompt arrived after `lastReply` was written. A turn can end
+  /// without a Stop. The reply then belongs to a turn that the user already
+  /// answered.
+  public var promptSinceReply = false
   public var lastActivity: Int64 = 0
+  /// The number of replies that claude finished in the main session. Only a
+  /// chat's or a Manager conversation's summary shows it.
+  public var replies = 0
+  /// The replies that the user read, from `chat-read` events. It is nil for a
+  /// session that has no `chat-read` event, which sbd migrates at startup.
+  public var repliesRead: Int?
+  /// The time of the last reply or of the last prompt that the user sent.
+  public var lastMessageAt: Int64?
   /// When claude last reported SessionStart.
   public var lastStart: Int64?
   /// The transcript that the last SessionStart named, in the account that
@@ -36,6 +59,37 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public var transcriptPath: String?
   /// When sbd last started or resumed claude.
   public var lastLaunch: Int64?
+  /// When claude last ended, stopped, or exited.
+  public var lastExit: Int64?
+  /// The prompt that the last launch passed to claude, if any.
+  public var lastLaunchPrompt: String?
+  /// What caused the last launch, when it resumed a conversation.
+  public var lastResumeTrigger: LaunchTrigger?
+  /// The launch whose trust dialog opened a trust card. sbd opens one card
+  /// per launch.
+  public var trustLaunch: Int64?
+  /// Whether claude exited at the workspace trust dialog since its last launch.
+  public var exitedAtTrust = false
+  /// Whether the main session sent any hook since the last launch. Claude
+  /// sends none while the trust dialog shows.
+  public var hookSinceLaunch = false
+  /// Set while a prompt that sbd launched claude with or started to paste has no UserPromptSubmit yet. It holds the
+  /// launch's or the `pasting` event's time, or the time of a later SessionStart, as `Service` moves its in-flight
+  /// window. A built-in command's paste does not set it, because Claude Code sends no UserPromptSubmit for one.
+  /// `requeued` clears it, and so does `trust_closed`, because both move the message to the queue.
+  public var promptOnItsWaySince: Int64?
+
+  /// How long a prompt that sbd passed at launch counts as pending when claude takes none. Past it, the session
+  /// reads Needs you again, so a claude that hangs before it takes the prompt does not hide.
+  public static let launchPromptWindowMs: Int64 = 5 * 60_000
+
+  /// Whether a prompt that sbd passed at launch or pasted is still waiting for claude to take it. It stops
+  /// waiting when claude ends after the prompt was sent, and when `launchPromptWindowMs` passes.
+  public func launchPromptPending(now: Int64) -> Bool {
+    guard let since = promptOnItsWaySince, now - since < Self.launchPromptWindowMs else { return false }
+    return lastExit.map { $0 < since } ?? true
+  }
+
   /// Background jobs that run under claude, as the last `job` event counted
   /// them. A job sends no hooks, so sbd's tick finds it in the process list.
   public var jobs = 0
@@ -44,27 +98,52 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public var jobsEndedAt: Int64?
   /// Subagents that started and have not stopped.
   public var subagents: Set<String> = []
+  /// When a subagent last started, stopped, or sent a hook. Other activity
+  /// does not move it, so a subagent that lost its SubagentStop stops holding
+  /// the session `Attention.subagentQuietMs` after it.
+  public var lastSubagentEvent: Int64?
   /// When the state last changed. `Attention.track` sets it.
   public var stateSince: Int64 = 0
   public var lastState: AttentionState?
   /// The reason line of a wait that resolved with `notify`. The next prompt,
   /// or a new wait, clears it.
   public var waitOutcome: String?
+  /// The kind of the wait whose outcome `waitOutcome` holds.
+  public var waitOutcomeKind: Wait.Kind?
   /// Open and deferred permission prompts and questions, oldest first.
   public var cards: [Card] = []
+  /// Why the open prompt's card left while the prompt stayed open.
+  public var cardGone: CardGone?
   /// Messages that sbd sent on its own, such as a wait's outcome, until
   /// claude reports each one as a prompt.
   public var sbdMessages: [String] = []
   /// The session's PR, as the GitHub poller last read it.
   public var pr: PullRequest?
+  /// When the `pr` event that set `pr` was recorded.
+  public var prRead: Int64?
+  /// The id of the live session that owns the PR this session works on, when sbd refused to link it here. A `pr`
+  /// event clears it.
+  public var prOwner: String?
+  /// The number of the PR on the folder's branch that sbd refused to show, because the session keeps its first PR.
+  public var refusedPR: Int?
+  /// The number of every PR that the session has had, including one that
+  /// dropped out since.
+  public var prNumbers: Set<Int> = []
   /// The PR's comments from `GitHub.bodyAuthors`, with their bodies.
   public var prComments: [PRComment] = []
+  /// The branch that the session's folder has checked out, as the poller last
+  /// read it. Nil until the folder's branch differs from `Session.branch`.
+  public var branch: String?
   /// The uncommitted files in the folder, which the poller counts once the
   /// PR has merged or closed.
   public var dirty: Int?
   /// Whether the folder no longer exists, as the poller found when its count
   /// failed. A count that failed for another reason leaves this false.
   public var folderGone = false
+  /// Whether the folder's HEAD is on a remote's default branch, as the poller last found it for a work session
+  /// that never had a PR. A `worktree` event without the field reads false. A turn that starts resets it to false
+  /// until the poller's next count.
+  public var headOnDefault = false
   /// What the cleanup checks of the last `worktree` event found.
   public var cleanupChecked: CleanupStatus?
   /// The removal that a `cleanup` event recorded.
@@ -81,28 +160,54 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// The id of the last Stop event, which keys the turn's triage summary.
   public var lastStop: Int64 = 0
   /// The summary of the turn that ended at `lastStop`, once a `triage` event
-  /// recorded it.
-  public var triage: TriageSummary?
+  /// recorded it. The box keeps `SessionFacts` small enough for the server threads' stacks.
+  public var triage: Box<TriageSummary>?
   /// The card that the session wrote with `sb summary set` during its
-  /// current turn, and the id of its event.
-  public var sessionSummary: TriageSummary?
+  /// current turn, and the id of its event. The box keeps `SessionFacts` small enough for the server threads'
+  /// stacks.
+  public var sessionSummary: Box<TriageSummary>?
   public var sessionSummaryId: Int64 = 0
+  /// Whether the turn of `sessionSummary` has ended at a main Stop. The next main Stop drops the card.
+  public var sessionSummaryStopped = false
+  /// The model's summary of the PR for the merge card, from the last
+  /// `mergeBrief` event that has one. The box keeps `SessionFacts` small enough for the server threads' stacks.
+  public var mergeBrief: Box<MergeBrief>?
   /// When sbd called the model for a summary, within the last hour.
   public var summaryCalls: [Int64] = []
   /// When the user last sent the session a prompt or answered its card, or 0.
   public var lastTouched: Int64 = 0
+
+  /// When the user last touched the session or, per `viewed`, looked at it.
+  public func lastSeen(viewed: Int64) -> Int64 { max(lastTouched, viewed) }
   /// When sbd continued the session on its own, within the last hour.
   public var autoContinues: [Int64] = []
+  /// The main session's last turn, when it ended in a StopFailure and no prompt or Stop came after it. The box
+  /// keeps `SessionFacts` small enough for the server threads' stacks.
+  public var turnFailure: Box<TurnFailure>?
+  /// When sbd tried to continue a turn that stopped on a failed login, within the last hour. A send that failed
+  /// counts too.
+  public var loginResumes: [Int64] = []
+  /// When sbd last delivered the message that continues a turn that stopped on a failed login.
+  public var loginResumeSent: Int64?
   /// The PRs that the session's open PR waits on, as the poller last found them.
   public var dependencies: [Dependency] = []
   /// What a docket row's `docket` events say.
   public var docket = DocketStatus()
   /// The last merge that sbd ran.
   public var merge: MergeAttempt?
-  /// The last review request that sbd ran.
-  public var reviewRequest: ReviewRequestAttempt?
+  /// The last review request that sbd ran. The box keeps `SessionFacts` small enough for the server threads' stacks.
+  public var reviewRequest: Box<ReviewRequestAttempt>?
   /// The Inbox item that the user acknowledged during this turn.
   public var acknowledgment: Acknowledgment?
+  /// When sbd recorded the last `ack`. Unlike `acknowledgment`, it outlasts the turn.
+  public var lastAcknowledged: Int64?
+  /// The `lastAcknowledged` before the last `ack`, which an `unack` puts back. It holds only one earlier time.
+  public var ackBeforeLast: Int64?
+  /// The user's snooze of the session, from the last `snooze` event, until
+  /// `unsnooze` or, once it ended, until the user acts on the session.
+  public var snooze: Snooze?
+  /// The rule's Inbox item that the user last answered with a message.
+  public var request: InboxRequest?
   /// Claude Code's permission mode, as the last main-session hook or launch
   /// reported it. SessionStart carries none, so a launch without a mode
   /// leaves it unknown until the next hook.
@@ -110,6 +215,72 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// When a `pr` event first showed the PR open and not a draft. An event
   /// with a draft, a merged or closed PR, or no PR clears it.
   public var readySince: Int64?
+  /// The decisions that the user started to answer, from the first answer
+  /// until a submit or a discard.
+  public var decisionList: DecisionList?
+  /// The ask whose turn has not ended, from its `decision_asked` until that turn's Stop.
+  public var clarifying: Clarifying?
+  /// The first ask about a decision of the open list, while that list is open and fresh. `Attention.rules`
+  /// returns its verdict and `Triage.liveItem` its item, so the clarifying turns change neither.
+  public var heldAsk: Box<DecisionAsk>?
+  /// What sbd found for each draft's reply target.
+  public var draftReplies = DraftReplyFacts()
+  /// The `GroupContext.fingerprint` of the group context that the session last heard, from its launch or from a
+  /// change notice. An empty string means the session was in no group. Nil before the first `group_context_heard`.
+  public var groupContextHeard: String?
+  /// The ref of the item whose decisions the last accepted submit sent.
+  /// It matters only while that item is the session's item.
+  public var submittedDecisionsRef: String?
+  /// The message that the last accepted submit sent.
+  public var submittedDecisionsMessage: String?
+  /// Whether the last accepted submit's message reached claude, or nil before any submit.
+  public var decisionsDelivery: DecisionsDelivery?
+  /// When the PR entered its board column, or when the session's PR last
+  /// changed. `noteBoard` sets it.
+  public var boardSince: Int64?
+  /// The PR's last move back on the board. It clears when the PR gets back to
+  /// the column it left, or when the session's PR changes or goes away.
+  /// `noteBoard` sets it.
+  public var boardBack: BoardMove?
+  /// Set from a `link_down` until the next `link_up`: sbd can't read the session's host, so the events that
+  /// would update these facts are not arriving.
+  public var unread: UnreadHost?
+  /// The artifacts that the session published, in first-publish order.
+  public var artifacts: [SessionArtifact] = []
+  /// The links of known kinds that sbd found in the session's prompts and sent Slack messages, in first-sighting
+  /// order.
+  public var links: [ExternalLink] = []
+  /// When the user last opened each page from Switchboard, keyed by `ExternalLink.pageKey` of its URL, from
+  /// `link-opened` events.
+  public var linkOpened: [String: Int64] = [:]
+  /// The operator's `needsYou` reports that the user has not answered or acknowledged, oldest first.
+  public var openReports: [OperatorReport] = []
+  /// The reports that the latest `ack` closed, oldest first. An `unack` reopens them. It is empty while a report
+  /// is open, because a new report clears it. A `conversation-reset` clears it too, because the new conversation
+  /// never saw those reports.
+  public var acknowledgedReports: [OperatorReport] = []
+  /// The session that owns each routed report, by report id, from the operator's `report-routed` events.
+  public var reportOwners: [Int64: String] = [:]
+  /// The Manager conversation that handed off the wait message that the operator works on: the `handedFrom` of
+  /// the last `sent` event, or nil when that event has none.
+  public var workFrom: String?
+  /// The operator's asks and waits that this session owns. sbd sets them with `OperatorItems.assign`, and no event
+  /// folds them.
+  public var operatorItems = OperatorItems()
+  /// The input context of a Manager conversation's latest turn, from its `context` events. Nil since a `/clear`
+  /// or a compaction until the next turn's read.
+  public var contextTokens: Int?
+  /// The sessions that the session created or that `sb parent` linked under it, less those it unlinked. A removed
+  /// session stays in it.
+  public var spawned: Set<String> = []
+  /// The key of the end hint that the user dismissed last.
+  public var endHintDismissed: String?
+  /// The main session's `UserPromptSubmit` events since the last `conversation-reset`, each of which starts a turn.
+  public var turnsSinceReset = 0
+  /// When sbd last started a fresh conversation for the session, from its last `conversation-reset`.
+  public var conversationStarted: Int64?
+  /// The Claude session ids of the conversations that the session had before each `conversation-reset`.
+  public var pastConversations: [String] = []
 
   /// The hook events that sbd's settings file subscribes claude to.
   public static let hookKinds = [
@@ -126,41 +297,67 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// `dialog_closed` and `card_closed` can be the only record of the answer.
   static let activityKinds = Set(hookKinds).union([
     "created", "imported", "followup", "started", "resumed", "followup-started", "sent", "answered",
-    "dialog_closed", "card_closed", "wait", "wait-cleared", "note", "note-removed", "done", "undone",
-    "account-moved", "idle", "ack", "unack",
+    "dialog_closed", "card_closed", "wait", "wait-cleared", "note", "note-removed", "note-resolved", "done", "undone",
+    "account-moved", "account-move-skipped", "idle", "ack", "unack",
   ])
 
   public init() {}
+
+  /// Whether the claude that the last launch started has reported its SessionStart.
+  public var startedSinceLaunch: Bool { (lastStart ?? 0) >= (lastLaunch ?? 0) }
 
   public mutating func apply(_ event: Event) {
     let d = event.data
     if SessionFacts.activityKinds.contains(event.kind) { lastActivity = max(lastActivity, event.t) }
     let userPrompt = isUserPrompt(event)
+    let turnWasRunning = turnRunning
     // Only an acknowledgment needs the snapshot. Startup replay applies every event, so most events skip it.
     let promptsBefore = acknowledgment == nil ? nil : openPrompts
+    let snoozeBefore = snooze?.isActive(at: event.t) == true ? SnoozeTriggers(self) : nil
+    let touchedBefore = lastTouched
     applyWait(event, userPrompt: userPrompt)
+    applyArtifact(event)
+    applyLinks(event)
+    applyConversation(event)
     // A subagent's tool calls don't change what the main session waits on.
     let fromSubagent = event.fromSubagent
     let tool = d["tool_name"]?.string ?? ""
     if !fromSubagent, let mode = d["permission_mode"]?.string { permissionMode = mode }
+    if !fromSubagent, SessionFacts.hookKinds.contains(event.kind) { hookSinceLaunch = true }
+    // SubagentStart and SubagentStop carry agent_id too, so this covers them.
+    if fromSubagent { lastSubagentEvent = event.t }
     switch event.kind {
     case "SessionStart":
       live = true
       lastStart = event.t
+      if promptOnItsWaySince != nil { promptOnItsWaySince = event.t }
       transcriptPath = d["transcript_path"]?.string
     case "running":
       live = true
     case "account-moved":
       transcriptPath = nil
+    case OperatorReset.event:
+      transcriptPath = nil
+      turnsSinceReset = 0
+      conversationStarted = event.t
+      acknowledgedReports = []
+      if let from = d["from"]?.string { pastConversations.append(from) }
     case "docket":
       docket.apply(d)
     case "started", "resumed":
       lastLaunch = event.t
+      lastLaunchPrompt = d["prompt"]?.string
+      lastResumeTrigger = event.kind == "resumed" ? d["trigger"]?.string.flatMap(LaunchTrigger.init) : nil
+      exitedAtTrust = false
+      hookSinceLaunch = false
+      promptOnItsWaySince =
+        lastLaunchPrompt.map { !$0.isEmpty && !SlashCommand.isBuiltIn(prompt: $0) } == true ? event.t : nil
       permissionMode = d["permission_mode"]?.string
     case "imported":
       // The transcript's last line, not the import, is the session's last activity.
       if let t = d["lastActivity"]?.int { lastActivity = Int64(t) }
       lastReply = d["lastReply"]?.string
+      promptSinceReply = false
       // A reply means that the user sent a prompt before it.
       if d["hasReplies"]?.bool == true { prompts = max(prompts, 1) }
     case "job":
@@ -169,11 +366,19 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       jobs = count
     case "SessionEnd", "stopped", "exited":
       live = false
+      lastExit = event.t
       jobs = 0
       endTurn()
       subagents = []
+    case "pasting":
+      if !SlashCommand.isBuiltIn(prompt: d["text"]?.string ?? "") { promptOnItsWaySince = event.t }
+    case "requeued":
+      promptOnItsWaySince = nil
     case "UserPromptSubmit":
+      promptOnItsWaySince = nil
       if userPrompt { prompts += 1 }
+      if !fromSubagent { turnsSinceReset += 1 }
+      promptSinceReply = true
       startTurn(event.t)
       jobsEndedAt = nil
       runningTool = nil
@@ -226,16 +431,49 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       endTurn()
       jobsEndedAt = nil
       lastReply = d["last_assistant_message"]?.string
+      promptSinceReply = false
     case "StopFailure", "idle":
-      // An API or usage limit error ends the turn without a Stop. So does
-      // Escape, which sbd finds out from `claude agents` and records as idle.
+      // An API, login, or usage limit error ends the turn without a Stop. So
+      // does Escape, which sbd finds out from `claude agents` and records as
+      // idle. `applyTurnFailure` keeps the error.
       endTurn()
+    case "skill_blocked":
+      // Claude Code sends no Stop after it blocks a prompt. A subagent's blocked call leaves the main call running.
+      if d["via"]?.string == "prompt" {
+        endTurn()
+      } else if let running = runningTool, SkillCommand.tools.contains(running.tool) {
+        runningTool = nil
+      }
+    case "link_down":
+      // A second `link_down` keeps the first one's time and state: the facts stopped updating at the first.
+      if unread == nil {
+        unread = UnreadHost(
+          since: event.t, host: d["host"]?.string ?? "", why: d["error"]?.string, state: lastState)
+      }
+    case "link_up":
+      unread = nil
+    case "reconciled":
+      // Reconciliation also runs when only activity advanced, and then carries the reply the user already answered.
+      if let reply = d["lastReply"]?.string, reply != lastReply {
+        lastReply = reply
+        promptSinceReply = false
+      }
+      if let activity = d["lastActivity"]?.int { lastActivity = Int64(activity) }
     case "SubagentStart":
       if let id = d["agent_id"]?.string { subagents.insert(id) }
     case "SubagentStop":
       if let id = d["agent_id"]?.string { subagents.remove(id) }
+    case "pr-refused":
+      refusedPR = d["number"]?.int
+    case "pr-owned":
+      prOwner = d["owner"]?.string
     case "pr":
-      pr = d["pr"].flatMap { try? JSONCoding.convert($0, to: PullRequest.self) }
+      prOwner = nil
+      let next = d["pr"].flatMap { try? JSONCoding.convert($0, to: PullRequest.self) }
+      noteBoard(from: pr, to: next, at: event.t)
+      pr = next
+      prRead = event.t
+      if let number = next?.number { prNumbers.insert(number) }
       if pr?.ready == true { readySince = readySince ?? event.t } else { readySince = nil }
       applyReviewListing()
       // A pr event carries the comments only when they changed. An event
@@ -245,9 +483,12 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       } else if pr == nil {
         prComments = []
       }
+    case "branch":
+      branch = d["branch"]?.string
     case "worktree":
       dirty = d["dirty"]?.int
       folderGone = d["gone"]?.bool ?? false
+      headOnDefault = d["onDefault"]?.bool ?? false
       cleanupChecked = d["cleanup"].map { CleanupStatus(blocker: $0.string) }
     case "cleanup":
       let kept = d["branch_removed"]?.bool == false ? d["branch"]?.string : nil
@@ -257,14 +498,44 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     case "merge":
       merge = try? JSONCoding.convert(event.data, to: MergeAttempt.self)
     case ReviewRequestAttempt.event:
-      reviewRequest = try? JSONCoding.convert(event.data, to: ReviewRequestAttempt.self)
+      reviewRequest = (try? JSONCoding.convert(event.data, to: ReviewRequestAttempt.self)).map(Box.init)
+    case GroupContext.heardEvent:
+      groupContextHeard = d["context"]?.string
     default:
       break
     }
+    applyReplies(event, userPrompt: userPrompt)
     applyCards(event, userPrompt: userPrompt)
     applyTriage(event)
+    applyMergeBrief(event)
+    let turnEnded = turnWasRunning && !turnRunning
+    applyDecisions(event, turnEnded: turnEnded)
+    applyDraftReplies(event)
     applyAutoContinue(event, userPrompt: userPrompt)
+    applyTurnFailure(event)
     applyAcknowledgment(event, promptsBefore: promptsBefore)
+    applySnooze(event, before: snoozeBefore, touchedBefore: touchedBefore)
+    applyRequest(event, userPrompt: userPrompt, turnEnded: turnEnded)
+    applyReports(event)
+  }
+
+  /// A reply is a main-session Stop with a message. A `chat-read` event marks
+  /// replies read up to its count. The count read never exceeds the replies
+  /// and never goes down.
+  private mutating func applyReplies(_ event: Event, userPrompt: Bool) {
+    switch event.kind {
+    case "Stop" where !event.fromSubagent:
+      guard let message = event.data["last_assistant_message"]?.string, !message.isEmpty else { return }
+      replies += 1
+      lastMessageAt = event.t
+    case "UserPromptSubmit" where userPrompt:
+      lastMessageAt = event.t
+    case ChatActivity.readEvent:
+      let read = min(event.data["replies"]?.int ?? replies, replies)
+      repliesRead = max(repliesRead ?? 0, read)
+    default:
+      break
+    }
   }
 
   private mutating func startTurn(_ t: Int64) {
@@ -272,6 +543,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       turnRunning = true
       turnStarted = t
       acknowledgment = nil
+      // The turn can commit, so a session without a PR waits for the poller's next count before it reads Done.
+      headOnDefault = false
+      if let s = snooze, !s.isActive(at: t) { snooze = nil }
     }
   }
 
@@ -291,6 +565,18 @@ extension SessionFacts {
     guard let ended = jobsEndedAt else { return false }
     return now - ended < Attention.jobReportMs
   }
+
+  /// Whether a background job runs, or claude may still report one that exited.
+  public func jobsRunning(now: Int64) -> Bool { jobs > 0 || mayReportJob(now: now) }
+
+  /// Whether a turn runs or a background job that claude reported has not exited. It leaves out a job that claude
+  /// may still report.
+  public var inTurnOrJob: Bool { turnRunning || jobs > 0 }
+
+  /// Whether a subagent runs that sent an event within `Attention.subagentQuietMs`.
+  public func subagentsRunning(now: Int64) -> Bool {
+    !subagents.isEmpty && now - (lastSubagentEvent ?? 0) <= Attention.subagentQuietMs
+  }
 }
 
 /// What decided a verdict.
@@ -309,16 +595,46 @@ public struct Verdict: Equatable, Sendable {
   public var reason: String
   public var kind: TriageKind = .action
   public var source: VerdictSource = .rule
-  /// True when `Attention.shown` moved an acknowledged Inbox verdict to Waiting.
+  /// True when `Attention.shown` moved an acknowledged Inbox verdict to Waiting, or when an `unack` would reopen
+  /// the operator's reports. In the second case the state stays as it was. Either way, an undo is possible.
   public var acknowledged = false
-  /// True when `Attention.shown` moved a verdict to Waiting because the session's start is held.
-  public var held = false
+  /// True when `Attention.requested` holds a rule verdict in Waiting while
+  /// the session works on the user's request.
+  public var requested = false
+  /// True when `Attention.shown` moved an Inbox verdict to Waiting because the
+  /// user snoozed the session.
+  public var snoozed = false
+  /// The note of a snooze that ended, which `Attention.shown` adds to an
+  /// Inbox verdict until the user acts on the session.
+  public var snoozeNote: String?
+  /// True when a layer of `Attention.shown` moved an Inbox verdict to Waiting because the user set it aside.
+  public var setAside: Bool { acknowledged || snoozed }
   /// What the session's card offers for a rule that knows the next step.
   public var options: [TriageOption] = []
   /// What the user should read before deciding.
   public var callouts: [Callout] = []
   /// The card's summary for a rule that has more to say than its reason.
   public var summary: String?
+  /// True for the Ready to merge verdict, the only one that asks the user to
+  /// merge or enqueue the PR. Its summary says what the PR does.
+  public var summarizesPR = false
+  /// The "Before you merge" panel. Only the Ready to merge verdict has one.
+  public var review: MergeReview?
+  /// True for the wait rule's Needs you: an overdue wait or a `notify` outcome. The operator's Inbox admits it
+  /// only for a `notify` outcome.
+  public var byWaitRule = false
+  /// The ids of the overdue waits that the wait rule's reason names, in the session's order. A `notify` outcome
+  /// has no wait left, so it names none.
+  public var overdueWaits: [String] = []
+  /// True for the failed removal's Needs you. Its item offers Retry and Keep, so it takes no reply question.
+  public var removalFailed = false
+  /// True for the verdict that the session had when the user first asked about a decision of the open list.
+  /// No later layer of `evaluate` changes it.
+  public var savedAtAsk = false
+  /// True for a verdict that the operator's routed asks or waits gave. Its item has source `.report`.
+  public var fromOperator = false
+  /// True for the Needs you of a turn that a failed login stopped. An acknowledgment does not move it to Waiting.
+  public var loginFailed = false
 
   public static func == (a: Verdict, b: Verdict) -> Bool { a.state == b.state && a.reason == b.reason }
 }
@@ -334,6 +650,14 @@ public enum ReplyKind: Equatable, Sendable {
     if case .question = self { return true }
     return false
   }
+
+  /// The question or the offer, or nil for `other`.
+  var ask: String? {
+    switch self {
+    case .question(let ask), .offer(let ask): ask
+    case .other: nil
+    }
+  }
 }
 
 /// The attention rules. They follow the `/sessions` skill
@@ -342,7 +666,7 @@ public enum ReplyKind: Equatable, Sendable {
 /// they have no rule for a PR that Trunk's queue holds.
 public enum Attention {
   static let notificationPromptTool = "prompt"
-  static let dayMs: Int64 = 24 * 3600 * 1000
+  public static let dayMs: Int64 = 24 * 3600 * 1000
   public static let staleAfterMs: Int64 = 2 * dayMs
   /// A subagent with no event for this long is taken to have lost its
   /// SubagentStop, as when sbd was down.
@@ -357,39 +681,107 @@ public enum Attention {
   public static func evaluate(
     _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState? = { _ in nil }
   ) -> Verdict {
+    if let paused = pausedVerdict(session) { return paused }
+    let verdict = unheld(session, facts, now: now, stateOf: stateOf)
+    // A held verdict is Waiting. The hold comes after `readyForReview`, which would turn it into Ready for review.
+    // While sbd can't read the host, the hold must not move the kept state either.
+    return facts.unread != nil || verdict.savedAtAsk ? verdict : requested(verdict, facts, now: now)
+  }
+
+  /// The verdict without the hold of the user's request, which a new
+  /// request records.
+  public static func unheld(
+    _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState? = { _ in nil }
+  ) -> Verdict {
+    if let paused = pausedVerdict(session) { return paused }
     var facts = facts
     // Only a work session has a PR. A pr event recorded for a Manager or a chat must not fire a PR rule.
     if session.kind != .work { facts.pr = nil }
     let verdict = rules(session, facts, now: now, stateOf: stateOf)
+    // A PR that became ready while sbd can't read the host must not move the kept state.
+    if facts.unread != nil || verdict.savedAtAsk { return verdict }
     return readyForReview(verdict, facts) ?? verdict
+  }
+
+  /// The verdict of a paused session that isn't marked done. Only Done outranks it, so no other rule, the
+  /// user's request hold, or `readyForReview` changes it.
+  static func pausedVerdict(_ session: Session) -> Verdict? {
+    guard !session.done, let pause = session.pause else { return nil }
+    return Verdict(state: .waiting, reason: pause.line, kind: .info)
+  }
+
+  /// The verdict of a Claude Code permission or question dialog that waits
+  /// on the user without a card.
+  public static func openPromptVerdict(_ facts: SessionFacts) -> Verdict? {
+    if let p = facts.openPermission {
+      return Verdict(
+        state: .needsYou, reason: oneLine("approve \(p.summary)"), summary: facts.cardlessPromptReason)
+    }
+    if let q = facts.openQuestion {
+      return Verdict(state: .needsYou, reason: oneLine("answer: \(q.summary)"), summary: facts.cardlessPromptReason)
+    }
+    return nil
   }
 
   static func rules(
     _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState?
   ) -> Verdict {
+    // A failed removal comes first, because the sessions that Delete All takes are Done.
+    if let removal = session.removal, removal.state == .failed {
+      return Verdict(state: .needsYou, reason: oneLine("Delete failed: \(removal.error ?? "")"), removalFailed: true)
+    }
     if session.done { return Verdict(state: .done, reason: "marked done") }
+    if session.kind == .operator { return operatorRules(session, facts, now: now) }
     if let verdict = followupVerdict(session) { return verdict }
     if let verdict = docketVerdict(session, facts) { return verdict }
-    if let card = facts.cards.first {
+    if let unread = facts.unread { return unreadVerdict(session, facts, unread, stateOf: stateOf) }
+    let ask = askVerdict(facts.operatorItems)
+    // An ask outranks a card that doesn't block, which a conversation's Inbox would not show (Decision 55 in the
+    // notes repo's `plans/410-invisible-operator.md`).
+    if let card = facts.cards.first, ask == nil || facts.hasBlockingPrompt {
       return Verdict(state: .needsYou, reason: oneLine(card.reason))
     }
-    if let p = facts.openPermission {
-      return Verdict(state: .needsYou, reason: oneLine("approve \(p.summary)"))
+    if facts.exitedAtTrust { return trustExitVerdict }
+    if let v = openPromptVerdict(facts) { return v }
+    if let held = facts.heldAsk {
+      // A clarifying turn would read Working and then take its reply's state, which would drop the Inbox item,
+      // fire a banner, and notify the parent.
+      var v = Verdict(state: held.verdict.state, reason: held.verdict.reason)
+      v.savedAtAsk = true
+      return v
     }
-    if let q = facts.openQuestion {
-      return Verdict(state: .needsYou, reason: oneLine("answer: \(q.summary)"))
+    if let ask { return ask }
+    // No wait, PR rule, or held wait may hide a turn that a failed login stopped.
+    if !facts.turnRunning, let v = loginFailureVerdict(facts) { return v }
+    if let v = finishedPR(session, facts, now: now) { return v }
+    if facts.turnRunning { return workingVerdict(facts, now: now) }
+    let idle = idleRules(session, facts, now: now, stateOf: stateOf)
+    // A merge wait watches for Ready to merge, which `openPR` gives below the session's own waits, and a `session` wait
+    // settles on Stale and on its wanted state, so a routed held wait must hide none of them. It comes before every
+    // other idle verdict, the session's own waits included.
+    let watched = Set(
+      facts.operatorItems.heldWaits.filter { $0.kind == .session && $0.session?.id == session.id }
+        .map { $0.state ?? .done })
+    if idle.state != .readyToMerge, idle.state != .stale, !watched.contains(idle.state),
+      let held = heldWaitVerdict(facts.operatorItems, now: now)
+    {
+      return held
     }
-    if let v = finishedPR(session, facts) { return v }
-    if facts.turnRunning {
-      if let tool = facts.runningTool {
-        return Verdict(state: .working, reason: oneLine("\(tool.summary) (\(minutes(now - tool.since)))"))
-      }
-      return Verdict(state: .working, reason: "working (\(minutes(now - (facts.turnStarted ?? now))))")
-    }
-    if let verdict = waitVerdict(session, facts) { return verdict }
+    return idle
+  }
+
+  /// The rules for a session whose turn doesn't run and that no prompt, ask, or finished PR decides.
+  private static func idleRules(
+    _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState?
+  ) -> Verdict {
+    if let verdict = waitVerdict(session, facts, now: now) { return verdict }
     if facts.prompts == 0 && facts.lastReply == nil {
+      if facts.launchPromptPending(now: now) {
+        return Verdict(state: .working, reason: "starting with its first prompt")
+      }
       return Verdict(state: .needsYou, reason: "give it a first prompt")
     }
+    if let v = finishedWithoutPR(session, facts, now: now) { return v }
     if let v = blockedPR(facts, stateOf: stateOf) { return v }
     if let v = openPR(facts) { return v }
     if let v = awaitingReview(facts) { return v }
@@ -397,14 +789,12 @@ public enum Attention {
     if now - facts.lastActivity > staleAfterMs, !needsPRAction(facts) {
       return Verdict(state: .stale, reason: "idle for \((now - facts.lastActivity) / dayMs) days")
     }
-    if !facts.subagents.isEmpty, now - facts.lastActivity <= subagentQuietMs,
-      case .other = classify(facts.lastReply ?? "")
-    {
+    if facts.subagentsRunning(now: now), case .other = classify(facts.lastReply ?? "") {
       let n = facts.subagents.count
       return Verdict(state: .waiting, reason: "waiting on \(n) subagent\(n == 1 ? "" : "s")")
     }
     // A question still needs the user's answer while a job runs.
-    if facts.jobs > 0 || facts.mayReportJob(now: now), !classify(facts.lastReply ?? "").isQuestion {
+    if facts.jobsRunning(now: now), !classify(facts.lastReply ?? "").isQuestion {
       let reason =
         facts.jobs > 0
         ? "waiting on \(facts.jobs) background job\(facts.jobs == 1 ? "" : "s")"
@@ -413,6 +803,33 @@ public enum Attention {
     }
     if let v = unreviewedPR(facts) { return v }
     return replyVerdict(facts.lastReply ?? "")
+  }
+
+  static let trustExitVerdict = Verdict(
+    state: .needsYou, reason: "claude exited at the folder trust prompt. Open the session to answer it again")
+
+  /// Working, with the running tool or the turn's age.
+  static func workingVerdict(_ facts: SessionFacts, now: Int64) -> Verdict {
+    if let tool = facts.runningTool {
+      return Verdict(state: .working, reason: oneLine("\(tool.summary) (\(minutes(now - tool.since)))"))
+    }
+    return Verdict(state: .working, reason: "working (\(minutes(now - (facts.turnStarted ?? now))))")
+  }
+
+  /// The verdict of a session whose host sbd can't read: the state that the session had when the link
+  /// dropped, with the host and the cause as the reason. No rule below this one runs, so neither time nor an
+  /// event that arrives late changes the state until `link_up`. A session with no kept state, or one that was
+  /// Done when the link dropped and no longer is, gets the state that the rules give at the time of the drop.
+  /// `track` then keeps that state.
+  private static func unreadVerdict(
+    _ session: Session, _ facts: SessionFacts, _ unread: UnreadHost, stateOf: (String) -> AttentionState?
+  ) -> Verdict {
+    let cause = unread.why.map { ": \($0)" } ?? ""
+    let reason = oneLine("\(unread.host) is not connected\(cause)", max: 200)
+    if let state = unread.state, state != .done { return Verdict(state: state, reason: reason) }
+    var read = facts
+    read.unread = nil
+    return Verdict(state: rules(session, read, now: unread.since, stateOf: stateOf).state, reason: reason)
   }
 
   /// Evaluates the session at `now`, and records in `facts` when its state
@@ -427,6 +844,10 @@ public enum Attention {
       facts.lastState = verdict.state
       facts.stateSince = now
     }
+    // Only a session with no kept state gets one here. A rule above the unread rule must not replace a kept one.
+    if let unread = facts.unread, unread.state == nil || unread.state == .done, verdict.state != .done {
+      facts.unread?.state = verdict.state
+    }
     return verdict
   }
 
@@ -439,23 +860,46 @@ public enum Attention {
   /// Classifies a reply by the last question in its last paragraph, or by a
   /// next step that the paragraph announces.
   public static func classify(_ reply: String) -> ReplyKind {
-    let paragraphs = reply.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-    guard let last = paragraphs.last else { return .other }
-    let parts = sentences(last)
-    if let q = parts.last(where: { $0.hasSuffix("?") }) {
-      let lower = q.lowercased()
-      return offerStarts.contains(where: { lower.hasPrefix($0) }) ? .offer(q) : .question(q)
+    if let q = lastQuestion(reply)?.question {
+      return offerPrefix(q) != nil ? .offer(q) : .question(q)
     }
+    let parts = lastParagraph(reply).map { sentences($0) } ?? []
     if let s = parts.first(where: { s in nextStepPhrases.contains { s.lowercased().contains($0) } }) {
       return .offer(s)
     }
     return .other
   }
 
+  /// The longest entry of `offerStarts` that the sentence starts with,
+  /// matched without regard to case and followed by whitespace. "Should it be
+  /// renamed?" has none, because "should i" ends inside a word there.
+  public static func offerPrefix(_ sentence: String) -> String? {
+    let lower = sentence.lowercased()
+    return offerStarts.filter { start in
+      lower.hasPrefix(start) && lower.dropFirst(start.count).first?.isWhitespace == true
+    }.max { $0.count < $1.count }
+  }
+
+  /// The last question in the reply's last paragraph, and the sentence before
+  /// it in that paragraph. The question is trimmed as `sentences` trims. The
+  /// previous sentence keeps its Markdown, so its code spans survive.
+  public static func lastQuestion(_ reply: String) -> (question: String, previous: String?)? {
+    guard let last = lastParagraph(reply) else { return nil }
+    let parts = sentences(last, trimming: .whitespaces).filter { !$0.trimmingCharacters(in: sentenceTrim).isEmpty }
+    guard let i = parts.lastIndex(where: { $0.trimmingCharacters(in: sentenceTrim).hasSuffix("?") }) else { return nil }
+    return (parts[i].trimmingCharacters(in: sentenceTrim), i > 0 ? parts[i - 1] : nil)
+  }
+
+  static func lastParagraph(_ reply: String) -> String? {
+    reply.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .last { !$0.isEmpty }
+  }
+
   static let sentenceClosers: Set<Character> = ["*", "_", "`", "\"", "'", "\u{201D}", "\u{2019}", ")", "]"]
 
-  static func sentences(_ text: String) -> [String] {
+  static let sentenceTrim = CharacterSet(charactersIn: "*_` -").union(.whitespaces)
+
+  static func sentences(_ text: String, trimming: CharacterSet = sentenceTrim) -> [String] {
     var out: [String] = []
     var current = ""
     let chars = Array(text)
@@ -472,7 +916,7 @@ public enum Attention {
       }
     }
     out.append(current)
-    return out.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "*_` -").union(.whitespaces)) }.filter {
+    return out.map { $0.trimmingCharacters(in: trimming) }.filter {
       !$0.isEmpty
     }
   }
@@ -483,12 +927,39 @@ public enum Attention {
     prompt.hasPrefix("<task-notification>") || prompt.hasPrefix("<agent-message ")
   }
 
+  /// A message from another Claude session arrives as a prompt. On Claude Code
+  /// 2.1.319 the prompt is one <cross-session-message from="…"> block. Only the
+  /// transcript's `origin.kind` names the sender for certain. Claude writes
+  /// the prompt's transcript line only after UserPromptSubmit fires. A prompt
+  /// that is not exactly one such block, with one closing tag, counts as the
+  /// user's. On 2.1.310 a peer message had no block, so it counts as the
+  /// user's.
+  static func isPeerMessage(_ prompt: String) -> Bool {
+    let close = "</cross-session-message>"
+    let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    return prompt.hasPrefix("<cross-session-message from=\"") && trimmed.hasSuffix(close)
+      && trimmed.components(separatedBy: close).count == 2
+  }
+
   static func call(_ tool: String, _ d: JSON, _ t: Int64) -> ToolCall {
     let input = d["tool_input"]
-    let summary =
-      tool == "AskUserQuestion"
+    return ToolCall(
+      tool: tool, summary: callSummary(tool, input), since: t, id: d["tool_use_id"]?.string, input: input)
+  }
+
+  /// The one-line summary of a call. A question's is its first question.
+  static func callSummary(_ tool: String, _ input: JSON?) -> String {
+    tool == "AskUserQuestion"
       ? (input?["questions"]?.array?.first?["question"]?.string ?? "a question") : toolSummary(tool, input)
-    return ToolCall(tool: tool, summary: summary, since: t, id: d["tool_use_id"]?.string, input: input)
+  }
+
+  /// A call on one line that names its tool once. The summaries of these
+  /// tools leave out the tool's name.
+  static func callLine(_ tool: String, _ input: JSON?) -> String {
+    switch tool {
+    case "Bash", "Agent", "Task", "AskUserQuestion": "\(tool) \(callSummary(tool, input))"
+    default: callSummary(tool, input)
+    }
   }
 
   /// Whether a finished call is this one: by tool_use_id, or by tool name
@@ -518,5 +989,26 @@ public enum Attention {
   static func minutes(_ ms: Int64) -> String {
     let m = max(0, ms) / 60_000
     return m < 1 ? "<1 min" : "\(m) min"
+  }
+}
+
+extension SessionFacts {
+  /// Folds the facts that only a Manager conversation shows.
+  mutating func applyConversation(_ event: Event) {
+    switch event.kind {
+    case "context":
+      contextTokens = event.data["tokens"]?.int
+    case "SessionStart" where ["clear", "compact"].contains(event.data["source"]?.string):
+      contextTokens = nil
+    // The child's own `linked` and `unlinked` events name its parent and no child.
+    case "child", "linked":
+      if let child = event.data["child"]?.string { spawned.insert(child) }
+    case "unlinked":
+      if let child = event.data["child"]?.string { spawned.remove(child) }
+    case "end-hint-dismissed":
+      endHintDismissed = event.data["key"]?.string
+    default:
+      break
+    }
   }
 }

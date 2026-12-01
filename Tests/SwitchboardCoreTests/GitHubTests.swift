@@ -95,6 +95,55 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
     #expect(GitHub.parsePR(node)?.pr.trunkConfig == nil)
   }
 
+  @Test func readsWhenThePRWasCreated() throws {
+    let node = try editedNode(18303, ["createdAt": "2026-10-20T08:00:00Z"])
+
+    #expect(GitHub.parsePR(node)?.pr.createdAt == "2026-10-20T08:00:00Z")
+  }
+
+  @Test func readsTheNumberOfCommitsOnThePR() throws {
+    let node = try editedNode(18303, ["commits": ["totalCount": 7, "nodes": []]])
+    let pr = try #require(GitHub.parsePR(node)?.pr)
+
+    #expect(pr.commitCount == 7)
+    #expect(PRSummary(pr).commitCount == 7)
+  }
+
+  @Test func aNodeWithoutACommitCountLeavesItNil() throws {
+    let node = try editedNode(18303, ["commits": ["nodes": []]])
+
+    #expect(GitHub.parsePR(node)?.pr.commitCount == nil)
+  }
+
+  @Test func aNodeWithoutACreationTimeLeavesItNil() throws {
+    let node = try editedNode(18303, ["createdAt": nil])
+
+    #expect(GitHub.parsePR(node)?.pr.createdAt == nil)
+  }
+
+  @Test func aStatusResponseCarriesEachPRsCreationTime() throws {
+    let node = try editedNode(18303, ["createdAt": "2026-10-20T08:00:00Z"])
+    let response: JSON = ["data": ["nodes": [node]]]
+
+    let prs = GitHub.parseStatus(response, ["PR_kwDOJsIKrs8AAAABKhgNxg"]).prs
+
+    #expect(prs.map(\.pr.createdAt) == ["2026-10-20T08:00:00Z"])
+  }
+
+  /// The comment fragment also reads `createdAt`, so only the PR's own fields count. `updatedAt` stays out: it
+  /// changes on every comment, and each change would record a `pr` event.
+  @Test func theStatusQueryReadsThePRsCreationTimeAndNotItsUpdateTime() {
+    let prFields = GitHub.statusQuery.components(separatedBy: "fragment comment")[0]
+    let words = prFields.split(whereSeparator: { $0.isWhitespace || "{}()".contains($0) })
+
+    #expect(words.contains("createdAt"))
+    #expect(!words.contains("updatedAt"))
+  }
+
+  @Test func theStatusQueryReadsThePRsCommitCount() {
+    #expect(GitHub.statusQuery.contains("commits(last: 1) { totalCount"))
+  }
+
   /// GitHub answers a field it couldn't resolve, such as for a token without
   /// Contents read, with null and an error. That null is not an answer.
   @Test(arguments: [
@@ -254,6 +303,48 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
 
     #expect(GitHub.parsePR(.object(withoutId)) == nil)
     #expect(GitHub.parsePR(.object(withoutNumber)) == nil)
+  }
+
+  @Test func bodyWithClosingRefsFillsClosesIssuesInTheBodysOrder() throws {
+    let node = try editedNode(122896, ["body": "Fixes #174\r\nCloses PostHog/charts#9\r\n<!-- Fixes #1 -->"])
+
+    let pr = try #require(GitHub.parsePR(node)).pr
+
+    #expect(
+      pr.closesIssues == [
+        IssueRef(repo: "PostHog/posthog", number: 174), IssueRef(repo: "PostHog/charts", number: 9),
+      ])
+  }
+
+  /// `#N` resolves to the repo of the PR whose body names it.
+  @Test func shortIssueRefTakesThePRsRepo() throws {
+    let node = try editedNode(18303, ["body": "Resolves #12"])
+
+    #expect(try #require(GitHub.parsePR(node)).pr.closesIssues == [IssueRef(repo: "PostHog/charts", number: 12)])
+  }
+
+  @Test func bodyKeepsItsDependsOnBesideItsClosesIssues() throws {
+    let node = try editedNode(122896, ["body": "Depends on #122953\nFixes #174"])
+
+    let pr = try #require(GitHub.parsePR(node)).pr
+
+    #expect(pr.dependsOn == [DependencyRef(repo: "PostHog/posthog", number: 122953, deploy: false)])
+    #expect(pr.closesIssues == [IssueRef(repo: "PostHog/posthog", number: 174)])
+  }
+
+  @Test(arguments: ["", "Moves the flags.", "Depends on #122953", "See #174", "<!-- Fixes #1 -->"])
+  func bodyWithoutClosingRefsLeavesClosesIssuesNil(_ body: String) throws {
+    let node = try editedNode(122896, ["body": .string(body)])
+
+    #expect(try #require(GitHub.parsePR(node)).pr.closesIssues == nil)
+  }
+
+  /// The recorded nodes have no `body` key.
+  @Test(arguments: [nil, JSON.null] as [JSON?])
+  func nodeWithoutABodyLeavesClosesIssuesNil(_ body: JSON?) throws {
+    let node = try editedNode(122896, ["body": body])
+
+    #expect(try #require(GitHub.parsePR(node)).pr.closesIssues == nil)
   }
 
   @Test(arguments: GitHubFixtures.bodyNodes)
@@ -522,7 +613,34 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
 
   @Test(arguments: [(30_000, false), (299_999, false), (300_000, true), (300_001, true)] as [(Int64, Bool)])
   func settledPRIsDueAfterTheIdleInterval(_ elapsed: Int64, _ due: Bool) {
-    #expect(isDue(samplePR(checks: "SUCCESS"), polledAgo: elapsed) == due)
+    #expect(isDue(samplePR(checks: "SUCCESS", reviewDecisionRead: true), polledAgo: elapsed) == due)
+  }
+
+  @Test(
+    arguments: [
+      (samplePR(reviewDecision: .reviewRequired, checks: "SUCCESS", reviewDecisionRead: true), 30_000),
+      (samplePR(reviewDecision: .changesRequested, checks: "SUCCESS", reviewDecisionRead: true), 30_000),
+      (
+        samplePR(verdicts: [sampleVerdict("alex", "CHANGES_REQUESTED")], checks: "SUCCESS", reviewDecisionRead: true),
+        30_000
+      ),
+      (samplePR(checks: "SUCCESS", reviewRequests: ["alex"], reviewDecisionRead: true), 30_000),
+      (samplePR(checks: "SUCCESS"), 30_000),
+      (samplePR(reviewDecision: .approved, checks: "SUCCESS", reviewDecisionRead: true), 300_000),
+      (
+        samplePR(reviewDecision: .approved, checks: "SUCCESS", reviewRequests: ["alex"], reviewDecisionRead: true),
+        300_000
+      ),
+      (samplePR(draft: true, reviewDecision: .reviewRequired, checks: "SUCCESS", reviewDecisionRead: true), 300_000),
+      (samplePR(state: .merged, reviewDecision: .reviewRequired, checks: "SUCCESS", reviewDecisionRead: true), 300_000),
+      (
+        samplePR(state: .closed, reviewDecision: .changesRequested, checks: "SUCCESS", reviewDecisionRead: true),
+        300_000
+      ),
+    ] as [(PullRequest, Int64)])
+  func prIsDueAfterThePendingIntervalOnlyWhileItAwaitsAReview(_ pr: PullRequest, _ interval: Int64) {
+    #expect(!isDue(pr, polledAgo: interval - 1))
+    #expect(isDue(pr, polledAgo: interval))
   }
 
   @Test(arguments: [(30_000, false), (300_000, true)] as [(Int64, Bool)])
@@ -572,14 +690,14 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
 }
 
 @Suite struct TranscriptPRLink {
-  static func linkLine(_ number: Int) -> String {
+  static func linkLine(_ number: Int, repo: String = "PostHog/ops-platform") -> String {
     #"{"type":"pr-link","sessionId":"1e2aaefe-e22f-4e93-9446-f8d157928dfe","prNumber":\#(number),"#
-      + #""prUrl":"https://github.com/PostHog/ops-platform/pull/\#(number)","prRepository":"PostHog/ops-platform","#
+      + #""prUrl":"https://github.com/\#(repo)/pull/\#(number)","prRepository":"\#(repo)","#
       + #""timestamp":"2026-08-25T23:59:58.451Z"}"#
   }
 
-  static func link(_ number: Int) -> PRKey {
-    .number(repo: "PostHog/ops-platform", number: number)
+  static func link(_ number: Int, repo: String = "PostHog/ops-platform") -> PRKey {
+    .number(repo: repo, number: number)
   }
 
   // Multi-byte text, so that a count of characters differs from a count of bytes.
@@ -647,6 +765,47 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
     let text = Self.linkLine(628) + "\n" + line + "\n"
 
     #expect(GitHub.lastPRLink(in: Data(text.utf8)).key == Self.link(628))
+  }
+
+  @Test func lastPRLinkTakesTheLastLineWhateverItsRepo() {
+    let text = Self.linkLine(628) + "\n" + Self.linkLine(217, repo: "haacked/switchboard") + "\n"
+
+    #expect(GitHub.lastPRLink(in: Data(text.utf8)).key == Self.link(217, repo: "haacked/switchboard"))
+  }
+}
+
+@Suite struct GitHubReflog {
+  @Test func checkedOutBranchesNamesBothSidesOfEachCheckout() {
+    let reflog = [
+      "0000 1111 T <t@t> 1794400000 -0800\tcommit (initial): first",
+      "1111 1111 T <t@t> 1794400001 -0800\tcheckout: moving from main to haacked/a",
+      "1111 2222 T <t@t> 1794400002 -0800\tcommit: work",
+      "2222 2222 T <t@t> 1794400003 -0800\tcheckout: moving from haacked/a to 2222abcd",
+      "2222 1111 T <t@t> 1794400004 -0800\tcheckout: moving from 2222abcd to haacked/b",
+      "",
+    ].joined(separator: "\n")
+
+    #expect(GitHub.checkedOutBranches(reflog: reflog) == ["main", "haacked/a", "2222abcd", "haacked/b"])
+  }
+
+  @Test func checkedOutBranchesNamesBothSidesOfARename() {
+    let reflog = [
+      "0000 1111 T <t@t> 1794400000 -0800\tcommit (initial): first",
+      "1111 1111 T <t@t> 1794400001 -0800\tBranch: renamed refs/heads/haacked/a to refs/heads/haacked/b",
+      "",
+    ].joined(separator: "\n")
+
+    #expect(GitHub.checkedOutBranches(reflog: reflog) == ["haacked/a", "haacked/b"])
+  }
+
+  @Test(arguments: [
+    "",
+    "0000 1111 T <t@t> 1794400000 -0800\tcommit (initial): first\n",
+    "1111 1111 T <t@t> 1794400001 -0800\tbranch: Created from HEAD\n",
+    "1111 1111 T <t@t> 1794400001 -0800\tcheckout: moving from main\n",
+  ])
+  func checkedOutBranchesIsEmptyWithoutACheckout(_ reflog: String) {
+    #expect(GitHub.checkedOutBranches(reflog: reflog).isEmpty)
   }
 }
 

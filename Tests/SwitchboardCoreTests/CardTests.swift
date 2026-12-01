@@ -42,6 +42,13 @@ func fetchTurn() -> [Event] {
   return promptTurn(tool("WebFetch", fetch, id: "f1"), tool("WebFetch", fetch))
 }
 
+let editInput: [String: JSON] = ["file_path": "/w/notes.txt", "old_string": "beta", "new_string": "BETA"]
+
+/// A turn whose Edit call opens a prompt from the folder /w.
+func editTurn() -> [Event] {
+  promptTurn(tool("Edit", editInput, id: "e1"), tool("Edit", editInput).merging(["cwd": "/w"]) { a, _ in a })
+}
+
 let turnEnds = [
   event("Stop", 4, ["last_assistant_message": "ok"]), event("StopFailure", 4), event("SessionEnd", 4),
   event("stopped", 4), event("exited", 4), event("Notification", 4, ["notification_type": "idle_prompt"]),
@@ -148,7 +155,7 @@ let turnEnds = [
     #expect(facts(permissionTurn()).cards.map(\.hookClosed) == [false])
   }
 
-  @Test(arguments: [permissionTurn(), questionTurn()])
+  @Test(arguments: [permissionTurn(), questionTurn(), editTurn()])
   func aClosedRequestKeepsAFindableCard(_ turn: [Event]) {
     #expect(facts(turn + [event("card_closed", 4, ["card": 3])]).cards.map(\.hookClosed) == [true])
   }
@@ -203,12 +210,13 @@ let turnEnds = [
     #expect(Attention.evaluate(session(), f, now: 7) == Verdict(state: .needsYou, reason: "answer: Which fruit?"))
   }
 
-  @Test func aSubagentResultLeavesADeferredQuestion() {
+  @Test(arguments: ["<agent-message from=\"a1\"> [Subagent hand-back] done", peerMessage])
+  func anotherAgentsMessageLeavesADeferredQuestion(_ prompt: String) {
     let f = facts(
       questionTurn() + [
         event("deferred", 4, ["card": 3]), event("Stop", 5),
-        event("UserPromptSubmit", 6, ["prompt": "<agent-message from=\"a1\"> [Subagent hand-back] done"]),
-        // The subagent's turn asks again, and the terminal answers that question.
+        event("UserPromptSubmit", 6, ["prompt": .string(prompt)]),
+        // The turn that this message starts asks again, and the terminal answers that question.
         event("PostToolUse", 7, ask(id: "q2")),
       ])
     #expect(f.cards.map(\.deferred) == [true])
@@ -427,7 +435,7 @@ func sendDecided(_ card: Int64, _ decision: String, t: Int64 = 20) -> Event {
 
   /// The held requests end with sbd, but a group message waits in the event log.
   @Test func aRestartOfSbdKeepsASendCard() {
-    var replay = SessionReplay.replaying(permissionTurn() + [sendPending()], session: session())
+    var replay = SessionReplay.replaying(fetchTurn() + [sendPending()], session: session())
 
     replay.restarted()
 
@@ -452,5 +460,375 @@ func sendDecided(_ card: Int64, _ decision: String, t: Int64 = 20) -> Event {
     #expect(triage?.kind == .approval)
     #expect(triage?.ref == "card:7")
     #expect(triage?.options.map(\.action) == [.allow, .deny])
+  }
+}
+
+/// sbd's restart ends every held PermissionRequest hook. Claude Code keeps
+/// each dialog open.
+@Suite struct RestartKeepsFindableCards {
+  func restarted(_ cards: [Card]) -> [Card] {
+    var replay = SessionReplay()
+    replay.facts.cards = cards
+    replay.restarted()
+    return replay.facts.cards
+  }
+
+  @Test func aFindableCardStaysWithItsHookClosed() {
+    let cards = restarted([writeCard("/w/notes.txt", "one"), bashCard("touch a.txt"), fruitCard()])
+    #expect(cards.map(\.hookClosed) == [true, true, true])
+  }
+
+  @Test(arguments: [facts(fetchTurn()).cards[0], readCard("/etc/hosts", ["offset": 10]), bashCard(" ")])
+  func anUnfindableCardGoes(_ card: Card) {
+    #expect(!card.findable)
+    #expect(restarted([card]).isEmpty)
+  }
+
+  @Test func aDeferredCardStaysAsItWas() {
+    var question = fruitCard()
+    question.deferred = true
+    #expect(restarted([question]) == [question])
+  }
+}
+
+/// A `trust_dialog` event 5, as sbd records it when it reads Claude Code's
+/// workspace trust dialog off the screen, so its card's id is 5. A nil
+/// prompt is recorded as null, as for a launch without a prompt.
+func trustDialog(
+  id: Int64 = 5, t: Int64 = 3, folder: String = "/w/repo", prompt: String? = "hello", launch: Int64 = 1
+) -> Event {
+  Event(
+    id: id, session: "s1", t: t, kind: "trust_dialog",
+    data: ["folder": .string(folder), "prompt": prompt.map(JSON.string) ?? .null, "launch": .number(Double(launch))])
+}
+
+/// The `trust_closed` event that keeps the launch's prompt after claude
+/// exited at the trust dialog.
+func trustClosed(_ card: Int64 = 5, prompt: String? = "hello", t: Int64 = 6) -> Event {
+  var data: [String: JSON] = ["card": .number(Double(card))]
+  if let prompt { data["prompt"] = .string(prompt) }
+  return Event(id: card + 1, session: "s1", t: t, kind: "trust_closed", data: .object(data))
+}
+
+/// A launch that stopped at the trust dialog: sbd started claude with the
+/// prompt at t = 1, recorded `running` without a SessionStart, and read the
+/// dialog for that launch.
+func trustLaunch(folder: String = "/w/repo", prompt: String? = "hello") -> [Event] {
+  [
+    event("started", 1, ["prompt": prompt.map(JSON.string) ?? .null]), event("running", 2),
+    trustDialog(folder: folder, prompt: prompt, launch: 1),
+  ]
+}
+
+/// The card that a `trust_dialog` event opens for the folder.
+func trustCard(_ folder: String = "/w/repo") -> Card { facts(trustLaunch(folder: folder)).cards[0] }
+
+@Suite struct TrustCards {
+  @Test func aTrustDialogOpensATrustCard() throws {
+    let card = try #require(facts(trustLaunch()).cards.first)
+
+    #expect(card.id == 5)
+    #expect(card.session == "s1")
+    #expect(card.kind == .trust)
+    #expect(card.tool == "trust")
+    #expect(card.summary == "/w/repo")
+    #expect(card.cwd == "/w/repo")
+    #expect(card.since == 3)
+    #expect(!card.deferred)
+  }
+
+  @Test(arguments: ["hello", "null", "  42  ", "Say \"hi\"\nthen\tstop", ""])
+  func aTrustCardKeepsTheLaunchPromptExactly(_ prompt: String) {
+    #expect(facts(trustLaunch(prompt: prompt)).cards.first?.input == ["prompt": .string(prompt)])
+  }
+
+  @Test func aTrustCardOfALaunchWithoutAPromptHasAnEmptyInput() {
+    #expect(facts(trustLaunch(prompt: nil)).cards.first?.input == [:])
+  }
+
+  @Test func aTrustDialogOpensOneCard() {
+    let f = facts(trustLaunch() + [trustDialog(id: 8, t: 4)])
+
+    #expect(f.cards.map(\.id) == [5])
+  }
+
+  /// A second launch's dialog while the first launch's card is open opens no second card.
+  @Test func aLaterLaunchsDialogOpensNoSecondCard() {
+    let f = facts(trustLaunch() + [event("started", 7, ["prompt": .null]), trustDialog(id: 9, t: 8, launch: 7)])
+
+    #expect(f.cards.filter { $0.kind == .trust }.count == 1)
+  }
+
+  @Test func sessionStartClosesTheTrustCard() {
+    let f = facts(trustLaunch() + [sendPending(), event("SessionStart", 11)])
+
+    #expect(f.cards.map(\.kind) == [.send])
+  }
+
+  @Test(arguments: turnEnds)
+  func theTrustCardOutlivesStoppedAndExited(_ end: Event) {
+    #expect(facts(trustLaunch() + [end]).cards.map(\.kind) == [.trust])
+  }
+
+  @Test func theTrustCardOutlivesTheTurn() {
+    #expect(trustCard().outlivesTurn)
+  }
+
+  @Test func trustClosedClosesIt() {
+    #expect(facts(trustLaunch() + [trustClosed(5)]).cards.isEmpty)
+  }
+
+  @Test func trustClosedForAnotherCardLeavesIt() {
+    #expect(facts(trustLaunch() + [trustClosed(99)]).cards.map(\.id) == [5])
+  }
+
+  /// Exit typed in the terminal, `sb stop`, and a crash record only
+  /// `trust_closed`, with no `answered` before it.
+  @Test func trustClosedSetsExitedAtTrust() {
+    #expect(facts(trustLaunch() + [trustClosed(5)]).exitedAtTrust)
+  }
+
+  @Test func anOpenTrustCardIsNotAnExit() {
+    #expect(!facts(trustLaunch()).exitedAtTrust)
+  }
+
+  /// The deny and `endTurn` handling of `answered` is for tool prompts. A
+  /// turn that runs, which a trust card never has in practice, shows
+  /// whether the answer touched it.
+  @Test(arguments: [
+    ["card": 5, "behavior": "deny"] as [String: JSON], ["card": 5, "behavior": "deny", "interrupted": true],
+    ["card": 5, "behavior": "allow"], ["card": 5, "behavior": "deny", "message": "no"],
+  ])
+  func answeringATrustCardLeavesTheTurnAlone(_ answer: [String: JSON]) {
+    let make = tool("Bash", ["command": "make"], id: "m1")
+    let f = facts(
+      [event("UserPromptSubmit", 0, ["prompt": "go"]), event("PreToolUse", 1, make)] + [trustDialog()]
+        + [event("answered", 4, answer)])
+
+    #expect(f.cards.isEmpty)
+    #expect(f.turnRunning)
+    #expect(f.runningTool?.id == "m1")
+  }
+
+  @Test func answeringATrustCardLeavesAnOpenPermissionAlone() {
+    let f = facts(
+      permissionTurn() + [trustDialog(id: 7, t: 3)] + [event("answered", 4, ["card": 7, "behavior": "deny"])])
+
+    #expect(f.cards.map(\.id) == [3])
+    #expect(f.openPermission != nil)
+    #expect(f.turnRunning)
+  }
+
+  @Test func theTrustCardSurvivesARestart() {
+    var replay = SessionReplay.replaying(permissionTurn() + trustLaunch(), session: session())
+
+    replay.restarted()
+
+    #expect(replay.facts.trustCard != nil)
+    #expect(replay.facts.trustCard?.hookClosed == false)
+  }
+
+  @Test func aTrustCardIsNotFindable() {
+    let card = trustCard()
+
+    #expect(!card.findable)
+    #expect(!DialogWatch.watches(card))
+  }
+
+  @Test func aTrustCardOffersNoAutoMode() {
+    #expect(!trustCard().offers(.autoMode))
+  }
+
+  @Test func aTrustCardSurvivesEncoding() throws {
+    let card = trustCard()
+
+    #expect(try JSONCoding.decode(Card.self, from: try JSONCoding.encode(card)) == card)
+  }
+}
+
+@Suite struct AlwaysAllowCards {
+  @Test func aPermissionRequestKeepsItsSuggestions() throws {
+    let suggestions = try #require(try eventFixture("write-restart")["permission_suggestions"])
+
+    #expect(try writeRestartCard(restarted: false).permissionSuggestions == suggestions)
+  }
+
+  @Test func aRestartKeepsTheSuggestions() throws {
+    let held = try writeRestartCard(restarted: false)
+
+    #expect(try writeRestartCard().permissionSuggestions == held.permissionSuggestions)
+  }
+
+  @Test func aRequestWithoutSuggestionsLeavesThemNil() {
+    #expect(facts(permissionTurn()).cards[0].permissionSuggestions == nil)
+  }
+
+  @Test func aCardWithSuggestionsSurvivesEncoding() throws {
+    let card = try writeRestartCard(restarted: false)
+
+    #expect(try JSONCoding.decode(Card.self, from: try JSONCoding.encode(card)) == card)
+  }
+
+  /// An sbd from before the field sends cards without it.
+  @Test func aCardWithoutTheSuggestionsKeyDecodes() throws {
+    let card = try writeRestartCard(restarted: false)
+    var fields = try #require(JSON.parse(try JSONCoding.encode(card))?.object)
+    try #require(fields["permissionSuggestions"] != nil)
+    fields["permissionSuggestions"] = nil
+    var expected = card
+    expected.permissionSuggestions = nil
+
+    let decoded = try JSONCoding.decode(Card.self, from: JSON.object(fields).text)
+
+    #expect(decoded == expected)
+  }
+}
+
+/// The events that end a turn, plus sbd's own `idle`. None of them closes an `mcp` card.
+let mcpCardSurvivors = turnEnds + [event("idle", 4)]
+
+@Suite struct MCPCards {
+  @Test func anMCPRequestEventOpensAnMCPCard() throws {
+    let cards = facts([mcpRequestEvent()]).cards
+
+    let card = try #require(cards.first)
+    #expect(cards.count == 1)
+    #expect(card.id == 9)
+    #expect(card.session == "s1")
+    #expect(card.kind == .mcp)
+    #expect(card.mcpRequest == MCPServerRequest(servers: ["grafana"], reason: "Read the deploy dashboards."))
+  }
+
+  @Test(arguments: ["allowed", "denied"]) func mcpDecidedClosesItsCard(_ decision: String) {
+    #expect(facts([mcpRequestEvent(), mcpDecidedEvent(9, decision)]).cards.isEmpty)
+  }
+
+  @Test func mcpDecidedForAnotherCardLeavesTheCard() {
+    #expect(facts([mcpRequestEvent(), mcpDecidedEvent(99, "allowed")]).cards.map(\.id) == [9])
+  }
+
+  @Test func mcpDecidedClosesOnlyItsOwnCard() {
+    let f = facts([mcpRequestEvent(id: 9), mcpRequestEvent(id: 11, t: 12), mcpDecidedEvent(9, "denied")])
+
+    #expect(f.cards.map(\.id) == [11])
+  }
+
+  /// A `send_decided` that names the card is not the decision that closes it.
+  @Test func anotherKindOfDecisionLeavesTheCard() {
+    let f = facts([mcpRequestEvent(), sendDecided(9, "sent")])
+
+    #expect(f.cards.map(\.id) == [9])
+  }
+
+  /// An `mcp_decided` that names a send card is not the decision that closes it.
+  @Test func anMCPDecisionLeavesAnotherKindOfCard() {
+    let f = facts([sendPending(), mcpDecidedEvent(7, "allowed")])
+
+    #expect(f.cards.map(\.id) == [7])
+  }
+
+  @Test(arguments: mcpCardSurvivors) func anMCPCardSurvivesTheEndOfTheTurn(_ end: Event) {
+    let f = facts([event("UserPromptSubmit", 0, ["prompt": "go"]), mcpRequestEvent(), end])
+
+    #expect(f.cards.map(\.id) == [9])
+  }
+
+  @Test(
+    arguments: ["PostToolUse", "PostToolUseFailure"],
+    [
+      tool("request_mcp_server", [:]),
+      tool("mcp__switchboard__request_mcp_server", ["names": ["grafana"], "reason": "Read the deploy dashboards."]),
+    ])
+  func anMCPCardSurvivesItsToolCallFinishing(_ kind: String, _ call: [String: JSON]) {
+    let f = facts([mcpRequestEvent(), event(kind, 11, call)])
+
+    #expect(f.cards.map(\.id) == [9])
+  }
+
+  @Test func theEndOfTheTurnRemovesAPermissionCardAndKeepsAnMCPCard() {
+    let f = facts(permissionTurn() + [mcpRequestEvent(), event("Stop", 11, ["last_assistant_message": "ok"])])
+
+    #expect(f.cards.map(\.kind) == [.mcp])
+  }
+
+  @Test func theNextSessionStartKeepsAnMCPCard() {
+    let f = facts([mcpRequestEvent(), event("SessionStart", 11)])
+
+    #expect(f.cards.map(\.id) == [9])
+  }
+
+  /// The held requests end with sbd, but a request waits in the event log.
+  @Test func aRestartOfSbdKeepsAnMCPCard() {
+    var replay = SessionReplay.replaying(fetchTurn() + [mcpRequestEvent()], session: session())
+
+    replay.restarted()
+
+    #expect(replay.facts.cards.map(\.id) == [9])
+    #expect(replay.facts.cards.first?.hookClosed == false)
+  }
+
+  @Test func replayingTheLogRebuildsAnOpenCard() {
+    let replay = SessionReplay.replaying([mcpRequestEvent(), event("Stop", 11)], session: session())
+
+    #expect(replay.facts.cards.map(\.kind) == [.mcp])
+  }
+
+  @Test func replayingTheLogWithTheDecisionLeavesNoCard() {
+    let replay = SessionReplay.replaying(
+      [mcpRequestEvent(), event("Stop", 11), mcpDecidedEvent(9, "allowed", servers: ["grafana"])], session: session())
+
+    #expect(replay.facts.cards.isEmpty)
+  }
+
+  @Test func anMCPCardOutlivesTheTurn() {
+    #expect(mcpCard().outlivesTurn)
+  }
+
+  @Test func anMCPCardIsNotFindable() {
+    let card = mcpCard()
+
+    #expect(!card.findable)
+    #expect(!DialogWatch.watches(card))
+  }
+
+  @Test(arguments: AllowExtra.allCases) func anMCPCardOffersNoExtra(_ extra: AllowExtra) {
+    #expect(!mcpCard().offers(extra))
+  }
+
+  @Test func anOpenMCPCardNeedsYouWithItsSummary() {
+    let f = facts([event("UserPromptSubmit", 0, ["prompt": "go"]), mcpRequestEvent(), event("Stop", 11)])
+
+    let verdict = Attention.evaluate(session(), f, now: 12)
+
+    #expect(verdict.state == .needsYou)
+    #expect(verdict.reason == "add grafana to this conversation")
+  }
+
+  @Test func theReasonOfAnAllRequestSaysEveryServer() {
+    let f = facts([event("UserPromptSubmit", 0, ["prompt": "go"]), mcpRequestEvent(nil), event("Stop", 11)])
+
+    #expect(Attention.evaluate(session(), f, now: 12).reason == "load every MCP server in this conversation")
+  }
+
+  @Test func theReasonLeavesOnceTheCardCloses() {
+    let f = facts([
+      event("UserPromptSubmit", 0, ["prompt": "go"]), mcpRequestEvent(), event("Stop", 11),
+      mcpDecidedEvent(9, "denied"),
+    ])
+
+    #expect(Attention.evaluate(session(), f, now: 22).reason != "add grafana to this conversation")
+  }
+
+  @Test func anMCPCardIsAnApprovalWithAllowRecommendedAndDeny() {
+    let f = facts([event("UserPromptSubmit", 0, ["prompt": "go"]), mcpRequestEvent(), event("Stop", 11)])
+
+    let triage = item(f, now: 12)
+
+    #expect(triage?.source == .card)
+    #expect(triage?.kind == .approval)
+    #expect(triage?.ref == "card:9")
+    #expect(triage?.options.map(\.label) == ["Allow", "Deny"])
+    #expect(triage?.options.map(\.action) == [.allow, .deny])
+    #expect(triage?.options.first?.recommended == true)
   }
 }

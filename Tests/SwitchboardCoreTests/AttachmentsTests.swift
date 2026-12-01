@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Testing
+import os
 
 @testable import SwitchboardCore
 
@@ -87,6 +88,29 @@ func scratchFolder() throws -> String {
 
   @Test func limitsAnImageTo20MB() {
     #expect(Attachments.limit == 20 * 1024 * 1024)
+  }
+
+  @Test func limitsAMessageTo20ImagesAnd100MB() {
+    #expect(Attachments.countLimit == 20)
+    #expect(Attachments.totalLimit == 100 * 1024 * 1024)
+  }
+}
+
+@Suite struct AttachmentsMessageLimitTests {
+  @Test func acceptsAMessageAtBothLimits() throws {
+    try Attachments.checkMessage(count: Attachments.countLimit, total: Attachments.totalLimit)
+  }
+
+  @Test func refusesOneImageOverTheCountLimit() {
+    #expect(
+      refusal { try Attachments.checkMessage(count: Attachments.countLimit + 1, total: 0) }
+        == "a message can carry at most 20 images.")
+  }
+
+  @Test func refusesOneByteOverTheTotalLimit() {
+    #expect(
+      refusal { try Attachments.checkMessage(count: 2, total: Attachments.totalLimit + 1) }
+        == "a message's images can total at most 100 MB.")
   }
 }
 
@@ -209,10 +233,11 @@ func scratchFolder() throws -> String {
     let path = "\(dir)/pipe.png"
     #expect(mkfifo(path, 0o600) == 0)
     let finished = DispatchSemaphore(value: 0)
-    let result = Locked<String?>(nil)
+    let result = OSAllocatedUnfairLock<String?>(initialState: nil)
 
     DispatchQueue(label: "refusesAFIFOWithoutBlocking").async {
-      result.value = refusal { try Attachments.read(path: path) } ?? "read returned data"
+      let refused = refusal { try Attachments.read(path: path) } ?? "read returned data"
+      result.withLock { $0 = refused }
       finished.signal()
     }
     let returned = finished.wait(timeout: .now() + 5) == .success
@@ -224,7 +249,8 @@ func scratchFolder() throws -> String {
     }
 
     #expect(returned)
-    #expect(result.value != nil && result.value != "read returned data")
+    let refused = result.withLock { $0 }
+    #expect(refused != nil && refused != "read returned data")
   }
 
   @Test func refusesAFileOverTheLimitBeforeReadingIt() throws {
@@ -239,6 +265,18 @@ func scratchFolder() throws -> String {
     #expect(refusal { try Attachments.read(path: path) } == "big.png is larger than 20 MB.")
   }
 
+  @Test func readRefusesAFileLargerThanTheRoomLeftBeforeReadingIt() throws {
+    let dir = try scratchFolder()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let path = "\(dir)/big.png"
+    try Data(count: 1000).write(to: URL(fileURLWithPath: path))
+
+    // A read file would fail as "isn't an image", so this error shows the content was never read.
+    #expect(
+      refusal { try Attachments.read(path: path, remaining: 999) } == "a message's images can total at most 100 MB.")
+    #expect(refusal { try Attachments.read(path: path, remaining: 1000) }?.contains("isn't an image") == true)
+  }
+
   @Test func readsAFileOfExactlyTheLimit() throws {
     let dir = try scratchFolder()
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -249,17 +287,6 @@ func scratchFolder() throws -> String {
     try handle.close()
 
     #expect(try Attachments.read(path: path).count == Attachments.limit)
-  }
-}
-
-/// A value that two threads share.
-final class Locked<T>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var stored: T
-  init(_ value: T) { stored = value }
-  var value: T {
-    get { lock.withLock { stored } }
-    set { lock.withLock { stored = newValue } }
   }
 }
 

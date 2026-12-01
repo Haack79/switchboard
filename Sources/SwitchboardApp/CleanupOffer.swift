@@ -54,11 +54,7 @@ struct CleanupNote: View {
 
   var body: some View {
     if let note = CleanupOffer.blockedNote(session) {
-      Label(note, systemImage: "exclamationmark.triangle")
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .lineLimit(2)
-        .help(note)
+      CaptionNote(text: note, icon: "exclamationmark.triangle", style: .secondary)
     }
   }
 }

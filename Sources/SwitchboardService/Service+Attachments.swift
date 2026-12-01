@@ -7,7 +7,7 @@ extension Service {
   /// the state queue. Each image arrives as its bytes, because sbd can't read
   /// the folders that macOS protects, such as ~/Desktop, where screenshots
   /// land. A refused send queues nothing, so it deletes the copies.
-  func sendWithImages(_ request: Request, hookGone: @escaping () -> Bool) throws -> Response {
+  func sendWithImages(_ request: Request, hookGone: @escaping @Sendable () -> Bool) throws -> Response {
     let (send, saved) = try savingImages(request)
     let response = handle(send, hookGone: hookGone)
     if !response.ok { for path in saved { try? FileManager.default.removeItem(atPath: path) } }
@@ -17,14 +17,24 @@ extension Service {
   /// The plain `send` and the paths of the copies. It keeps nothing when it
   /// refuses one image.
   private func savingImages(_ request: Request) throws -> (send: Request, saved: [String]) {
-    let id = try queue.sync { try lookup(request.args) }
+    let id = try queue.sync {
+      let id = try lookup(request.args)
+      if let host = entries[id]?.session.host {
+        throw APIError("images can't reach a session on a host yet, and \(id) is on \(host)")
+      }
+      return id
+    }
     guard let images = request.args["images"]?.array, !images.isEmpty else {
       throw APIError("send needs images when it names them")
     }
+    var total = 0
+    try Attachments.checkMessage(count: images.count, total: 0)
     let files = try images.map { image -> (name: String, data: Data) in
       guard let name = image["name"]?.string, let encoded = image["data"]?.string,
         let data = Data(base64Encoded: encoded)
       else { throw APIError("each image needs a name and base64 data") }
+      total += data.count
+      try Attachments.checkMessage(count: images.count, total: total)
       let kind = try Attachments.validate(name: name, data: data)
       if kind == .heic { return (Self.attachmentName(name, ext: "png"), try Attachments.png(fromHEIC: data)) }
       return (Self.attachmentName(name, ext: kind.fileExtension), data)

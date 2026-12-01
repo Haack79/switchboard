@@ -2,18 +2,16 @@ import SwiftUI
 import SwitchboardCore
 
 extension SessionSummary {
-  /// Whether the user can acknowledge the session's item, or undo that.
-  var canAcknowledge: Bool { acknowledged == true || AttentionState.inbox.contains(state) }
-
   /// The title of the button or menu item that acknowledges the item or undoes that.
   var acknowledgeTitle: String { acknowledged == true ? "Undo Acknowledge" : "Acknowledge" }
 
   /// Whether the session's item only tells the user something: it needs
-  /// you, no card or dialog waits for an answer, and it offers no option.
-  /// An item with options has its own primary button.
+  /// you, no card or dialog waits for an answer, and it offers no option
+  /// and no decisions to step through. An item with options has its own
+  /// primary button, and the step view's Next and Submit take ⇧⌘Return.
   var isInformational: Bool {
     guard state == .needsYou, cards.isEmpty, !openPrompt, let item = triage else { return false }
-    return item.options.isEmpty
+    return item.options.isEmpty && !item.hasDecisionList
   }
 }
 
@@ -47,7 +45,7 @@ struct AcknowledgeButton: View {
       }
     }
     .disabled(model.acknowledging.contains(session.id))
-    .help(undo ? Self.detail(undo: true) : "\(Self.detail(undo: false)) (⇧⌘A)")
+    .help(undo ? Self.detail(undo: true) : AppShortcut.acknowledge.help(Self.detail(undo: false)))
     .primaryShortcut(primary)
     if boxed { button.buttonStyle(OptionCardStyle(prominent: primary)) } else { button.buttonStyle(.bordered) }
   }

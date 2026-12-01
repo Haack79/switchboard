@@ -1,5 +1,6 @@
 import AppKit
 import SwiftTerm
+import SwitchboardCore
 
 /// The colors of a SwiftTerm pane in one appearance. The initializer resolves the system colors to fixed
 /// sRGB values. SwiftTerm copies the foreground and background into the terminal as RGB when the view sets
@@ -26,6 +27,7 @@ struct TerminalTheme {
     scheme = isDark ? .dark : .light
   }
 
+  @MainActor
   func apply(to view: TerminalView) {
     view.nativeForegroundColor = foreground
     view.nativeBackgroundColor = background
@@ -56,8 +58,47 @@ struct TerminalTheme {
   }
 }
 
-/// A SwiftTerm view that recolors itself when the app or system switches between light and dark.
+/// A SwiftTerm view that recolors itself when the app or system switches between light and dark. With
+/// `newlineOnShiftReturn` set, Shift+Return sends ESC CR instead of CR.
 final class ThemedTerminalView: LocalProcessTerminalView {
+  /// Shift+Return sends `TerminalReturnKey.newline` instead of CR.
+  var newlineOnShiftReturn = false
+
+  /// Receives a clicked `switchboard:` link. The app focuses the session itself, so the click does not depend on
+  /// Launch Services delivering the URL back to this process.
+  @MainActor var openSessionLink: (URL) -> Void = { LinkInbox.shared.receive($0) }
+
+  /// The session link a clicked `link` names, with the scheme in lowercase, or nil for any other link.
+  static func sessionLinkURL(_ link: String) -> URL? {
+    guard var parts = URLComponents(string: link), parts.scheme?.lowercased() == SessionLink.scheme else {
+      return nil
+    }
+    parts.scheme = SessionLink.scheme
+    return parts.url
+  }
+
+  override func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+    if let url = Self.sessionLinkURL(link) {
+      openSessionLink(url)
+    } else {
+      super.requestOpenLink(source: source, link: link, params: params)
+    }
+  }
+
+  // SwiftTerm's keyDown is not open. Without the kitty keyboard protocol, it passes Return to
+  // interpretKeyEvents, which it does not override. Its doCommand then sends CR.
+  override func interpretKeyEvents(_ eventArray: [NSEvent]) {
+    if newlineOnShiftReturn, let event = eventArray.first, eventArray.count == 1, event.type == .keyDown,
+      TerminalReturnKey.sendsNewline(
+        keyCode: event.keyCode, modifiers: event.modifierFlags, composing: hasMarkedText(),
+        kittyKeyboard: !keyboardEnhancementFlags.isEmpty)
+    {
+      send(TerminalReturnKey.newline)
+      return
+    }
+    super.interpretKeyEvents(eventArray)
+  }
+
   override init(frame: CGRect) {
     super.init(frame: frame)
     TerminalTheme(appearance: effectiveAppearance).apply(to: self)

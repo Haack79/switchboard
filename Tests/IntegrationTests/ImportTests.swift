@@ -255,8 +255,27 @@ private func reasons(_ result: ImportResult) -> [String: String] {
     #expect(try sbd.sb("send", s.id, "run them") == "resumed\n")
     try sbd.waitFor(s.id, "the resumed turn's reply") { $0.lastReply == "Done: run them" }
     let resume = try #require(sbd.stubCalls().last { !$0.args.hasPrefix("agents") })
-    #expect(resume.args == "--resume \(id) --settings \(sbd.home.claudeSettings) -- run them")
+    #expect(resume.args == "--resume \(id) --settings \(sbd.home.claudeSettings(s.id)) -- run them")
     #expect(resume.account == sbd.account("A"))
+  }
+
+  @Test func importsAWorktreeSessionWithItsCheckoutAndRepositoryAndNoRepo() throws {
+    let sbd = try Instance(accounts: ["A"])
+    let repo = try sbd.makeRepo("docket", origin: "git@github.com:acme/docket.git")
+    let tree = try sbd.addWorktree(repo, "haacked/parser")
+    let id = newId()
+    try sbd.writeAgents("A", [agent(id, cwd: tree, name: "parser-work", job: "0badf00d")])
+    let imported = try #require(try sbd.client.importSessions([id]).imported.first)
+
+    let s = try sbd.waitFor(imported.id, "the checkout and repository") { $0.checkout != nil && $0.repository != nil }
+
+    #expect(s.checkout == real(repo))
+    #expect(s.repository == "acme/docket")
+    #expect(s.repo == nil)
+    let removal = try sbd.run(["rm", s.id, "--worktree"])
+    #expect(removal.status != 0)
+    #expect(removal.stderr.contains("sbd didn't make a worktree for it"))
+    #expect(FileManager.default.fileExists(atPath: tree))
   }
 
   @Test func startsAnImportedSessionThatHasNoTranscriptWithItsId() throws {
@@ -268,7 +287,7 @@ private func reasons(_ result: ImportResult) -> [String: String] {
     #expect(try sbd.sb("send", s.id, "begin") == "resumed\n")
     try sbd.waitFor(s.id, "the first turn's reply") { $0.lastReply == "Done: begin" }
     let start = try #require(sbd.stubCalls().last { !$0.args.hasPrefix("agents") })
-    #expect(start.args == "--session-id \(id) --settings \(sbd.home.claudeSettings) -- begin")
+    #expect(start.args == "--session-id \(id) --settings \(sbd.home.claudeSettings(s.id)) -- begin")
   }
 
   @Test func anImportedSessionStartsInAutoModeWhenTheSettingIsOn() throws {
@@ -502,6 +521,28 @@ private func reasons(_ result: ImportResult) -> [String: String] {
     #expect(withTask.isRunning)
   }
 
+  /// sbd refuses a claude titled with the operator's name before it stops any claude. `--name` imports it.
+  @Test func stopLeavesAClaudeTitledWithTheOperatorsNameRunningUntilItIsImportedWithAnotherName() throws {
+    let sbd = try Instance(accounts: ["A"])
+    let tree = try sbd.addWorktree(try sbd.makeRepo(), "haacked/op")
+    let claude = try stubClaude()
+    defer { if claude.isRunning { claude.terminate() } }
+    let id = newId()
+    try sbd.writeAgents(
+      "A", [agent(id, cwd: tree, name: Manager.operatorName, pid: Int(claude.processIdentifier), status: "idle")])
+
+    let refused = try sbd.client.importSessions([id], stop: [id])
+
+    #expect(refused.imported.isEmpty)
+    #expect(reasons(refused)[id]?.contains("belongs to the background operator") == true)
+    #expect(claude.isRunning)
+
+    let imported = try sbd.client.importSessions([id], name: "notes", stop: [id])
+
+    #expect(imported.refused.isEmpty, "\(imported.refused)")
+    #expect(imported.imported.map(\.name) == ["notes"])
+  }
+
   @Test func stopRefusesWhenTmuxCannotTellWhetherSwitchboardOwnsTheClaude() throws {
     let sbd = try Instance(accounts: ["A"])
     let tree = try sbd.addWorktree(try sbd.makeRepo(), "haacked/tmux")
@@ -565,7 +606,8 @@ private func reasons(_ result: ImportResult) -> [String: String] {
     #expect(listed.count == 3 && listed.allSatisfy { !$0.running && $0.status == nil })
     let result = try sbd.client.importSessions(pids.map { "p\($0)" }, stop: pids.map { "p\($0)" })
     #expect(result.refused.isEmpty && result.imported.count == 3)
-    #expect(try sbd.client.call("ping") != nil)
+    #expect(Processes.exists(sbd.sbdPid))
+    _ = try sbd.client.call("ping")
   }
 
   @Test func stopImportsASessionThatTwoAccountsListWithOnePid() throws {
@@ -1032,7 +1074,7 @@ private func reasons(_ result: ImportResult) -> [String: String] {
     let tree = try sbd.addWorktree(try sbd.makeRepo("switchboard"), "haacked/one")
     let id = newId()
     try sbd.writeAgents("A", [agent(id, cwd: tree, name: "board-one", job: "00000001")])
-    try sbd.client.importSessions([id])
+    _ = try sbd.client.importSessions([id])
 
     let r = try sbd.run("import", "--repo", "switchboard")
 

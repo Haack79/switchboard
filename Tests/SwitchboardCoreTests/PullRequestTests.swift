@@ -107,6 +107,45 @@ func sampleVerdict(_ author: String, _ state: String, on commit: String? = nil) 
   func isPendingOnlyWhileAnOpenPRWillChange(_ pr: PullRequest, _ pending: Bool) {
     #expect(pr.isPending == pending)
   }
+
+  /// A `pr` event that an older sbd recorded has no `createdAt`.
+  @Test func prFromAnOlderSbdDecodesWithoutACreationTime() throws {
+    var object = try #require(try JSON(encoding: samplePR()).object)
+    object["createdAt"] = nil
+
+    let decoded = try JSONCoding.convert(JSON.object(object), to: PullRequest.self)
+
+    #expect(decoded.createdAt == nil)
+  }
+
+  @Test func createdAtSurvivesAnEventRoundTrip() throws {
+    var original = samplePR()
+    original.createdAt = "2026-10-20T08:00:00Z"
+
+    let decoded = try JSONCoding.convert(try JSON(encoding: original), to: PullRequest.self)
+
+    #expect(decoded.createdAt == "2026-10-20T08:00:00Z")
+  }
+}
+
+@Suite struct StateAccessors {
+  @Test(
+    arguments: [
+      ("SUCCESS", true), ("FAILURE", false), ("ERROR", false), ("PENDING", false), ("EXPECTED", false),
+      ("SOMETHING_NEW", false), (nil, false),
+    ] as [(String?, Bool)])
+  func checksPassedOnlyOnSuccess(_ checks: String?, _ passed: Bool) {
+    #expect(samplePR(checks: checks).checksPassed == passed)
+  }
+
+  @Test(arguments: ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING", "SOMETHING_NEW"])
+  func reviewAccessorsMatchOnlyTheirOwnState(_ state: String) {
+    let review = sampleVerdict("alice", state)
+
+    #expect(review.isApproval == (state == "APPROVED"))
+    #expect(review.requestsChanges == (state == "CHANGES_REQUESTED"))
+    #expect(review.isPending == (state == "PENDING"))
+  }
 }
 
 @Suite struct PullRequestNeedsReview {
@@ -142,5 +181,116 @@ func sampleVerdict(_ author: String, _ state: String, on commit: String? = nil) 
     let decoded = try JSONCoding.convert(try JSON(encoding: original), to: PullRequest.self)
 
     #expect(decoded.reviewDecisionRead == true)
+  }
+}
+
+@Suite struct PRSummaryQueueWords {
+  @Test(arguments: [
+    (TrunkQueueState.submitted, "Submitted"),
+    (.pending, "Waiting"),
+    (.testing, "Testing"),
+    (.passed, "Passed"),
+    (.failing, "Failing"),
+    (.queued, "Queued"),
+    (.removed, "Removed"),
+  ])
+  func namesEachTrunkState(_ queue: TrunkQueueState, _ word: String) {
+    #expect(PRSummary(samplePR(reviewDecision: .approved, queue: queue)).queueWord == word)
+  }
+
+  @Test(arguments: [TrunkQueueState.unknown, .merged])
+  func namesNoTrunkStateThatHoldsNothing(_ queue: TrunkQueueState) {
+    #expect(PRSummary(samplePR(queue: queue)).queueWord == nil)
+  }
+
+  @Test(arguments: [nil, TrunkQueueState.unknown])
+  func namesGitHubsMergeQueue(_ queue: TrunkQueueState?) {
+    var pr = samplePR(reviewDecision: .approved, queue: queue)
+    pr.inMergeQueue = true
+
+    #expect(PRSummary(pr).queueWord == "Queued")
+    #expect(PRSummary(pr).line == "#42 Approved, in the merge queue")
+  }
+
+  @Test(arguments: [
+    samplePR(state: .merged, queue: .testing), samplePR(state: .closed, queue: .removed),
+    samplePR(draft: true, queue: .submitted),
+    {
+      var pr = samplePR(draft: true)
+      pr.inMergeQueue = true
+      return pr
+    }(),
+  ])
+  func namesNoQueueOnATileForAPRThatCannotBeQueued(_ pr: PullRequest) {
+    #expect(PRSummary(pr).queueWord == nil)
+  }
+
+  @Test func keepsTrunksLastStateInTheLineOfAClosedPR() {
+    var pr = samplePR(state: .closed, queue: .removed)
+    pr.queueLabel = "Cancelled"
+
+    #expect(PRSummary(pr).line == "#42 Closed, Trunk cancelled")
+  }
+
+  @Test func prefersTrunksOwnLabelInThePhrase() {
+    var pr = samplePR(reviewDecision: .approved, queue: .removed)
+    pr.queueLabel = "Cancelled"
+
+    #expect(PRSummary(pr).queueWord == "Removed")
+    #expect(PRSummary(pr).queuePhrase == "Trunk cancelled")
+    #expect(PRSummary(pr).line == "#42 Approved, Trunk cancelled")
+  }
+}
+
+// MARK: The rollup of a live read
+
+/// `ChecksRollup(contexts:)` reads the live head's `statusCheckRollup` and the base tip's check runs and combined
+/// status. GitHub's GraphQL answers in upper case and its REST API in lower case.
+@Suite struct LiveRollupTests {
+  static func run(_ status: String, _ conclusion: String? = nil) -> JSON {
+    ["status": .string(status), "conclusion": conclusion.map(JSON.string) ?? .null]
+  }
+
+  static func status(_ state: String) -> JSON { ["state": .string(state)] }
+
+  @Test func anEmptyListHasNoState() {
+    #expect(ChecksRollup(contexts: []) == nil)
+  }
+
+  @Test(arguments: ["SUCCESS", "NEUTRAL", "SKIPPED", "success", "neutral", "skipped"])
+  func aCompletedRunThatSucceededPasses(_ conclusion: String) {
+    #expect(ChecksRollup(contexts: [Self.run("COMPLETED", conclusion)]) == .passed)
+  }
+
+  @Test(arguments: [
+    "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "failure", "timed_out", "",
+  ])
+  func aCompletedRunThatDidNotSucceedFails(_ conclusion: String) {
+    #expect(ChecksRollup(contexts: [Self.run("COMPLETED", conclusion)]) == .failed)
+  }
+
+  @Test(arguments: ["IN_PROGRESS", "QUEUED", "in_progress", "queued"])
+  func anUnfinishedRunRuns(_ status: String) {
+    #expect(ChecksRollup(contexts: [Self.run(status)]) == .running)
+  }
+
+  @Test(arguments: ["error", "failure", "ERROR", "FAILURE", "something-new"])
+  func aStatusThatFailedOrIsUnknownFails(_ state: String) {
+    #expect(ChecksRollup(contexts: [Self.status(state)]) == .failed)
+  }
+
+  @Test(arguments: ["pending", "PENDING", "expected"])
+  func aPendingStatusRuns(_ state: String) {
+    #expect(ChecksRollup(contexts: [Self.status(state)]) == .running)
+  }
+
+  @Test func oneFailureFailsAListThatAlsoRuns() {
+    let contexts = [Self.run("IN_PROGRESS"), Self.run("COMPLETED", "SUCCESS"), Self.status("failure")]
+    #expect(ChecksRollup(contexts: contexts) == .failed)
+  }
+
+  @Test func oneRunningCheckRunsAListThatOtherwisePasses() {
+    let contexts = [Self.run("COMPLETED", "SUCCESS"), Self.status("pending")]
+    #expect(ChecksRollup(contexts: contexts) == .running)
   }
 }

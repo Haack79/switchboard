@@ -40,6 +40,9 @@ public struct Review: Codable, Equatable, Sendable {
   public var commit: String?
   /// True when a GitHub App wrote the review. nil for a person.
   public var bot: Bool?
+  /// The teams, as `org/team`, that the reviewer approved on behalf of. nil
+  /// until sbd reads them.
+  public var teams: [String]?
 
   public init(
     author: String, state: String, submittedAt: String? = nil, commit: String? = nil, bot: Bool? = nil
@@ -50,6 +53,11 @@ public struct Review: Codable, Equatable, Sendable {
     self.commit = commit
     self.bot = bot
   }
+
+  public var isApproval: Bool { state == "APPROVED" }
+  public var requestsChanges: Bool { state == "CHANGES_REQUESTED" }
+  /// Whether the review is the viewer's own draft, which nobody else sees.
+  public var isPending: Bool { state == "PENDING" }
 }
 
 /// A comment on a PR. A status response carries no body. The poller reads
@@ -138,7 +146,11 @@ public struct PullRequest: Codable, Equatable, Sendable {
   public var depot: DepotRun?
   /// The PRs that the body's `Depends on` lines name. The poller keeps these
   /// and not the body. nil in events that an older sbd recorded.
-  public var dependsOn: [PRRef]?
+  public var dependsOn: [DependencyRef]?
+  /// The issues that the body's closing keywords name. The poller keeps
+  /// these and not the body. nil when the body names none, and in events
+  /// that an older sbd recorded.
+  public var closesIssues: [IssueRef]?
   /// Whether the base repository's default branch has a `.trunk` folder,
   /// which a repository that merges through Trunk's queue keeps. nil when the
   /// poll did not read it, as in events that an older sbd recorded.
@@ -149,6 +161,24 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// Whether the PR is in GitHub's merge queue. nil when the poll did not
   /// read it.
   public var inMergeQueue: Bool?
+  /// The PR author's login. nil when the poll did not read it.
+  public var author: String?
+  /// When the PR was opened, as GitHub sends it. nil when the poll did not read it, as in events that an older sbd
+  /// recorded.
+  public var createdAt: String?
+  /// The number of commits on the PR. nil when the poll did not read it.
+  public var commitCount: Int?
+  /// The code owner groups that the changed files need. nil when the base
+  /// branch requires no code owner review. Also nil when sbd cannot tell.
+  public var codeOwners: CodeOwnerRequirement?
+  /// The users and teams that GitHub asked to review as code owners, as
+  /// `@login` or `@org/team`. nil when the poll did not read every request.
+  public var codeOwnerRequests: [String]?
+  /// The size, review threads, and description that the merge card shows.
+  /// The poller sets them, like `codeOwners`, from a read at the current head
+  /// commit. It reads them while the PR is at a merge decision or while a
+  /// review nudge can quote them.
+  public var mergeDetails: MergeDetails?
 
   public init(
     id: String, number: Int, url: String, repo: String, title: String = "", state: PRState = .open,
@@ -156,8 +186,10 @@ public struct PullRequest: Codable, Equatable, Sendable {
     defaultBranch: String? = "main", mergeable: Mergeable? = .mergeable, reviewDecision: ReviewDecision? = nil,
     verdicts: [Review] = [], reviews: [Review] = [], labels: [String] = [], checks: String? = nil,
     mergedBase: Int? = nil, mergedAt: String? = nil, closedAt: String? = nil, queue: TrunkQueueState? = nil,
-    reviewRequests: [String]? = nil, mergeCommit: String? = nil, depot: DepotRun? = nil, dependsOn: [PRRef]? = nil,
-    trunkConfig: Bool? = nil, reviewDecisionRead: Bool? = nil, mergeQueue: Bool? = nil, inMergeQueue: Bool? = nil
+    reviewRequests: [String]? = nil, mergeCommit: String? = nil, depot: DepotRun? = nil,
+    dependsOn: [DependencyRef]? = nil,
+    trunkConfig: Bool? = nil, reviewDecisionRead: Bool? = nil, mergeQueue: Bool? = nil, inMergeQueue: Bool? = nil,
+    author: String? = nil, codeOwnerRequests: [String]? = nil, closesIssues: [IssueRef]? = nil
   ) {
     self.id = id
     self.number = number
@@ -188,6 +220,9 @@ public struct PullRequest: Codable, Equatable, Sendable {
     self.reviewDecisionRead = reviewDecisionRead
     self.mergeQueue = mergeQueue
     self.inMergeQueue = inMergeQueue
+    self.author = author
+    self.codeOwnerRequests = codeOwnerRequests
+    self.closesIssues = closesIssues
   }
 
   /// The PR's `git pr` words. The review decision picks them, or the
@@ -222,7 +257,8 @@ public struct PullRequest: Codable, Equatable, Sendable {
   }
 
   /// Whether the head commit's checks ended in failure or error.
-  public var checksFailed: Bool { checks == "FAILURE" || checks == "ERROR" }
+  public var checksFailed: Bool { ChecksRollup(checks) == .failed }
+  public var checksPassed: Bool { ChecksRollup(checks) == .passed }
 
   /// Whether the PR is open, not a draft, and approved.
   public var isApproved: Bool { status == .approved }
@@ -240,16 +276,69 @@ public struct PullRequest: Codable, Equatable, Sendable {
     return reviewDecision == .approved || (reviewRequests?.isEmpty ?? true)
   }
 
-  /// When the newest approval was submitted.
-  public var approvedAt: String? {
-    verdicts.filter { $0.state == "APPROVED" }.compactMap(\.submittedAt).max()
+  /// When the PR merged or closed, in ms, or nil while it is open or when GitHub gave no time.
+  public var endedAt: Int64? {
+    switch state {
+    case .merged: mergedAt.flatMap(Transcript.milliseconds)
+    case .closed: closedAt.flatMap(Transcript.milliseconds)
+    case .open: nil
+    }
   }
 
-  public var approvers: [String] { verdicts.filter { $0.state == "APPROVED" }.map(\.author).sorted() }
+  /// When the newest approval was submitted.
+  public var approvedAt: String? {
+    verdicts.filter(\.isApproval).compactMap(\.submittedAt).max()
+  }
+
+  public var approvers: [String] { verdicts.filter(\.isApproval).map(\.author).sorted() }
+
+  /// "changes requested by X and Y", or "changes requested" when GitHub's
+  /// decision requests changes that no verdict names. nil when nobody requests changes.
+  var changesRequestedLine: String? {
+    if !changesRequestedBy.isEmpty { return "changes requested by \(Attention.names(changesRequestedBy))" }
+    return reviewDecision == .changesRequested ? "changes requested" : nil
+  }
+
+  /// "CI failed", "conflicts with <base>", or the change request, whichever
+  /// comes first. nil when none of them holds the PR.
+  var holdLine: String? {
+    if ciFailed { return "CI failed" }
+    if mergeable == .conflicting { return "conflicts with \(base)" }
+    return changesRequestedLine
+  }
 
   /// The reviewers whose last verdict requests changes.
   public var changesRequestedBy: [String] {
-    verdicts.filter { $0.state == "CHANGES_REQUESTED" }.map(\.author).sorted()
+    verdicts.filter(\.requestsChanges).map(\.author).sorted()
+  }
+
+  /// The change requests that the author answered, or nil unless the PR
+  /// author replied after each requester's newest review and the PR would be
+  /// In review without the change requests. A bot's change request gives nil.
+  /// A reply is a review by the author, which is what a reply in a review
+  /// thread makes. A time that does not parse gives nil.
+  public var rereview: Rereview? {
+    let requested = changesRequestedBy
+    // A person's re-review does not clear a bot's change request.
+    guard let author = author?.lowercased(), !requested.isEmpty,
+      !verdicts.contains(where: { $0.requestsChanges && $0.bot == true })
+    else { return nil }
+    let requesters = Set(requested.map { $0.lowercased() })
+    var newest: [String: Int64] = [:]
+    for review in verdicts + reviews where !review.isPending {
+      let login = review.author.lowercased()
+      guard login == author || requesters.contains(login) else { continue }
+      guard let at = review.submittedAt.flatMap(Transcript.milliseconds) else { return nil }
+      newest[login] = max(newest[login] ?? at, at)
+    }
+    guard let repliedAt = newest[author], requesters.allSatisfy({ (newest[$0] ?? .max) < repliedAt }) else {
+      return nil
+    }
+    var answered = self
+    answered.verdicts.removeAll(where: \.requestsChanges)
+    if answered.reviewDecision == .changesRequested { answered.reviewDecision = .reviewRequired }
+    guard BoardColumn.prColumn(answered) == .inReview else { return nil }
+    return Rereview(reviewers: requested, repliedAt: repliedAt)
   }
 
   /// Whether something about the PR will change soon: its checks run, or
@@ -259,12 +348,66 @@ public struct PullRequest: Codable, Equatable, Sendable {
     state == .open && (checksRunning || mergeable == .unknown)
   }
 
+  /// Whether an open PR that is not a draft waits on a review: review does
+  /// not yet satisfy it. A PR whose review decision the poll did not read
+  /// awaits a review.
+  public var awaitsReview: Bool { ready && !reviewSatisfied }
+
+  /// Whether the PR polls at the pending rate. `needed` says whether an open wait or a queue needs the pending rate.
+  public func pollsAtPendingRate(needed: Bool) -> Bool { needed || isPending || awaitsReview }
+
   /// Whether the head commit's checks have not finished.
-  public var checksRunning: Bool { checks == "PENDING" || checks == "EXPECTED" }
+  public var checksRunning: Bool { ChecksRollup(checks) == .running }
+}
+
+/// What a commit's `statusCheckRollup.state` from GitHub says about its checks.
+public enum ChecksRollup: Equatable, Sendable {
+  case passed
+  case failed
+  case running
+
+  /// nil for a state that says none of these, and for no state.
+  public init?(_ state: String?) {
+    switch state {
+    case "SUCCESS"?: self = .passed
+    case "FAILURE"?, "ERROR"?: self = .failed
+    case "PENDING"?, "EXPECTED"?: self = .running
+    default: return nil
+    }
+  }
+
+  /// One state for a list of check runs and statuses: failed when any failed or has a state that `ChecksRollup`
+  /// does not know, running when any still runs, and passed when all passed. A check run carries `status` and
+  /// `conclusion`, and a status carries `state`. An empty list has no state.
+  public init?(contexts: [JSON]) {
+    guard !contexts.isEmpty else { return nil }
+    let states = contexts.map { c -> ChecksRollup in
+      if let state = c["state"]?.string?.uppercased() { return ChecksRollup(state) ?? .failed }
+      if c["status"]?.string?.uppercased() != "COMPLETED" { return .running }
+      let conclusion = c["conclusion"]?.string?.uppercased() ?? ""
+      return ["SUCCESS", "NEUTRAL", "SKIPPED"].contains(conclusion) ? .passed : .failed
+    }
+    self = states.contains(.failed) ? .failed : states.contains(.running) ? .running : .passed
+  }
+}
+
+/// The change requests that a PR's author answered.
+public struct Rereview: Codable, Equatable, Sendable {
+  /// The logins whose last verdict requests changes, sorted, without `@`.
+  public var reviewers: [String]
+  /// The author's newest reply, in milliseconds since the epoch.
+  public var repliedAt: Int64
+
+  public init(reviewers: [String], repliedAt: Int64) {
+    self.reviewers = reviewers
+    self.repliedAt = repliedAt
+  }
 }
 
 /// What `sb ls` and the GUI show of a session's PR. The app asks for every
 /// session each second, so the summary leaves out the reviews and labels.
+/// It carries the description's gist and the PR's size, which a review
+/// nudge quotes.
 public struct PRSummary: Codable, Equatable, Sendable {
   public var number: Int
   public var url: String
@@ -272,6 +415,10 @@ public struct PRSummary: Codable, Equatable, Sendable {
   public var title: String
   public var state: PRState
   public var status: PRStatus
+  /// The branch that the PR merges into.
+  public var base: String?
+  /// The PR's own branch. nil in a summary from before sbd recorded it.
+  public var head: String?
   public var checks: String?
   public var mergeable: Mergeable?
   public var queue: TrunkQueueState?
@@ -293,6 +440,21 @@ public struct PRSummary: Codable, Equatable, Sendable {
   /// How sbd merges the PR. sbd sets it from the session's facts, so a
   /// summary made from the PR alone leaves it nil.
   public var mergeMethod: MergeMethod?
+  /// nil when the PR has no known code owner requirement.
+  public var codeOwners: CodeOwnerStatus?
+  /// The description's first sentences. nil until sbd reads the PR's details.
+  public var gist: String?
+  /// Lines added and deleted. nil until sbd reads the PR's details.
+  public var additions: Int?
+  public var deletions: Int?
+  public var rereview: Rereview?
+  /// The number of commits on the PR. nil until sbd reads it.
+  public var commitCount: Int?
+  /// How sbd learns of the PR's changes: `events` when a source of PR changes covers it, else `polling`. nil when
+  /// sbd runs no source.
+  public var source: String?
+  /// The source as `sb get` and the session header print it after the PR's line, or "" without one.
+  public var sourceSuffix: String { source.map { " (\($0))" } ?? "" }
 
   public init(_ pr: PullRequest) {
     number = pr.number
@@ -301,6 +463,8 @@ public struct PRSummary: Codable, Equatable, Sendable {
     title = pr.title
     state = pr.state
     status = pr.status
+    base = pr.base
+    head = pr.head.isEmpty ? nil : pr.head
     checks = pr.checks
     mergeable = pr.mergeable
     queue = pr.queue
@@ -312,21 +476,52 @@ public struct PRSummary: Codable, Equatable, Sendable {
     approvers = pr.approvers
     approvedAt = pr.approvedAt
     inMergeQueue = pr.inMergeQueue
+    codeOwners = CodeOwnerStatus(pr)
+    gist = pr.mergeDetails?.gist
+    additions = pr.mergeDetails?.additions
+    deletions = pr.mergeDetails?.deletions
+    rereview = pr.rereview
+    commitCount = pr.commitCount
+  }
+
+  /// The PR's branch when it differs from `branch`, the folder's branch.
+  public func otherBranch(than branch: String?) -> String? {
+    guard let head, let branch, head != branch else { return nil }
+    return head
+  }
+
+  /// Where a merge queue holds the PR, for the session's tiles, or nil when
+  /// no queue holds it. A merged or closed PR keeps its last queue state.
+  /// Trunk drops a draft from its queue. Neither shows a state here.
+  public var queueWord: String? {
+    guard state == .open, status != .draft else { return nil }
+    return queue?.word ?? (inMergeQueue == true ? "Queued" : nil)
+  }
+
+  /// The queue state for `line` and the PR tooltip, such as "Trunk testing".
+  public var queuePhrase: String? {
+    TrunkQueueState.phrase(queue, label: queueLabel, inMergeQueue: inMergeQueue)
   }
 
   /// The PR's page, or nil unless `url` is https. Any local process can
   /// record a `pr` event, and the app opens this link when the user clicks it.
-  public var link: URL? {
-    guard let url = URL(string: url), url.scheme?.lowercased() == "https" else { return nil }
-    return url
-  }
+  public var link: URL? { URL(httpsOnly: url) }
 
   /// The PR in one line, such as "#18303 Approved, checks success, Trunk
   /// testing".
   public var line: String {
     var line = "#\(number) \(status.rawValue)\(checks.map { ", checks \($0.lowercased())" } ?? "")"
-    if let queue, queue != .unknown { line += ", Trunk \((queueLabel ?? queue.rawValue).lowercased())" }
+    if let queuePhrase { line += ", \(queuePhrase)" }
     if trunkLoginNeeded == true { line += "; trunk login needed" }
     return line
+  }
+}
+
+extension URL {
+  /// The URL in `string`, or nil unless its scheme is https. The app opens a
+  /// PR link with NSWorkspace, which would also run a file or app URL.
+  public init?(httpsOnly string: String) {
+    guard let url = URL(string: string), url.scheme?.lowercased() == "https" else { return nil }
+    self = url
   }
 }

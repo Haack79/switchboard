@@ -17,16 +17,32 @@ func account(_ a: Args) {
     if a.json { return printJSON(["accounts": accounts, "move": moved]) }
     printAccounts(accounts, json: false)
     printMove(decode(moved, as: AccountMove.self))
-  case "move":
-    guard words.count == 2 else { die("usage: sb account move <name|folder> [--dry-run]") }
-    let result = call(
-      "account-move", ["account": .string(words[1]), "dryRun": .bool(a.switches.contains("--dry-run"))])
+  case "add":
+    guard words.count == 2, let agent = a.values["--agent"] else { die("usage: sb account add \(addUsage)") }
+    let result = call("account-add", ["name": .string(words[1]), "agent": .string(agent)])
     if a.json { return printJSON(result) }
-    printMove(decode(result, as: AccountMove.self), dryRun: a.switches.contains("--dry-run"))
+    print("Made \(result["folder"]?.string ?? words[1]). Sign it in with:\n  \(result["login"]?.string ?? "")")
+  case "move":
+    guard words.count == 2 else { die("usage: sb account move \(moveUsage)") }
+    let sessions = a.allValues["--session"] ?? []
+    let dryRun = a.switches.contains("--dry-run")
+    var args: [String: JSON] = ["account": .string(words[1]), "dryRun": .bool(dryRun)]
+    if !sessions.isEmpty { args["sessions"] = .array(sessions.map(JSON.string)) }
+    if a.switches.contains("--stop") { args["stop"] = .bool(true) }
+    let result = call("account-move", args)
+    let move = decode(result, as: AccountMove.self)
+    if a.json { printJSON(result) } else { printMove(move, dryRun: dryRun) }
+    if !sessions.isEmpty && !move.blocked.isEmpty {
+      let n = move.blocked.count
+      die("\(n) named session\(n == 1 ? "" : "s") did not move")
+    }
   default:
-    die("usage: sb account [use <name|folder> [--move | --new-only] | move <name|folder> [--dry-run]]")
+    die("usage: sb account [use <name|folder> [--move | --new-only] | add \(addUsage) | move \(moveUsage)]")
   }
 }
+
+private let moveUsage = "<name|folder> [--session <ref>]... [--stop] [--dry-run]"
+private let addUsage = "<name> --agent \(Agent.allCases.map(\.rawValue).joined(separator: "|"))"
 
 /// Whether `use` also moves the existing sessions. `--move` and `--new-only`
 /// answer it. Without either, a terminal asks when a session could move, and a
@@ -47,15 +63,19 @@ func printAccounts(_ result: JSON, json: Bool) {
   for info in decode(result, as: [AccountInfo].self) {
     let folder = (info.folder as NSString).abbreviatingWithTildeInPath
     let count = "\(info.sessions) session\(info.sessions == 1 ? "" : "s")"
-    print(
-      "\(info.active ? "*" : " ") \(info.name.padding(toLength: 12, withPad: " ", startingAt: 0))  \(folder), \(count)")
+    let name = info.name.padding(toLength: 12, withPad: " ", startingAt: 0)
+    let agent = info.agent.rawValue.padding(toLength: 6, withPad: " ", startingAt: 0)
+    print("\(info.active ? "*" : " ") \(name)  \(agent)  \(folder), \(count)")
   }
 }
 
 func printMove(_ move: AccountMove, dryRun: Bool = false) {
-  let name = ClaudeAccount.name(move.account)
+  let name = Account.name(ofFolder: move.account)
   let n = move.moved.count
   print(
     "\(dryRun ? "\(n) session\(n == 1 ? "" : "s") would move" : "Moved \(n) session\(n == 1 ? "" : "s")") to \(name)")
   for b in move.blocked { print("  stays: \(b.session)  \(b.name): \(b.reason)") }
+  for (id, servers) in (move.mcpDropped ?? [:]).sorted(by: { $0.key < $1.key }) {
+    print("  drops MCP servers: \(id): \(servers.joined(separator: ", "))")
+  }
 }
