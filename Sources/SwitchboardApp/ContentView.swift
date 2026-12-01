@@ -119,6 +119,7 @@ struct ContentView: View {
         Text(model.sessionNames.replacingIDs(in: offer.message))
       }
       .mainToolbar(showsImport: model.shownSession == nil)
+      .detailToolbarBackground()
     }
     .removingToolbarTitle()
     // The rule reads only whether the window is narrower than `collapseBelow`. Wider widths need no update.

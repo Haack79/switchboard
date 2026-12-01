@@ -68,6 +68,7 @@ enum ShellSelfTest {
   private static var dragControl: NSView?
   /// The window's frame and autosave name from before the first `width`.
   private static var savedFrame: (frame: NSRect, name: NSWindow.FrameAutosaveName)?
+  private static var savedSidebar: (width: CGFloat, name: NSSplitView.AutosaveName?)?
 
   static func start(_ model: BoardModel) {
     guard let folder else { return }
@@ -253,10 +254,12 @@ enum ShellSelfTest {
     case "frame":
       guard let anchor = windowAnchor(rest) else { return "none" }
       return size(anchor.bounds)
-    case "span":
+    case "rect":
       guard let anchor = windowAnchor(rest) else { return "none" }
       let rect = anchor.convert(anchor.bounds, to: nil)
-      return "\(Int(rect.minX.rounded())) \(Int(rect.maxX.rounded()))"
+      return [rect.minX, rect.minY, rect.maxX, rect.maxY].map { "\(Int($0.rounded()))" }.joined(separator: " ")
+    case "sidebar":
+      return setSidebarWidth(rest)
     default:
       return "unknown command"
     }
@@ -419,6 +422,35 @@ enum ShellSelfTest {
     // The field editor ends editing on a new line, and the field then runs its SwiftUI onSubmit.
     editor.insertNewline(nil)
     return "submitted"
+  }
+
+  /// Moves the sidebar's edge to `arg` points from the window's leading edge, or only reads it when `arg` is empty.
+  /// `restore` puts back the width from before the first move. The split view saves no width in between, so a killed
+  /// app keeps the user's width.
+  private static func setSidebarWidth(_ arg: String) -> String {
+    func outerSplit(_ view: NSView) -> NSSplitView? {
+      (view as? NSSplitView) ?? view.subviews.lazy.compactMap(outerSplit).first
+    }
+    guard let content = window?.contentView, let split = outerSplit(content), let sidebar = split.arrangedSubviews.first
+    else { return "no split view" }
+    if arg == "restore" {
+      guard let saved = savedSidebar else { return "restored" }
+      split.setPosition(saved.width, ofDividerAt: 0)
+      content.layoutSubtreeIfNeeded()
+      split.autosaveName = saved.name
+      savedSidebar = nil
+      return "restored"
+    }
+    if !arg.isEmpty {
+      guard let width = Double(arg), width > 0 else { return "no width" }
+      if savedSidebar == nil {
+        savedSidebar = (sidebar.frame.width, split.autosaveName)
+        split.autosaveName = nil
+      }
+      split.setPosition(width, ofDividerAt: 0)
+      content.layoutSubtreeIfNeeded()
+    }
+    return "sidebar \(Int(sidebar.frame.width.rounded()))"
   }
 
   private static func setWidth(_ arg: String) -> String {
