@@ -1,5 +1,6 @@
 import Foundation
 import SwitchboardCore
+import os
 
 /// Finds each session's PR and polls GitHub for its state. One poll runs at
 /// a time, on `queue`. A poll reads the sessions from the service, asks
@@ -19,13 +20,15 @@ final class GitHubPoller {
   let client: GitHubClient
   /// Sends the poller's requests to GitLab.
   let gitlabClient: GitLabClient
-  /// A GitLab project's id and default branch, by `host` and lowercased project path. Lookups run on `queue`.
+  /// A GitLab project's id and default branch, by `host` and lowercased project path. A read expires after an idle
+  /// poll, so a merge train turned on later hides the Merge button. Lookups may run off `queue`.
   struct GitLabProjectInfo {
     var id: Int
     var defaultBranch: String?
     var mergeTrains: Bool
+    var readAt: Int64
   }
-  var gitlabProjects: [String: GitLabProjectInfo] = [:]
+  let gitlabProjects = OSAllocatedUnfairLock(initialState: [String: GitLabProjectInfo]())
   var tracked: [String: Tracked] = [:]
   /// The PRs that this sbd has read, by node id. `store` writes each entry.
   var prs: [String: CachedPR] = [:]

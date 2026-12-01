@@ -193,19 +193,13 @@ final class GitLabClient {
 
   private func token(in env: [String: String], host: String) -> String? {
     let named = env["GITLAB_HOST"] ?? env["GITLAB_URI"] ?? env["GL_HOST"]
-    let applies = named.map { gitlabHost($0) == host } ?? (host == "gitlab.com")
+    let applies = named.map { GitLab.hostName($0) == host } ?? (host == "gitlab.com")
     guard applies else { return nil }
     for key in ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] {
       let token = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       if !token.isEmpty, !token.contains(where: \.isWhitespace) { return token }
     }
     return nil
-  }
-
-  /// The host of a GitLab address, which may be a bare hostname or a URL.
-  private func gitlabHost(_ text: String) -> String {
-    if let host = URL(string: text)?.host?.lowercased(), text.contains("://") { return host }
-    return text.lowercased().split(separator: "/").first.map(String.init) ?? text.lowercased()
   }
 
   private func url(_ host: String, _ path: String, _ query: [String: String]) -> URL? {

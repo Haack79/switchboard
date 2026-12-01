@@ -12,7 +12,7 @@ public struct GitLabSettings: Codable, Equatable, Sendable {
   public init() {}
 
   /// The hosts from `hosts`, lowercased.
-  public var hostSet: Set<String> { Set(hosts.map { $0.lowercased() }) }
+  public var hostSet: Set<String> { Set(hosts.map { GitLab.hostName($0) }) }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -48,6 +48,19 @@ public enum GitLab {
   /// The project path of `remote(remoteURL:extraHosts:)`, or nil.
   public static func project(remoteURL: String, extraHosts: Set<String> = []) -> String? {
     remote(remoteURL: remoteURL, extraHosts: extraHosts)?.project
+  }
+
+  /// The bare hostname of a host entry, which may be a hostname, a URL, or a host with a port.
+  public static func hostName(_ text: String) -> String {
+    var host = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let parsed = URL(string: host)?.host, host.contains("://") {
+      host = parsed
+    } else {
+      host = host.split(separator: "/").first.map(String.init) ?? host
+    }
+    host = host.lowercased()
+    if let colon = host.firstIndex(of: ":") { host = String(host[..<colon]) }
+    return host
   }
 
   /// Whether `host` is a GitLab host. github.com never is, even when

@@ -1,5 +1,6 @@
 import Foundation
 import SwitchboardCore
+import os
 
 /// Looks up and reads GitLab merge requests. The token comes from `glab`, or
 /// from `GITLAB_TOKEN` in config.json's `env`, or from the process environment
@@ -29,40 +30,78 @@ extension GitHubPoller {
     return found
   }
 
+  /// How many merge requests one poll reads at once. Each one is a few requests, and they used to run one after
+  /// another on the poller queue, ahead of the GitHub reads.
+  private static let gitlabReadCap = 4
+
   /// Reads each merge request and stores it. Returns the ids GitLab reports
   /// gone. A merge request whose read fails in another way keeps its last read.
+  /// More than one read runs at once, up to `gitlabReadCap`, and the results are stored back on the caller.
   func readGitLab(_ ids: [String], now: Int64) -> Set<String> {
+    let reads = ids.count < 2 ? ids.map { readOne($0) } : readTogether(ids)
     var gone: Set<String> = []
-    for id in ids {
-      guard let ref = GitLab.ref(id) else { continue }
-      do {
-        let (status, json) = try gitlabClient.get(ref.host, GitLab.apiPath(project: ref.project, number: ref.number))
-        if status == 404 {
-          gone.insert(id)
-          continue
-        }
-        guard status == 200, let json else {
-          gitlabClient.logOnce(
-            "status \(ref.host)",
-            "gitlab: \(ref.project)!\(ref.number) answered \(status) \(GitHub.message(json))")
-          continue
-        }
-        let approvals = gitlabApprovals(ref)
-        let project = try gitlabProject(ref.host, ref.project)
-        guard
-          let pr = GitLab.pullRequest(
-            mr: json, approvals: approvals, host: ref.host, project: ref.project,
-            defaultBranch: project?.defaultBranch, mergeTrain: project?.mergeTrains == true)
-        else {
-          continue
-        }
-        gitlabClient.clearLog(ref.host)
+    for read in reads {
+      switch read {
+      case .gone(let id):
+        gone.insert(id)
+      case .stored(let pr, let host):
+        gitlabClient.clearLog(host)
         store(pr, comments: [], polled: now)
-      } catch {
-        gitlabClient.logOnce("error \(ref.host)", "gitlab: \(error)")
+      case .skipped:
+        break
       }
     }
     return gone
+  }
+
+  private enum GitLabRead {
+    case gone(String)
+    case stored(PullRequest, host: String)
+    case skipped
+  }
+
+  private func readTogether(_ ids: [String]) -> [GitLabRead] {
+    let queue = DispatchQueue(label: "sbd.gitlab-read", attributes: .concurrent)
+    let gate = DispatchSemaphore(value: Self.gitlabReadCap)
+    let found = OSAllocatedUnfairLock(initialState: [GitLabRead?](repeating: nil, count: ids.count))
+    let group = DispatchGroup()
+    for (index, id) in ids.enumerated() {
+      group.enter()
+      queue.async {
+        gate.wait()
+        let read = self.readOne(id)
+        found.withLock { $0[index] = read }
+        gate.signal()
+        group.leave()
+      }
+    }
+    group.wait()
+    return found.withLock { $0.compactMap { $0 } }
+  }
+
+  private func readOne(_ id: String) -> GitLabRead {
+    guard let ref = GitLab.ref(id) else { return .skipped }
+    do {
+      let (status, json) = try gitlabClient.get(ref.host, GitLab.apiPath(project: ref.project, number: ref.number))
+      if status == 404 { return .gone(id) }
+      guard status == 200, let json else {
+        gitlabClient.logOnce(
+          "status \(ref.host)",
+          "gitlab: \(ref.project)!\(ref.number) answered \(status) \(GitHub.message(json))")
+        return .skipped
+      }
+      let approvals = gitlabApprovals(ref)
+      let project = try gitlabProject(ref.host, ref.project)
+      guard
+        let pr = GitLab.pullRequest(
+          mr: json, approvals: approvals, host: ref.host, project: ref.project,
+          defaultBranch: project?.defaultBranch, mergeTrain: project?.mergeTrains == true)
+      else { return .skipped }
+      return .stored(pr, host: ref.host)
+    } catch {
+      gitlabClient.logOnce("error \(ref.host)", "gitlab: \(error)")
+      return .skipped
+    }
   }
 
   /// Merges the merge request when its head is still `pr.headSha`. GitLab
@@ -116,13 +155,14 @@ extension GitHubPoller {
   }
 
   /// The project's id, default branch, and whether it uses a merge train, or
-  /// nil when GitLab has no such project. Cached for the life of this sbd.
+  /// nil when GitLab has no such project. A cached answer lasts one idle poll.
   /// The default branch is what blocks a merge request that targets another
   /// branch. A merge train keeps the Merge button hidden, because the merge
   /// API merges at once and skips the train.
   private func gitlabProject(_ host: String, _ project: String) throws -> GitLabProjectInfo? {
     let key = "\(host)\n\(project.lowercased())"
-    if let info = gitlabProjects[key] { return info }
+    let now = nowMs()
+    if let info = gitlabProjects.withLock({ $0[key] }), now - info.readAt < settings.idleMs { return info }
     let (status, json) = try gitlabClient.get(host, GitLab.apiPath(project: project))
     if status == 404 { return nil }
     guard status == 200, let id = json?["id"]?.int else {
@@ -130,8 +170,8 @@ extension GitHubPoller {
     }
     let info = GitLabProjectInfo(
       id: id, defaultBranch: json?["default_branch"]?.string,
-      mergeTrains: json?["merge_trains_enabled"]?.bool == true)
-    gitlabProjects[key] = info
+      mergeTrains: json?["merge_trains_enabled"]?.bool == true, readAt: now)
+    gitlabProjects.withLock { $0[key] = info }
     return info
   }
 

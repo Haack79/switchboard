@@ -96,6 +96,14 @@ public enum PRKey: Hashable, Sendable {
     }
   }
 
+  /// The GitLab host, lowercased, or nil for a GitHub pull request.
+  public var gitlabHost: String? {
+    switch self {
+    case .gitlabBranch(let host, _, _, _), .gitlabNumber(let host, _, _): host.lowercased()
+    case .branch, .number: nil
+    }
+  }
+
   /// Whether the lookup reads GitLab rather than GitHub.
   public var isGitLab: Bool {
     switch self {

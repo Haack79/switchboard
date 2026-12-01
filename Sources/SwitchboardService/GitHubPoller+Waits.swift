@@ -54,9 +54,13 @@ extension GitHubPoller {
     return .number(repo: repo, number: pr.number)
   }
 
+  /// The session's GitHub repository, for a bare `#N` that names no repo. A GitLab branch key or a stored merge
+  /// request is not that repository, even when a remote host may read the same owner/name on GitHub.
   private func ownRepository(_ session: String) -> String? {
     guard let t = tracked[session] else { return nil }
-    return (t.branch.key ?? t.transcript.link)?.repo ?? t.prId.flatMap { prs[$0]?.pr.repo }
+    if let key = t.branch.key { return key.isGitLab ? nil : key.repo }
+    if let id = t.prId, GitLab.isMR(id) { return nil }
+    return t.transcript.link?.repo ?? t.prId.flatMap { prs[$0]?.pr.repo }
   }
 
   /// The node id of the PR that a wait is about.

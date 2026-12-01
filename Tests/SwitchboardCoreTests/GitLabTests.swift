@@ -91,6 +91,15 @@ import Testing
     #expect(!GitLab.isMR("PR_kwDOAbc"))
   }
 
+  @Test func aHostEntryMayBeAURLOrCarryAPort() {
+    #expect(GitLab.hostName("https://git.example.com") == "git.example.com")
+    #expect(GitLab.hostName("https://git.example.com:443/group") == "git.example.com")
+    #expect(GitLab.hostName("Git.Example.com:443") == "git.example.com")
+    var settings = GitLabSettings()
+    settings.hosts = ["https://git.example.com", "git.example.com:443"]
+    #expect(settings.hostSet == Set(["git.example.com"]))
+  }
+
   @Test func pathIDEncodesSlashes() {
     #expect(GitLab.pathID("acme/team/widgets") == "acme%2Fteam%2Fwidgets")
     #expect(

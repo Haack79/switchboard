@@ -43,7 +43,7 @@ sb link rm <session> <id>    # deletes a link you or Claude added, or hides one 
 sb issue <session> 174       # sets the issue that the tile shows; also owner/name#174 or an issue URL
 sb issue <session> --clear
 sb done <session>
-sb pause <session> --reason "free CPU" --until "#1190"   # stops claude and holds its messages until #1190 merges or you resume it
+sb pause <session> --reason "free CPU" --until "#1190"   # stops claude and holds its messages until #1190 merges or you resume it. A merge request URL names a GitLab merge request the same way.
 sb pause <group> --until 2h  # pauses each session in the group; --group <group> when a session has the same name
 sb resume <session>          # starts it again with the pause's message, then the messages that waited
 sb rm <session>              # stops claude and forgets the session; the folder and transcript stay
@@ -53,7 +53,7 @@ sb rm <session> --resolve <id> --resolve <id>  # resolves each open to-do and re
 sb rm --done --worktree       # deletes every Done session that passes the checks, after listing them; skips the rest
 sb rm --keep <session>       # cancels the session's failed delete and keeps the session, as Keep does
 sb cleanup <session>         # removes a merged PR's worktree and local branch; the session stays in Done
-sb merge <session|#N>        # merges or enqueues a Ready to merge session's PR, then resumes the session
+sb merge <session|#N|MR URL> # merges or enqueues a Ready to merge session's pull request, or merges a GitLab merge request from its URL, then resumes the session. A project with a merge train is refused. An MR URL does not merge a GitHub pull request with the same path and number.
 sb review <session|#N>       # lists the suggested reviewers of a PR that shows the review card
 sb review <session> ann @copilot  # requests a review from them with gh
 sb events --follow

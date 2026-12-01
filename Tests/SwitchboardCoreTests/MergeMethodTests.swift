@@ -290,6 +290,15 @@ extension MergeMethodTests {
       #expect(verdict(f).options.contains { $0.label == "Acknowledge" && $0.action == .dismiss })
     }
 
+    @Test func aReadyGitLabMergeRequestOffersMerge() throws {
+      var pr = gitlabMergeRequest()
+      pr.mergeDetails = nil
+      let v = verdict(try prFacts(pr))
+
+      #expect(v.options.map(\.label) == ["Merge #42", "Acknowledge"])
+      #expect(v.options.first?.recommended == true)
+    }
+
     @Test func aMergeTrainSaysToMergeOnGitLab() throws {
       let f = try prFacts(gitlabMergeTrain())
 

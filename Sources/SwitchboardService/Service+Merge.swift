@@ -31,7 +31,7 @@ extension Service {
         return (id, nil, method)
       }
       guard method != .unknown else {
-        throw APIError("can't tell how \(pr.repo) merges, so merge #\(pr.number) on GitHub")
+        throw APIError("can't tell how \(pr.repo) merges, so \(pr.mergeElsewhere)")
       }
       merging.insert(id)
       return (id, pr, method)
@@ -116,7 +116,7 @@ extension Service {
     let matches = entries.values.filter { e in
       guard let pr = e.facts.pr, pr.number == number, pr.state == .open else { return false }
       if let host {
-        guard GitLab.ref(pr.id)?.host.lowercased() == host else { return false }
+        guard pr.gitlabHost == host else { return false }
       } else if GitLab.isMR(pr.id) {
         return false
       }

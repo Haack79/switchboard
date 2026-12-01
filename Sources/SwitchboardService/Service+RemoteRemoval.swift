@@ -301,16 +301,8 @@ extension Service {
       }
     }
     guard let key, let identity = key.branchIdentity, Dependencies.sameRepo(identity.repo, pr.repo),
-      identity.branch == pr.head
+      identity.branch == pr.head, key.gitlabHost == pr.gitlabHost
     else { return nil }
-    switch key {
-    case .gitlabBranch(let host, _, _, _):
-      guard GitLab.ref(pr.id)?.host.lowercased() == host.lowercased() else { return nil }
-    case .branch:
-      guard !GitLab.isMR(pr.id) else { return nil }
-    case .number, .gitlabNumber:
-      return nil
-    }
     return pr
   }
 

@@ -393,6 +393,147 @@ import os
     #expect(body.contains("\"sha\":\"abc123\""))
   }
 
+  @Test func aRemoteHostDoesNotReadABareNumberAsAGitHubPullRequest() throws {
+    let h = try PollerHarness(
+      glabBody: "echo good-token\n",
+      hosts: ["mini": ["kind": "ssh", "destination": "haacked@mini.local", "repos": ["acme/widgets": "~/widgets"]]])
+    h.poller.queue.sync {
+      var tracked = GitHubPoller.Tracked(transcript: .init(claudeSessionId: "u-m1"))
+      tracked.branch.key = .gitlabBranch(
+        host: "gitlab.com", project: "acme/widgets", branch: "feature", source: "acme/widgets")
+      h.poller.tracked["m1"] = tracked
+    }
+    h.service.queue.sync {
+      var s = session("m1", cwd: "/srv/repo")
+      s.host = "mini"
+      s.waits = [Wait(id: "bare", kind: .ci, pr: Wait.PullRequest(number: 12), created: 1)]
+      h.service.entries["m1"] = Service.Entry(session: s)
+    }
+
+    let interest = h.poller.queue.sync { h.poller.interests() }
+
+    #expect(interest.waits.map(\.wait.id) == ["bare"])
+    #expect(interest.keys.isEmpty)
+  }
+
+  @Test func aProjectWithMergeTrainsStoresTheFlag() throws {
+    let h = try signedIn()
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      if url.path(percentEncoded: true).hasSuffix("/projects/acme%2Fwidgets") {
+        return (200, [:], Data(#"{"id":7,"default_branch":"main","merge_trains_enabled":true}"#.utf8))
+      }
+      return try gitlabReply(url)
+    }
+
+    _ = h.poller.readGitLab([page], now: 1)
+
+    #expect(h.poller.prs[page]?.pr.mergeTrain == true)
+  }
+
+  @Test func aFailedApprovalsReadLeavesTheDecisionUnread() throws {
+    let h = try signedIn()
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      if url.path(percentEncoded: true).hasSuffix("/approvals") { return (500, [:], Data()) }
+      return try gitlabReply(url)
+    }
+
+    _ = h.poller.readGitLab([page], now: 1)
+
+    #expect(h.poller.prs[page]?.pr.reviewDecisionRead == nil)
+  }
+
+  @Test func aNamedHostGetsTheEnvironmentToken() throws {
+    let h = try PollerHarness(
+      glabBody: "echo no >&2\nexit 1\n",
+      env: ["GITLAB_HOST": "https://gitlab.example.com", "GITLAB_TOKEN": "from-host"])
+    var header: String?
+    h.poller.gitlabClient.transport = { req in
+      header = req.value(forHTTPHeaderField: "Authorization")
+      return (200, [:], Data(#"{"iid":4,"state":"opened","sha":"abc"}"#.utf8))
+    }
+
+    _ = h.poller.readGitLab(["https://gitlab.example.com/acme/widgets/-/merge_requests/4"], now: 1)
+
+    #expect(header == "Bearer from-host")
+  }
+
+  @Test func twoMergeRequestsAreReadTogether() throws {
+    let h = try signedIn()
+    let other = "https://gitlab.com/acme/widgets/-/merge_requests/5"
+    h.poller.gitlabClient.transport = { req in
+      let path = try #require(req.url).path(percentEncoded: true)
+      if path.hasSuffix("/approvals") {
+        return (200, [:], Data(#"{"approvals_required":0,"approved":true}"#.utf8))
+      }
+      if path.hasSuffix("/projects/acme%2Fwidgets") {
+        return (200, [:], Data(#"{"id":7,"default_branch":"main"}"#.utf8))
+      }
+      let iid = path.hasSuffix("/merge_requests/5") ? 5 : 4
+      let body = #"{"iid":\#(iid),"state":"opened","sha":"abc","detailed_merge_status":"mergeable"}"#
+      return (200, [:], Data(body.utf8))
+    }
+
+    _ = h.poller.readGitLab([page, other], now: 1)
+
+    #expect(h.poller.prs[page]?.pr.number == 4)
+    #expect(h.poller.prs[other]?.pr.number == 5)
+  }
+
+  @Test func aStackEdgeTakesItsStateFromItsOwnSession() throws {
+    let h = try signedIn()
+    let merged = openPR(number: 4, head: "feature", base: "main", gitlab: false)
+    var mergedOnGitHub = merged
+    mergedOnGitHub.state = .merged
+    let gitLabBase = openPR(number: 4, head: "feature", base: "main", gitlab: true)
+    let stacked = openPR(number: 8, head: "stacked", base: "feature", gitlab: true)
+    h.poller.store(mergedOnGitHub, comments: [], polled: 1)
+    h.poller.store(gitLabBase, comments: [], polled: 1)
+    h.poller.queue.sync {
+      var tracked = GitHubPoller.Tracked(transcript: .init(claudeSessionId: "u-base"))
+      tracked.transcript.prId = gitLabBase.id
+      h.poller.tracked["base"] = tracked
+    }
+    let site = h.service.site(for: session("s", cwd: h.home.path))
+    var facts = SessionFacts()
+    facts.pr = stacked
+    let watch = GitHubPoller.Watched(
+      id: "stacked", cwd: h.home.path, claudeSessionId: "u-stacked", configDir: "", site: site, branch: nil,
+      kind: .work, facts: facts)
+
+    let edges = h.poller.dependencies(
+      of: watch, stacked, owned: [(id: "base", pr: gitLabBase)], recorded: [])
+
+    #expect(edges.map(\.state) == [.open])
+  }
+
+  @Test func aGitHubPullRequestDoesNotProveAGitLabBranch() throws {
+    let h = try signedIn()
+    let dir = "\(h.home.path)/repo"
+    try gitRepo(dir, origin: "https://gitlab.com/acme/widgets.git")
+    let setup = """
+      git config branch.feature.remote origin &&
+      git config branch.feature.merge refs/heads/feature &&
+      mkdir -p .git/refs/remotes/origin &&
+      echo 'ref: refs/remotes/origin/main' > .git/refs/remotes/origin/HEAD
+      """
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", setup]
+    p.currentDirectoryURL = URL(fileURLWithPath: dir)
+    try p.run()
+    p.waitUntilExit()
+    try #require(p.terminationStatus == 0)
+    var s = session("s", cwd: dir)
+    s.branch = "feature"
+    let pr = openPR(number: 4, head: "feature", base: "main", gitlab: false)
+
+    let proven = try h.service.provenPR(pr, of: s, in: dir, at: NamedGitSite())
+
+    #expect(proven == nil)
+  }
+
   private func signedIn() throws -> PollerHarness {
     try PollerHarness(glabBody: "echo good-token\n")
   }
@@ -522,4 +663,29 @@ private func gitlabReply(_ url: URL) throws -> (Int, [String: String], Data) {
     return (200, [:], Data(#"{"id":7,"default_branch":"main"}"#.utf8))
   }
   return (500, [:], Data())
+}
+
+/// A remote site whose git is this Mac's, so `provenPR` can read a real repository.
+private final class NamedGitSite: SessionSite {
+  let hostName: String? = "mini"
+  let machine: any Machine = LocalMachine()
+  func terminals() throws -> TerminalHost { throw APIError("unused") }
+  func requireReady() throws {}
+  func sbFolder() throws -> String { throw APIError("unused") }
+  func userHome() throws -> String { throw APIError("unused") }
+  func git() throws -> String { "/usr/bin/git" }
+  func worktreeRoot() throws -> String { throw APIError("unused") }
+  func sessionFolder(_ id: String) throws -> String { throw APIError("unused") }
+  func confirmed<T>(_ what: String, _ body: (any Machine) throws -> T) throws -> T { try body(machine) }
+  func scoped<T>(_ what: String, _ body: (SiteScope) throws -> T) throws -> T {
+    try body(SiteScope(site: self, require: {}))
+  }
+  func readSnapshot(claudeProgram: String) throws -> Service.Snapshot { throw APIError("unused") }
+  func processes() throws -> ProcessTable { throw APIError("unused") }
+  func alive(_ pids: Set<Int>) throws -> Set<Int> { throw APIError("unused") }
+  func folderUsers(_ folder: String) throws -> [FolderUser] { throw APIError("unused") }
+  func samePath(_ a: String, _ b: String) throws -> Bool { throw APIError("unused") }
+  func realPath(_ path: String) throws -> String? { throw APIError("unused") }
+  func folderGone(_ path: String) throws -> Bool { throw APIError("unused") }
+  func stopClaude(_ pid: Int, below pane: Int, program: String) throws { throw APIError("unused") }
 }

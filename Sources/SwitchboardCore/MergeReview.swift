@@ -154,9 +154,12 @@ public struct MergeReview: Codable, Equatable, Sendable {
   public var amber: [Row]
 
   public init(_ pr: PullRequest) {
+    let gitlab = GitLab.isMR(pr.id)
     let details = pr.mergeDetails
-    let detailsRead = details != nil
-    let requestsRead = pr.reviewRequests != nil && pr.codeOwnerRequests != nil
+    // A merge request has no GitHub review rows. Its approval, discussions, and reviewers are the fields GitLab
+    // already returned, so an approved merge request is not "Merge anyway".
+    let detailsRead = details != nil || gitlab
+    let requestsRead = gitlab || (pr.reviewRequests != nil && pr.codeOwnerRequests != nil)
     let reviews = details?.reviews ?? []
     let approvals = pr.verdicts.filter(\.isApproval)
       .sorted { ($0.submittedAt ?? "") > ($1.submittedAt ?? "") }
@@ -164,8 +167,10 @@ public struct MergeReview: Codable, Equatable, Sendable {
         let detail = reviews.first {
           $0.author.lowercased() == verdict.author.lowercased() && $0.commit == verdict.commit
         }
+        let atHead: Bool? =
+          gitlab && verdict.commit == nil ? true : verdict.commit.map { $0 == pr.headSha }
         return Approval(
-          author: verdict.author, bot: verdict.bot ?? detail?.bot, atHead: verdict.commit.map { $0 == pr.headSha },
+          author: verdict.author, bot: verdict.bot ?? detail?.bot, atHead: atHead,
           commitsSince: detail?.commitsSince, body: detail.flatMap { $0.body.isEmpty ? nil : $0.body },
           url: detail?.url, notes: detail?.notes ?? [], noteCount: detail?.noteCount ?? 0)
       }
@@ -185,10 +190,14 @@ public struct MergeReview: Codable, Equatable, Sendable {
     self.noReviewRequired = noReviewRequired
     self.detailsRead = detailsRead
     self.requestsRead = requestsRead
-    threads = details.map {
-      Threads(
-        total: $0.threads, read: $0.threadsRead, open: $0.openThreads,
-        shown: ($0.threadDetails ?? []).map(Thread.init))
+    if gitlab {
+      threads = Threads(total: 0, read: 0, open: 0)
+    } else {
+      threads = details.map {
+        Threads(
+          total: $0.threads, read: $0.threadsRead, open: $0.openThreads,
+          shown: ($0.threadDetails ?? []).map(Thread.init))
+      }
     }
     self.testGaps = testGaps
     self.codeOwnerGap = codeOwnerGap
@@ -201,6 +210,7 @@ public struct MergeReview: Codable, Equatable, Sendable {
         guard detailsRead, !approvals.contains(where: { $0.atHead == nil }) else { return true }
         return approvals.isEmpty ? !noReviewRequired : !approvals.contains { $0.atHead == true }
       case .threads:
+        if gitlab { return false }
         return details.map(\.mayHaveOpenThreads) ?? true
       case .reviewers:
         return !requestsRead || !pendingReviewers.isEmpty || codeOwnerGap != nil || !changesRequestedBy.isEmpty

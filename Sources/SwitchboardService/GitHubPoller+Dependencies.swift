@@ -131,9 +131,7 @@ extension GitHubPoller {
 
   /// A stack edge stays on the host the session's PR came from. Two GitHub pull requests both have no merge
   /// request page, so they match. A GitHub pull request and a GitLab merge request with the same path do not.
-  private func sameHost(_ a: PullRequest, _ b: PullRequest) -> Bool {
-    GitLab.ref(a.id)?.host.lowercased() == GitLab.ref(b.id)?.host.lowercased()
-  }
+  private func sameHost(_ a: PullRequest, _ b: PullRequest) -> Bool { a.gitlabHost == b.gitlabHost }
 
   /// The edge with its PR's state as this poller last read it. A deploy edge
   /// whose PR merged is deployed once it reached each of its environments,
@@ -231,8 +229,16 @@ extension GitHubPoller {
       + d.deployEnvironments.map(\.rawValue).joined(separator: ",")
   }
 
+  /// The cached pull request this edge names. The edge's own session comes first, so a GitHub pull request and a
+  /// merge request with the same path and number don't lend each other a state.
   private func lastRead(_ edge: Dependency) -> CachedPR? {
-    prs.values.first { edge.same(repo: $0.pr.repo, number: $0.pr.number) }
+    let owner = edge.session.flatMap { tracked[$0]?.prId.flatMap { prs[$0] } }
+    if let owner, edge.same(repo: owner.pr.repo, number: owner.pr.number) { return owner }
+    return prs.values.first { read in
+      guard edge.same(repo: read.pr.repo, number: read.pr.number) else { return false }
+      guard let owner else { return true }
+      return read.pr.gitlabHost == owner.pr.gitlabHost
+    }
   }
 
   static func resolvedLine(_ d: Dependency, _ pr: PullRequest) -> String {

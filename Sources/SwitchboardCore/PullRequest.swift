@@ -365,6 +365,14 @@ public struct PullRequest: Codable, Equatable, Sendable {
 
   /// Whether the head commit's checks have not finished.
   public var checksRunning: Bool { ChecksRollup(checks) == .running }
+
+  /// The GitLab host of a merge request page, lowercased, or nil for a GitHub pull request.
+  public var gitlabHost: String? { GitLab.ref(id)?.host.lowercased() }
+
+  /// Where the user merges this pull request when sbd can't tell the method.
+  public var mergeElsewhere: String {
+    GitLab.isMR(id) ? "merge !\(number) on GitLab" : "merge it on GitHub"
+  }
 }
 
 /// What a commit's `statusCheckRollup.state` from GitHub says about its checks.
