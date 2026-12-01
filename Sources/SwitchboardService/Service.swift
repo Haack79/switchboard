@@ -3126,7 +3126,7 @@ public final class Service {
     out.snoozedUntil = facts.snooze.flatMap { $0.isActive(at: now) ? $0.until : nil }
     out.snoozeNote = verdict.snoozeNote
     out.permissionMode = facts.permissionMode
-    if facts.promptSinceReply { out.replyAnswered = true }
+    if facts.userPromptSinceReply == true { out.replyAnswered = true }
     if facts.jobs > 0 { out.backgroundJobs = facts.jobs }
     if facts.subagentsRunning(now: now) { out.subagents = facts.subagents.count }
     out.pr?.mergeMethod = facts.mergeMethod

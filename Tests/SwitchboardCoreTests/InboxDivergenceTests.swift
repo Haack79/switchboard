@@ -96,6 +96,17 @@ private func summaryText(_ item: TriageItem) -> String {
     ])
     #expect(auditSummary(interrupted, session: s).state == .waiting)
     #expect(auditChecks(interrupted, session: s).isEmpty)
+    let jobReport = facts([
+      event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, proseQuestion),
+      event("UserPromptSubmit", 2, ["prompt": "<task-notification>the job ended</task-notification>"]),
+      event("idle", 3),
+    ])
+    #expect(auditChecks(jobReport, session: s) == [.unansweredQuestion])
+    let peer = facts([
+      event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, proseQuestion),
+      event("UserPromptSubmit", 2, ["prompt": .string(peerMessage)]), event("idle", 3),
+    ])
+    #expect(auditChecks(peer, session: s) == [.unansweredQuestion])
   }
 
   @Test func aJobReportTurnKeepsTheQuestionBeforeIt() throws {
