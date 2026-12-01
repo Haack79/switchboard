@@ -1274,7 +1274,7 @@ check_header() {
     local bar header bar_x bar_y header_x header_top
     bar=$(app rect toolbar-background)
     result="the toolbar background spans $bar"
-    if [ "$bar" = none ]; then [ "$macos_major" -eq 26 ]; return; fi
+    if [ "$macos_major" -eq 26 ]; then [ "$bar" = none ]; return; fi
     header=$(app rect session-header)
     result="$result, the session header spans $header"
     read -r bar_x bar_y _ _ <<<"$bar"
