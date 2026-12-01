@@ -42,7 +42,9 @@ struct CodexTurnTests {
     try c.recordRollout("rollout-turn", transcript, prompts: [prompt])
   }
 
-  /// The author guard needs the thread id in the model's shell.
+  /// sb will mark a request from a Codex session as the agent's by checking
+  /// CODEX_THREAD_ID, because codex sets no CLAUDECODE. So the model's shell
+  /// must see CODEX_THREAD_ID and must not inherit any CLAUDE variable.
   @Test func givesTheModelsShellTheThreadId() throws {
     let c = try CodexPane()
     try c.start()
@@ -186,6 +188,9 @@ struct CodexTurnTests {
     try c.start()
     try c.paste(Self.socketPrompt(c))
     try c.waitForHook("Stop")
+    let nc = c.payloads().filter { $0["tool_input"]?["command"]?.string?.contains("nc -U") == true }
+    try #require(nc.contains { $0["hook_event_name"] == "PreToolUse" }, "the model never ran nc")
+    #expect(!nc.contains { $0["hook_event_name"] == "PermissionRequest" }, "the model asked to leave the sandbox")
     #expect(listener.received().isEmpty)
   }
 

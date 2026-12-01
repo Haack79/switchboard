@@ -312,7 +312,7 @@ final class CodexPane {
   /// argument. `flags` replaces the approval and sandbox flags.
   func start(
     flags: [String] = ["-a", "on-request", "-s", "workspace-write"], resume thread: String? = nil,
-    prompt: String? = nil, sbHome: String? = nil
+    prompt: String? = nil
   ) throws {
     var args = [codex] + (thread.map { ["resume", $0] } ?? []) + ["--no-daemon"]
     args += CodexFlags.hooks(hooks) + CodexFlags.trustProject(repo)
@@ -322,7 +322,7 @@ final class CodexPane {
       .write(toFile: "\(base)/launch.sh", atomically: true, encoding: .utf8)
     // A pane whose codex exited stays open. create starts it again.
     try host.create(
-      "codex", cwd: repo, env: ["CODEX_HOME": home, "SB_SESSION_ID": "codex-test", "SB_HOME": sbHome ?? base],
+      "codex", cwd: repo, env: ["CODEX_HOME": home, "SB_SESSION_ID": "codex-test", "SB_HOME": base],
       command: "sh \(base)/launch.sh")
     do {
       try waitFor("codex to draw its prompt", timeout: 30) { try screen().contains("for shortcuts") }
@@ -448,7 +448,12 @@ final class CodexPane {
     // The rollout's name holds the time that the thread started.
     let transcripts = Set(payloads.compactMap { $0["transcript_path"]?.string }).map { ($0, "{{transcript_path}}") }
     let fixed = ["description": "description", "model": "model"]
-    try save(step, Recording.normalize(payloads, context(prompts, commands, keys, transcripts, fixed: fixed)))
+    try save(
+      step,
+      Recording.normalize(
+        payloads,
+        recordingContext(
+          prompts: prompts, commands: commands, keys: keys, substitutions: transcripts, fixed: fixed)))
   }
 
   /// Writes the rollout's turn lines that sbd reads, with run-specific values
@@ -474,16 +479,18 @@ final class CodexPane {
     for key in ["id", "call_id", "client_id", "turn_id", "root_turn_id", "message_id"] { keys[key] = key }
     keys["thread_id"] = "session_id"
     let fixed = ["revision": "revision", "timestamp": "timestamp", "last_agent_message": "reply"]
-    try save(step, Recording.normalize(kept, context(prompts, [], keys, [], fixed: fixed)))
+    try save(step, Recording.normalize(kept, recordingContext(prompts: prompts, keys: keys, fixed: fixed)))
   }
 
-  private func context(
-    _ prompts: [String], _ commands: [String], _ keys: [String: String], _ more: [(String, String)],
+  private func recordingContext(
+    prompts: [String], commands: [String] = [], keys: [String: String], substitutions: [(String, String)] = [],
     fixed: [String: String]
   ) -> Recording.Context {
     Recording.Context(
       cwd: [repo], home: NSHomeDirectory(), nonce: nonce, prompts: prompts, commands: commands,
-      substitutions: more + [(home, "{{codex_home}}"), (base, "{{scratch}}"), (nonce.lowercased(), "{{nonce}}")],
+      substitutions: substitutions + [
+        (home, "{{codex_home}}"), (base, "{{scratch}}"), (nonce.lowercased(), "{{nonce}}"),
+      ],
       keys: keys, fixed: Recording.fixedPlaceholders.merging(fixed) { $1 })
   }
 
