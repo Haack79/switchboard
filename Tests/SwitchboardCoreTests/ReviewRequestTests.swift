@@ -90,6 +90,8 @@ extension ReviewRequestTests {
         "a pending review of the user's own", unreviewedPR(reviews: [sampleVerdict("me", "PENDING")]),
         "Checks success"
       ),
+      // Trunk adds the PR to its queue only once someone approves it.
+      ("submitted to Trunk", unreviewedPR(queue: .submitted), "Checks success"),
     ])
     func prThatStillNeedsAReviewShowsTheCard(_ label: String, _ pr: PullRequest, _ checks: String) throws {
       let f = try prFacts(pr)
@@ -115,13 +117,20 @@ extension ReviewRequestTests {
       ("conflicting", unreviewedPR(mergeable: .conflicting)),
       ("merged base", unreviewedPR(base: "haacked/parent", mergedBase: 41)),
       ("in Trunk's queue", unreviewedPR(queue: .testing)),
-      ("submitted to Trunk", unreviewedPR(queue: .submitted)),
     ])
     func prThatHasAReviewOrAnotherProblemShowsNoCard(_ label: String, _ pr: PullRequest) throws {
       let f = try prFacts(pr)
 
       #expect(verdict(f) != card, "\(label)")
       #expect(!verdict(f).options.contains { $0.action == .requestReview }, "\(label)")
+    }
+
+    /// Nobody reviews a PR that nobody was asked to review, so idle time does not make it Stale.
+    @Test(arguments: [TrunkQueueState?.none, .submitted])
+    func cardOutlastsTheStaleInterval(_ queue: TrunkQueueState?) throws {
+      let f = try prFacts(unreviewedPR(queue: queue))
+
+      #expect(Attention.evaluate(session(), f, now: Attention.staleAfterMs + 10) == card)
     }
 
     @Test func prWithAFailedDepotJobShowsNoCard() throws {
