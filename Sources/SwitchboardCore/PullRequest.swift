@@ -368,10 +368,11 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// `reviewRequests` when they submit a review. A requester in the list was
   /// therefore asked after their newest review. False when no verdict on the
   /// head commit requests changes or when the poll did not read the review
-  /// requests.
+  /// requests. False when the poll read a full page of verdicts, because the
+  /// page can leave out a requester who was not asked again.
   var changeRequestersAskedAgain: Bool {
     let requested = changesRequestedOnHead
-    guard !requested.isEmpty, let asked = reviewRequests else { return false }
+    guard !requested.isEmpty, verdicts.count < GitHub.verdictsRead, let asked = reviewRequests else { return false }
     return requested.allSatisfy { r in asked.contains { Wait.sameLogin($0, r) } }
   }
 

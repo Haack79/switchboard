@@ -41,6 +41,11 @@ private func rerequestedPR(_ logins: [String] = ["alex"], requests: [String]? = 
   pr(changesRequestedPR(logins)) { $0.reviewRequests = requests }
 }
 
+/// Approvals by `count` reviewers whose logins differ from every other test login.
+private func approvals(_ count: Int) -> [Review] {
+  (0..<count).map { sampleVerdict("approver\($0)", "APPROVED") }
+}
+
 /// A PR in Trunk's queue in `queue`, as `trunk merge status` reads it when `label` and `text` are set.
 private func trunkPR(_ queue: TrunkQueueState, label: String? = nil, text: String? = nil) -> PullRequest {
   pr(approvedPR(queue: queue)) {
@@ -435,6 +440,10 @@ extension BoardColumnTests {
         ),
         ("the requester, with no review decision", pr(rerequestedPR()) { $0.reviewDecision = nil }),
         ("the requester, with an approving decision", pr(rerequestedPR()) { $0.reviewDecision = .approved }),
+        (
+          "the requester, beside approvals one short of a full page",
+          pr(rerequestedPR()) { $0.verdicts += approvals(GitHub.verdictsRead - 2) }
+        ),
       ] as [(String, PullRequest)])
     func changeRequestWhoseRequestersAreAskedAgainIsInReview(_ state: AttentionState, _ c: (String, PullRequest)) throws
     {
@@ -453,6 +462,10 @@ extension BoardColumnTests {
         }
       ),
       ("the review requests not read", rerequestedPR(requests: nil)),
+      (
+        "a full page of verdicts, which can leave out a requester",
+        pr(rerequestedPR()) { $0.verdicts += approvals(GitHub.verdictsRead - 1) }
+      ),
       ("asked again, but checks failed", pr(rerequestedPR()) { $0.checks = "FAILURE" }),
       ("asked again, but conflicts with its base", pr(rerequestedPR()) { $0.mergeable = .conflicting }),
       ("asked again, but a draft", pr(rerequestedPR()) { $0.draft = true }),
