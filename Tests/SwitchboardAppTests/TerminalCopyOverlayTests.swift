@@ -1,9 +1,9 @@
 import AppKit
 import SwiftTerm
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// The rows that Claude Code v2.1.322 drew in a 90-column tmux pane for `markdown`, as `tmux capture-pane -e`
 /// printed them.

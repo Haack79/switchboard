@@ -8,12 +8,6 @@ public struct TriageDraft: Codable, Equatable, Sendable {
   public var label: String?
   public var text: String
   public var replyTo: String?
-
-  public init(label: String? = nil, text: String, replyTo: String? = nil) {
-    self.label = label
-    self.text = text
-    self.replyTo = replyTo
-  }
 }
 
 /// A draft as an Inbox item shows it. `number` is the draft's 1-based

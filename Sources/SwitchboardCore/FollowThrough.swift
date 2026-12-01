@@ -39,11 +39,6 @@ public struct WaitAction: Codable, Equatable, Sendable {
   /// For `report`, makes the report an Inbox item. Nil means an info report.
   public var needsYou: Bool?
 
-  public init(kind: Kind, needsYou: Bool? = nil) {
-    self.kind = kind
-    self.needsYou = needsYou
-  }
-
   /// Refuses a wait that the action can't go on, with the shape that the action takes.
   func requireShape(of wait: Wait) throws {
     let allowed: Bool

@@ -173,12 +173,6 @@ public struct BoardMove: Codable, Equatable, Sendable {
   /// Milliseconds since the epoch.
   public var at: Int64
 
-  public init(from: BoardColumn, reason: String, at: Int64) {
-    self.from = from
-    self.reason = reason
-    self.at = at
-  }
-
   /// "back from Approved: CI failed", as the card and `sb get` show it.
   public var text: String { "back from \(from.title): \(reason)" }
 
@@ -223,18 +217,6 @@ public struct BoardPlacement: Codable, Equatable, Sendable {
   /// The last move back of the session's PR. It clears when the PR gets back
   /// to the column it left, or when the session's PR changes or goes away.
   public var back: BoardMove?
-
-  public init(
-    column: BoardColumn, since: Int64, line: String? = nil, holder: BoardHolder? = nil, reviewers: [String]? = nil,
-    back: BoardMove? = nil
-  ) {
-    self.column = column
-    self.since = since
-    self.line = line
-    self.holder = holder
-    self.reviewers = reviewers
-    self.back = back
-  }
 }
 
 extension SessionFacts {

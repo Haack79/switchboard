@@ -77,20 +77,6 @@ extension Schedule {
     public var gated: Int?
     public var last: Check?
 
-    public init(
-      group: String, repo: String, target: Int, template: String, rubric: String,
-      started: [String]? = nil, gated: Int? = nil, last: Check? = nil
-    ) {
-      self.group = group
-      self.repo = repo
-      self.target = target
-      self.template = template
-      self.rubric = rubric
-      self.started = started
-      self.gated = gated
-      self.last = last
-    }
-
     /// The prompt that a gated schedule stores when its request has none.
     public static func defaultPrompt(groupName: String, repo: String, target: Int) -> String {
       "Work queue tick for \(groupName) in \(repo): merge and clean up what is finished, then top up to \(target) working sessions from the open issues and follow-ups, most important first, by the rubric and template below."

@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// The Message Claude field of a Manager conversation or the operator checks a draft that starts with a command
 /// before it sends it. It fetches `slash-commands` again, and a row labeled `work` sets an offer in place of the

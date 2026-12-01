@@ -132,7 +132,7 @@ final class FakeGitHub {
   private var eventSubscriptions: [EventSubscription] = []
   /// The answer to the next request to an event-subscriptions path.
   private var failingEventRequest: Reply?
-  /// Guards `streams`, and serializes every write to a stream so that two writers' chunks never
+  /// Guards `streams` and serializes every write to a stream so that two writers' chunks never
   /// interleave. A holder of `lock` may take `streamLock`. A holder of `streamLock` never takes `lock`.
   private let streamLock = NSLock()
   private var streams: [EventStream] = []

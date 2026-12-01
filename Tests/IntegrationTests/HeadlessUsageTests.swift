@@ -1,6 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
+
+@testable import SwitchboardCore
 
 /// The counts that the stub's `claude -p` envelope reports for every call.
 let stubUsage = HeadlessUsage(input: 100, output: 20, cacheRead: 300, cacheWrite: 40)

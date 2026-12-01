@@ -270,11 +270,6 @@ public struct Question: Codable, Equatable, Sendable {
   public struct Option: Codable, Equatable, Sendable {
     public var label: String
     public var description: String?
-
-    public init(label: String, description: String? = nil) {
-      self.label = label
-      self.description = description
-    }
   }
 
   public var question: String
