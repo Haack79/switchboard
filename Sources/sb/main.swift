@@ -640,14 +640,16 @@ let usage = """
                                   keeps \(ActivityLog.retentionMs / Attention.dayMs) days. Off by default
     activity report [--since 3d]  summarize the activity log
     activity clear                delete the activity log
-    live [--set N | --next <session>]
+    live [--set N | --unlimited | --next <session>]
                                   list the sessions whose claude runs and the
                                   starts that queue behind the cap, for this Mac
                                   and for each remote host, whose own cap is its
                                   liveCap key, else the top-level liveCap, with
                                   each one's livePriority entry and why each
                                   start waits. --set changes this Mac's cap and
-                                  saves it in config.json. --next starts a
+                                  saves it in config.json. --unlimited removes
+                                  this Mac's cap and saves liveCap: null in
+                                  config.json. --next starts a
                                   stopped session now, stopping the
                                   lowest-priority idle session when the cap is
                                   full, and leaves a running one as it is
