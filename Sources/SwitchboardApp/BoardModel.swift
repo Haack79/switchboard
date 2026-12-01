@@ -764,6 +764,9 @@ final class BoardModel: ObservableObject {
     }
   }
 
+  /// The main views that the view picker and the View menu offer, in picker order.
+  var shownMainViews: [MainView] { MainView.allCases }
+
   /// The repo label of each session in the sidebar. The Inbox uses the same
   /// labels. A session therefore shows the same repo in both lists.
   var repoLabels: [String: String] { RepoLabels.labels(board) }

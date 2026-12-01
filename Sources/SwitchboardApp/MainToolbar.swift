@@ -72,7 +72,7 @@ private struct ViewPicker: View {
           get: { model.selected == nil ? model.mainView : nil },
           set: { if let view = $0 { model.show(view) } })
       ) {
-        ForEach(MainView.allCases, id: \.self) { view in
+        ForEach(model.shownMainViews, id: \.self) { view in
           Text(ContentView.viewLabel(view.title, model.viewCount(view, now: now))).tag(MainView?.some(view))
         }
       }
