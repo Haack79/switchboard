@@ -74,10 +74,13 @@ jobs:
           live='' newer=0
           if [ -n "$PR" ]; then
             live=$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.draft) \(.head.sha)"') || live=''
-            # A run that starts later at the same commit waits for this one,
-            # and it decides which jobs the commit runs.
+            # A run of this PR that starts later at the same commit waits for
+            # this one, and it decides which jobs the commit runs. The runs API
+            # lists a run's PR only while that PR is open. The count therefore
+            # leaves out a closed PR's runs, such as the closed run, which
+            # tests nothing. It also leaves out another PR's runs.
             newer=$(gh api "repos/$REPO/actions/workflows/test.yml/runs?head_sha=$HEAD_SHA" \
-              --jq "[.workflow_runs[] | select(.id > $RUN_ID)] | length") || newer=0
+              --jq "[.workflow_runs[] | select(.id > $RUN_ID and any(.pull_requests[]; .number == $PR))] | length") || newer=0
           fi
           skip=''
           if [ -n "$live" ] && [ "${live#* }" != "$HEAD_SHA" ]; then
