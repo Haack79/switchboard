@@ -420,6 +420,10 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   /// How many messages wait in sbd's queue for the session: for a paused session's resume, for the end of the
   /// turn, or for claude's next start. It is nil when the session isn't paused and its queue is empty.
   public var heldMessages: Int?
+  /// The background jobs that run under the session's claude, or nil when none runs.
+  public var backgroundJobs: Int?
+  /// The session's subagents that run, or nil when none runs.
+  public var subagents: Int?
   /// The session's place in sbd's removal job, or nil when no removal is
   /// queued, running, or failed.
   public var removal: Removal?

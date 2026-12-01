@@ -774,8 +774,11 @@ public enum Triage {
 
   /// Yes and No `send` options for an offer that a yes or no answers, or none.
   static func yesNo(_ offer: String) -> [TriageOption] {
-    OfferText.isYesNo(offer) ? ["Yes", "No"].map { TriageOption(label: $0, action: .send, message: $0) } : []
+    OfferText.isYesNo(offer) ? offerAnswers.map { TriageOption(label: $0, action: .send, message: $0) } : []
   }
+
+  /// The messages of the buttons that answer an offer.
+  static let offerAnswers = ["Yes", "No"]
 
   /// The reply's closing section as the summary. An offer's title starts
   /// with its verb, and an offer that a yes or no answers gets Yes and No.
