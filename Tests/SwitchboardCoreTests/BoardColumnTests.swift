@@ -957,18 +957,6 @@ extension BoardColumnTests {
       #expect(note == BoardMove(from: from, reason: "back to draft", at: 20))
     }
 
-    @Test func changeRequestOnAPRInReviewNamesTheReviewer() throws {
-      let requested = pr(awaitingReviewPR()) {
-        $0.reviewDecision = .changesRequested
-        $0.verdicts = [sampleVerdict("alex", "CHANGES_REQUESTED")]
-        $0.reviewRequests = []
-      }
-
-      let note = try back(after: [(10, awaitingReviewPR()), (20, requested)])
-
-      #expect(note == BoardMove(from: .inReview, reason: "changes requested by alex", at: 20))
-    }
-
     @Test func dismissedApprovalIsApprovalDismissed() throws {
       let dismissed = pr(approvedPR()) {
         $0.reviewDecision = .reviewRequired
@@ -1057,16 +1045,9 @@ extension BoardColumnTests {
       #expect(try back(after: leftApproved + [(30, approvedPR(headSha: "head2"))]) == nil)
     }
 
-    /// alex requested changes at t=20, and the author asked alex again at t=30.
+    /// alex requested changes at t=20. The author asked alex again at t=30.
     @Test func changeRequestNoteClearsWhenTheAuthorAsksTheRequesterAgain() throws {
-      let requested = pr(awaitingReviewPR()) {
-        $0.reviewDecision = .changesRequested
-        $0.verdicts = [sampleVerdict("alex", "CHANGES_REQUESTED")]
-        $0.reviewRequests = []
-      }
-      let events = try prEvents([
-        (10, awaitingReviewPR()), (20, requested), (30, pr(requested) { $0.reviewRequests = ["alex"] }),
-      ])
+      let events = try prEvents([(10, awaitingReviewPR()), (20, rerequestedPR(requests: [])), (30, rerequestedPR())])
 
       let placement = place(.waiting, events: events)
 

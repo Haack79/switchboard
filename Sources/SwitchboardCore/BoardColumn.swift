@@ -106,9 +106,9 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
       || (pr.needsReview == false
         && (!pr.staleChangeRequesters.isEmpty
           || (pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)))
+    guard awaits else { return nil }
     // A change request on the head commit holds the PR until the author asks each of its requesters to review again.
-    let held = pr.changesRequestedLine != nil && !pr.changesRerequested
-    return awaits && !held ? .inReview : nil
+    return pr.changesRequestedLine == nil || pr.changesRerequested ? .inReview : nil
   }
 
   /// Whether a review nudge quotes the PR's details, which it does for a PR

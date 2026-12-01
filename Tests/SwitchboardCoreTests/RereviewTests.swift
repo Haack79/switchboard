@@ -432,7 +432,7 @@ extension RereviewTests {
       #expect(rereview.repliedAt == replyTime(firstReply))
     }
 
-    /// A reply alone does not ask the requester to review again, so the PR stays out of In review.
+    /// A reply alone does not ask the requester to review again. The PR stays out of In review.
     @Test func anAnsweredChangeRequestThatIsNotAskedAgainStaysOutOfInReview() {
       #expect(BoardColumn.prColumn(answeredPR()) == nil)
     }
@@ -495,7 +495,7 @@ extension RereviewTests {
       #expect(!BoardColumn.wantsNudgeDetails(pr))
     }
 
-    /// The author asked the requester again without a reply, so the nudge is the first-review ask.
+    /// The author asked the requester again without a reply. The nudge is the first-review ask.
     @Test func anInReviewPRAskedAgainWithoutAReplyWantsThem() {
       let pr = reviewedPR(
         verdicts: [changesVerdict("mariusandra")],
