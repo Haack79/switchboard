@@ -218,6 +218,29 @@ extension Service {
     }
   }
 
+  /// Checks the options of `out`'s item against what sbd knows of the PRs that they ask to merge: the session's own
+  /// PR, another session's PR as `origin` may read it, and a PR of the stack that no session owns. It reads only
+  /// memory, because the app asks for every summary each second. It runs on the state queue.
+  func checkPRs(_ out: inout SessionSummary, of id: String, host: String?, for origin: RequestOrigin) {
+    guard var item = out.triage else { return }
+    PRCrossCheck.apply(
+      to: &item, list: &out.decisions, repo: out.pr?.repo ?? out.repository, own: out.pr.map(PRCrossCheck.KnownPR.init)
+    ) {
+      repo, number in
+      if let owner = prOwner(
+        besides: id, onHost: host, where: { $0.number == number && Dependencies.sameRepo($0.repo, repo) })
+      {
+        guard showsGitHub(owner, to: origin), let e = entries[owner], let pr = e.facts.pr else { return nil }
+        return PRCrossCheck.KnownPR(pr, owner: e.session.name)
+      }
+      return out.stack?.entries.first {
+        $0.session == nil && $0.number == number && Dependencies.sameRepo($0.repo, repo)
+      }
+      .map(PRCrossCheck.KnownPR.init)
+    }
+    out.triage = item
+  }
+
   // MARK: Summaries
 
   /// The account of a one-shot call that sbd makes for the session `id`: `triage.account` when it is set, or else
@@ -260,7 +283,7 @@ extension Service {
   /// sbd calls it after each event and tick, and once at startup. A turn gets
   /// one attempt per run of sbd.
   func summarizeTurn(_ id: String, _ verdict: Verdict) {
-    guard config.triage.enabled, let e = entries[id], Triage.needsSummary(e.facts, verdict) else { return }
+    guard config.triage.enabled, !loading, let e = entries[id], Triage.needsSummary(e.facts, verdict) else { return }
     let stop = e.facts.lastStop
     guard e.summaryAttempt != stop else { return }
     // A skip records an event, which calls this again. Setting `summaryAttempt` first makes that call return at the
@@ -271,19 +294,27 @@ extension Service {
       record(id, "triage", ["stop": .number(Double(stop)), "skipped": .string(skip)])
       return
     }
-    var session = summary(id)
-    // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
-    session.state = verdict.state
-    guard Triage.summarizes(session.kind) else { return }
     let reply = e.facts.lastReply ?? ""
-    let input = TriageSummarizer.input(session: session, reply: reply)
-    let env = headlessEnv(session: id, account: triage.account)
-    triageJobs.addOperation { [self] in
-      let call = headlessCall(
-        .triage, session: id, arguments: TriageSummarizer.arguments(model: config.triage.model), input: input, env: env,
-        folder: home.path, timeout: config.triage.timeoutSeconds
-      ) { try TriageSummarizer.parse($0, reply: reply) }
-      queue.async { self.finishSummary(id, stop: stop, call) }
+    let state = verdict.state
+    guard Triage.summarizes(e.session.kind) else { return }
+    // `fold` calls this deep inside whatever recorded the event, such as a poll on a server thread with a 512 KB
+    // stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. The block below runs
+    // them later on a state-queue thread, whose stack holds only that block.
+    queue.async { [self] in
+      // A turn that ended after this one gets its own summary.
+      guard entries[id]?.facts.lastStop == stop else { return }
+      var session = summary(id)
+      // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
+      session.state = state
+      let input = TriageSummarizer.input(session: session, reply: reply)
+      let env = headlessEnv(session: id, account: triage.account)
+      triageJobs.addOperation { [self] in
+        let call = headlessCall(
+          .triage, session: id, arguments: TriageSummarizer.arguments(model: config.triage.model), input: input,
+          env: env, folder: home.path, timeout: config.triage.timeoutSeconds
+        ) { try TriageSummarizer.parse($0, reply: reply) }
+        queue.async { self.finishSummary(id, stop: stop, call) }
+      }
     }
   }
 

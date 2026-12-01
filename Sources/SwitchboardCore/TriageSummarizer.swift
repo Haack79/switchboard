@@ -96,6 +96,8 @@ public enum TriageSummarizer {
     if let pr = session.pr {
       let head = pr.otherBranch(than: session.branch).map { ", head branch \($0)" } ?? ""
       lines.append("Pull request: \(pr.repo)#\(pr.number) \(pr.title) (\(pr.state.rawValue)\(head))")
+      lines.append("Pull request state on GitHub: \(pr.line)")
+      if !pr.blockers.isEmpty { lines.append("Pull request can't merge yet: \(pr.blockers.joined(separator: ", "))") }
     }
     // A reply that holds the closing tag could end the data early.
     let data = String(window(reply)).replacingOccurrences(of: "</reply>", with: "<\\/reply>")

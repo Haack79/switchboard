@@ -186,8 +186,7 @@ final class ClaudeInstance {
     let context = Recording.Context(
       cwd: [sbd.work, cwd], home: NSHomeDirectory(), nonce: nonce, prompts: prompts, commands: commands)
     let payloads = try sbd.stepPayloads(id, after: after, through: through)
-    try FileManager.default.createDirectory(atPath: Recording.folder, withIntermediateDirectories: true)
-    try Recording.write(Recording.normalize(payloads, context), to: "\(Recording.folder)/\(step).jsonl")
-    try "\(ClaudeTier.version)\n".write(toFile: "\(Recording.folder)/VERSION", atomically: true, encoding: .utf8)
+    try Recording.save(
+      Recording.normalize(payloads, context), step: step, folder: Recording.folder, version: ClaudeTier.version)
   }
 }

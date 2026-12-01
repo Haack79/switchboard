@@ -27,7 +27,8 @@ extension Service {
       let (id, created) = try queue.sync { () -> (String, SessionSummary?) in
         if !isNew, let id = mostRecentManager() { return (id, nil) }
         let name = args["name"]?.string.flatMap { $0.isEmpty ? nil : $0 }
-        let created = try createConversation(name: name ?? (isNew ? nil : Manager.name), prompt: text, mcp: [])
+        let mcp = try newConversationServers(args["mcp"])
+        let created = try createConversation(name: name ?? (isNew ? nil : Manager.name), prompt: text, mcp: mcp)
         return (created.id, created)
       }
       guard let created else { return try openOrSend(id, text) }
@@ -35,6 +36,27 @@ extension Service {
     } catch {
       return .failure("\(error)")
     }
+  }
+
+  /// The servers that a new Manager conversation loads beside the switchboard server: the `manager` request's
+  /// `mcp`, a list of names or `"all"` for the full setup, or else config.json's `manager.mcp`. sbd reads
+  /// config.json at each creation, so an edit applies without a restart. A name in `mcp` that no config holds on
+  /// the active account is refused, while a name in config.json is kept, and each launch leaves it out while no
+  /// config holds it. It runs on the state queue.
+  func newConversationServers(_ value: JSON?) throws -> [String]? {
+    guard let value, value != .null else {
+      do {
+        return try home.readConfig().manager.mcp
+      } catch {
+        logLine("ignoring \(home.config) for manager.mcp: \(error)")
+        return config.manager.mcp
+      }
+    }
+    guard let servers = try Manager.servers(from: value) else { return nil }
+    let available = availableMCPServers(account: activeAccount)
+    let unknown = servers.filter { available[$0] == nil }
+    if !unknown.isEmpty { throw unknownMCPServers(unknown, available: available) }
+    return servers
   }
 
   /// A new chat of the group `chat` in the group's chat folder, or without `chat` a new Manager conversation, or the

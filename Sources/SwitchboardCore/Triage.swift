@@ -93,10 +93,13 @@ public struct TriageOption: Codable, Equatable, Sendable {
   public var wait: WaitRequest?
   /// The hint in a `reply` option's empty text field.
   public var placeholder: String?
+  /// What sbd's facts say against the option, such as "#12: review required" for an option that merges #12.
+  /// An option with a caution is never the item's main option.
+  public var caution: String?
 
   public init(
     label: String, detail: String? = nil, action: TriageAction = .send, message: String? = nil,
-    recommended: Bool = false, wait: WaitRequest? = nil, placeholder: String? = nil
+    recommended: Bool = false, wait: WaitRequest? = nil, placeholder: String? = nil, caution: String? = nil
   ) {
     self.label = label
     self.detail = detail
@@ -105,6 +108,7 @@ public struct TriageOption: Codable, Equatable, Sendable {
     self.recommended = recommended
     self.wait = wait
     self.placeholder = placeholder
+    self.caution = caution
   }
 
   /// What a click on the option does, in one line, which a button shows
@@ -141,6 +145,7 @@ public struct TriageOption: Codable, Equatable, Sendable {
     recommended = try c.decodeIfPresent(Bool.self, forKey: .recommended) ?? false
     wait = try c.decodeIfPresent(WaitRequest.self, forKey: .wait)
     placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder)
+    caution = try c.decodeIfPresent(String.self, forKey: .caution)
   }
 }
 
@@ -331,9 +336,10 @@ public struct TriageItem: Codable, Equatable, Sendable {
   }
 
   /// The option that the card's main button runs: the recommended one, or
-  /// the only one.
+  /// the only one. An option with a caution is never the main one.
   public var primary: TriageOption? {
-    options.first(where: \.recommended) ?? (options.count == 1 ? options.first : nil)
+    let main = options.first(where: \.recommended) ?? (options.count == 1 ? options.first : nil)
+    return main?.caution == nil ? main : nil
   }
 
   /// The index of the main option. An option written twice is one main option.

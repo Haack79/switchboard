@@ -9,6 +9,7 @@ import Testing
 /// text, and the stub fills them in for its own session.
 enum Recording {
   static let folder = Instance.root.appendingPathComponent("Tests/IntegrationTests/Fixtures/claude").path
+  static let codexFolder = Instance.root.appendingPathComponent("Tests/IntegrationTests/Fixtures/codex").path
 
   /// The values that the test chose for the run.
   struct Context {
@@ -18,6 +19,13 @@ enum Recording {
     var nonce: String
     var prompts: [String] = []
     var commands: [String] = []
+    /// More values and their placeholders, such as the agent's config folder.
+    var substitutions: [(String, String)] = []
+    var keys = Recording.keyPlaceholders
+    /// Keys whose every value becomes the one placeholder, because the model
+    /// writes them or two of them can be equal by chance, which would
+    /// renumber the rest.
+    var fixed = Recording.fixedPlaceholders
   }
 
   /// Keys whose values change from run to run, and the name of each value's
@@ -26,6 +34,7 @@ enum Recording {
     "prompt_id": "prompt_id", "tool_use_id": "tool_use_id", "agent_id": "agent_id", "backgroundTaskId": "task_id",
     "description": "description",
   ]
+  static let fixedPlaceholders = ["last_assistant_message": "reply"]
   /// Most steps have one session and one description, so the first of each
   /// has no number.
   static let unnumbered: Set = ["session_id", "description"]
@@ -43,7 +52,7 @@ enum Recording {
       switch value {
       case .object(let o):
         for (key, v) in o.sorted(by: { $0.key < $1.key }) {
-          if let name = keyPlaceholders[key], let s = v.string { add(s, name) }
+          if context.fixed[key] == nil, let name = context.keys[key], let s = v.string { add(s, name) }
           if key == "background_tasks", let tasks = v.array {
             for case let id? in tasks.map({ $0["id"]?.string }) { add(id, "task_id") }
           }
@@ -63,6 +72,7 @@ enum Recording {
         (paths.configDir, "{{config_dir}}"), (paths.encodedCwd, "{{encoded_cwd}}"), (paths.tmp, "{{claude_tmp}}"),
       ]
     }
+    substitutions += context.substitutions
     substitutions += context.cwd.map { ($0, "{{cwd}}") }
     substitutions += [(context.nonce, "{{nonce}}"), (context.home, "{{home}}")]
     // A longer value can hold a shorter one, as the config folder holds the home folder.
@@ -74,7 +84,7 @@ enum Recording {
       switch value {
       case .string(let s):
         switch key {
-        case "last_assistant_message": return "{{reply}}"
+        case let key? where context.fixed[key] != nil: return .string("{{\(context.fixed[key]!)}}")
         case "prompt" where context.prompts.contains(s): return "{{prompt}}"
         case "prompt" where nested: return "{{agent_prompt}}"
         case "command" where context.commands.contains(s): return "{{command}}"
@@ -115,6 +125,13 @@ enum Recording {
     let config = ((project as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
     guard let range = scratchpad.range(of: "/\(encoded)/") else { return nil }
     return (config, encoded, String(scratchpad[..<range.lowerBound]))
+  }
+
+  /// Writes the lines to <folder>/<step>.jsonl and the agent's version to <folder>/VERSION.
+  static func save(_ lines: [JSON], step: String, folder: String, version: String) throws {
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    try write(lines, to: "\(folder)/\(step).jsonl")
+    try "\(version)\n".write(toFile: "\(folder)/VERSION", atomically: true, encoding: .utf8)
   }
 
   static func write(_ payloads: [JSON], to path: String) throws {

@@ -77,7 +77,7 @@ Switchboard labels each skill that this conversation can load as work or safe. A
 
 ## MCP servers
 
-This conversation loads no MCP server other than `switchboard`, unless the user added one. When a task needs a tool you lack, such as Grafana, Slack, or a database, do not work around it with `sb`, `curl`, another session, or a guess. Run `sb manager mcp $SB_SESSION_ID` to see the servers you can name. Then call the `request_mcp_server` tool with `names`, or with `all` for a claude.ai connector such as Slack, and a one-line `reason`. End your turn right after the call. The user allows or denies the request in Switchboard, and a yes in this chat does not count. If the user allows it, claude restarts with the server and resumes this conversation. Do not run `sb manager mcp … add` or `--all` yourself, because Switchboard refuses it inside Claude Code.
+This conversation loads `switchboard` and only the MCP servers that the user chose for it. Run `sb manager mcp $SB_SESSION_ID` to see the servers it loads and the ones you can name. When a task needs a tool that no loaded server provides, such as Grafana, Slack, or a database, do not work around it with `sb`, `curl`, another session, or a guess. Call the `request_mcp_server` tool with `names`, or with `all` for a claude.ai connector such as Slack, and a one-line `reason`. End your turn right after the call. The user allows or denies the request in Switchboard, and a yes in this chat does not count. If the user allows it, claude restarts with the server and resumes this conversation. Do not run `sb manager mcp … add` or `--all` yourself, because Switchboard refuses it inside Claude Code.
 
 ## Testing branches together
 

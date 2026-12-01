@@ -351,6 +351,9 @@ public final class Service {
   var memoryPinOff = false
   /// The key that hashes message text for the activity log. sbd reads or makes it at the first hash.
   var activityKey: SymmetricKey?
+  /// True from the start of `load` until its trailing state-queue block runs. Events that `load` records off the
+  /// state queue start no turn summary, because that block starts the summaries itself.
+  var loading = false
   /// The most claude processes that may run at once on this Mac, or nil for no limit. `sb live --set` and
   /// `sb live --unlimited` change it.
   var liveCap: Int?
@@ -444,6 +447,7 @@ public final class Service {
   /// paste may have reached claude. Its last step queues the pastes of each
   /// running claude's queued messages on the state queue.
   public func load() throws {
+    loading = true
     loadChosenAccount()
     for refusal in Account.survey(claudeConfigDirs: config.claudeConfigDirs, codexHomes: config.codexHomes).refusals {
       logLine("not listing an account: \(refusal)")
@@ -485,10 +489,6 @@ public final class Service {
     migrateReadState()
     try? refreshManagerGuide()
     try? refreshChatGuides()
-    // A summary that was running when sbd stopped never finished.
-    for (id, e) in entries {
-      afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
-    }
     try startMCPServers()
     github = GitHubPoller(service: self, settings: config.github, depot: config.depot, trunk: config.trunk)
     let reader = UsageReader(service: self, settings: config.usage)
@@ -496,6 +496,12 @@ public final class Service {
     quota = reader
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
+      loading = false
+      // A summary that was running when sbd stopped never finished. `summarizeTurn` builds the summary on the state
+      // queue, so it starts after load's own changes.
+      for (id, e) in entries {
+        afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
+      }
       for id in entries.keys {
         if case .running = claudeState(id) { deliverPending(id, after: 0) }
       }
@@ -3068,26 +3074,6 @@ public final class Service {
     out.kind = s.kind
     out.chat = s.chat
     if s.kind.isConversation { out.activity = ChatActivity(facts) }
-    let shown = Triage.itemAndDecisions(facts, verdict, kind: s.kind)
-    out.triage = shown.item
-    if out.triage != nil {
-      let details = Triage.details(for: out)
-      out.triage?.details = details
-      if let callout = Triage.branchCallout(for: out) { out.triage?.callouts.append(callout) }
-    }
-    out.decisions = shown.decisions
-    if shown.decisionsSent { out.decisionsSent = true }
-    out.decisionsDelivery = facts.decisionsDelivery
-    out.followup = s.followup
-    out.created = s.created
-    out.account = s.claudeConfigDir
-    out.cleanup = facts.cleanup
-    out.group = s.group
-    if let group = s.group.flatMap({ groups[$0] }) {
-      out.groupName = group.name
-      out.groupDescription = group.description
-    }
-    if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
     if let pr = facts.pr, var stack = github?.stack(of: pr.id) {
       for i in stack.entries.indices {
         let entry = stack.entries[i]
@@ -3101,6 +3087,27 @@ public final class Service {
       }
       out.stack = stack
     }
+    let shown = Triage.itemAndDecisions(facts, verdict, kind: s.kind)
+    out.triage = shown.item
+    out.decisions = shown.decisions
+    if out.triage != nil {
+      let details = Triage.details(for: out)
+      out.triage?.details = details
+      if let callout = Triage.branchCallout(for: out) { out.triage?.callouts.append(callout) }
+      checkPRs(&out, of: id, host: s.host, for: origin)
+    }
+    if shown.decisionsSent { out.decisionsSent = true }
+    out.decisionsDelivery = facts.decisionsDelivery
+    out.followup = s.followup
+    out.created = s.created
+    out.account = s.claudeConfigDir
+    out.cleanup = facts.cleanup
+    out.group = s.group
+    if let group = s.group.flatMap({ groups[$0] }) {
+      out.groupName = group.name
+      out.groupDescription = group.description
+    }
+    if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
     out.plans = planSummaries(session: s, rowFollowups: rowFollowups)
     if !facts.artifacts.isEmpty { out.artifacts = facts.artifacts }
     let listed = s.links(found: facts.links)

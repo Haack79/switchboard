@@ -1,7 +1,7 @@
 import Foundation
 import SwitchboardCore
 
-/// `sb manager [ls | new [--name N] [text] | mcp <conv> … | model [<name>] | skills … | pin <conv> | unpin <conv> |
+/// `sb manager [ls | new [--name N] [--mcp S] [text] | mcp <conv> … | model [<name>] | skills … | pin <conv> | unpin <conv> |
 /// end <conv> [--drop <id>]… [--new [--name N]] | hint <conv> [--dismiss] | <conv> [text] [--log | --read]]`.
 /// Without a conversation it opens the most recent one.
 func manager(_ a: Args) {
@@ -38,6 +38,15 @@ func manager(_ a: Args) {
     words.removeFirst()
     var args: [String: JSON] = ["new": true]
     if let name = a.values["--name"] { args["name"] = .string(name) }
+    if let servers = a.values["--mcp"] {
+      // A conversation that read injected instructions could otherwise start one with wider servers.
+      refuseInsideClaudeCode(
+        "manager new --mcp needs the user, so it doesn't run inside Claude Code. Call the request_mcp_server tool instead"
+      )
+      args["mcp"] =
+        servers == ManagerSettings.allServers
+        ? .string(servers) : .array((servers == "none" ? [] : splitList(servers)).map(JSON.string))
+    }
     let text = words.joined(separator: " ")
     if !text.isEmpty { args["text"] = .string(text) }
     return printOpenOrSend(a, call("manager", args, timeout: 300))
