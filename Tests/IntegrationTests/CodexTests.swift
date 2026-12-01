@@ -103,3 +103,23 @@ struct CodexTests {
     #expect(listed.contains { $0["source"]?.string == "project" }, "\(listed)")
   }
 }
+
+/// The live tier's guard that keeps tests out of the user's ~/.codex.
+struct CodexHomeGuardTests {
+  @Test func findsTheFolderUnderEveryNameAndInsideIt() throws {
+    let s = try CodexScratch()
+    let folder = s.home
+    try FileManager.default.createDirectory(atPath: "\(folder)/inside", withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: "\(s.base)/link", withDestinationPath: folder)
+    try FileManager.default.createDirectory(atPath: "\(folder)-sibling", withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: "\(folder)-sibling") }
+
+    #expect(CodexTier.isWithin(folder, folder))
+    #expect(CodexTier.isWithin("\(folder)/inside", folder))
+    #expect(CodexTier.isWithin("\(s.base)/link", folder))
+    #expect(CodexTier.isWithin("/System/Volumes/Data\(folder)", folder))
+    #expect(!CodexTier.isWithin("\(folder)-sibling", folder))
+    #expect(!CodexTier.isWithin(s.base, folder))
+    #expect(!CodexTier.isWithin(folder, "\(s.base)/missing"))
+  }
+}

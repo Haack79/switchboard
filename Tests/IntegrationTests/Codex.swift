@@ -3,6 +3,8 @@ import Foundation
 import SwitchboardCore
 import Testing
 
+@testable import SwitchboardService
+
 /// The real codex tier. `SB_TEST_CODEX=1 bin/test --filter CodexTests` turns
 /// it on. SB_TEST_CODEX_PATH picks the codex binary. Without it, the tier
 /// uses the one on PATH. The tier never reads or writes the user's ~/.codex:
@@ -13,6 +15,44 @@ enum CodexTier {
     if let path = ProcessInfo.processInfo.environment["SB_TEST_CODEX_PATH"] { return findExecutable(path) }
     return findExecutable("codex")
   }()
+  static let version: String = {
+    guard let codex, let r = try? runCommand(codex, ["--version"]) else { return "?" }
+    return r.stdout.split(separator: " ").last.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? "?"
+  }()
+
+  /// The signed-in CODEX_HOME that the live tier runs codex in, from
+  /// SB_CODEX_TEST_HOME. It is nil when the variable is unset or names the
+  /// user's own ~/.codex, which no test may touch. The real home comes from
+  /// the password database, which HOME doesn't change.
+  static let testHome: String? = {
+    guard let raw = ProcessInfo.processInfo.environment["SB_CODEX_TEST_HOME"], !raw.isEmpty,
+      let resolved = realpath((raw as NSString).expandingTildeInPath, nil)
+    else { return nil }
+    defer { free(resolved) }
+    let home = String(cString: resolved)
+    guard let pw = getpwuid(getuid()) else { return nil }
+    return isWithin(home, "\(String(cString: pw.pointee.pw_dir))/.codex") ? nil : home
+  }()
+
+  /// Whether the path is the folder or inside it. It compares device and
+  /// inode, because a firmlink such as /System/Volumes/Data gives the same
+  /// folder a second real path.
+  static func isWithin(_ path: String, _ folder: String) -> Bool {
+    var target = stat()
+    guard stat(folder, &target) == 0 else { return false }
+    var current = path
+    while true {
+      var info = stat()
+      if stat(current, &info) == 0, info.st_dev == target.st_dev, info.st_ino == target.st_ino { return true }
+      let parent = (current as NSString).deletingLastPathComponent
+      if parent == current || parent.isEmpty { return false }
+      current = parent
+    }
+  }
+
+  /// The model for the live tier, from SB_CODEX_TEST_MODEL. Without it, codex
+  /// uses the account's default model.
+  static let model = ProcessInfo.processInfo.environment["SB_CODEX_TEST_MODEL"]
 }
 
 /// A command hook that sbd passes to codex with `-c`. Codex 0.161 runs a hook
@@ -182,5 +222,286 @@ final class CodexScratch {
         return found?["hooks"]?.array ?? []
       }
     }
+  }
+}
+
+/// A real codex in a private tmux server, run the way sbd will run it:
+/// embedded with `--no-daemon`, with a hook for each event passed and
+/// trusted through `-c`, and the repo trusted through `-c`. Each hook runs
+/// hook.sh, which appends its payload to hooks.jsonl. A `PermissionRequest`
+/// hook waits for `answer(_:)`, as sbd holds a card. Any other hook prints
+/// the text that `context(_:for:)` set. The folder is short, because a Unix
+/// socket path can't pass 104 bytes.
+final class CodexPane {
+  static let events = [
+    "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
+    "PostCompact", "SubagentStart", "SubagentStop", "Stop", "Interrupt",
+  ]
+
+  let codex: String
+  let home: String
+  let base: String
+  let repo: String
+  let nonce = "SB\(Int.random(in: 100_000...999_999))"
+  private var tmuxSocket: String { "\(base)/tmux.sock" }
+  private var hooksFile: String { "\(base)/hooks.jsonl" }
+
+  init() throws {
+    guard let codex = CodexTier.codex else {
+      throw TestError(description: "can't find codex. Set SB_TEST_CODEX_PATH to its path")
+    }
+    guard let home = CodexTier.testHome else {
+      throw TestError(description: "set SB_CODEX_TEST_HOME to a signed-in CODEX_HOME other than ~/.codex")
+    }
+    self.codex = codex
+    self.home = home
+    var template = Array("/tmp/sbcx.XXXXXX".utf8CString)
+    guard let made = mkdtemp(&template), let real = realpath(made, nil) else {
+      throw TestError(description: "mkdtemp failed")
+    }
+    base = String(cString: real)
+    free(real)
+    repo = "\(base)/repo"
+    let git = try runCommand("/usr/bin/git", ["init", "-q", repo])
+    if git.status != 0 { throw TestError(description: "git init failed: \(git.problem)") }
+    // The loop also ends when deinit removes the folder, so a hook that a
+    // failed test never answered doesn't outlive the test.
+    try """
+    #!/bin/sh
+    dir=$(dirname "$0")
+    payload=$(cat)
+    printf '%s\\n' "$payload" >>"$dir/hooks.jsonl"
+    if [ "$1" = PermissionRequest ]; then
+      while [ -d "$dir" ] && [ ! -f "$dir/answer.json" ]; do sleep 0.1; done
+      cat "$dir/answer.json" 2>/dev/null
+      rm -f "$dir/answer.json"
+    elif [ -f "$dir/context-$1.json" ]; then
+      cat "$dir/context-$1.json"
+    fi
+    exit 0
+
+    """.write(toFile: "\(base)/hook.sh", atomically: true, encoding: .utf8)
+    chmod("\(base)/hook.sh", 0o755)
+    try TerminalHost.configText.write(toFile: "\(base)/tmux.conf", atomically: true, encoding: .utf8)
+  }
+
+  deinit {
+    if let pid = try? pid() { kill(pid, SIGTERM) }
+    _ = try? tmux("kill-server")
+    try? FileManager.default.removeItem(atPath: base)
+  }
+
+  /// sbd's hooks with hook.sh in place of `sb hook`.
+  var hooks: [CodexHook] {
+    Self.events.map {
+      CodexHook(
+        event: $0, command: "\(base)/hook.sh \($0)",
+        timeout: $0 == "PermissionRequest" ? 600 : ["SessionEnd", "Interrupt"].contains($0) ? 3 : 30)
+    }
+  }
+
+  /// Starts codex in the repo, or resumes the thread, with the prompt as its
+  /// argument. `flags` replaces the approval and sandbox flags.
+  func start(
+    flags: [String] = ["-a", "on-request", "-s", "workspace-write"], resume thread: String? = nil,
+    prompt: String? = nil, sbHome: String? = nil
+  ) throws {
+    var args = [codex] + (thread.map { ["resume", $0] } ?? []) + ["--no-daemon"]
+    args += CodexFlags.hooks(hooks) + CodexFlags.trustProject(repo)
+    args += (CodexTier.model.map { ["-m", $0] } ?? []) + ["-c", #"model_reasoning_effort="low""#] + flags
+    args += prompt.map { [$0] } ?? []
+    // The pane inherits the runner's environment, which can hold Claude
+    // Code's variables.
+    let script = """
+      cd \(shellQuote(repo))
+      unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CONFIG_DIR
+      export CODEX_HOME=\(shellQuote(home)) SB_SESSION_ID=codex-test SB_HOME=\(shellQuote(sbHome ?? base))
+      exec \(args.map(shellQuote).joined(separator: " "))
+
+      """
+    try script.write(toFile: "\(base)/launch.sh", atomically: true, encoding: .utf8)
+    if (try? tmux("has-session", "-t", "codex:"))?.status == 0 { _ = try tmux("kill-session", "-t", "codex:") }
+    let started = try tmux("new-session", "-d", "-s", "codex", "-x", "200", "-y", "50", "sh \(base)/launch.sh")
+    if started.status != 0 { throw TestError(description: "tmux failed: \(started.problem)") }
+    do {
+      try waitFor("codex to draw its prompt", timeout: 30) { try screen().contains("for shortcuts") }
+    } catch let error as TestError {
+      throw TestError(description: "\(error.description). Screen:\n\((try? screen()) ?? "")")
+    }
+  }
+
+  // MARK: The terminal
+
+  @discardableResult
+  func tmux(_ args: String...) throws -> CommandResult {
+    try runCommand(try #require(findExecutable("tmux")), ["-S", tmuxSocket, "-f", "\(base)/tmux.conf"] + args)
+  }
+
+  func screen() throws -> String { try tmux("capture-pane", "-p", "-t", "codex:").stdout }
+
+  func title() throws -> String {
+    try tmux("display-message", "-p", "-t", "codex:", "#{pane_title}").stdout.trimmingCharacters(in: .newlines)
+  }
+
+  /// codex's pid. The launch script ends by running codex in its place.
+  func pid() throws -> pid_t? {
+    pid_t(try tmux("display-message", "-p", "-t", "codex:", "#{pane_pid}").stdout.trimmingCharacters(in: .newlines))
+  }
+
+  func press(_ key: String) throws { try tmux("send-keys", "-t", "codex:", key) }
+
+  /// Pastes the text as sbd does, then presses Enter once the paste lands.
+  func paste(_ text: String) throws {
+    try text.write(toFile: "\(base)/paste.txt", atomically: true, encoding: .utf8)
+    try tmux("load-buffer", "-b", "sb", "\(base)/paste.txt")
+    try tmux("paste-buffer", "-p", "-d", "-b", "sb", "-t", "codex:")
+    usleep(300_000)
+    try press("Enter")
+  }
+
+  /// Sends SIGTERM to codex and returns how long it took to exit.
+  func stop() throws -> Duration {
+    let pid = try #require(try pid())
+    let start = ContinuousClock.now
+    kill(pid, SIGTERM)
+    try waitFor("codex to exit", timeout: 10) { kill(pid, 0) != 0 }
+    return ContinuousClock.now - start
+  }
+
+  /// A Unix socket at sbd's path in SB_HOME that keeps what one client sends.
+  struct Listener {
+    let path: String
+    let process: Process
+    let output: String
+
+    func received() -> String { (try? String(contentsOfFile: output, encoding: .utf8)) ?? "" }
+
+    func stop() { if process.isRunning { process.terminate() } }
+  }
+
+  func listen() throws -> Listener {
+    let listener = Listener(path: "\(base)/sbd.sock", process: Process(), output: "\(base)/received")
+    FileManager.default.createFile(atPath: listener.output, contents: nil)
+    listener.process.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+    listener.process.arguments = ["-lU", listener.path]
+    listener.process.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: listener.output))
+    try listener.process.run()
+    do {
+      try waitFor("nc to listen", timeout: 5) { FileManager.default.fileExists(atPath: listener.path) }
+    } catch {
+      listener.stop()
+      throw error
+    }
+    return listener
+  }
+
+  // MARK: Hooks
+
+  /// The hook payloads so far, oldest first.
+  func payloads() -> [JSON] {
+    let text = (try? String(contentsOfFile: hooksFile, encoding: .utf8)) ?? ""
+    // A hook can be writing the last line.
+    return text.split(separator: "\n").dropLast(text.hasSuffix("\n") ? 0 : 1).compactMap { JSON.parse(String($0)) }
+  }
+
+  /// Waits for a payload of the event after the first `after` payloads, and
+  /// returns its index and the payload.
+  @discardableResult
+  func waitForHook(
+    _ event: String, after: Int = 0, timeout: Double = 120, where match: (JSON) -> Bool = { _ in true }
+  ) throws -> (index: Int, payload: JSON) {
+    var found: (Int, JSON)?
+    do {
+      try waitFor("\(event) after payload \(after)", timeout: timeout) {
+        found = payloads().enumerated().dropFirst(after).first {
+          $0.element["hook_event_name"]?.string == event && match($0.element)
+        }.map { ($0.offset, $0.element) }
+        return found != nil
+      }
+    } catch let error as TestError {
+      let events = payloads().compactMap { $0["hook_event_name"]?.string }.joined(separator: ", ")
+      throw TestError(description: "\(error.description)\nhooks: \(events)\nscreen:\n\((try? screen()) ?? "")")
+    }
+    return found!
+  }
+
+  /// Answers the held `PermissionRequest`. nil answers with no output.
+  func answer(_ decision: JSON?) throws {
+    let text = decision.map { decision -> String in
+      let output: JSON = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]]
+      return output.text
+    }
+    try (text ?? "").write(toFile: "\(base)/answer.json", atomically: true, encoding: .utf8)
+  }
+
+  /// Makes the event's hook give the model the text as `additionalContext`.
+  func context(_ text: String, for event: String) throws {
+    let output: JSON = ["hookSpecificOutput": ["hookEventName": .string(event), "additionalContext": .string(text)]]
+    try output.text.write(toFile: "\(base)/context-\(event).json", atomically: true, encoding: .utf8)
+  }
+
+  func waitFor(_ what: String, timeout: Double, _ condition: () throws -> Bool) throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if try condition() { return }
+      usleep(100_000)
+    }
+    throw TestError(description: "timed out waiting for \(what)")
+  }
+
+  // MARK: Recordings
+
+  /// Writes the payloads, with run-specific values as placeholders, to
+  /// Fixtures/codex/<step>.jsonl.
+  func record(_ step: String, _ payloads: [JSON], prompts: [String] = [], commands: [String] = []) throws {
+    var keys = Recording.keyPlaceholders
+    keys["turn_id"] = "turn_id"
+    keys["description"] = nil
+    // The rollout's name holds the time that the thread started.
+    let transcripts = Set(payloads.compactMap { $0["transcript_path"]?.string }).map { ($0, "{{transcript_path}}") }
+    try write(
+      step, Recording.normalize(payloads, context(prompts, commands, keys, transcripts, fixed: ["description"])))
+  }
+
+  /// Writes the rollout's turn lines that sbd reads, with run-specific values
+  /// as placeholders, to Fixtures/codex/<step>.jsonl. It leaves out
+  /// `session_meta`, which names the account, the model's instructions, and
+  /// the environment message, which holds the date and the time zone.
+  func recordRollout(_ step: String, _ path: String, prompts: [String] = []) throws {
+    let kept = try Recording.read(path).filter { line in
+      let payload = line["payload"]
+      switch (line["type"]?.string, payload?["type"]?.string) {
+      case ("response_item", "message"):
+        let harness = payload?["content"]?.array?.first?["text"]?.string?.hasPrefix("<environment_context>") == true
+        return ["user", "assistant"].contains(payload?["role"]?.string ?? "") && !harness
+      case ("event_msg", "item_completed"):
+        return ["UserMessage", "AgentMessage"].contains(payload?["item"]?["type"]?.string ?? "")
+      case ("event_msg", "task_started"), ("event_msg", "task_complete"), ("event_msg", "user_message"),
+        ("event_msg", "agent_message"):
+        return true
+      default: return false
+      }
+    }
+    var keys = Recording.keyPlaceholders
+    for key in ["id", "call_id", "client_id", "turn_id", "root_turn_id", "message_id"] { keys[key] = key }
+    keys["thread_id"] = "session_id"
+    try write(step, Recording.normalize(kept, context(prompts, [], keys, [], fixed: ["revision", "timestamp"])))
+  }
+
+  private func context(
+    _ prompts: [String], _ commands: [String], _ keys: [String: String], _ more: [(String, String)],
+    fixed: Set<String>
+  ) -> Recording.Context {
+    Recording.Context(
+      cwd: [repo], home: NSHomeDirectory(), nonce: nonce, prompts: prompts, commands: commands,
+      substitutions: more + [(home, "{{codex_home}}"), (base, "{{scratch}}"), (nonce.lowercased(), "{{nonce}}")],
+      keys: keys, fixed: fixed)
+  }
+
+  private func write(_ step: String, _ lines: [JSON]) throws {
+    try FileManager.default.createDirectory(atPath: Recording.codexFolder, withIntermediateDirectories: true)
+    try Recording.write(lines, to: "\(Recording.codexFolder)/\(step).jsonl")
+    try "\(CodexTier.version)\n".write(
+      toFile: "\(Recording.codexFolder)/VERSION", atomically: true, encoding: .utf8)
   }
 }

@@ -9,6 +9,7 @@ import Testing
 /// text, and the stub fills them in for its own session.
 enum Recording {
   static let folder = Instance.root.appendingPathComponent("Tests/IntegrationTests/Fixtures/claude").path
+  static let codexFolder = Instance.root.appendingPathComponent("Tests/IntegrationTests/Fixtures/codex").path
 
   /// The values that the test chose for the run.
   struct Context {
@@ -18,6 +19,12 @@ enum Recording {
     var nonce: String
     var prompts: [String] = []
     var commands: [String] = []
+    /// More values and their placeholders, such as the agent's config folder.
+    var substitutions: [(String, String)] = []
+    var keys = Recording.keyPlaceholders
+    /// Keys whose every value becomes {{key}}, because the model writes them
+    /// or two of them can be equal by chance, which would renumber the rest.
+    var fixed: Set<String> = []
   }
 
   /// Keys whose values change from run to run, and the name of each value's
@@ -43,7 +50,7 @@ enum Recording {
       switch value {
       case .object(let o):
         for (key, v) in o.sorted(by: { $0.key < $1.key }) {
-          if let name = keyPlaceholders[key], let s = v.string { add(s, name) }
+          if let name = context.keys[key], let s = v.string { add(s, name) }
           if key == "background_tasks", let tasks = v.array {
             for case let id? in tasks.map({ $0["id"]?.string }) { add(id, "task_id") }
           }
@@ -63,6 +70,7 @@ enum Recording {
         (paths.configDir, "{{config_dir}}"), (paths.encodedCwd, "{{encoded_cwd}}"), (paths.tmp, "{{claude_tmp}}"),
       ]
     }
+    substitutions += context.substitutions
     substitutions += context.cwd.map { ($0, "{{cwd}}") }
     substitutions += [(context.nonce, "{{nonce}}"), (context.home, "{{home}}")]
     // A longer value can hold a shorter one, as the config folder holds the home folder.
@@ -74,7 +82,8 @@ enum Recording {
       switch value {
       case .string(let s):
         switch key {
-        case "last_assistant_message": return "{{reply}}"
+        case "last_assistant_message", "last_agent_message": return "{{reply}}"
+        case let key? where context.fixed.contains(key): return .string("{{\(key)}}")
         case "prompt" where context.prompts.contains(s): return "{{prompt}}"
         case "prompt" where nested: return "{{agent_prompt}}"
         case "command" where context.commands.contains(s): return "{{command}}"
