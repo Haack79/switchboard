@@ -479,10 +479,6 @@ public final class Service {
     migrateReadState()
     try? refreshManagerGuide()
     try? refreshChatGuides()
-    // A summary that was running when sbd stopped never finished.
-    for (id, e) in entries {
-      afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
-    }
     try startMCPServers()
     github = GitHubPoller(service: self, settings: config.github, depot: config.depot, trunk: config.trunk)
     let reader = UsageReader(service: self, settings: config.usage)
@@ -490,6 +486,10 @@ public final class Service {
     quota = reader
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
+      // A summary that was running when sbd stopped never finished. The summary reads `github`, so it starts here.
+      for (id, e) in entries {
+        afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
+      }
       for id in entries.keys {
         if case .running = claudeState(id) { deliverPending(id, after: 0) }
       }

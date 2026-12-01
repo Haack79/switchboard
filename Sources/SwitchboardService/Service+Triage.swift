@@ -273,15 +273,15 @@ extension Service {
     }
     let reply = e.facts.lastReply ?? ""
     let state = verdict.state
-    // `fold` calls this at the bottom of the stack of whatever recorded the event, such as a poll on a server thread
-    // with a 512 KB stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. They
-    // run later, from the top of a state-queue thread.
+    guard Triage.summarizes(e.session.kind) else { return }
+    // `fold` calls this deep inside whatever recorded the event, such as a poll on a server thread with a 512 KB
+    // stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. The block below runs
+    // them later on a state-queue thread, whose stack holds only that block.
     queue.async { [self] in
       guard entries[id] != nil else { return }
       var session = summary(id)
       // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
       session.state = state
-      guard Triage.summarizes(session.kind) else { return }
       let input = TriageSummarizer.input(session: session, reply: reply)
       let env = headlessEnv(session: id, account: triage.account)
       triageJobs.addOperation { [self] in

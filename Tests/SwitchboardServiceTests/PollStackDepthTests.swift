@@ -88,15 +88,15 @@ private func peakStack(size: Int = 2 << 20, _ body: @escaping () -> Void) throws
     service.queue.sync {}
 
     #expect(answer?.ok == true)
-    let (attempt, stop, skipped) = service.queue.sync {
+    let (attempt, stop, ran) = service.queue.sync {
       let e = service.entries[sessionId]
-      let skipped = (try? service.store.events(session: sessionId, kinds: ["triage"]))?.contains {
-        $0.data["skipped"] != nil
-      }
-      return (e?.summaryAttempt, e?.facts.lastStop, skipped)
+      let triage = (try? service.store.events(session: sessionId, kinds: ["triage"])) ?? []
+      let lastStop = e.map { Int($0.facts.lastStop) }
+      let ran = triage.contains { $0.data["skipped"] == nil && $0.data["stop"]?.int == lastStop }
+      return (e?.summaryAttempt, e?.facts.lastStop, ran)
     }
     try #require(attempt != 0 && attempt == stop, "the poll must start the turn's summary")
-    try #require(skipped == false, "the summary must run, not skip")
+    try #require(ran, "the summary must run, not skip")
     #expect(peak <= Self.budget, "the poll used \(peak / 1024) KB of stack")
   }
 }
