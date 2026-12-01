@@ -422,7 +422,9 @@ enum ShellSelfTest {
       savedFrame = nil
       return "restored"
     }
-    guard let width = Double(arg), width > 0 else { return "no width" }
+    guard let width = arg == "min" ? Double(ContentView.windowMinWidth) : Double(arg), width > 0 else {
+      return "no width"
+    }
     if savedFrame == nil {
       savedFrame = (window.frame, window.frameAutosaveName)
       // AppKit saves the main window's frame on every change. A killed app would keep the test's width.
