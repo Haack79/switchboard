@@ -517,9 +517,15 @@ public struct Wait: Codable, Equatable, Sendable {
     guard kind == .reply, let target = replyThread, let workspace = target.workspace, let row = thread(target.key),
       let other = row.lastOther, let at = SlackPoll.tsValue(other.ts).map({ $0 / 1000 }), at > countsAfter
     else { return nil }
-    let name = SlackThreadStatus.clipped(other.name ?? other.user, max: 80)
     let link = LinkTarget.slackReplyURL(workspace: workspace, channel: row.channel, thread: row.thread, ts: other.ts)
-    return Settlement("\(name) replied: \(link)", changedAt: at, met: true)
+    return Settlement(
+      Wait.slackReplyLine(name: other.name ?? other.user, action: "replied", link: link), changedAt: at, met: true)
+  }
+
+  /// "<name> <action>: <link>" for a Slack reply, with the author's name on one line, escaped and cut to 80
+  /// characters. `link` comes from `LinkTarget.slackReplyURL`.
+  public static func slackReplyLine(name: String, action: String, link: String) -> String {
+    "\(SlackThreadStatus.clipped(name, max: 80)) \(action): \(link)"
   }
 
   /// Whether the PR merged or closed before `countsAfter`, or at a time that

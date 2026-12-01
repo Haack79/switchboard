@@ -391,8 +391,8 @@ public final class Service {
   /// The stored Slack threads by `LinkTarget.key`.
   var slackThreads: [String: SlackThread] = [:]
   var slackPoll = SlackPollState()
-  /// Only `Service.slackQueue` touches it.
-  var slackAccounts: [String: SlackAccountState] = [:]
+  /// Slack calls read and write it from more than one thread. No call holds the lock while claude runs.
+  let slackAccounts = OSAllocatedUnfairLock(initialState: [String: SlackAccountState]())
   let keeper: SnapshotKeeper
 
   /// The panes and processes from one tmux and ps pass.

@@ -686,7 +686,7 @@ public enum Attention {
   public static func evaluate(
     _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState? = { _ in nil }
   ) -> Verdict {
-    if let paused = pausedVerdict(session) { return paused }
+    if let paused = pausedVerdict(session, now: now) { return paused }
     let verdict = unheld(session, facts, now: now, stateOf: stateOf)
     // A held verdict is Waiting. The hold comes after `readyForReview`, which would turn it into Ready for review.
     // While sbd can't read the host, the hold must not move the kept state either.
@@ -698,7 +698,7 @@ public enum Attention {
   public static func unheld(
     _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState? = { _ in nil }
   ) -> Verdict {
-    if let paused = pausedVerdict(session) { return paused }
+    if let paused = pausedVerdict(session, now: now) { return paused }
     var facts = facts
     // Only a work session has a PR. A pr event recorded for a Manager or a chat must not fire a PR rule.
     if session.kind != .work { facts.pr = nil }
@@ -710,7 +710,7 @@ public enum Attention {
 
   /// The verdict of a paused session that isn't marked done. Only Done outranks it, so no other rule, the
   /// user's request hold, or `readyForReview` changes it.
-  static func pausedVerdict(_ session: Session) -> Verdict? {
+  static func pausedVerdict(_ session: Session, now: Int64) -> Verdict? {
     guard !session.done, let pause = session.pause else { return nil }
     return Verdict(state: .waiting, reason: pause.line, kind: .info)
   }

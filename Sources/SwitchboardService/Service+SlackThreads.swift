@@ -13,7 +13,7 @@ struct SlackPollState {
   var soon = Set<String>()
 }
 
-/// What sbd learned about one account's Slack connector in this run. Only `Service.slackQueue` touches it.
+/// What sbd learned about one account's Slack connector in this run.
 struct SlackAccountState {
   /// The user's own Slack id, from the profile call.
   var selfId: String?
@@ -32,10 +32,10 @@ typealias SlackPollOutcome = Result<
 extension Service {
   static let slackQueue = DispatchQueue(label: "sbd.slack")
 
-  /// The threads that the open `reply` waits of `waitHolders` name. sbd reads them whether or not a link lists them,
-  /// and keeps their rows.
+  /// The threads that the open `reply` waits and the `reply` pause conditions of `waitHolders` name. sbd reads them
+  /// whether or not a link lists them, and keeps their rows.
   func replyWaitThreads() -> [SlackThreadRef] {
-    waitHolders().flatMap { $0.waits ?? [] }.compactMap { wait in
+    waitHolders().flatMap(\.resolvableWaits).compactMap { wait in
       wait.kind == .reply ? wait.replyThread.flatMap(SlackThreadRef.init(target:)) : nil
     }
   }
@@ -166,47 +166,66 @@ extension Service {
   private func runSlackPoll(
     _ asks: [SlackPoll.Ask], env: [String: String], account: ClaudeAccount, model: String, now: Int64
   ) -> SlackPollOutcome {
-    let label = account.isDefault ? "~/.claude" : account.folder
-    var state = slackAccounts[account.folder] ?? SlackAccountState()
-    defer { slackAccounts[account.folder] = state }
-    let selfId: String
-    if let known = state.selfId {
-      selfId = known
-    } else {
-      let profile = slackCall(
-        .slackSelf, allowed: SlackPoll.profileTool, schema: SlackPoll.selfSchema, system: SlackPoll.selfSystem,
-        input: SlackPoll.selfInput, timeout: 60, env: env, account: label, model: model, deny: &state.deny,
-        parse: SlackPoll.parseSelf)
-      switch profile {
-      case .success(let id): selfId = id
-      case .failure(let error): return .failure(SlackPoll.ReadError("can't read your Slack profile: \(error)"))
+    slackSelfId(env: env, account: account, model: model).flatMap { selfId in
+      readSlackThreads(asks, selfId: selfId, env: env, account: account, model: model, now: now).map {
+        (selfId: selfId, reads: $0)
       }
-      state.selfId = selfId
     }
-    let poll = slackCall(
-      .slackThreads, allowed: SlackPoll.readTool, schema: SlackPoll.threadsSchema, system: SlackPoll.threadsSystem,
-      input: SlackPoll.threadsInput(asks), timeout: 60 + 20 * Double(asks.count), env: env, account: label,
-      model: model, deny: &state.deny, parse: { try SlackPoll.parseThreads($0, asked: asks, you: selfId, now: now) })
-    return poll.map { (selfId: selfId, reads: $0) }.mapError { SlackPoll.ReadError(oneLine("\($0)", max: 300)) }
   }
 
-  /// One Slack call. When its init lists tools beyond its own, sbd adds deny entries for them and retries once.
+  /// The user's Slack id, from a profile call when this run doesn't know it yet. A successful call caches the id.
+  func slackSelfId(env: [String: String], account: ClaudeAccount, model: String) -> Result<String, SlackPoll.ReadError>
+  {
+    if let known = slackAccounts.withLock({ $0[account.folder]?.selfId }) { return .success(known) }
+    let profile = slackCall(
+      .slackSelf, allowed: SlackPoll.profileTool, schema: SlackPoll.selfSchema, system: SlackPoll.selfSystem,
+      input: SlackPoll.selfInput, timeout: 60, env: env, account: account, model: model, parse: SlackPoll.parseSelf)
+    switch profile {
+    case .success(let id):
+      slackAccounts.withLock { $0[account.folder, default: SlackAccountState()].selfId = id }
+      return .success(id)
+    case .failure(let error):
+      return .failure(SlackPoll.ReadError("can't read your Slack profile: \(error)"))
+    }
+  }
+
+  /// Reads the asked threads in one call. `selfId` is the user's Slack id, which a read excludes from the replies that
+  /// aren't yours.
+  func readSlackThreads(
+    _ asks: [SlackPoll.Ask], selfId: String, env: [String: String], account: ClaudeAccount, model: String, now: Int64
+  ) -> Result<[Result<SlackPoll.ThreadRead, SlackPoll.ReadError>], SlackPoll.ReadError> {
+    slackCall(
+      .slackThreads, allowed: SlackPoll.readTool, schema: SlackPoll.threadsSchema, system: SlackPoll.threadsSystem,
+      input: SlackPoll.threadsInput(asks), timeout: 60 + 20 * Double(asks.count), env: env, account: account,
+      model: model, parse: { try SlackPoll.parseThreads($0, asked: asks, you: selfId, now: now) }
+    ).mapError { SlackPoll.ReadError(oneLine("\($0)", max: 300)) }
+  }
+
+  /// One Slack call. When its init lists tools beyond its own, sbd adds deny entries for them to the account's
+  /// state and retries once. It doesn't hold the lock while claude runs, so Slack calls on other threads don't wait.
   private func slackCall<T>(
     _ kind: HeadlessKind, allowed: String, schema: JSON, system: String, input: String, timeout: Double,
-    env: [String: String], account: String, model: String, deny: inout [String], parse: (String) throws -> T
+    env: [String: String], account: ClaudeAccount, model: String, parse: (String) throws -> T
   ) -> Result<T, any Error> {
-    func attempt() -> (Result<T, any Error>, extra: [String]) {
-      let handler = SlackPoll.LineHandler(allowed: allowed, account: account)
+    let label = account.isDefault ? "~/.claude" : account.folder
+    func attempt(deny: [String]) -> (Result<T, any Error>, extra: [String]) {
+      let handler = SlackPoll.LineHandler(allowed: allowed, account: label)
       let call = headlessCall(
         kind, session: nil,
         arguments: SlackPoll.arguments(model: model, schema: schema, system: system, allowed: allowed, deny: deny),
         input: input, env: env, folder: home.path, timeout: timeout, onLine: handler.onLine, parse: parse)
       return (call.result, handler.extraTools)
     }
-    let first = attempt()
+    let first = attempt(deny: slackAccounts.withLock { $0[account.folder]?.deny ?? [] })
     guard case .failure(let error) = first.0, error is Headless.Refused, !first.extra.isEmpty else { return first.0 }
-    for entry in SlackPoll.denyEntries(for: first.extra) where !deny.contains(entry) { deny.append(entry) }
-    return attempt().0
+    let entries = SlackPoll.denyEntries(for: first.extra)
+    let deny = slackAccounts.withLock { accounts in
+      var state = accounts[account.folder] ?? SlackAccountState()
+      for entry in entries where !state.deny.contains(entry) { state.deny.append(entry) }
+      accounts[account.folder] = state
+      return state.deny
+    }
+    return attempt(deny: deny).0
   }
 
   /// Updates each asked thread's row. A failed read sets the row's error and keeps what an earlier read found. A
