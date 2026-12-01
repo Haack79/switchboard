@@ -197,8 +197,9 @@ extension BoardModel {
   /// session every 200 ms, for at most `ActivityKinds.terminalWaitLimitMs`.
   func beginTerminalWait(_ id: String) {
     // sbd's open does not start claude in a paused session, so the wait could only time out.
-    guard activity.enabled == true, activity.terminalWaits[id] == nil, summary(id)?.pause == nil else { return }
-    let live = summary(id)?.live ?? false
+    let session = summary(id)
+    guard activity.enabled == true, activity.terminalWaits[id] == nil, session?.pause == nil else { return }
+    let live = session?.live ?? false
     let start = nowMs()
     var wait = ActivityState.TerminalWait(start: start, wasLive: live, live: live)
     if !live {

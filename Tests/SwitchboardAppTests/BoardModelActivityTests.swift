@@ -480,7 +480,7 @@ private func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
 
   @Test func aPausedSessionStartsNoTerminalWait() {
     var paused = stopped("a")
-    paused.pause = Pause(by: .you, since: 0)
+    paused.pause = sessionPause
     let model = activityModel([paused])
 
     model.beginTerminalWait("a")

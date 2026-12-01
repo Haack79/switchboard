@@ -78,10 +78,9 @@ extension Service {
     }
   }
 
-  /// Where a `send` request came from: the app's message field, the Inbox's reply, an Inbox option's canned
-  /// text, or else the CLI.
+  /// Where a `send` request came from: one of `ActivityKinds.sendVias`, or else `cli`.
   static func sendVia(_ via: String?) -> String {
-    via.flatMap { ["field", "inbox", "option"].contains($0) ? $0 : nil } ?? "cli"
+    via.flatMap { ActivityKinds.sendVias.contains($0) ? $0 : nil } ?? "cli"
   }
 
   /// The first 16 hex digits of an HMAC-SHA256 of the text, after the text is lowercased and each run of white

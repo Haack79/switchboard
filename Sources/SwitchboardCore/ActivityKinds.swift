@@ -28,6 +28,9 @@ public enum ActivityKinds {
   public static let navVias: Set<String> = [
     "list", "command", "back", "forward", "recent", "search", "notification", "launch",
   ]
+  /// Where the user wrote a message that sbd sent: the app's message field, an Inbox reply, or an Inbox option's
+  /// canned text. Any other send counts as `cli`.
+  public static let sendVias: Set<String> = ["field", "inbox", "option"]
   /// The input event that ran a command.
   public static let inputs: Set<String> = ["key", "click", "mouse-button", "swipe", "launch", "other"]
   public static let commands = Set(ActivityCommand.allCases.map(\.rawValue))
