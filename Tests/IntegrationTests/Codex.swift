@@ -26,10 +26,8 @@ enum CodexTier {
   /// the password database, which HOME doesn't change.
   static let testHome: String? = {
     guard let raw = ProcessInfo.processInfo.environment["SB_CODEX_TEST_HOME"], !raw.isEmpty,
-      let resolved = realpath((raw as NSString).expandingTildeInPath, nil)
+      let home = realPath((raw as NSString).expandingTildeInPath)
     else { return nil }
-    defer { free(resolved) }
-    let home = String(cString: resolved)
     guard let pw = getpwuid(getuid()) else { return nil }
     return isWithin(home, "\(String(cString: pw.pointee.pw_dir))/.codex") ? nil : home
   }()
@@ -50,12 +48,17 @@ enum CodexTier {
     }
   }
 
+  static func requireCodex() throws -> String {
+    guard let codex else { throw TestError(description: "can't find codex. Set SB_TEST_CODEX_PATH to its path") }
+    return codex
+  }
+
   /// The model for the live tier, from SB_CODEX_TEST_MODEL. Without it, codex
   /// uses the account's default model.
   static let model = ProcessInfo.processInfo.environment["SB_CODEX_TEST_MODEL"]
 }
 
-/// A command hook that sbd passes to codex with `-c`. Codex 0.161 runs a hook
+/// A command hook that sbd passes to codex with `-c`. Codex runs a hook
 /// from the command line only when the config also holds the hook's trusted
 /// hash under its key (codex-rs/hooks/src/engine/discovery.rs).
 struct CodexHook {
@@ -73,7 +76,26 @@ struct CodexHook {
   /// Interrupt hooks to 1 to 3 s with a default of 1 s. Every other hook
   /// defaults to 600 s.
   var effectiveTimeout: Int {
-    ["SessionEnd", "Interrupt"].contains(event) ? min(max(timeout ?? 1, 1), 3) : max(timeout ?? 600, 1)
+    Self.shortEvents.contains(event) ? min(max(timeout ?? 1, 1), 3) : max(timeout ?? 600, 1)
+  }
+
+  /// Every event that codex sends a hook.
+  static let events = [
+    "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
+    "PostCompact", "SubagentStart", "SubagentStop", "Stop", "Interrupt",
+  ]
+  /// The events whose hook timeout codex clamps to 3 s.
+  static let shortEvents: Set = ["SessionEnd", "Interrupt"]
+
+  /// A hook for each event with the timeouts that sbd will give them: the
+  /// card's hold for PermissionRequest, the clamp's 3 s for the short events,
+  /// and 30 s for the rest.
+  static func switchboard(command: (String) -> String, permissionTimeout: Int) -> [CodexHook] {
+    events.map {
+      CodexHook(
+        event: $0, command: command($0),
+        timeout: $0 == "PermissionRequest" ? permissionTimeout : shortEvents.contains($0) ? 3 : 30)
+    }
   }
 
   /// Codex hashes the hook's normalized identity: SHA-256 over compact JSON
@@ -135,25 +157,24 @@ final class CodexScratch {
   init() throws {
     let made = FileManager.default.temporaryDirectory.appendingPathComponent("sb-codex-\(UUID().uuidString)").path
     try FileManager.default.createDirectory(atPath: made, withIntermediateDirectories: true)
-    guard let real = realpath(made, nil) else { throw TestError(description: "can't resolve \(made)") }
-    base = String(cString: real)
-    free(real)
+    guard let real = realPath(made) else { throw TestError(description: "can't resolve \(made)") }
+    base = real
     home = "\(base)/home"
     repo = "\(base)/repo"
     try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    try makeRepo(repo)
+    try Self.makeRepo(repo)
   }
 
   deinit { try? FileManager.default.removeItem(atPath: base) }
 
   /// Makes a git repo at the path.
-  func makeRepo(_ path: String) throws {
+  static func makeRepo(_ path: String) throws {
     try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
     let git = try runCommand("/usr/bin/git", ["init", "-q", path])
     if git.status != 0 { throw TestError(description: "git init failed: \(git.problem)") }
   }
 
-  /// Writes the file, making its folder first.
+  /// Writes the file. It makes the folder first.
   func write(_ text: String, to path: String) throws {
     try FileManager.default.createDirectory(
       atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -163,9 +184,7 @@ final class CodexScratch {
   /// The hooks that codex finds in `cwd` with the arguments, as
   /// `codex app-server`'s `hooks/list` reports them. It needs no login.
   func hooks(_ args: [String], cwd: String? = nil) throws -> [JSON] {
-    guard let codex = CodexTier.codex else {
-      throw TestError(description: "can't find codex. Set SB_TEST_CODEX_PATH to its path")
-    }
+    let codex = try CodexTier.requireCodex()
     let folder = cwd ?? repo
     // Process passes its arguments in decomposed Unicode, which changes the
     // bytes that codex hashes. sbd starts an agent from a script file, which
@@ -233,37 +252,31 @@ final class CodexScratch {
 /// the text that `context(_:for:)` set. The folder is short, because a Unix
 /// socket path can't pass 104 bytes.
 final class CodexPane {
-  static let events = [
-    "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
-    "PostCompact", "SubagentStart", "SubagentStop", "Stop", "Interrupt",
-  ]
-
   let codex: String
   let home: String
   let base: String
   let repo: String
   let nonce = "SB\(Int.random(in: 100_000...999_999))"
-  private var tmuxSocket: String { "\(base)/tmux.sock" }
+  /// sbd's own tmux code, with sbd's tmux.conf and the short base
+  /// environment that keeps the test runner's variables out of the pane.
+  private let host: TerminalHost
   private var hooksFile: String { "\(base)/hooks.jsonl" }
 
   init() throws {
-    guard let codex = CodexTier.codex else {
-      throw TestError(description: "can't find codex. Set SB_TEST_CODEX_PATH to its path")
-    }
+    let codex = try CodexTier.requireCodex()
     guard let home = CodexTier.testHome else {
       throw TestError(description: "set SB_CODEX_TEST_HOME to a signed-in CODEX_HOME other than ~/.codex")
     }
     self.codex = codex
     self.home = home
     var template = Array("/tmp/sbcx.XXXXXX".utf8CString)
-    guard let made = mkdtemp(&template), let real = realpath(made, nil) else {
+    guard let made = mkdtemp(&template), let real = realPath(String(cString: made)) else {
       throw TestError(description: "mkdtemp failed")
     }
-    base = String(cString: real)
-    free(real)
+    base = real
     repo = "\(base)/repo"
-    let git = try runCommand("/usr/bin/git", ["init", "-q", repo])
-    if git.status != 0 { throw TestError(description: "git init failed: \(git.problem)") }
+    try CodexScratch.makeRepo(repo)
+    host = try TerminalHost(home: Home(path: base), config: Config(), machine: LocalMachine())
     // The loop also ends when deinit removes the folder, so a hook that a
     // failed test never answered doesn't outlive the test.
     try """
@@ -282,22 +295,17 @@ final class CodexPane {
 
     """.write(toFile: "\(base)/hook.sh", atomically: true, encoding: .utf8)
     chmod("\(base)/hook.sh", 0o755)
-    try TerminalHost.configText.write(toFile: "\(base)/tmux.conf", atomically: true, encoding: .utf8)
   }
 
   deinit {
     if let pid = try? pid() { kill(pid, SIGTERM) }
-    _ = try? tmux("kill-server")
+    host.kill("codex")
     try? FileManager.default.removeItem(atPath: base)
   }
 
   /// sbd's hooks with hook.sh in place of `sb hook`.
   var hooks: [CodexHook] {
-    Self.events.map {
-      CodexHook(
-        event: $0, command: "\(base)/hook.sh \($0)",
-        timeout: $0 == "PermissionRequest" ? 600 : ["SessionEnd", "Interrupt"].contains($0) ? 3 : 30)
-    }
+    CodexHook.switchboard(command: { "\(self.base)/hook.sh \($0)" }, permissionTimeout: 600)
   }
 
   /// Starts codex in the repo, or resumes the thread, with the prompt as its
@@ -310,23 +318,12 @@ final class CodexPane {
     args += CodexFlags.hooks(hooks) + CodexFlags.trustProject(repo)
     args += (CodexTier.model.map { ["-m", $0] } ?? []) + ["-c", #"model_reasoning_effort="low""#] + flags
     args += prompt.map { [$0] } ?? []
-    // The pane inherits the test runner's environment, which can hold the
-    // variables and tokens of the Claude Code session that ran the tests.
-    // codex gets only a login's basics, as a pane that sbd starts from
-    // launchd's environment does.
-    let env = [
-      "CODEX_HOME=\(home)", "SB_SESSION_ID=codex-test", "SB_HOME=\(sbHome ?? base)",
-    ].map(shellQuote).joined(separator: " ")
-    let script = """
-      cd \(shellQuote(repo))
-      exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" PATH="$PATH" SHELL="$SHELL" TMPDIR="$TMPDIR" \\
-        TERM="$TERM" LANG="${LANG:-en_US.UTF-8}" \(env) \(args.map(shellQuote).joined(separator: " "))
-
-      """
-    try script.write(toFile: "\(base)/launch.sh", atomically: true, encoding: .utf8)
-    if (try? tmux("has-session", "-t", "codex:"))?.status == 0 { _ = try tmux("kill-session", "-t", "codex:") }
-    let started = try tmux("new-session", "-d", "-s", "codex", "-x", "200", "-y", "50", "sh \(base)/launch.sh")
-    if started.status != 0 { throw TestError(description: "tmux failed: \(started.problem)") }
+    try "exec \(args.map(shellQuote).joined(separator: " "))\n"
+      .write(toFile: "\(base)/launch.sh", atomically: true, encoding: .utf8)
+    // A pane whose codex exited stays open. create starts it again.
+    try host.create(
+      "codex", cwd: repo, env: ["CODEX_HOME": home, "SB_SESSION_ID": "codex-test", "SB_HOME": sbHome ?? base],
+      command: "sh \(base)/launch.sh")
     do {
       try waitFor("codex to draw its prompt", timeout: 30) { try screen().contains("for shortcuts") }
     } catch let error as TestError {
@@ -336,32 +333,20 @@ final class CodexPane {
 
   // MARK: The terminal
 
-  @discardableResult
-  func tmux(_ args: String...) throws -> CommandResult {
-    try runCommand(try #require(findExecutable("tmux")), ["-S", tmuxSocket, "-f", "\(base)/tmux.conf"] + args)
-  }
+  func screen() throws -> String { try host.screen("codex") }
 
-  func screen() throws -> String { try tmux("capture-pane", "-p", "-t", "codex:").stdout }
-
-  func title() throws -> String {
-    try tmux("display-message", "-p", "-t", "codex:", "#{pane_title}").stdout.trimmingCharacters(in: .newlines)
-  }
+  func title() throws -> String { try format("#{pane_title}") }
 
   /// codex's pid. The launch script ends by running codex in its place.
-  func pid() throws -> pid_t? {
-    pid_t(try tmux("display-message", "-p", "-t", "codex:", "#{pane_pid}").stdout.trimmingCharacters(in: .newlines))
+  func pid() throws -> pid_t? { pid_t(try format("#{pane_pid}")) }
+
+  private func format(_ format: String) throws -> String {
+    try host.run(["display-message", "-p", "-t", "=codex:", format]).trimmingCharacters(in: .newlines)
   }
 
-  func press(_ key: String) throws { try tmux("send-keys", "-t", "codex:", key) }
+  func press(_ key: String) throws { try host.press("codex", [key]) }
 
-  /// Pastes the text as sbd does, then presses Enter once the paste lands.
-  func paste(_ text: String) throws {
-    try text.write(toFile: "\(base)/paste.txt", atomically: true, encoding: .utf8)
-    try tmux("load-buffer", "-b", "sb", "\(base)/paste.txt")
-    try tmux("paste-buffer", "-p", "-d", "-b", "sb", "-t", "codex:")
-    usleep(300_000)
-    try press("Enter")
-  }
+  func paste(_ text: String) throws { try host.paste("codex", text) }
 
   /// Sends SIGTERM to codex and returns how long it took to exit.
   func stop() throws -> Duration {
@@ -460,12 +445,10 @@ final class CodexPane {
   func record(_ step: String, _ payloads: [JSON], prompts: [String] = [], commands: [String] = []) throws {
     var keys = Recording.keyPlaceholders
     keys["turn_id"] = "turn_id"
-    keys["description"] = nil
     // The rollout's name holds the time that the thread started.
     let transcripts = Set(payloads.compactMap { $0["transcript_path"]?.string }).map { ($0, "{{transcript_path}}") }
-    try write(
-      step,
-      Recording.normalize(payloads, context(prompts, commands, keys, transcripts, fixed: ["description", "model"])))
+    let fixed = ["description": "description", "model": "model"]
+    try save(step, Recording.normalize(payloads, context(prompts, commands, keys, transcripts, fixed: fixed)))
   }
 
   /// Writes the rollout's turn lines that sbd reads, with run-specific values
@@ -490,23 +473,22 @@ final class CodexPane {
     var keys = Recording.keyPlaceholders
     for key in ["id", "call_id", "client_id", "turn_id", "root_turn_id", "message_id"] { keys[key] = key }
     keys["thread_id"] = "session_id"
-    try write(step, Recording.normalize(kept, context(prompts, [], keys, [], fixed: ["revision", "timestamp"])))
+    let fixed = ["revision": "revision", "timestamp": "timestamp", "last_agent_message": "reply"]
+    try save(step, Recording.normalize(kept, context(prompts, [], keys, [], fixed: fixed)))
   }
 
   private func context(
     _ prompts: [String], _ commands: [String], _ keys: [String: String], _ more: [(String, String)],
-    fixed: Set<String>
+    fixed: [String: String]
   ) -> Recording.Context {
     Recording.Context(
       cwd: [repo], home: NSHomeDirectory(), nonce: nonce, prompts: prompts, commands: commands,
       substitutions: more + [(home, "{{codex_home}}"), (base, "{{scratch}}"), (nonce.lowercased(), "{{nonce}}")],
-      keys: keys, fixed: fixed)
+      keys: keys, fixed: Recording.fixedPlaceholders.merging(fixed) { $1 })
   }
 
-  private func write(_ step: String, _ lines: [JSON]) throws {
-    try FileManager.default.createDirectory(atPath: Recording.codexFolder, withIntermediateDirectories: true)
-    try Recording.write(lines, to: "\(Recording.codexFolder)/\(step).jsonl")
-    try "\(CodexTier.version)\n".write(
-      toFile: "\(Recording.codexFolder)/VERSION", atomically: true, encoding: .utf8)
+  private func save(_ step: String, _ lines: [JSON]) throws {
+    try Recording.save(lines, step: step, folder: Recording.codexFolder, version: CodexTier.version)
   }
+
 }

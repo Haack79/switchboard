@@ -2,7 +2,7 @@ import Foundation
 import SwitchboardCore
 import Testing
 
-/// How codex 0.161 trusts hooks and projects that sbd passes with `-c`,
+/// How codex trusts hooks and projects that sbd passes with `-c`,
 /// checked through `codex app-server`'s `hooks/list`. None of them needs a
 /// login. Each test makes its own CODEX_HOME, and they run one at a time:
 /// two app servers that start at once on a new CODEX_HOME race to set up its
@@ -11,14 +11,9 @@ import Testing
   .enabled(if: CodexTier.enabled, "SB_TEST_CODEX=1 bin/test --filter CodexTests runs it"), .serialized,
   .blocking(timeLimit: .seconds(180)))
 struct CodexTests {
-  /// A hook for each event that codex 0.161 sends, each running `sb hook`
-  /// with the timeouts that sbd gives Claude Code's hooks.
-  static let switchboardHooks: [CodexHook] = [
-    "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
-    "PostCompact", "SubagentStart", "SubagentStop", "Stop", "Interrupt",
-  ].map {
-    CodexHook(event: $0, command: "/opt/sb/bin/sb hook", timeout: $0 == "PermissionRequest" ? Card.holdSeconds : 30)
-  }
+  /// A hook for each event, each running `sb hook`.
+  static let switchboardHooks = CodexHook.switchboard(
+    command: { _ in "/opt/sb/bin/sb hook" }, permissionTimeout: Card.holdSeconds)
 
   @Test func trustsSwitchboardsHooksThroughTheCommandLine() throws {
     let s = try CodexScratch()
@@ -94,7 +89,7 @@ struct CodexTests {
   @Test func keepsTheUsersTrustForOtherProjects() throws {
     let s = try CodexScratch()
     let other = "\(s.base)/other"
-    try s.makeRepo(other)
+    try CodexScratch.makeRepo(other)
     try s.write(
       #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/bin/echo other"}]}]}}"#,
       to: "\(other)/.codex/hooks.json")

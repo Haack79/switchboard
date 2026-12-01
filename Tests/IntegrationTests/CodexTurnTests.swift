@@ -160,7 +160,6 @@ struct CodexTurnTests {
     try c.record("resume", Array(c.payloads()[start.index...stop.index]), prompts: [prompt])
   }
 
-  /// A command that runs at the interrupt keeps running in the background.
   @Test func endsATurnOnEscapeWithInterruptAndNoStop() throws {
     let c = try CodexPane()
     try c.start()
