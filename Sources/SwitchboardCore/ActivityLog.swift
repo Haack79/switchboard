@@ -182,7 +182,8 @@ public struct ActivityReport: Codable, Equatable, Sendable {
 
   /// Each `nav` starts a visit to its `to` place, and the next `nav` ends it. The clock stops while the app is
   /// in the background: a `deactivate` stops it, and an `activate` starts it again on the same visit. A `quit`
-  /// stops it, and a `launch` ends the visit, because the app records its first place after a launch.
+  /// stops it, and a `launch` ends the visit, because the app records its first place after a launch. A `nav` that
+  /// the user made starts the clock. An `auto` one does not, because a refresh in the background can make it.
   private static func places(_ ordered: [ActivityEvent]) -> [PlaceTime] {
     var visits: [String: Int] = [:]
     var time: [String: Int64] = [:]
@@ -204,7 +205,7 @@ public struct ActivityReport: Codable, Equatable, Sendable {
         endVisit()
         current = (to, e.t, 0)
         visits[to, default: 0] += 1
-        active = true
+        if e.data["via"]?.string != "auto" { active = true }
       case ("app", "deactivate"), ("app", "quit"):
         pause(at: e.t)
         active = false

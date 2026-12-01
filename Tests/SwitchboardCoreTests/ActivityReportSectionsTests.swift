@@ -109,6 +109,15 @@ private func build(_ events: [ActivityEvent]) -> ActivityReport {
     #expect(report.places.first { $0.place == "inbox" }?.ms == 1000)
   }
 
+  @Test func anAutoNavInTheBackgroundLeavesTheClockStopped() {
+    let report = build([
+      nav(0, "session"), app(1000, "deactivate"), nav(5000, "inbox", via: "auto"), app(65_000, "quit"),
+    ])
+
+    #expect(report.places.first { $0.place == "inbox" }?.ms == 0)
+    #expect(report.places.first { $0.place == "session" }?.ms == 1000)
+  }
+
   @Test func repeatVisitsAddUp() {
     let report = build([nav(0, "session"), nav(1000, "inbox"), nav(1500, "session"), nav(2500, "board")])
 
