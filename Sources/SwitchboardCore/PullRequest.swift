@@ -326,6 +326,14 @@ public struct PullRequest: Codable, Equatable, Sendable {
     verdicts.filter(\.requestsChanges).map(\.author).sorted()
   }
 
+  /// The reviewers whose last verdict requests changes on the head commit. A
+  /// verdict without a commit counts, because the poll read no commit to
+  /// compare. A push after the review moves the head commit, and the PR then
+  /// waits for the reviewer.
+  var changesRequestedOnHead: [String] {
+    verdicts.filter { $0.requestsChanges && ($0.commit == nil || $0.commit == headSha) }.map(\.author).sorted()
+  }
+
   /// The change requests that the author answered, or nil unless the PR
   /// author replied after each requester's newest review and the PR would be
   /// In review without the change requests. A bot's change request gives nil.

@@ -72,12 +72,7 @@ extension Attention {
             body: "GitHub can't merge it until the conflicts are resolved.")
         ])
     }
-    // A push after the review moves the head commit, and the PR then waits
-    // for the reviewer.
-    let current = pr.verdicts.filter {
-      $0.requestsChanges && ($0.commit == nil || $0.commit == pr.headSha)
-    }
-    .map(\.author).sorted()
+    let current = pr.changesRequestedOnHead
     if !current.isEmpty {
       return Verdict(
         state: .needsYou, reason: oneLine("address the changes that \(names(current)) requested on \(n)"),
