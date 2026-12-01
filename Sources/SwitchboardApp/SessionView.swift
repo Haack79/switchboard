@@ -89,6 +89,7 @@ struct SessionView: View {
     .onDisappear { [model, ui, id = session.id] in
       model.releaseTerminalFocus(id)
       model.forgetMessageField(id)
+      model.endTerminalWait(id)
       // The next view of this session can appear before this one goes, so only the view that set it clears it.
       if model.shownSessionOwner == ObjectIdentifier(ui) {
         model.shownSessionOwner = nil
@@ -97,7 +98,9 @@ struct SessionView: View {
     }
     .task(id: session.id) {
       // `open` refuses a session whose folder cleanup removed.
-      if session.hasTerminals { await connection.connect(session.id, live: session.live) }
+      if session.hasTerminals {
+        await connection.connect(session.id, live: session.live, observer: model.terminalObserver(session.id))
+      }
     }
     .toolbar {
       SessionToolbarItems(

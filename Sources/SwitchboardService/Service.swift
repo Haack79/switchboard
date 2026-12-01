@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwitchboardCore
 import os
@@ -343,6 +344,8 @@ public final class Service {
   /// True once a SessionStart showed that claude names its project folders in a way `ClaudeFolder.name` doesn't
   /// reproduce. Launches then leave out `autoMemoryDirectory` until sbd restarts.
   var memoryPinOff = false
+  /// The key that hashes message text for the activity log. sbd reads or makes it at the first hash.
+  var activityKey: SymmetricKey?
   /// The most claude processes that may run at once. `sb live --set` changes it.
   var liveCap: Int
   /// Whether new sessions start in auto mode. `sb auto-mode` changes it.
@@ -955,6 +958,8 @@ public final class Service {
       return try activityClear()
     case "headless-usage":
       return try headlessUsage(args)
+    case "activity-record":
+      return try activityRecord(args)
     case "live":
       return try liveRequest(args)
     case "live-next":
@@ -1769,6 +1774,7 @@ public final class Service {
       if author == .you, id == operatorID() { extra["reports"] = .array(list) }
     }
     let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+    if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
     if let session = entries[id]?.session, let pause = session.pause {
