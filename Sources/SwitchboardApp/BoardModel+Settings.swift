@@ -69,6 +69,18 @@ extension BoardModel {
     changeSetting("open-shell", ["openShell": .bool(on)], apply: applyOpenShell)
   }
 
+  /// Reads the Done removal age and sbd's last sweep, which the Settings window shows while it is open. A sweep starts
+  /// on a tick after a set, so the answer to the set carries the sweep before it.
+  func loadAutoRemove() {
+    let send = send
+    worker.async {
+      let reply = try? send("auto-remove", [:])
+      Task { @MainActor in
+        if self.pendingSettingWrites["auto-remove", default: 0] == 0 { reply.map(self.applyAutoRemove) }
+      }
+    }
+  }
+
   /// Sets how many days a session stays Done before sbd removes it. 0 turns the removal off.
   func setAutoRemoveDays(_ days: Int) {
     autoRemove?.days = days

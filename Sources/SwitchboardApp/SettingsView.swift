@@ -130,7 +130,10 @@ struct GeneralSettings: View {
     .onChange(of: offline) { if !offline { model.loadSettings() } }
     .task {
       while !Task.isCancelled {
-        if model.unreachable == nil { model.loadPRSources() }
+        if model.unreachable == nil {
+          model.loadPRSources()
+          model.loadAutoRemove()
+        }
         try? await Task.sleep(for: BoardModel.prSourcesInterval)
       }
     }

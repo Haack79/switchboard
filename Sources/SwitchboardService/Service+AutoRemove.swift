@@ -106,7 +106,8 @@ extension Service {
     return (due, skipped)
   }
 
-  /// Records when the session entered Done in `doneSince`, and clears it when the session leaves Done. The time is
+  /// Records when the session entered Done in `doneSince`. When the session leaves Done, it clears `doneSince` and drops
+  /// a sweep's removal that the job has not started. The time is
   /// `stateSince`. A `stateSince` from before sbd started came from the replay, which evaluated every event under the
   /// current session, so sbd's start time stands in for it. That covers a session that was Done before sbd recorded
   /// `doneSince`. It runs on the state queue.
@@ -119,6 +120,8 @@ extension Service {
     } catch {
       logLine("can't record when \(id) entered Done: \(error)")
     }
+    // A session that comes back to Done before the job reaches it would otherwise go before its new age passed.
+    if since == nil { dropUnstartedAutoRemoval(id) }
   }
 
   /// Records the sweep as the last run and logs each queued session and each skip whose reason changed. It runs on

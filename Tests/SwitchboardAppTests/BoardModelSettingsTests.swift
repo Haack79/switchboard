@@ -178,6 +178,18 @@ private final class TabBox {
     #expect(model.openShellByDefault == true)
   }
 
+  /// The Settings window reads the last sweep again while it is open, so a sweep that the picker started shows.
+  @Test func loadAutoRemoveReadsTheLastSweepWithoutArguments() async {
+    let (model, sent) = model(Sbd(autoRemoveDays: 7))
+
+    model.loadAutoRemove()
+    await settle { model.autoRemove != nil }
+
+    #expect(model.autoRemove?.days == 7)
+    #expect(model.autoRemove?.lastRun?.skipped.map(\.name) == ["fix-login"])
+    #expect(sent.value.allSatisfy { $0.op == "auto-remove" && $0.args.isEmpty })
+  }
+
   /// sbd's answer wins over the age that the picker sent.
   @Test func setAutoRemoveDaysSendsTheAgeAndShowsSbdsAnswer() async {
     let (model, sent) = model(Sbd(autoRemoveDays: 1))

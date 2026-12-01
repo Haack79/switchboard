@@ -244,9 +244,7 @@ extension Service {
 
   /// Takes the first session in `removalOrder` whose removal is running, or
   /// queued with its `notBefore` passed, and records it as running. It drops
-  /// the sessions that the job no longer holds, and the queued removals that
-  /// the `removeDoneAfterDays` sweep made for a session that left Done, while
-  /// the folder is still in place. When the rest all wait for
+  /// the sessions that the job no longer holds. When the rest all wait for
   /// their `notBefore`, it sets `removalWake` for the earliest one and
   /// returns nil. It runs on the state queue.
   private func takeNextRemoval() -> (id: String, removal: Removal)? {
@@ -262,14 +260,6 @@ extension Service {
       }
       let id = removalOrder.remove(at: index)
       guard var removal = entries[id]?.session.removal else { continue }
-      // A removal whose folder already moved goes on, so the folder doesn't stay in the trash. `runRemoval` passes
-      // `whileIdle`, which drops the removal when a turn runs.
-      if removal.auto, removal.state == .queued, !removal.released, trashedFolder(id) == nil,
-        !summary(id).isRemovableDone
-      {
-        dropAutoRemoval(id, because: "\(entries[id]?.session.name ?? id) is no longer in Done")
-        continue
-      }
       // `rm-queue` and `rm-retry` refuse a session that `rm` or `cleanup` is removing. This check covers any other path.
       if let refusal = removingRefusal(id) {
         failRemoval(id, refusal)
@@ -331,6 +321,17 @@ extension Service {
     } catch {
       queue.sync { failRemoval(id, error) }
     }
+  }
+
+  /// Clears a removal that the `removeDoneAfterDays` sweep queued and that the job has not started, when the session
+  /// left Done. A removal whose folder already moved goes on, so the folder doesn't stay in the trash. It runs on the
+  /// state queue.
+  func dropUnstartedAutoRemoval(_ id: String) {
+    guard let e = entries[id], let removal = e.session.removal, removal.auto, removal.state == .queued,
+      !removal.released, trashedFolder(id) == nil
+    else { return }
+    removalOrder.removeAll { $0 == id }
+    dropAutoRemoval(id, because: "\(e.session.name) is no longer in Done")
   }
 
   /// Clears a removal that the `removeDoneAfterDays` sweep queued, so the session stays where it was, and pastes the

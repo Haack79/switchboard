@@ -342,6 +342,23 @@ import Testing
     #expect(log.contains("auto-remove dropped \(s.id): the turn of"), Comment(rawValue: log))
   }
 
+  /// A session that leaves Done after the sweep queued it loses the queued removal, so coming back to Done starts its
+  /// age over.
+  @Test func leavingDoneDropsAQueuedRemoval() throws {
+    let sbd = try Instance(config: ["removeDoneAfterDays": 1, "removalDelaySeconds": 600])
+    let s = try sbd.idleSession()
+    try sbd.markSessionDone(s.id)
+    #expect(try sweep(sbd, after: 2 * Self.dayMs).queued == [s.id])
+
+    try sbd.sb("undone", s.id)
+    try sbd.waitFor("the removal to drop") { try sbd.removal(s.id) == nil }
+    try sbd.markSessionDone(s.id)
+    try sbd.advanceClock(601_000)
+
+    #expect(try sbd.removal(s.id) == nil)
+    #expect(try sbd.listedIds().contains(s.id))
+  }
+
   /// A clean worktree whose PR merged goes with its local branch, as `sb rm --done --worktree` removes it. The
   /// remote branch stays.
   @Test func aMergedSessionGoesWithItsWorktreeAndBranch() throws {
