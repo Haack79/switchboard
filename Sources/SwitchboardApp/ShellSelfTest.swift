@@ -242,11 +242,12 @@ enum ShellSelfTest {
       return toolbarReport(
         toolbar.items.map { (title: title(of: $0), visible: visible.contains(ObjectIdentifier($0))) })
     case "frame":
-      // The theme frame holds the toolbar's views as well as the content view.
-      guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root.superview ?? root) else {
-        return "none"
-      }
+      guard let anchor = windowAnchor(rest) else { return "none" }
       return size(anchor.bounds)
+    case "span":
+      guard let anchor = windowAnchor(rest) else { return "none" }
+      let rect = anchor.convert(anchor.bounds, to: nil)
+      return "\(Int(rect.minX.rounded())) \(Int(rect.maxX.rounded()))"
     default:
       return "unknown command"
     }
@@ -469,6 +470,13 @@ enum ShellSelfTest {
     if let label = item.view?.accessibilityLabel(), !label.isEmpty { return label }
     return item.view.flatMap { ClickAnchorView.all(prefix: "", in: $0).first?.name }
   }
+
+  /// The theme frame holds the toolbar's views as well as the content view.
+  private static func windowAnchor(_ name: String) -> ClickAnchorView? {
+    guard let root = window?.contentView else { return nil }
+    return ClickAnchorView.find(name, in: root.superview ?? root)
+  }
+
   private static func size(_ rect: NSRect) -> String { "\(Int(rect.width))x\(Int(rect.height))" }
 
   /// Whether `frame` lies inside the window's content and inside the container, give or take 1 pt for rounding.

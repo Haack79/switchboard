@@ -74,6 +74,7 @@ private struct HistoryButton: View {
       .labelStyle(.iconOnly)
       .help(help)
       .accessibilityIdentifier(id)
+      .clickAnchor(id)
       .disabled(!enabled)
   }
 }

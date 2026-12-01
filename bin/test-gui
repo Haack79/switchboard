@@ -64,9 +64,12 @@
 # session's side panel lists both links inside the panel, that Remove deletes one, and that the group's Links
 # popover on the Board lists the group link and the session link but not the artifact link.
 # The header check selects a session with a long name in a window 1024 pt wide and checks through the app's
-# ShellSelfTest commands that the session's header is at most 80 pt tall and that the window toolbar shows the
-# session's actions and New Session outside its overflow menu. It stops claude with sb and checks that the toolbar
-# offers Resume Claude, then shows the session's terminal in the Inbox and checks that the toolbar shows its actions.
+# ShellSelfTest commands that the session's header is at most 80 pt tall, that the window toolbar shows the view
+# picker and the filter outside its overflow menu, and that the toolbar or its overflow menu holds the session's
+# actions and New Session. It checks that the view picker starts right of Recent Places at 1024 pt and at the
+# window's minimum width. It stops claude with sb and checks that the toolbar offers Resume Claude, then shows the
+# session's terminal in the Inbox and checks the toolbar's items again. Last it shows the Board and checks the view
+# picker's place at both widths, after a session view, and in the Inbox.
 # The group check shows the Board in group lanes in a window 1024 pt wide and drives a group's lane header through
 # the app's ShellSelfTest commands. It clicks Accept on a description that Claude wrote and checks through sb that
 # the description is the user's. It opens the Links popover, removes the seeded link, adds a link through the
@@ -1188,8 +1191,32 @@ check_header() {
     result=$(app toolbar)
     for title in "$@"; do [[ ",$result," == *",$title:in,"* ]] || return 1; done
   }
+  # On macOS 26 at 1024 pt the overflow menu can hold some of a session's actions, so they need only be in the toolbar.
+  toolbar_lists() { # <title…>
+    local title
+    result=$(app toolbar)
+    for title in "$@"; do [[ ",$result," == *",$title:"* ]] || return 1; done
+  }
   # The click anchors name the view picker and the filter, which have no label.
-  session_items=("view-picker" "session-filter" "Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
+  main_items=("view-picker" "session-filter")
+  session_items=("Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
+  # Fails when the view picker starts left of the Recent Places button's right edge. Each span is "minX maxX".
+  nav_clear() { # <where>
+    local nav picker
+    nav=$(app span nav-history)
+    picker=$(app span view-picker)
+    echo "header: $1: Recent Places spans $nav, the view picker spans $picker"
+    [ "$nav" != none ] && [ "$picker" != none ] || fail "the toolbar shows no Recent Places button or view picker $1"
+    [ "${picker% *}" -ge "${nav#* }" ] || fail "the view picker overlaps Recent Places $1: $picker against $nav"
+  }
+  # Checks the view picker's place at 1024 pt and at the window's minimum width, then pins the window to 1024 pt again.
+  nav_clear_at_widths() { # <view>
+    nav_clear "in $1 at 1024 pt"
+    app width 900 >/dev/null
+    nav_clear "in $1 at the minimum width"
+    app snapshot "$shots/$1-narrow.png" >/dev/null
+    pinned
+  }
 
   SB_SELECT="$s" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -sessionSidePanel YES >>"$shots/app.log" 2>&1 &
   app_pid=$!
@@ -1204,10 +1231,12 @@ check_header() {
   echo "header: the view picker's size: $(app frame view-picker), the filter's size: $(app frame session-filter)"
   [ "$size" != none ] || fail "the session view shows no header"
   [ "${size#*x}" -le 80 ] || fail "the header is ${size#*x} pt tall, more than 80 pt: $size"
-  wait_for 10 toolbar_has "${session_items[@]}" || fail "the toolbar does not show every session item: $result"
+  wait_for 10 toolbar_has "${main_items[@]}" || fail "the toolbar does not show the view picker and the filter: $result"
+  wait_for 10 toolbar_lists "${session_items[@]}" || fail "the toolbar does not hold every session item: $result"
+  nav_clear_at_widths session
   sb stop "$s" >/dev/null
   # A key or a click in a stopped terminal starts claude again, so the check sends neither.
-  wait_for 10 toolbar_has "Resume Claude" || fail "the toolbar did not offer Resume Claude after sb stop: $result"
+  wait_for 10 toolbar_lists "Resume Claude" || fail "the toolbar did not offer Resume Claude after sb stop: $result"
   echo "header: the toolbar after sb stop: $result"
   app width restore >/dev/null
   end_app
@@ -1221,10 +1250,34 @@ check_header() {
   pinned
   app snapshot "$shots/inbox.png" >/dev/null
   # Claude starts again after sb resume. Only a running claude offers Stop Claude.
-  wait_for 30 toolbar_has "Stop Claude" || fail "the toolbar did not offer Stop Claude beside the Inbox's terminal: $result"
-  wait_for 10 toolbar_has "${session_items[@]}" ||
-    fail "the toolbar does not show the session items beside the Inbox's terminal: $result"
+  wait_for 30 toolbar_lists "Stop Claude" || fail "the toolbar did not offer Stop Claude beside the Inbox's terminal: $result"
+  wait_for 10 toolbar_has "${main_items[@]}" ||
+    fail "the toolbar does not show the view picker and the filter beside the Inbox's terminal: $result"
+  wait_for 10 toolbar_lists "${session_items[@]}" ||
+    fail "the toolbar does not hold the session items beside the Inbox's terminal: $result"
   echo "header: the toolbar beside the Inbox's terminal: $result"
+  app width restore >/dev/null
+  end_app
+
+  SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
+  pinned
+  nav_clear_at_widths board
+  # The toolbar lays out its items again on the way back from a session view, and the Inbox hides the sidebar at
+  # 1024 pt, which moves the navigation buttons.
+  app select "$s" >/dev/null
+  wait_for 10 shows "session(\"$s\")" || fail "the app did not select $s: $(app where)"
+  app menu View "Show Board" >/dev/null
+  wait_for 10 shows board || fail "Show Board did not show the Board: $(app where)"
+  nav_clear "in board after a session"
+  app menu View "Show Inbox" >/dev/null
+  wait_for 10 shows "inbox(Optional(\"$s\"))" || fail "Show Inbox did not show the Inbox: $(app where)"
+  nav_clear "in the Inbox"
+  app menu View "Show Board" >/dev/null
+  wait_for 10 shows board || fail "Show Board did not show the Board: $(app where)"
+  nav_clear "in board after the Inbox"
+  app snapshot "$shots/board.png" >/dev/null
   app width restore >/dev/null
   end_app
   save_shots

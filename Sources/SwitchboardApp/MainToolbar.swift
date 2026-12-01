@@ -78,6 +78,7 @@ private struct ViewPicker: View {
       }
       .pickerStyle(.segmented)
       .labelsHidden()
+      .clickAnchor("view-picker")
       .help(
         "Show the Inbox (\(AppShortcut.showInbox.glyphs)), the Board (\(AppShortcut.showBoard.glyphs)), Issues (\(AppShortcut.showIssues.glyphs)), or Loops (\(AppShortcut.showLoops.glyphs))"
       )
