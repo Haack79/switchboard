@@ -579,6 +579,18 @@ let usage = """
                                   the cached issues first, else GitHub. #N needs
                                   --repo
 
+  Self-driving, PostHog's self-driving inbox reports for your teams:
+    self-driving                  list the cached reports by priority, then age
+    self-driving show <id>        read one report from PostHog: its state and
+                                  summary
+    self-driving refresh          read the list from PostHog now
+    self-driving settings [--enable] [--project N] [--reviewer UUID]...
+                         [--tag T]...
+                                  show or set the project, the teams whose
+                                  reports it lists, and the tags of the flags
+                                  filter. The key lives in the login Keychain
+                                  as switchboard-posthog
+
   Follow-ups, sessions that haven't started:
     followup add <text> [--title T] [--repo owner/name] [--branch B] [--on WHEN]
                  [--after owner/name#N] [--link URL] [--parent S] [--account A]
@@ -715,7 +727,7 @@ struct Args {
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
       "--reason", "--message", "--drop", "--end", "--template-file", "--rubric-file", "--input", "--agent", "--run",
-      "--mcp",
+      "--mcp", "--project", "--reviewer", "--tag",
     ]).union(waitFlags.keys)
     var rest = argv
     while let arg = rest.popFirst() {
@@ -1375,6 +1387,8 @@ case "followup", "followups":
   followup(a)
 case "issues":
   issues(a)
+case "self-driving":
+  selfDriving(a)
 case "ref":
   refCommand(a)
 case "sources":

@@ -56,6 +56,33 @@ See [Waits, pauses, schedules, and notes](docs/waits-and-notes.md).
 
 See [Live cap and auto-continue](docs/live-cap.md).
 
+### PostHog self-driving reports
+
+`sbd` can list the self-driving inbox reports that PostHog suggests for your teams, and start PostHog's own cloud agent run on one. It reads a PostHog personal API key from the login Keychain and never stores the key anywhere else. To set it up:
+
+1. Make a personal API key at https://us.posthog.com/settings/user-api-keys with the scopes Inbox: Read and Write and Task: Write, from "AI & context management tools". A new scope can take about 2 minutes to work.
+2. Add the key to the login Keychain. `security` prompts for it, so it stays out of your shell history: `security add-generic-password -U -s switchboard-posthog -a "$USER" -w`
+3. Turn the feature on with your project and team UUIDs, either with `sb self-driving settings --enable --project 2 --reviewer <UUID>...` or in `config.json`. This example lists the Feature Flags team's reports:
+
+```json
+{
+  "selfDriving": {
+    "enabled": true,
+    "projectId": 2,
+    "reviewers": [
+      "01991b99-37a2-0000-f5df-b09b03210908",
+      "0179f65d-1090-0000-2a9c-4e8901b967bb",
+      "019dce4e-0071-0000-5b35-24b38f438c98",
+      "019b9f73-bcec-0000-ff65-665d224c9274",
+      "01921fb4-cb6c-0000-1302-79a5a572c3b0"
+    ],
+    "tags": ["feature-flags", "cohorts", "realtime-cohorts"]
+  }
+}
+```
+
+`sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` (the app that links open) in the section.
+
 ## Quick start
 
 On a Mac with macOS 14 or later, Xcode 26 or later, `tmux`, `gh` signed in, and Claude Code signed in:
