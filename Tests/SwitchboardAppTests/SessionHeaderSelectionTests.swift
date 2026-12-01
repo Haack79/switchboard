@@ -69,9 +69,13 @@ private struct Hosted {
     #expect(header.selectsText(left: 20, top: header.host.bounds.height - 14))
   }
 
-  /// The probe tells selectable text from plain text on the macOS version that runs it.
+  /// The probe refuses plain text on the macOS version that runs it.
   @Test func theProbeRefusesPlainText() {
     #expect(!Hosted(Text("plain text").padding(8)).selectsText(left: 20, top: 16))
+  }
+
+  /// The probe accepts selectable text on the macOS version that runs it.
+  @Test func theProbeAcceptsSelectableText() {
     #expect(Hosted(Text("selectable text").textSelection(.enabled).padding(8)).selectsText(left: 20, top: 16))
   }
 }
