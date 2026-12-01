@@ -314,15 +314,27 @@ public struct PullRequest: Codable, Equatable, Sendable {
 
   public var approvers: [String] { verdicts.filter(\.isApproval).map(\.author).sorted() }
 
-  /// "changes requested by X and Y", or "changes requested" when GitHub's
-  /// decision requests changes that no verdict names. nil when nobody requests changes.
-  var changesRequestedLine: String? {
-    if !changesRequestedBy.isEmpty { return "changes requested by \(Attention.names(changesRequestedBy))" }
-    return reviewDecision == .changesRequested ? "changes requested" : nil
+  /// The change request that holds the PR on its author, as `Attention.openPR`
+  /// counts it: "changes requested by X and Y" for a request on the head
+  /// commit, or "changes requested" when GitHub's decision requests changes
+  /// that no verdict names. nil when only requests on older commits remain,
+  /// because the PR then waits for those reviewers.
+  var changesRequestedLine: String? { changesRequestedText(by: changesRequestedOnHead) }
+
+  /// "changes requested by X and Y" for a non-empty `requesters`, or "changes
+  /// requested" when GitHub's decision requests changes that no verdict names.
+  func changesRequestedText(by requesters: [String]) -> String? {
+    if !requesters.isEmpty { return "changes requested by \(Attention.names(requesters))" }
+    return changesRequestedUnnamed ? "changes requested" : nil
   }
 
-  /// "CI failed", "conflicts with <base>", or the change request, whichever
-  /// comes first. nil when none of them holds the PR.
+  /// Whether GitHub's decision requests changes that no verdict names.
+  var changesRequestedUnnamed: Bool {
+    reviewDecision == .changesRequested && !verdicts.contains(where: \.requestsChanges)
+  }
+
+  /// "CI failed", "conflicts with <base>", or the change request on the head
+  /// commit, whichever comes first. nil when none of them holds the PR.
   var holdLine: String? {
     if ciFailed { return "CI failed" }
     if mergeable == .conflicting { return "conflicts with \(base)" }
@@ -334,9 +346,27 @@ public struct PullRequest: Codable, Equatable, Sendable {
     verdicts.filter(\.requestsChanges).map(\.author).sorted()
   }
 
+  /// Whether the review is on the head commit. A review without a commit
+  /// counts, because the poll read no commit to compare. A push after the
+  /// review moves the head commit, and the PR then waits for the reviewer.
+  func isOnHead(_ review: Review) -> Bool { review.commit == nil || review.commit == headSha }
+
+  /// The reviewers whose last verdict requests changes on the head commit.
+  var changesRequestedOnHead: [String] {
+    verdicts.filter { $0.requestsChanges && isOnHead($0) }.map(\.author).sorted()
+  }
+
+  /// The people whose last verdict requests changes on a commit before the
+  /// head, so the PR waits on them to review again. A bot is left out,
+  /// because nobody can ask a bot to review again.
+  var staleChangeRequesters: [String] {
+    verdicts.filter { $0.requestsChanges && $0.bot != true && !isOnHead($0) }.map(\.author).sorted()
+  }
+
   /// The change requests that the author answered, or nil unless the PR
   /// author replied after each requester's newest review and the PR would be
-  /// In review without the change requests. A bot's change request gives nil.
+  /// In review without its change requests on the head commit. A bot's change
+  /// request gives nil.
   /// A reply is a review by the author, which is what a reply in a review
   /// thread makes. A time that does not parse gives nil.
   public var rereview: Rereview? {
@@ -357,7 +387,7 @@ public struct PullRequest: Codable, Equatable, Sendable {
       return nil
     }
     var answered = self
-    answered.verdicts.removeAll(where: \.requestsChanges)
+    answered.verdicts.removeAll { $0.requestsChanges && isOnHead($0) }
     if answered.reviewDecision == .changesRequested { answered.reviewDecision = .reviewRequired }
     guard BoardColumn.prColumn(answered) == .inReview else { return nil }
     return Rereview(reviewers: requested, repliedAt: repliedAt)
