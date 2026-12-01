@@ -13,7 +13,7 @@ private func namedWork() -> SessionSummary {
   return s
 }
 
-/// A view in an offscreen window, probed the way AppKit routes a right-click.
+/// A SwiftUI view in a window that is never shown.
 @MainActor
 private struct Hosted {
   let host: NSHostingView<AnyView>
@@ -33,8 +33,8 @@ private struct Hosted {
   /// Whether the view under a point lets the user select and copy its text. The point is `left` from the view's left
   /// edge and `top` from its top edge. SwiftUI hosts selectable text in a different AppKit view on each macOS
   /// version. On macOS 27 it is a text interaction view, whose right-click menu holds Copy. On macOS 26 it is an
-  /// NSTextField. A text field's menu comes from the window's field editor once editing starts, so the probe reads
-  /// the `isSelectable` property that lets the field start a selection.
+  /// NSTextField. A text field gets its menu from the window's field editor once editing starts. The probe reads
+  /// `isSelectable`, which lets the field start a selection.
   func selectsText(left: CGFloat, top: CGFloat) -> Bool {
     let local = NSPoint(x: left, y: host.isFlipped ? top : host.bounds.height - top)
     guard let superview = host.superview, let hit = host.hitTest(host.convert(local, to: superview)) else {
@@ -71,7 +71,7 @@ private struct Hosted {
 
   /// The probe tells selectable text from plain text on the macOS version that runs it.
   @Test func theProbeRefusesPlainText() {
-    #expect(Hosted(Text("plain text").padding(8)).selectsText(left: 20, top: 16) == false)
+    #expect(!Hosted(Text("plain text").padding(8)).selectsText(left: 20, top: 16))
     #expect(Hosted(Text("selectable text").textSelection(.enabled).padding(8)).selectsText(left: 20, top: 16))
   }
 }
