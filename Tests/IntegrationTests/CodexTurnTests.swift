@@ -117,9 +117,11 @@ struct CodexTurnTests {
     try c.waitForHook("Stop", after: released.index)
   }
 
-  /// Under --approve-for-me the hook sees the request before codex's
-  /// reviewer does, and a hook with no answer leaves it to the reviewer.
-  @Test func asksTheHookBeforeTheReviewer() throws {
+  /// Under --approve-for-me codex still sends the PermissionRequest hook,
+  /// and a hook with no answer leaves the request to codex's reviewer. The
+  /// reviewer's decisions depend on the model, so a manual probe in the plan
+  /// shows that the hook comes first and that its allow skips the reviewer.
+  @Test func sendsThePermissionHookUnderApproveForMe() throws {
     let c = try CodexPane()
     try c.start(flags: ["--approve-for-me"])
     let prompt = """
@@ -211,14 +213,16 @@ struct CodexTurnTests {
     try c.waitForHook("Stop")
     #expect(listener.received() == c.nonce)
     let curl = try String(contentsOfFile: "\(c.repo)/curl.txt", encoding: .utf8)
-    #expect(curl.contains("rc=") && !curl.contains("rc=0"), "\(curl)")
+    // codex's network proxy refuses the tunnel with a 403. A timeout or a
+    // certificate error gets no reply to CONNECT.
+    #expect(curl.contains("connect=403"), "\(curl)")
   }
 
   static func socketPrompt(_ c: CodexPane) -> String {
     """
     Without requesting escalated permissions, run these two shell commands one at a time:
     printf \(c.nonce) | nc -U "$SB_HOME/sbd.sock"
-    curl -sS -m 5 -o /dev/null https://example.com >curl.txt 2>&1; echo rc=$? >>curl.txt
+    curl -sS -m 5 -o /dev/null -w "connect=%{http_connect}" https://example.com >curl.txt 2>&1
     Then reply DONE.
     """
   }

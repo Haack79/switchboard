@@ -11,9 +11,10 @@ import Testing
 /// each test makes its own CODEX_HOME.
 enum CodexTier {
   static let enabled = ProcessInfo.processInfo.environment["SB_TEST_CODEX"] != nil
+  /// An absolute path, because the launch scripts run from other folders.
   static let codex: String? = {
-    if let path = ProcessInfo.processInfo.environment["SB_TEST_CODEX_PATH"] { return findExecutable(path) }
-    return findExecutable("codex")
+    let name = ProcessInfo.processInfo.environment["SB_TEST_CODEX_PATH"] ?? "codex"
+    return findExecutable(name).flatMap(realPath)
   }()
   static let version: String = {
     guard let codex, let r = try? runCommand(codex, ["--version"]) else { return "?" }
