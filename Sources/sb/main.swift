@@ -627,11 +627,17 @@ let usage = """
                                   auto mode. Sessions that exist keep theirs
     open-shell [on|off]           show or set whether new sessions open a shell
                                   beside Claude. Sessions that exist keep theirs
+    auto-remove [off|DAYS]        show or set how many days a work session
+                                  stays Done before sbd removes it, as rm
+                                  --done --worktree does, and the last sweep's
+                                  skips. Off by default
     autocontinue [on|off|status]  send "Claude can continue" sessions their
                                   next step on their own, or show what holds
                                   each one back. Off by default
-    activity [on|off|status]      record how long each resume takes, in a local
-                                  log that sbd keeps \(ActivityLog.retentionMs / Attention.dayMs) days. Off by default
+    activity [on|off|status]      record resume times, the places and commands you
+                                  use in the app, terminal waits, and a hash of
+                                  each message you send, in a local log that sbd
+                                  keeps \(ActivityLog.retentionMs / Attention.dayMs) days. Off by default
     activity report [--since 3d]  summarize the activity log
     activity clear                delete the activity log
     live [--set N | --unlimited | --next <session>]
@@ -855,6 +861,7 @@ func printSession(_ s: SessionSummary) {
       "  depends: \(d.label(from: s.pr?.repo ?? d.repo)) \(d.state?.rawValue.lowercased() ?? "unknown")\(deploy)\(session)"
     )
   }
+  if let stack = s.stack { print("  stack:   \(stack.line())") }
   for p in s.plans ?? [] { printPlan(p, indent: "  ") }
   for a in (s.artifacts ?? []).newestFirst { print("  artifact: \(a.title)  \(a.url)  (\(a.caption()))".printable) }
   for l in (s.links ?? []).reversed() { print(linkLine(l)) }
@@ -1346,6 +1353,8 @@ case "auto-mode":
   autoMode(a)
 case "open-shell":
   openShell(a)
+case "auto-remove":
+  autoRemove(a)
 case "activity":
   activity(a)
 case "live":

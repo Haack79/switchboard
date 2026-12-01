@@ -629,6 +629,16 @@ extension Service {
   /// on the state queue.
   func turnRuns(_ e: Entry) -> Bool { e.facts.turnRunning || messageWaiting(e, now: nowMs()) }
 
+  /// What `RemovalGuard` reads about the session. `name` is the session's name when the session no longer exists. It
+  /// runs on the state queue.
+  func removalGuardInput(_ id: String, name: String, worktree: Bool) -> RemovalGuard.Input {
+    let e = entries[id]
+    return RemovalGuard.Input(
+      name: e?.session.name ?? name, exists: e != nil, busy: beingDeletedRefusal(id) != nil || busyRefusal(id) != nil,
+      host: e?.session.host, worktree: worktree, pr: e?.facts.pr, turnRunning: e?.facts.turnRunning ?? false,
+      messageWaiting: e.map { messageWaiting($0, now: nowMs()) } ?? false)
+  }
+
   /// Removes the subject as `sb rm` does, with its worktree for `rm-worktree`, when `RemovalGuard` allows it. A turn
   /// that starts during `remove`'s checks holds the removal. Each other refusal of `remove` becomes a question that
   /// quotes it. It runs on `followThroughQueue`.
@@ -637,14 +647,7 @@ extension Service {
       return .judgment(question: "the wait names no session to remove")
     }
     let subject = target.id
-    let input = queue.sync {
-      let e = entries[subject]
-      return RemovalGuard.Input(
-        name: e?.session.name ?? target.name, exists: e != nil,
-        busy: beingDeletedRefusal(subject) != nil || busyRefusal(subject) != nil, host: e?.session.host,
-        worktree: worktree, pr: e?.facts.pr, turnRunning: e?.facts.turnRunning ?? false,
-        messageWaiting: e.map { messageWaiting($0, now: nowMs()) } ?? false)
-    }
+    let input = queue.sync { removalGuardInput(subject, name: target.name, worktree: worktree) }
     switch RemovalGuard.check(input) {
     case .gone:
       return .done(result: "removed", detail: "\(target.name) was already removed", reports: false)

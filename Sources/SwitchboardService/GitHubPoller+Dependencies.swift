@@ -8,7 +8,7 @@ extension GitHubPoller {
   /// The session's PR as this poller last read it, or as the session's facts
   /// recorded it before the first read. It is nil when `mayRead` refuses the
   /// PR's repo for the session's host.
-  private func currentPR(_ s: Watched) -> PullRequest? {
+  func currentPR(_ s: Watched) -> PullRequest? {
     (tracked[s.id]?.prId.flatMap { prs[$0]?.pr } ?? s.facts.pr).flatMap {
       // A session that another live session's PR was refused for gets no dependencies from that PR.
       let refused =

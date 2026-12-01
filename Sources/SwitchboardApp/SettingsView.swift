@@ -84,6 +84,22 @@ struct GeneralSettings: View {
           .font(.caption).foregroundStyle(.secondary)
       }
       Section {
+        let days = model.autoRemove?.days ?? 0
+        Picker("Remove Done sessions", selection: Binding(get: { days }, set: { model.setAutoRemoveDays($0) })) {
+          ForEach(AutoRemoveStatus.choices(including: days), id: \.self) { Text(AutoRemoveStatus.label($0)).tag($0) }
+        }
+        .disabled(offline || model.autoRemove == nil)
+        Text(
+          "sbd removes a session once it has been Done this long, with its worktree, and with its branch when its PR merged. It skips a session whose worktree has uncommitted or unpushed work, or that has an open to-do."
+        )
+        .font(.caption).foregroundStyle(.secondary)
+        if days > 0, let skipped = model.autoRemove?.lastRun?.skipped, !skipped.isEmpty {
+          Text("Skipped last time: " + skipped.map { "\($0.name) (\($0.reason))" }.joined(separator: "; "))
+            .font(.caption).foregroundStyle(.secondary)
+            .textSelection(.enabled)
+        }
+      }
+      Section {
         let rows = AccountMenu.rows(accounts: model.sessionAccounts, usage: model.usage)
         if rows.isEmpty {
           LabeledContent("Account for new sessions") { Text("Not listed yet").foregroundStyle(.secondary) }
@@ -121,7 +137,10 @@ struct GeneralSettings: View {
     .onChange(of: offline) { if !offline { model.loadSettings() } }
     .task {
       while !Task.isCancelled {
-        if model.unreachable == nil { model.loadPRSources() }
+        if model.unreachable == nil {
+          model.loadPRSources()
+          model.loadAutoRemove()
+        }
         try? await Task.sleep(for: BoardModel.prSourcesInterval)
       }
     }

@@ -133,6 +133,12 @@ public struct Session: Codable, Equatable, Sendable {
   public var pause: Pause?
   /// Set while sbd's removal job holds the session, and after it failed.
   public var removal: Removal?
+  /// When the session last entered Done, in ms since the epoch, or nil while it is not Done. A restart replays every
+  /// event under the current session, so the replayed `stateSince` can't give this time.
+  public var doneSince: Int64?
+  /// The `doneSince` that the session had when the user cancelled a removal of it. While the session stays in that
+  /// Done state, the `removeDoneAfterDays` sweep skips it.
+  public var keptDoneSince: Int64?
   /// True for the operator, the one background Manager session. It also has
   /// `manager` set, so an older sbd treats it as a conversation.
   public var isOperator: Bool?
@@ -353,6 +359,9 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   public var groupDescription: String?
   /// The PRs that the session's open PR waits on, or nil when it waits on none.
   public var dependencies: [Dependency]?
+  /// The stack of PRs that the session's PR belongs to, or nil when no other PR builds on it or under it. Only
+  /// `sb get` and the app show it.
+  public var stack: PRStack?
   /// The plans attached to the session and to its group, or nil when there are none.
   public var plans: [PlanSummary]?
   /// The artifacts that the session published, in first-publish order, or nil when there are none.

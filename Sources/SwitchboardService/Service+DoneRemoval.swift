@@ -84,40 +84,47 @@ extension Service {
     let targets = try idList(args, key: "targets", op: "rm-queue")
     var options = try RemovalOptions(args, caller: caller)
     options.resolve = try resolveArgument(args)
-    let result: RemovalQueued = queue.sync {
-      var result = RemovalQueued(queued: [], skipped: [])
-      let now = nowMs()
-      var removals: [String: Removal] = [:]
-      var accepted: [String] = []
-      for id in targets {
-        switch checkedRemovalTarget(id, scope: scope, options) {
-        case .failure(let skipped):
-          result.skipped.append(skipped.skip)
-        case .success(let t):
-          accepted.append(id)
-          removals[id] = Removal(
-            requested: now, notBefore: now + removalDelayMs, worktree: t.worktree, branch: t.branch,
-            remoteBranch: t.remoteBranch, resolve: t.resolve)
-        }
-      }
-      do {
-        try updateOrRestore(accepted) { id, s in s.removal = removals[id] }
-      } catch {
-        result.skipped += accepted.map { .init(id: $0, name: entries[$0]?.session.name ?? $0, reason: "\(error)") }
-        return result
-      }
-      result.queued = accepted
-      removalOrder += result.queued
-      return result
-    }
+    let result = queue.sync { enqueueRemovals(targets, scope: scope, options) }
     if !result.queued.isEmpty { runRemovals() }
     return try JSON(encoding: result)
+  }
+
+  /// Records a queued `Removal` on each of `targets` that passes `rm-queue`'s checks, in one store transaction,
+  /// and adds them to the job's order. `auto` marks the removals as the `removeDoneAfterDays` sweep's. A store that
+  /// refuses the transaction skips every target. The caller starts the job. It runs on the state queue.
+  func enqueueRemovals(_ targets: [String], scope: RemovalScope, _ options: RemovalOptions, auto: Bool = false)
+    -> RemovalQueued
+  {
+    var result = RemovalQueued(queued: [], skipped: [])
+    let now = nowMs()
+    var removals: [String: Removal] = [:]
+    var accepted: [String] = []
+    for id in targets {
+      switch checkedRemovalTarget(id, scope: scope, options) {
+      case .failure(let skipped):
+        result.skipped.append(skipped.skip)
+      case .success(let t):
+        accepted.append(id)
+        removals[id] = Removal(
+          requested: now, notBefore: now + removalDelayMs, worktree: t.worktree, branch: t.branch,
+          remoteBranch: t.remoteBranch, resolve: t.resolve, auto: auto)
+      }
+    }
+    do {
+      try updateOrRestore(accepted) { id, s in s.removal = removals[id] }
+    } catch {
+      result.skipped += accepted.map { .init(id: $0, name: entries[$0]?.session.name ?? $0, reason: "\(error)") }
+      return result
+    }
+    result.queued = accepted
+    removalOrder += result.queued
+    return result
   }
 
   /// Sorts the sessions into those that `rm` would remove and those it
   /// refuses, by running `rm`'s checks. Nil `targets` takes every session
   /// that `scope` admits. The checks only read git, so they run concurrently.
-  private func planRemoval(_ targets: [String]?, scope: RemovalScope, _ options: RemovalOptions) -> RemovalPlan {
+  func planRemoval(_ targets: [String]?, scope: RemovalScope, _ options: RemovalOptions) -> RemovalPlan {
     let ids = targets ?? queue.sync { summaries().filter { scope.admits($0) }.map(\.id) }
     let outcomes: [Result<RemovalPlan.Item, Skipped>] = concurrentMap(ids) { id in
       switch removalTarget(id, scope: scope, options) {
@@ -163,12 +170,18 @@ extension Service {
 
   /// The `rm-done` and `rm-plan` arguments that apply to every target, and
   /// the caller's process ancestry when the worktree goes.
-  private struct RemovalOptions {
+  struct RemovalOptions {
     var worktree: Bool
     var remoteBranch: Bool
     var ancestry: Set<Int>?
     /// The open to-dos that the removal resolves, across every target.
     var resolve: Set<String> = []
+
+    /// Options for sbd's own removals, which no client's process runs inside.
+    init(worktree: Bool, remoteBranch: Bool) {
+      self.worktree = worktree
+      self.remoteBranch = remoteBranch
+    }
 
     init(_ args: JSON, caller: Caller) throws {
       worktree = args["worktree"]?.bool == true

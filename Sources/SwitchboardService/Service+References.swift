@@ -7,11 +7,15 @@ extension Service {
   /// on that host owns it. Sessions on another host never count, because a remote caller may not read them. It takes
   /// the state queue.
   func prOwner(of prId: String, besides id: String, onHost host: String?) -> String? {
-    queue.sync {
-      entries.values.first {
-        $0.session.id != id && $0.session.host == host && !$0.session.done && $0.facts.pr?.id == prId
-      }?.session.id
-    }
+    queue.sync { prOwner(besides: id, onHost: host) { $0.id == prId } }
+  }
+
+  /// The id of the live session on `host` other than `id` whose PR `matches`, under the rule of
+  /// `prOwner(of:besides:onHost:)`. It runs on the state queue.
+  func prOwner(besides id: String, onHost host: String?, where matches: (PullRequest) -> Bool) -> String? {
+    entries.values.first {
+      $0.session.id != id && $0.session.host == host && !$0.session.done && $0.facts.pr.map(matches) == true
+    }?.session.id
   }
 
   /// The `ref-details` request. It answers from a session's PR, then from the Issues cache, then from sbd's cache of

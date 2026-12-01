@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwitchboardCore
 import os
@@ -18,6 +19,8 @@ public final class Service {
   let pasteQueue = DispatchQueue(label: "sbd.paste")
   /// The removal job runs here, one session at a time.
   let removalQueue = DispatchQueue(label: "sbd.removal")
+  /// The sweep of `removeDoneAfterDays` runs `rm`'s checks here, off the state queue.
+  let autoRemovalQueue = DispatchQueue(label: "sbd.auto-remove")
   /// Deletes the trash folders, one at a time.
   let trashQueue = DispatchQueue(label: "sbd.trash", qos: .background)
 
@@ -346,6 +349,8 @@ public final class Service {
   /// True once a SessionStart showed that claude names its project folders in a way `ClaudeFolder.name` doesn't
   /// reproduce. Launches then leave out `autoMemoryDirectory` until sbd restarts.
   var memoryPinOff = false
+  /// The key that hashes message text for the activity log. sbd reads or makes it at the first hash.
+  var activityKey: SymmetricKey?
   /// The most claude processes that may run at once on this Mac, or nil for no limit. `sb live --set` and
   /// `sb live --unlimited` change it.
   var liveCap: Int?
@@ -353,6 +358,11 @@ public final class Service {
   var defaultAutoMode: Bool
   /// Whether new work sessions open their shell pane. `sb open-shell` changes it.
   var openShellByDefault: Bool
+  /// How many days a work session stays Done before sbd removes it, or 0 for never. `sb auto-remove` changes it.
+  var removeDoneAfterDays: Int
+  /// When this sbd started, in ms since the epoch.
+  let startedAt = nowMs()
+  var autoRemoval = AutoRemoval()
   /// The `operator` settings that the tick last read, with config.json's modification time then.
   var cachedOperatorSettings: (modified: Date?, settings: OperatorSettings)?
   /// The model of a Manager conversation or a group chat without its own. `sb manager model` changes it.
@@ -417,6 +427,7 @@ public final class Service {
     self.liveCap = config.liveCap
     self.defaultAutoMode = config.autoMode
     self.openShellByDefault = config.openShell
+    self.removeDoneAfterDays = config.removeDoneAfterDays
     self.managerModel = config.manager.model
     self.issueSettings = config.issues
     let links = Service.makeHostLinks(config: config, home: home)
@@ -891,6 +902,8 @@ public final class Service {
       return try autoModeRequest(args)
     case "open-shell":
       return try openShellRequest(args)
+    case "auto-remove":
+      return try autoRemoveRequest(args)
     case "rename":
       let id = try lookup(args)
       guard let name = args["name"]?.string, !name.isEmpty else { throw APIError("rename needs a name") }
@@ -951,6 +964,8 @@ public final class Service {
       return try activityClear()
     case "headless-usage":
       return try headlessUsage(args)
+    case "activity-record":
+      return try activityRecord(args)
     case "live":
       return try liveRequest(args)
     case "live-next":
@@ -1140,6 +1155,7 @@ public final class Service {
   /// Runs after each verdict sbd computes for a session: after an event, on
   /// each tick, and once at startup.
   func afterTrack(_ id: String, _ verdict: Verdict) {
+    recordDoneSince(id, verdict)
     startSummaries(id, verdict)
     resolveDraftTargets(id, verdict)
     clearHighlightOnDone(id, verdict)
@@ -1766,6 +1782,7 @@ public final class Service {
       if author == .you, id == operatorID() { extra["reports"] = .array(list) }
     }
     let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+    if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
     if let session = entries[id]?.session, let pause = session.pause {
@@ -2976,6 +2993,7 @@ public final class Service {
       pruneActivityIfDue(now: now)
       compactSnapshots()
       pruneHostEvents(now: now)
+      sweepDoneIfDue(now: now)
     }
     endIdleTurns()
     closeGoneDialogs()
@@ -3070,6 +3088,19 @@ public final class Service {
       out.groupDescription = group.description
     }
     if !facts.dependencies.isEmpty { out.dependencies = facts.dependencies }
+    if let pr = facts.pr, var stack = github?.stack(of: pr.id) {
+      for i in stack.entries.indices {
+        let entry = stack.entries[i]
+        let owner = prOwner(besides: id, onHost: s.host) {
+          $0.number == entry.number && Dependencies.sameRepo($0.repo, entry.repo)
+        }
+        stack.entries[i].session = owner
+        if let newer = i == stack.current ? pr : owner.flatMap({ entries[$0]?.facts.pr }) {
+          stack.entries[i].refresh(from: newer)
+        }
+      }
+      out.stack = stack
+    }
     out.plans = planSummaries(session: s, rowFollowups: rowFollowups)
     if !facts.artifacts.isEmpty { out.artifacts = facts.artifacts }
     let listed = s.links(found: facts.links)

@@ -8,7 +8,8 @@ import os
 /// A harness whose session names a settled PR, which the poller read a second ago. The timer is off, which makes the
 /// pending interval 0, but a settled PR polls at the idle interval, so no poll finds it due. GitHub answers
 /// every request with a 502, apart from a status read when `status` is set, and `requests` counts the status reads.
-/// Each poll that reads the PR sends one. `otherRequests` counts the other GraphQL requests, such as lookups.
+/// Each poll that reads the PR sends one. `otherRequests` counts the other GraphQL requests, such as lookups. The
+/// poller holds the PR's stack as read just now, so no poll walks it.
 private final class RequestedReads {
   let h: PollerHarness
   let requests = OSAllocatedUnfairLock(initialState: 0)
@@ -32,6 +33,8 @@ private final class RequestedReads {
     }
     // A requested read counts only when it is newer than the last read, as a wait does.
     h.poller.store(pr, comments: [], polled: nowMs() - 1_000)
+    let stack = GitHubPoller.CachedStack(head: pr.head, base: pr.base, read: nowMs(), stack: nil)
+    h.poller.stacks.withLock { [id = pr.id] in $0[id] = stack }
     h.poller.client.transport = { [requests, otherRequests] req in
       if JSON.parse(String(decoding: req.httpBody ?? Data(), as: UTF8.self))?["query"]?.string == GitHub.statusQuery {
         requests.withLock { $0 += 1 }

@@ -98,19 +98,22 @@ extension Service {
     // The ref lets `send` record that the user's message answered a rule's item. `send` drops it for a choice
     // made inside Claude Code, as by the Manager.
     let insideClaude = args["insideClaude"] ?? false
-    func send(_ text: String) -> Request {
+    func send(_ text: String, via: String) -> Request {
       Request(
         op: "send",
-        args: ["session": session, "text": .string(text), "ref": .string(item.ref), "insideClaude": insideClaude])
+        args: [
+          "session": session, "text": .string(text), "ref": .string(item.ref), "insideClaude": insideClaude,
+          "via": .string(via),
+        ])
     }
     switch option.action {
     case .send:
-      return send(option.message ?? option.label)
+      return send(option.message ?? option.label, via: "option")
     case .reply:
       let text = args["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       guard !text.isEmpty else { throw APIError("\(option.label) needs the text to send") }
       if item.source == .report { return try operatorReply(id, item, text, insideClaude: insideClaude) }
-      return send(text)
+      return send(text, via: "inbox")
     case .merge:
       return Request(op: "merge", args: ["session": session])
     case .dismiss:
@@ -160,6 +163,7 @@ extension Service {
       args: [
         "session": .string(op), "text": .string(id == op ? text : "About \(entries[id]!.session.name): \(text)"),
         "reports": .array(ids.map { .number(Double($0)) }), "ref": .string(item.ref), "insideClaude": insideClaude,
+        "via": "inbox",
       ])
   }
 

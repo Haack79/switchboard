@@ -74,6 +74,7 @@ private struct HistoryButton: View {
       .labelStyle(.iconOnly)
       .help(help)
       .accessibilityIdentifier(id)
+      .clickAnchor(id)
       .disabled(!enabled)
   }
 }
@@ -153,7 +154,7 @@ enum NavMouse {
     guard let direction = direction(type: event.type, buttonNumber: buttonNumber, deltaX: deltaX),
       !model.presentingSheet, event.window === NSApp.switchboardWindow
     else { return false }
-    model.go(direction)
+    model.go(direction, input: BoardModel.input(event))
     return true
   }
 }

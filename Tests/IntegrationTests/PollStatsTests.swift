@@ -57,8 +57,8 @@ private struct Seen {
   var graphQL: [FakeGitHub.Request]
   var rest: Int
 
-  /// The status, merged-base, and comment-body requests, which the stats split among the PRs they served.
-  var split: Int { graphQL.filter { ["status", "base", "bodies"].contains($0.kind) }.count }
+  /// The status, merged-base, comment-body, and stack requests, which the stats split among the PRs they served.
+  var split: Int { graphQL.filter { ["status", "base", "bodies", "stack"].contains($0.kind) }.count }
 
   /// How many times the status requests read the PR with node id `id`.
   func statusReads(of id: String) -> Int {

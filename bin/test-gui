@@ -21,7 +21,7 @@
 # It reads the titles in the View, Go, and Session menus and checks which menu holds each
 # view and navigation item.
 # It also presses mouse buttons 4 and 5 and checks that they go back and forward
-# between two selected sessions.
+# between two selected sessions, and that the activity log records them.
 # Last it drops sets of files on the message field of a session, the Inbox, and
 # a group chat through the app's DropSelfTest, and checks the chips, the
 # errors, and the images that sbd received from the field's send.
@@ -64,9 +64,12 @@
 # session's side panel lists both links inside the panel, that Remove deletes one, and that the group's Links
 # popover on the Board lists the group link and the session link but not the artifact link.
 # The header check selects a session with a long name in a window 1024 pt wide and checks through the app's
-# ShellSelfTest commands that the session's header is at most 80 pt tall and that the window toolbar shows the
-# session's actions and New Session outside its overflow menu. It stops claude with sb and checks that the toolbar
-# offers Resume Claude, then shows the session's terminal in the Inbox and checks that the toolbar shows its actions.
+# ShellSelfTest commands that the session's header is at most 80 pt tall, that the window toolbar shows the view
+# picker and the filter outside its overflow menu with their labels, and that the toolbar holds the session's actions
+# and New Session. On macOS 26 and earlier it accepts those actions in the overflow menu. It checks that the view picker starts right of Recent Places at 1024 pt and at the
+# window's minimum width. It stops claude with sb and checks that the toolbar offers Resume Claude, then shows the
+# session's terminal in the Inbox and checks the toolbar's items again. Last it shows the Board and checks the view
+# picker's place at both widths, after a session view, and in the Inbox.
 # The group check shows the Board in group lanes in a window 1024 pt wide and drives a group's lane header through
 # the app's ShellSelfTest commands. It clicks Accept on a description that Claude wrote and checks through sb that
 # the description is the user's. It opens the Links popover, removes the seeded link, adds a link through the
@@ -79,8 +82,13 @@
 # The loops check opens New Loop… on the Loops view, picks Script in its Runs picker, and checks that the editor shows
 # the command and timeout fields and no account field. It then adds a script loop through sb, runs it once, clicks
 # the loop's Output… button, and checks that the Output sheet shows the run's log and its run picker.
+# The stack check starts Tests/GUI/fake-github, a GitHub API that serves a stack of four PRs, and gives two of them a
+# session each. It polls through sb and checks that sbd reports the stack, then selects the session of the second PR
+# in a window 1024 pt wide. Through the app's ShellSelfTest commands it checks that the header shows the chip inside it
+# and stays at most 80 pt tall, that the chip reads 2 of 4, that its popover lists the four rows with a session button
+# only on the other session's row, and that the button selects that session.
 # Arguments name the checks to run (terminal, relaunch, drafts, shell, drops, keys, slash, multiselect,
-# settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops). With none, it runs them all. SB_GUI_SKIP names checks to leave out, separated by spaces.
+# settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, stack). With none, it runs them all. SB_GUI_SKIP names checks to leave out, separated by spaces.
 # The script ends the app, sbd, the tmux server, the stand-in, and its folder
 # in /tmp when it exits, whether or not the checks passed. It keeps the app's
 # log, the screen, and the pane PNGs in .build/gui-test/terminal. After any
@@ -95,9 +103,9 @@ checks=("$@")
 read -r -a skips <<<"${SB_GUI_SKIP:-}"
 for name in ${checks[@]+"${checks[@]}"} ${skips[@]+"${skips[@]}"}; do
   case $name in
-  terminal | relaunch | drafts | shell | drops | keys | slash | multiselect | settings | shortcuts | boardselect | boarddrag | wake | links | header | group | scriptcard | loops) ;;
+  terminal | relaunch | drafts | shell | drops | keys | slash | multiselect | settings | shortcuts | boardselect | boarddrag | wake | links | header | group | scriptcard | loops | stack) ;;
   *)
-    echo "bin/test-gui has no check named $name. The checks are terminal, relaunch, drafts, shell, drops, keys, slash, multiselect, settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, and loops." >&2
+    echo "bin/test-gui has no check named $name. The checks are terminal, relaunch, drafts, shell, drops, keys, slash, multiselect, settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, and stack." >&2
     exit 2
     ;;
   esac
@@ -153,9 +161,20 @@ export SB_HOME="$home"
 unset CLAUDECODE SB_SESSION_ID
 sb() { "$bin_dir/sb" "$@"; }
 
-jq -n --arg claude "$root/Tests/GUI/received-bytes-stub" --arg home "$home" \
+# The stack check reads its PRs from Tests/GUI/fake-github, which starts only when that check runs.
+github='{"pollSeconds": 0}'
+if wants stack; then
+  echo '[]' >"$home/github-prs.json"
+  : >"$home/github.log"
+  python3 -I Tests/GUI/fake-github "$home/github-prs.json" "$home/github.port" >>"$home/github.log" 2>&1 &
+  for _ in $(seq 50); do [ -s "$home/github.port" ] && break; sleep 0.1; done
+  [ -s "$home/github.port" ] || { echo "FAIL (stack): the fake GitHub API did not start" >&2; cat "$home/github.log" >&2; exit 1; }
+  github=$(jq -n --arg gh "$root/Tests/IntegrationTests/Fixtures/gh-stub" --arg port "$(cat "$home/github.port")" \
+    '{pollSeconds: 0, gh: $gh, url: "http://127.0.0.1:\($port)", events: {mode: "off"}}')
+fi
+jq -n --arg claude "$root/Tests/GUI/received-bytes-stub" --arg home "$home" --argjson github "$github" \
   '{claude: $claude, idleStopSeconds: 600, tickSeconds: 0.2, worktreeRoot: "\($home)/worktrees",
-    shell: "/bin/sh", github: {pollSeconds: 0}, triage: {systemPrompt: ""}, sessionNames: {enabled: false},
+    shell: "/bin/sh", github: $github, triage: {systemPrompt: ""}, sessionNames: {enabled: false},
     codexHomes: []}' \
   >"$home/config.json"
 mkdir "$home/work" "$home/shots"
@@ -607,15 +626,32 @@ check_shell() {
   [ "$rest" = "k ran Search Sessions…" ] || fail "the navigation shortcuts did not run their menu items: $nav"
   end_app
 
-  # Mouse buttons 4 and 5 go back and forward through the sessions the user selected.
+  # Mouse buttons 4 and 5 go back and forward through the sessions the user selected. The activity log
+  # records them as Back and Forward from a mouse button.
+  sb activity on >/dev/null
   start_app "$work"
   app select "$manager" >/dev/null
   shows() { [ "$(app where)" = "session(\"$1\")" ]; }
   wait_for 5 shows "$manager" || fail "selecting the Manager did not show it: $(app where)"
+  # The activity log records a place once it stays on screen for 1 s.
+  sleep 1.2
   [ "$(app mouse 3)" = posted ] || fail "the app could not post mouse button 4"
   wait_for 5 shows "$work" || fail "mouse button 4 did not go back to the work session: $(app where)"
+  sleep 1.2
   [ "$(app mouse 4)" = posted ] || fail "the app could not post mouse button 5"
   wait_for 5 shows "$manager" || fail "mouse button 5 did not go forward to the Manager: $(app where)"
+  # The app sends its events every 5 s, and a place counts after 1 s on screen.
+  logged_mouse_nav() {
+    sb activity report --json | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+cmds = {c["name"]: c["vias"] for c in r["commands"]}
+nav = {n["name"] for n in r["navigation"]}
+sys.exit(0 if cmds.get("back", {}).get("mouse-button") and cmds.get("forward", {}).get("mouse-button")
+         and {"back", "forward"} <= nav else 1)'
+  }
+  wait_for 30 logged_mouse_nav || fail "the activity log did not record the mouse buttons: $(sb activity report)"
+  sb activity off >/dev/null
   end_app
   save_shots
   echo "ok: shell (close button, exit, Ctrl-D, menu, relaunch, switch, reopen; Manager, work, Inbox, chat; mouse back and forward)"
@@ -1182,14 +1218,53 @@ check_header() {
   sb shell "$s" --close >/dev/null
   shows() { [ "$(app where)" = "$1" ]; }
   terminal_shows() { [ "$(app panes)" = 1 ]; }
-  # Each item is followed by :in or :out, so a title followed by :in is not a prefix of another title.
-  toolbar_has() { # <title…>
-    local title
+  # The report follows each title with :in or :out. A title and its colon therefore match no longer title.
+  toolbar_matches() { # <suffix> <title…>
+    local suffix=$1 title
+    shift
     result=$(app toolbar)
-    for title in "$@"; do [[ ",$result," == *",$title:in,"* ]] || return 1; done
+    for title in "$@"; do [[ ",$result," == *",$title$suffix"* ]] || return 1; done
   }
-  # The click anchors name the view picker and the filter, which have no label.
-  session_items=("view-picker" "session-filter" "Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
+  toolbar_has() { toolbar_matches ":in," "$@"; }
+  # On macOS 26 at 1024 pt the overflow menu can hold some of a session's actions. This match accepts an item there.
+  # Later macOS versions must keep every item in the toolbar.
+  lists_suffix=":in,"
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -gt 26 ] || lists_suffix=":"
+  toolbar_lists() { toolbar_matches "$lists_suffix" "$@"; }
+  # The click anchors name the view picker and the filter, whose toolbar items have no label.
+  main_items=("view-picker" "session-filter")
+  session_items=("Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
+  # Fails when the view picker starts left of the Recent Places button's right edge. Each span is "minX maxX".
+  nav_clear() { # <where>
+    local nav picker
+    nav=$(app span nav-history)
+    picker=$(app span view-picker)
+    echo "header: $1: Recent Places spans $nav, the view picker spans $picker"
+    [ "$nav" != none ] && [ "$picker" != none ] || fail "the toolbar shows no Recent Places button or view picker $1"
+    [ "${picker% *}" -ge "${nav#* }" ] || fail "the view picker overlaps Recent Places $1: $picker against $nav"
+  }
+  # Checks the view picker's place at 1024 pt and at the window's minimum width. It then pins the window to 1024 pt.
+  nav_clear_at_widths() { # <view>
+    nav_clear "in $1 at 1024 pt"
+    result=$(app width min)
+    [[ $result == "width "* ]] || fail "the app could not set the window to its minimum width: $result"
+    nav_clear "in $1 at the minimum width"
+    app snapshot "$shots/$1-narrow.png" >/dev/null
+    pinned
+  }
+  # Fails unless the view picker's segments show their titles and the filter shows its label beside its icon.
+  labeled() { # <where>
+    local segments filter
+    segments=$(app toolbar-segments)
+    filter=$(app frame session-filter)
+    echo "header: $1: the view picker's segments read $segments, the filter is $filter"
+    [[ "$segments" == Inbox*,Board,Issues*,Loops* ]] || fail "the view picker's segments are not labeled $1: $segments"
+    [ "${filter%x*}" -ge 60 ] || fail "the filter shows no label $1: it is $filter"
+  }
+  show_view() { # <menu view> <where>
+    app menu View "Show $1" >/dev/null
+    wait_for 10 shows "$2" || fail "Show $1 did not show it: $(app where)"
+  }
 
   SB_SELECT="$s" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -sessionSidePanel YES >>"$shots/app.log" 2>&1 &
   app_pid=$!
@@ -1204,12 +1279,13 @@ check_header() {
   echo "header: the view picker's size: $(app frame view-picker), the filter's size: $(app frame session-filter)"
   [ "$size" != none ] || fail "the session view shows no header"
   [ "${size#*x}" -le 80 ] || fail "the header is ${size#*x} pt tall, more than 80 pt: $size"
-  wait_for 10 toolbar_has "${session_items[@]}" || fail "the toolbar does not show every session item: $result"
-  result=$(app toolbar-segments)
-  [[ "$result" == Inbox*,Board,Issues*,Loops* ]] || fail "the compact view picker's segments do not name their views: $result"
+  wait_for 10 toolbar_has "${main_items[@]}" || fail "the toolbar does not show the view picker and the filter: $result"
+  wait_for 10 toolbar_lists "${session_items[@]}" || fail "the toolbar does not hold every session item: $result"
+  labeled "in the session view"
+  nav_clear_at_widths session
   sb stop "$s" >/dev/null
   # A key or a click in a stopped terminal starts claude again, so the check sends neither.
-  wait_for 10 toolbar_has "Resume Claude" || fail "the toolbar did not offer Resume Claude after sb stop: $result"
+  wait_for 10 toolbar_lists "Resume Claude" || fail "the toolbar did not offer Resume Claude after sb stop: $result"
   echo "header: the toolbar after sb stop: $result"
   app width restore >/dev/null
   end_app
@@ -1223,14 +1299,36 @@ check_header() {
   pinned
   app snapshot "$shots/inbox.png" >/dev/null
   # Claude starts again after sb resume. Only a running claude offers Stop Claude.
-  wait_for 30 toolbar_has "Stop Claude" || fail "the toolbar did not offer Stop Claude beside the Inbox's terminal: $result"
-  wait_for 10 toolbar_has "${session_items[@]}" ||
-    fail "the toolbar does not show the session items beside the Inbox's terminal: $result"
+  wait_for 30 toolbar_lists "Stop Claude" || fail "the toolbar did not offer Stop Claude beside the Inbox's terminal: $result"
+  wait_for 10 toolbar_has "${main_items[@]}" ||
+    fail "the toolbar does not show the view picker and the filter beside the Inbox's terminal: $result"
+  wait_for 10 toolbar_lists "${session_items[@]}" ||
+    fail "the toolbar does not hold the session items beside the Inbox's terminal: $result"
+  labeled "beside the Inbox's terminal"
   echo "header: the toolbar beside the Inbox's terminal: $result"
   app width restore >/dev/null
   end_app
+
+  SB_INBOX="$s" SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
+  pinned
+  nav_clear_at_widths board
+  # The toolbar lays out its items again on the way back from a session view. The Inbox hides the sidebar at 1024 pt,
+  # and that moves the navigation buttons.
+  app select "$s" >/dev/null
+  wait_for 10 shows "session(\"$s\")" || fail "the app did not select $s: $(app where)"
+  show_view Board board
+  nav_clear "in board after a session"
+  show_view Inbox "inbox(Optional(\"$s\"))"
+  nav_clear "in the Inbox"
+  show_view Board board
+  nav_clear "in board after the Inbox"
+  app snapshot "$shots/board.png" >/dev/null
+  app width restore >/dev/null
+  end_app
   save_shots
-  echo "ok: header (height, toolbar items, Resume after a stop, the Inbox's terminal, 1024 pt)"
+  echo "ok: header (height, toolbar items, Resume after a stop, the Inbox's terminal, the picker clear of Recent Places at 1024 pt and the minimum width, on the Board and in the Inbox)"
 }
 
 if wants header; then check_header; fi
@@ -1383,3 +1481,103 @@ check_loops() {
 }
 
 if wants loops; then check_loops; fi
+
+check_stack() {
+  check=stack
+  local shots="$home/shots/stack" repo=acme/stack-gui a b size result
+  mkdir "$shots"
+  echo "Checking the stack chip in the session header and its popover…"
+  # The stack, bottom first: #101 merged, #102 open (session a), #103 open (session b), #104 draft, on main.
+  pr_node() { # <number> <head> <base> <state> <draft> <title>
+    jq -n --arg repo "$repo" --argjson n "$1" --arg head "$2" --arg base "$3" --arg state "$4" --argjson draft "$5" \
+      --arg title "$6" '{id: "PR_stack_\($n)", number: $n, url: "https://github.com/\($repo)/pull/\($n)", title: $title,
+        state: $state, isDraft: $draft, createdAt: "2026-11-0\($n - 100)T12:00:00Z",
+        mergedAt: (if $state == "MERGED" then "2026-11-20T12:00:00Z" else null end), closedAt: null,
+        mergeCommit: null, body: "", author: {login: "dev"}, headRefName: $head,
+        headRefOid: "0123456789abcdef0123456789abcdef01234567", baseRefName: $base,
+        headRepositoryOwner: {login: ($repo | split("/")[0])}, mergeable: "MERGEABLE",
+        reviewDecision: "REVIEW_REQUIRED", isMergeQueueEnabled: false, isInMergeQueue: false,
+        repository: {nameWithOwner: $repo, defaultBranchRef: {name: "main"}, trunkConfig: null},
+        labels: {nodes: []}, reviewRequests: {totalCount: 0, nodes: []}, latestOpinionatedReviews: {nodes: []},
+        reviews: {nodes: []}, commits: {totalCount: 1, nodes: [{commit: {statusCheckRollup: {state: "SUCCESS"}}}]},
+        firstComments: {nodes: []}, lastComments: {nodes: []}}'
+  }
+  {
+    pr_node 101 stack-1 main MERGED false "Add the flag cache table"
+    pr_node 102 stack-2 stack-1 OPEN false "Read flags through the cache"
+    pr_node 103 stack-3 stack-2 OPEN false "Expire cached flags on change"
+    pr_node 104 stack-4 stack-3 OPEN true "Show cache hits on the flags page"
+  } | jq -s . >"$home/github-prs.json"
+  # A git repo on the branch whose origin is $repo, so the poll looks up the branch's PR.
+  stack_repo() { # <folder> <branch>
+    git init -q -b main "$1"
+    git -C "$1" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m first
+    git -C "$1" remote add origin "https://github.com/$repo.git"
+    git -C "$1" checkout -q -b "$2"
+  }
+  stack_repo "$home/stack-a" stack-2
+  stack_repo "$home/stack-b" stack-3
+  # The header check's long name, so the chip has to fit beside it.
+  new_session "Typo-tolerant search with rate-limit headers for the public flags API v2" "$home/stack-a"
+  a=$session
+  # The side panel hides beside an open shell at 1024 pt.
+  sb shell "$a" --close >/dev/null
+  new_session stack-b "$home/stack-b"
+  b=$session
+  # sbd reads the stack before the app starts, so a failure here is sbd's or the fake's, not the app's.
+  stacked() {
+    sb get "$a" --json | jq -e --arg b "$b" '.stack.position == 2 and .stack.count == 4
+      and [.stack.entries[] | select(.session != null) | "\(.number) \(.session)"] == ["103 \($b)"]' >/dev/null
+  }
+  polled() { sb poll --all >/dev/null 2>&1 || true; stacked; }
+  wait_for 30 polled ||
+    check=sbd fail "sbd did not read the stack of $a: $(sb get "$a" --json | jq -c '{pr: .pr.number, stack}')" \
+      "$(tail -n 5 "$home/github.log")"
+
+  shows() { [ "$(app where)" = "$1" ]; }
+  terminal_shows() { [ "$(app panes)" = 1 ]; }
+  chip_fits() { result=$(app anchors stack-chip session-header); [ "$result" = "stack-chip:in" ]; }
+  chip_reads() { result=$(app stack); [ "$result" = "2 of 4 | 104,103,102,101" ]; }
+  # Each anchor is followed by :in or :out, so a name followed by :in is not a prefix of another name.
+  all_in() { # <anchors result> <name…>
+    local listed=$1 name
+    shift
+    [[ $listed != *":out"* ]] || return 1
+    for name in "$@"; do [[ ",$listed," == *",$name:in,"* ]] || return 1; done
+  }
+  # Only #103 has another session. #102 is the current PR, so it has neither a link nor a session button.
+  popover_lists() {
+    result=$(app anchors stack-row-)
+    all_in "$result" stack-row-101 stack-row-102 stack-row-103 stack-row-103-session stack-row-104 &&
+      [[ $result != *"stack-row-101-session"* && $result != *"stack-row-102-session"* ]] &&
+      [[ $result != *"stack-row-104-session"* ]]
+  }
+  popover_closed() { [ "$(app anchors stack-row-)" = none ]; }
+
+  SB_SELECT="$a" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -sessionSidePanel YES >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows "session(\"$a\")" || fail "the app did not select $a: $(app where)"
+  # On macOS 26 the split view widens once the Claude terminal attaches, so the header is measured after that.
+  wait_for 30 terminal_shows || fail "the app did not show the Claude terminal of $a: $(app panes) panes"
+  pinned
+  wait_for 10 chip_fits || fail "the header does not show the stack chip inside it at 1024 pt: $result"
+  wait_for 10 chip_reads || fail "the stack chip does not read 2 of 4 with #104 to #101 top first: $result"
+  size=$(app frame session-header)
+  echo "stack: the header's size at 1024 pt: $size"
+  [ "${size#*x}" -le 80 ] || fail "the header is ${size#*x} pt tall with the stack chip, more than 80 pt: $size"
+  app snapshot "$shots/header.png" >/dev/null
+  # A click on a row's PR link would open a browser, so the check only lists the rows.
+  wait_for 10 clicked stack-chip || fail "the app could not click the stack chip: $result"
+  wait_for 10 popover_lists ||
+    fail "the stack popover does not list #101 to #104 inside its window with a session button on #103 only: $result"
+  app snapshot "$shots/popover.png" >/dev/null
+  wait_for 10 pressed stack-row-103-session || fail "the app could not click the session button of #103: $result"
+  wait_for 10 shows "session(\"$b\")" || fail "the session button of #103 did not select $b: $(app where)"
+  wait_for 10 popover_closed || fail "the stack popover stayed open after the session button: $(app anchors stack-row-)"
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: stack (the chip reads 2 of 4 in the header, the popover's rows, the session button selects $b, 1024 pt)"
+}
+
+if wants stack; then check_stack; fi
