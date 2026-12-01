@@ -42,7 +42,7 @@ extension Service {
 
   /// Starts a sweep on `autoRemovalQueue` when `removeDoneAfterDays` is on, no sweep runs, and `nextRun` passed. It
   /// runs on the state queue, from the tick.
-  func startDueAutoRemoval(now: Int64) {
+  func sweepDoneIfDue(now: Int64) {
     guard removeDoneAfterDays > 0 else { return }
     if let since = autoRemoval.runningSince {
       // A git command that hangs keeps the sweep running. A second sweep would wait on the same worktree.
@@ -76,7 +76,8 @@ extension Service {
 
   /// Sorts `ids`, or every session when nil, into the work sessions that have been Done for `removeDoneAfterDays`
   /// and that `RemovalGuard` lets sbd remove, and the ones past the age that it holds, with the reason. A session
-  /// that `keptDoneSince` keeps is skipped too. A session that is not Done, not Done for that long, or that the
+  /// whose delete the user undid while it stayed in the same Done state, so that its `keptDoneSince` equals its
+  /// `doneSince`, is skipped too. A session that is not Done, not Done for that long, or that the
   /// removal job holds is in neither list. It runs on the state queue.
   private func autoRemovalCandidates(of ids: [String]? = nil, now: Int64) -> (
     due: [String], skipped: [RemovalPlan.Skip]

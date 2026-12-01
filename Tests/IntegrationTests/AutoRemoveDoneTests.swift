@@ -325,6 +325,23 @@ import Testing
     #expect(log.components(separatedBy: "auto-remove dropped \(merged.id):").count == 2, Comment(rawValue: log))
   }
 
+  /// The removal job keeps a session that the sweep queued when a turn started before the job reached it, as a prompt
+  /// typed in the session's pane starts one.
+  @Test func theJobKeepsAQueuedSessionWhoseTurnRuns() throws {
+    let sbd = try Instance(
+      idleStopSeconds: 100 * 86_400, config: ["removeDoneAfterDays": 1, "removalDelaySeconds": 3])
+    let s = try sbd.idleSession()
+    try sbd.markSessionDone(s.id)
+    #expect(try sweep(sbd, after: 2 * Self.dayMs).queued == [s.id])
+
+    try sbd.postHook(s.id, "UserPromptSubmit", ["prompt": "one more thing"])
+
+    try sbd.waitFor("the job to drop the removal", timeout: 30) { try sbd.removal(s.id) == nil }
+    #expect(try sbd.listedIds().contains(s.id))
+    let log = try String(contentsOfFile: sbd.home.log, encoding: .utf8)
+    #expect(log.contains("auto-remove dropped \(s.id): the turn of"), Comment(rawValue: log))
+  }
+
   /// A clean worktree whose PR merged goes with its local branch, as `sb rm --done --worktree` removes it. The
   /// remote branch stays.
   @Test func aMergedSessionGoesWithItsWorktreeAndBranch() throws {

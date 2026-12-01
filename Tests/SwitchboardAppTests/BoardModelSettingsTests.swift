@@ -38,7 +38,8 @@ private final class TabBox {
 }
 
 /// The Settings window's model: the General tab reads and writes the live cap, auto mode, the open shell setting,
-/// the Done removal age, and the account through sbd, and its refusals stay in the Settings window instead of the main window's banner.
+/// the Done removal age, and the account through sbd, and its refusals stay in the Settings window instead of the
+/// main window's banner.
 @MainActor
 @Suite struct BoardModelSettingsTests {
   nonisolated static let folder = "/Users/me/.claude-work"

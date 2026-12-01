@@ -2977,7 +2977,7 @@ public final class Service {
       pruneActivityIfDue(now: now)
       compactSnapshots()
       pruneHostEvents(now: now)
-      startDueAutoRemoval(now: now)
+      sweepDoneIfDue(now: now)
     }
     endIdleTurns()
     closeGoneDialogs()

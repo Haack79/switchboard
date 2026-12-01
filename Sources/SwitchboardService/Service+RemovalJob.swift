@@ -174,9 +174,9 @@ extension Service {
 
   /// Clears the queued removal of each session in `sessions`. The job stopped nothing yet, so the session is as
   /// it was before `rm-queue`. It clears a queued removal whose `notBefore` passed too. It records the session's
-  /// `doneSince` as `keptDoneSince`, so the `removeDoneAfterDays` sweep doesn't queue it again in the same state. It refuses each id that
-  /// names no session, no removal, a running or failed removal, or a queued removal whose folder is in the trash.
-  /// A refusal does not stop the other ids. It runs on the state queue.
+  /// `doneSince` as `keptDoneSince`, so the `removeDoneAfterDays` sweep doesn't queue it again in the same state. It
+  /// refuses each id that names no session, no removal, a running or failed removal, or a queued removal whose
+  /// folder is in the trash. A refusal does not stop the other ids. It runs on the state queue.
   private func cancelRemovals(_ args: JSON) throws -> RemovalCancelled {
     var result = RemovalCancelled(cancelled: [], refused: [])
     for id in try idList(args, key: "sessions", op: "rm-cancel") {
@@ -265,7 +265,7 @@ extension Service {
       // A removal whose folder already moved goes on, so the folder doesn't stay in the trash. `runRemoval` passes
       // `whileIdle`, which drops the removal when a turn runs.
       if removal.auto, removal.state == .queued, !removal.released, trashedFolder(id) == nil,
-        !RemovalScope.done.admits(summary(id))
+        !summary(id).isRemovableDone
       {
         dropAutoRemoval(id, because: "\(entries[id]?.session.name ?? id) is no longer in Done")
         continue
@@ -335,7 +335,7 @@ extension Service {
 
   /// Clears a removal that the `removeDoneAfterDays` sweep queued, so the session stays where it was, and pastes the
   /// messages that waited while the job held it. It runs on the state queue.
-  func dropAutoRemoval(_ id: String, because reason: String) {
+  private func dropAutoRemoval(_ id: String, because reason: String) {
     do {
       try clearRemoval(id)
     } catch {

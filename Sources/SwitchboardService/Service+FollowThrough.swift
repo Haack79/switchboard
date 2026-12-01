@@ -629,7 +629,8 @@ extension Service {
   /// on the state queue.
   func turnRuns(_ e: Entry) -> Bool { e.facts.turnRunning || messageWaiting(e, now: nowMs()) }
 
-  /// What `RemovalGuard` reads about the session, which `name` names once it is gone. It runs on the state queue.
+  /// What `RemovalGuard` reads about the session. `name` is the session's name when the session no longer exists. It
+  /// runs on the state queue.
   func removalGuardInput(_ id: String, name: String, worktree: Bool) -> RemovalGuard.Input {
     let e = entries[id]
     return RemovalGuard.Input(

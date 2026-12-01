@@ -86,7 +86,7 @@ struct GeneralSettings: View {
           "sbd removes a session once it has been Done this long, with its worktree, and with its branch when its PR merged. It skips a session whose worktree has uncommitted or unpushed work, or that has an open to-do."
         )
         .font(.caption).foregroundStyle(.secondary)
-        if let skipped = model.autoRemove?.lastRun?.skipped, !skipped.isEmpty {
+        if days > 0, let skipped = model.autoRemove?.lastRun?.skipped, !skipped.isEmpty {
           Text("Skipped last time: " + skipped.map { "\($0.name) (\($0.reason))" }.joined(separator: "; "))
             .font(.caption).foregroundStyle(.secondary)
             .textSelection(.enabled)
