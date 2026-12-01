@@ -630,8 +630,10 @@ let usage = """
     autocontinue [on|off|status]  send "Claude can continue" sessions their
                                   next step on their own, or show what holds
                                   each one back. Off by default
-    activity [on|off|status]      record how long each resume takes, in a local
-                                  log that sbd keeps \(ActivityLog.retentionMs / Attention.dayMs) days. Off by default
+    activity [on|off|status]      record resume times, the places and commands you
+                                  use in the app, terminal waits, and a hash of
+                                  each message you send, in a local log that sbd
+                                  keeps \(ActivityLog.retentionMs / Attention.dayMs) days. Off by default
     activity report [--since 3d]  summarize the activity log
     activity clear                delete the activity log
     live [--set N | --next <session>]

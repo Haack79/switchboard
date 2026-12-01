@@ -478,6 +478,16 @@ private func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
     model.endTerminalWait("a")
   }
 
+  @Test func aPausedSessionStartsNoTerminalWait() {
+    var paused = stopped("a")
+    paused.pause = Pause(by: .you, since: 0)
+    let model = activityModel([paused])
+
+    model.beginTerminalWait("a")
+
+    #expect(model.activity.terminalWaits.isEmpty)
+  }
+
   // MARK: Flush
 
   @Test func flushSendsTheBufferedEventsInOneRequest() async throws {

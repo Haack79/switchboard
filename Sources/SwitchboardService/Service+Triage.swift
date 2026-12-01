@@ -163,6 +163,7 @@ extension Service {
       args: [
         "session": .string(op), "text": .string(id == op ? text : "About \(entries[id]!.session.name): \(text)"),
         "reports": .array(ids.map { .number(Double($0)) }), "ref": .string(item.ref), "insideClaude": insideClaude,
+        "via": "inbox",
       ])
   }
 

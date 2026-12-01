@@ -244,7 +244,7 @@ struct MenuBarContent: View {
     } else {
       ForEach(model.needsUser) { s in
         Button(Self.title(name: model.inboxName(s), line: model.inboxLine(s))) {
-          model.selection = s.id
+          model.withNavVia("notification") { model.selection = s.id }
           show()
         }
       }

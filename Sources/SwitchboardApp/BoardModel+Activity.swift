@@ -196,7 +196,8 @@ extension BoardModel {
   /// claude is live. The connection calls it once the selection rests. While claude isn't live, it asks sbd for the
   /// session every 200 ms, for at most `ActivityKinds.terminalWaitLimitMs`.
   func beginTerminalWait(_ id: String) {
-    guard activity.enabled == true, activity.terminalWaits[id] == nil else { return }
+    // sbd's open does not start claude in a paused session, so the wait could only time out.
+    guard activity.enabled == true, activity.terminalWaits[id] == nil, summary(id)?.pause == nil else { return }
     let live = summary(id)?.live ?? false
     let start = nowMs()
     var wait = ActivityState.TerminalWait(start: start, wasLive: live, live: live)
