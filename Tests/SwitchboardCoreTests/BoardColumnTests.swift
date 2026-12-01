@@ -941,6 +941,10 @@ extension BoardColumnTests {
         ("Trunk merged it before GitHub shows the merge", [(10, trunkPR(.testing)), (20, trunkPR(.merged))]),
         ("Trunk's state became unreadable", [(10, trunkPR(.testing)), (20, trunkPR(.unknown))]),
         (
+          "Trunk's state became unreadable after a push",
+          [(10, trunkPR(.testing)), (20, pr(trunkPR(.unknown)) { $0.headSha = "head2" })]
+        ),
+        (
           "the poll did not read GitHub's queue",
           [(10, pr(approvedPR()) { $0.inMergeQueue = true }), (20, pr(approvedPR()) { $0.inMergeQueue = nil })]
         ),
