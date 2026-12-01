@@ -175,7 +175,7 @@ extension Attention {
   /// without this the idle time would move the session to Stale.
   static func needsPRAction(_ facts: SessionFacts) -> Bool {
     guard let pr = facts.pr, pr.ready, pr.queue?.isQueued != true else { return false }
-    return pr.ciFailed || (facts.requestedReviewers == [] && (pr.queue == nil || pr.trunkWaitsOnReview))
+    return pr.ciFailed || (facts.requestedReviewers == [] && pr.queueLeavesItToReview)
   }
 
   static func names(_ logins: [String]) -> String { logins.joined(separator: " and ") }

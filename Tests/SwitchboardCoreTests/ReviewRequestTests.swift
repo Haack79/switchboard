@@ -125,7 +125,7 @@ extension ReviewRequestTests {
       #expect(!verdict(f).options.contains { $0.action == .requestReview }, "\(label)")
     }
 
-    /// Nobody reviews a PR that nobody was asked to review, so idle time does not make it Stale.
+    /// Nobody reviews a PR that nobody was asked to review. Idle time therefore does not make it Stale.
     @Test(arguments: [TrunkQueueState?.none, .submitted])
     func cardOutlastsTheStaleInterval(_ queue: TrunkQueueState?) throws {
       let f = try prFacts(unreviewedPR(queue: queue))

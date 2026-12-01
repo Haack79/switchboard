@@ -425,8 +425,8 @@ extension ReadyForReviewTests {
       #expect(Triage.item(f, verdict(f), kind: .work) == nil)
     }
 
-    /// The card leaves Merging. `prColumn` counts every change request, so
-    /// the bot's request on an older commit keeps the card out of In review.
+    /// The card leaves Merging. `prColumn` counts every change request. The
+    /// bot's request on an older commit therefore keeps the card out of In review.
     @Test func boardShowsTheChangeRequestAndNotTheQueue() throws {
       let f = try Self.facts()
 

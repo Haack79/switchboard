@@ -217,8 +217,8 @@ extension BoardColumnTests {
       #expect(try place(.waiting, pr: pr(approvedPR()) { $0.inMergeQueue = true }).column == .merging)
     }
 
-    /// Trunk adds a submitted PR to its queue only once GitHub's rules pass, so
-    /// a submitted PR that still needs a review waits on its reviewers.
+    /// Trunk adds a submitted PR to its queue only once GitHub's rules pass. A
+    /// submitted PR that still needs a review therefore waits on its reviewers.
     @Test func trunkSubmittedPRThatAwaitsAReviewIsInReview() throws {
       let p = try place(.waiting, pr: pr(awaitingReviewPR()) { $0.queue = .submitted })
 
