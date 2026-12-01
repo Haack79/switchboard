@@ -37,21 +37,23 @@ import SwitchboardCore
 /// joined by " | ". `width <points>` sets the window's content width and keeps its height. It
 /// stops AppKit from saving the window's frame until `width restore` puts the frame from before the first `width`
 /// back. It reports `width <content width>`, and `width restore` reports `restored`. `anchors <prefix>
-/// [<container>]` scrolls each click anchor whose name starts with the prefix into view, in every window, and
+/// [<container>]` scrolls each click anchor whose name starts with the prefix into view, in every visible window, and
 /// reports `none` or the sorted names joined by commas, each followed by `:in` when the anchor lies inside its
 /// window's content and inside the container anchor's frame, else `:out`. `click-anchor <name>` clicks the view
 /// with that click anchor, as `click-delete-selected` does. It looks in the main window first, then in the app's other
-/// windows, such as a popover's. `press-anchor <name>` clicks the same way through the anchor's window, and makes the
-/// hit view's class take a first click. `fill <placeholder>|<text>` types the text into the field with that placeholder,
-/// in any of the app's windows. `submit <placeholder>|<text>` types the text the same way and then presses Return in
-/// the field. `menu-shortcuts` checks every menu item that has a key against `AppShortcut` and reports `none`, or each
-/// mismatch joined by "; ": `unlisted <title> <keys>` for an item that no entry names, `wrong <title> <keys> want
-/// <keys>`, or `missing <entry>` for a menu entry that no item carries. `question [sheet]` posts a ? press to the main
-/// window, or to its sheet, through the app's event queue, so the press passes through the app's key monitors as a
-/// typed ? does. `overlay` reports `hidden`, or `shown` and the overlay's areas joined by commas. `toolbar` reports the
-/// window toolbar's titled items in order, each followed by `:in` when the toolbar shows it or `:out` when its
-/// overflow menu holds it, joined by commas. `frame <anchor>` reports the width and height of the view with that click
-/// anchor in the main window, as `<width>x<height>`, or `none`.
+/// visible windows, such as a popover's. `press-anchor <name>` clicks the same way through the anchor's window, and
+/// makes the hit view's class take a first click. `fill <placeholder>|<text>` types the text into the field with that
+/// placeholder, in the main window or another visible window. `submit <placeholder>|<text>` types the text the same way
+/// and then presses Return in the field. `menu-shortcuts` checks every menu item that has a key against `AppShortcut`
+/// and reports `none`, or each mismatch joined by "; ": `unlisted <title> <keys>` for an item that no entry names,
+/// `wrong <title> <keys> want <keys>`, or `missing <entry>` for a menu entry that no item carries. `question [sheet]`
+/// posts a ? press to the main window, or to its sheet, through the app's event queue, so the press passes through the
+/// app's key monitors as a typed ? does. `overlay` reports `hidden`, or `shown` and the overlay's areas joined by
+/// commas. `toolbar` reports the window toolbar's titled items in order, each followed by `:in` when the toolbar shows
+/// it or `:out` when its overflow menu holds it, joined by commas. `frame <anchor>` reports the width and height of the
+/// view with that click anchor in the main window, as `<width>x<height>`, or `none`. `stack` reports `none` when the
+/// selected session's PR has no stack, else the stack chip's text and the popover's PR numbers, top first, as in
+/// `2 of 4 | 104,103,102,101`.
 @MainActor
 enum ShellSelfTest {
   /// The shortcuts that `nav-keys` sends, in order. Search Sessions is last, because it opens a sheet. New
@@ -241,6 +243,9 @@ enum ShellSelfTest {
       let visible = Set((toolbar.visibleItems ?? []).map(ObjectIdentifier.init))
       return toolbarReport(
         toolbar.items.map { (title: title(of: $0), visible: visible.contains(ObjectIdentifier($0))) })
+    case "stack":
+      guard let id = model.selection, let stack = model.summary(id)?.stack else { return "none" }
+      return StackChip.text(for: stack) + " | " + stack.entries.reversed().map { "\($0.number)" }.joined(separator: ",")
     case "toolbar-segments":
       // VoiceOver reads an image segment by its image's accessibility description.
       guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
@@ -589,10 +594,12 @@ enum ShellSelfTest {
 
   private static var window: NSWindow? { TerminalSelfTest.window }
 
-  /// The content views of the app's windows, the main window's first. A popover draws in a window of its own.
+  /// The content views of the main window and the app's other visible windows, the main window's first. A popover
+  /// draws in a window of its own. A closed popover's window stays in `NSApp.windows` with its content, ordered out.
   private static var roots: [NSView] {
     let main = window?.contentView
-    return [main].compactMap { $0 } + NSApp.windows.compactMap(\.contentView).filter { $0 !== main }
+    let others = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).filter { $0 !== main }
+    return [main].compactMap { $0 } + others
   }
 
   private static func panes() -> [TerminalView] { TerminalSelfTest.panes() }

@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# A GitHub GraphQL API on 127.0.0.1 for bin/test-gui's stack check. It answers sbd's Lookup, Status, and Stack
+# queries from the PR nodes in the JSON file that its first argument names. The file holds an array of nodes in the
+# shape of the Status query's selection, which the check writes before it polls. The file is read again for each
+# request. Any other query gets an error without data, as FakeGitHub in the integration tests answers one it does
+# not know, and any other request gets 404. It writes its port to the file that its second argument names.
+import http.server
+import json
+import re
+import sys
+
+prs_path, port_path = sys.argv[1], sys.argv[2]
+STACK_ALIAS = re.compile(r"q(\d+): repository\(owner: \$o\d+, name: \$n\d+\) \{ pullRequests\((headRefName|baseRefName)")
+
+
+def prs():
+    with open(prs_path) as f:
+        return json.load(f)
+
+
+def in_repo(pr, repo):
+    return pr["repository"]["nameWithOwner"].lower() == repo.lower()
+
+
+def lookup(variables):
+    data = {}
+    i = 0
+    while f"o{i}" in variables:
+        owner, repo = variables[f"o{i}"], f"{variables[f'o{i}']}/{variables[f'n{i}']}"
+        mine = [pr for pr in prs() if in_repo(pr, repo)]
+        if f"b{i}" in variables:
+            found = sorted((pr for pr in mine if pr["headRefName"] == variables[f"b{i}"]), key=lambda pr: -pr["number"])
+            nodes = [{"id": pr["id"], "state": pr["state"], "headRepositoryOwner": {"login": owner}} for pr in found]
+            data[f"q{i}"] = {"pullRequests": {"nodes": nodes}}
+        else:
+            found = next((pr for pr in mine if pr["number"] == variables.get(f"k{i}")), None)
+            data[f"q{i}"] = {"pullRequest": {"id": found["id"]} if found else None}
+        i += 1
+    return {"data": data}
+
+
+def status(variables):
+    by_id = {pr["id"]: pr for pr in prs()}
+    ids = variables.get("ids", [])
+    errors = [{"type": "NOT_FOUND", "path": ["nodes", i], "message": "Could not resolve"} for i, id in enumerate(ids) if id not in by_id]
+    response = {"data": {"nodes": [by_id.get(id) for id in ids]}}
+    if errors:
+        response["errors"] = errors
+    return response
+
+
+def stack(query, variables):
+    data = {}
+    for match in STACK_ALIAS.finditer(query):
+        i, up = match.group(1), match.group(2) == "headRefName"
+        owner, branch = variables[f"o{i}"], variables[f"b{i}"]
+        repo = f"{owner}/{variables[f'n{i}']}"
+        field = "headRefName" if up else "baseRefName"
+        found = sorted((pr for pr in prs() if in_repo(pr, repo) and pr[field] == branch), key=lambda pr: -pr["number"])
+        keys = ["number", "title", "url", "state", "isDraft", "createdAt", "mergedAt", "closedAt", "headRefName", "baseRefName", "headRepositoryOwner"]
+        data[f"q{i}"] = {"pullRequests": {"nodes": [{k: pr.get(k) for k in keys} for pr in found[: 5 if up else 10]]}}
+    return {"data": data}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def answer(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        if self.path.rstrip("/").split("?")[0] != "/graphql":
+            return self.answer(404, {"message": "Not Found"})
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        query, variables = request.get("query", ""), request.get("variables") or {}
+        name = re.match(r"\s*query (\w+)", query)
+        name = name.group(1) if name else None
+        if name == "Lookup":
+            body = lookup(variables)
+        elif name == "Status":
+            body = status(variables)
+        elif name == "Stack":
+            body = stack(query, variables)
+        else:
+            body = {"data": None, "errors": [{"message": f"fake-github has no answer for operation {name}"}]}
+        print(f"fake-github: {name} {json.dumps(variables)}", flush=True)
+        self.answer(200, body)
+
+    def do_GET(self):
+        self.answer(404, {"message": "Not Found"})
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_path, "w") as f:
+    f.write(str(server.server_port))
+server.serve_forever()
