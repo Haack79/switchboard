@@ -1086,6 +1086,14 @@ extension NudgeTests {
       #expect(Nudge.text(for: s, now: now) == "@mariusandra could you review #1234 (Cache flag reads)? \(url1234)")
     }
 
+    /// The requester is a person, so a code owner team whose slug matches the login does not take the nudge.
+    @Test func aStaleRequesterWhoseLoginMatchesATeamSlugIsAskedAsThePerson() throws {
+      var s = boardSession(stalePR(replied: false))
+      s.pr?.codeOwners = teamOwners(["@PostHog/mariusandra"])
+
+      #expect(Nudge.text(for: s, now: now) == "@mariusandra could you review #1234 (Cache flag reads)? \(url1234)")
+    }
+
     /// PostHog/posthog#141718: the stale request is a bot's, so the nudge asks the code owner team alone.
     @Test func aStaleBotRequestAsksTheCodeOwnerTeam() throws {
       let s = boardSession(

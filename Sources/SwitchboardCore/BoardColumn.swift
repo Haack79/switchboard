@@ -118,11 +118,13 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
   /// The reviewers that the PR waits on, once each: its code owner requests,
   /// `requestedReviewers`, and the people whose change request is on an older
   /// commit. GitHub drops a reviewer from the requests once they review, so
-  /// only the change request names them. A reviewer that two sources name
-  /// keeps the first form, so a code owner request keeps the `@` and a team's org.
+  /// only the change request names them. A stale requester is a login, so it
+  /// gets the `@` form, which a nudge never reads as a team's slug. A
+  /// reviewer that two sources name keeps the first form, so a code owner
+  /// request keeps the `@` and a team's org.
   static func reviewers(_ facts: SessionFacts) -> [String] {
     var seen = Set<String>()
-    let stale = facts.pr?.staleChangeRequesters ?? []
+    let stale = (facts.pr?.staleChangeRequesters ?? []).map { "@\($0)" }
     return ((facts.pr?.codeOwnerRequests ?? []) + (facts.requestedReviewers ?? []) + stale).filter { name in
       let bare = name.lowercased().drop { $0 == "@" }.split(separator: "/").last.map(String.init) ?? ""
       return seen.insert(bare).inserted
@@ -215,8 +217,8 @@ public struct BoardPlacement: Codable, Equatable, Sendable {
   /// Who holds a Waiting card. nil in the other columns.
   public var holder: BoardHolder?
   /// The reviewers that an In review card waits on: a login or a team's bare
-  /// slug from the review requests, or `@login` or `@org/team` from the code
-  /// owner requests.
+  /// slug from the review requests, `@login` or `@org/team` from the code
+  /// owner requests, or `@login` for a change request on an older commit.
   public var reviewers: [String]?
   /// The last move back of the session's PR. It clears when the PR gets back
   /// to the column it left, or when the session's PR changes or goes away.

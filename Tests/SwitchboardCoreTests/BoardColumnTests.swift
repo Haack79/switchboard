@@ -1453,7 +1453,7 @@ extension BoardColumnTests {
 
       let p = try place(.waiting, pr: withStale)
 
-      #expect(p.column == .inReview && p.line == "waits on bob" && p.holder == nil, "\(p)")
+      #expect(p.column == .inReview && p.line == "waits on @bob" && p.holder == nil, "\(p)")
     }
 
     /// A branch that requires no review still waits on a person whose change request is on an older commit.
@@ -1461,7 +1461,7 @@ extension BoardColumnTests {
       let p = try place(
         .waiting, pr: reviewedPR([sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")], decision: nil, requests: []))
 
-      #expect(p.column == .inReview && p.line == "waits on bob", "\(p)")
+      #expect(p.column == .inReview && p.line == "waits on @bob", "\(p)")
     }
 
     /// Nobody can ask a bot to review again, so nothing waits on a review, and the card names no change request.
@@ -1501,8 +1501,8 @@ extension BoardColumnTests {
 
       let p = try inReview(pr)
 
-      #expect(p.reviewers == ["@PostHog/team-feature-flags", "alice"])
-      #expect(p.line == "waits on @PostHog/team-feature-flags and alice")
+      #expect(p.reviewers == ["@PostHog/team-feature-flags", "@alice"])
+      #expect(p.line == "waits on @PostHog/team-feature-flags and @alice")
     }
 
     @Test func staleRequestersComeAfterTheCodeOwnersAndTheReviewRequests() throws {
@@ -1510,7 +1510,7 @@ extension BoardColumnTests {
         [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")], decision: .reviewRequired, requests: ["carol"],
         owners: ["@dave"])
 
-      #expect(try inReview(pr).reviewers == ["@dave", "carol", "bob"])
+      #expect(try inReview(pr).reviewers == ["@dave", "carol", "@bob"])
     }
 
     @Test func twoStaleRequestersComeOutSorted() throws {
@@ -1520,7 +1520,7 @@ extension BoardColumnTests {
           sampleVerdict("alice", "CHANGES_REQUESTED", on: "older"),
         ], decision: .reviewRequired)
 
-      #expect(try inReview(pr).reviewers == ["alice", "zoe"])
+      #expect(try inReview(pr).reviewers == ["@alice", "@zoe"])
     }
 
     /// GitHub drops a reviewer from the review requests once they review, so the stale requester may be the
@@ -1531,7 +1531,7 @@ extension BoardColumnTests {
 
       let p = try inReview(pr)
 
-      #expect(p.line == "waits on bob", "\(p)")
+      #expect(p.line == "waits on @bob", "\(p)")
     }
 
     /// A re-request adds the reviewer back to the review requests or the code owner requests.
@@ -1573,7 +1573,7 @@ extension BoardColumnTests {
         ],
         decision: .reviewRequired)
 
-      #expect(try inReview(pr).reviewers == ["alice"])
+      #expect(try inReview(pr).reviewers == ["@alice"])
     }
 
     @Test func aStaleBotAloneLeavesTheCardWaitingOnAReview() throws {
@@ -1593,7 +1593,7 @@ extension BoardColumnTests {
         ],
         decision: .reviewRequired)
 
-      #expect(try inReview(pr).reviewers == ["bob"])
+      #expect(try inReview(pr).reviewers == ["@bob"])
     }
   }
 }
