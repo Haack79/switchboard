@@ -16,13 +16,15 @@ private struct DetailToolbarBackground: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .background {
+      // The material is an overlay, so content that scrolls under the toolbar blurs behind it, as behind AppKit's.
+      .overlay {
         if let barHeight {
           VStack(spacing: 0) {
             TitlebarMaterial().frame(height: barHeight).clickAnchor("toolbar-background")
             Spacer(minLength: 0)
           }
           .ignoresSafeArea(edges: .top)
+          .allowsHitTesting(false)
         }
       }
       // The safe area's leading inset is the part of the column under a floating sidebar.

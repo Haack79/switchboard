@@ -1306,12 +1306,16 @@ check_header() {
   wait_for 10 toolbar_lists "${session_items[@]}" || fail "the toolbar does not hold every session item: $result"
   labeled "in the session view"
   toolbar_aligned "at the saved sidebar width"
+  local saved_sidebar
+  saved_sidebar=$(app sidebar)
   app sidebar 380 >/dev/null
   # The split view first answers with its maximum width and moves to 380 pt on a later layout pass.
   sidebar_moved() { result=$(app sidebar); [ "$result" = "sidebar 380" ]; }
   wait_for 5 sidebar_moved || fail "the app could not set the sidebar to 380 pt: $result"
   toolbar_aligned "with the sidebar 380 pt wide"
   app sidebar restore >/dev/null
+  sidebar_restored() { result=$(app sidebar); [ "$result" = "$saved_sidebar" ]; }
+  wait_for 5 sidebar_restored || fail "the app could not restore the sidebar to $saved_sidebar: $result"
   nav_clear_at_widths session
   sb stop "$s" >/dev/null
   # A key or a click in a stopped terminal starts claude again, so the check sends neither.
