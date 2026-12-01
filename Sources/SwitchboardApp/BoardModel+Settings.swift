@@ -1,6 +1,20 @@
 import Foundation
 import SwitchboardCore
 
+/// This Mac's live cap as Settings ▸ General shows it.
+enum LiveLimit: Equatable {
+  case cap(Int)
+  case unlimited
+
+  init(_ status: LiveStatus) { self = status.cap.map(LiveLimit.cap) ?? .unlimited }
+
+  /// The cap, or nil without one.
+  var cap: Int? {
+    if case .cap(let n) = self { return n }
+    return nil
+  }
+}
+
 /// A tab of the Settings window.
 enum SettingsTab: String, CaseIterable {
   case general, issues, advanced
@@ -52,9 +66,16 @@ extension BoardModel {
 
   /// Sets this Mac's live cap.
   func setLiveCap(_ cap: Int) {
-    guard cap != liveCap else { return }
-    liveCap = cap
+    guard liveLimit != .cap(cap) else { return }
+    liveLimit = .cap(cap)
     changeSetting("live", ["cap": .number(Double(cap))], apply: applyLive)
+  }
+
+  /// Removes this Mac's live cap.
+  func removeLiveCap() {
+    guard liveLimit != .unlimited else { return }
+    liveLimit = .unlimited
+    changeSetting("live", ["unlimited": true], apply: applyLive)
   }
 
   /// Sets whether new sessions start in auto mode.
@@ -122,7 +143,7 @@ extension BoardModel {
   }
 
   private func applyLive(_ reply: JSON) {
-    if let cap = try? JSONCoding.convert(reply, to: LiveStatus.self).cap { liveCap = cap }
+    if let status = try? JSONCoding.convert(reply, to: LiveStatus.self) { liveLimit = LiveLimit(status) }
   }
 
   private func applyAutoMode(_ reply: JSON) {

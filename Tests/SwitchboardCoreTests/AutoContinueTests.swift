@@ -233,7 +233,7 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
   }
 
   /// A session whose claude is stopped, so a continue has to start it.
-  private func stopped(live: Int, cap: Int = 12) -> String? {
+  private func stopped(live: Int, cap: Int? = 12) -> String? {
     blocker {
       $0.process = .stopped
       $0.facts.live = false
@@ -256,6 +256,10 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
 
   @Test func theLiveCapComesFromTheSettings() {
     #expect(stopped(live: 1, cap: 1) == "the live cap of 1 is full")
+  }
+
+  @Test func aStoppedSessionGoesWithNoLiveCap() {
+    #expect(stopped(live: 500, cap: nil) == nil)
   }
 
   @Test func aRunningSessionIgnoresAFullLiveCap() {
@@ -513,6 +517,11 @@ extension AutoContinueGuardTests.OpenPrompt {
     #expect(settings.quietSeconds == 60)
     #expect(settings.perHour == 2)
     #expect(config.liveCap == 1)
+  }
+
+  @Test(arguments: [(#"{}"#, 10), (#"{"liveCap": null}"#, nil), (#"{"liveCap": 4}"#, 4)] as [(String, Int?)])
+  func liveCapIsTenWithoutTheKeyAndNoCapForNull(_ text: String, _ cap: Int?) throws {
+    #expect(try JSONCoding.decode(Config.self, from: text).liveCap == cap)
   }
 }
 

@@ -217,8 +217,8 @@ extension BoardColumnTests {
       #expect(try place(.waiting, pr: pr(approvedPR()) { $0.inMergeQueue = true }).column == .merging)
     }
 
-    /// Trunk adds a submitted PR to its queue only once GitHub's rules pass, so
-    /// a submitted PR that still needs a review waits on its reviewers.
+    /// Trunk adds a submitted PR to its queue only once GitHub's rules pass. A
+    /// submitted PR that still needs a review therefore waits on its reviewers.
     @Test func trunkSubmittedPRThatAwaitsAReviewIsInReview() throws {
       let p = try place(.waiting, pr: pr(awaitingReviewPR()) { $0.queue = .submitted })
 
@@ -940,6 +940,10 @@ extension BoardColumnTests {
         ),
         ("Trunk merged it before GitHub shows the merge", [(10, trunkPR(.testing)), (20, trunkPR(.merged))]),
         ("Trunk's state became unreadable", [(10, trunkPR(.testing)), (20, trunkPR(.unknown))]),
+        (
+          "Trunk's state became unreadable after a push",
+          [(10, trunkPR(.testing)), (20, pr(trunkPR(.unknown)) { $0.headSha = "head2" })]
+        ),
         (
           "the poll did not read GitHub's queue",
           [(10, pr(approvedPR()) { $0.inMergeQueue = true }), (20, pr(approvedPR()) { $0.inMergeQueue = nil })]

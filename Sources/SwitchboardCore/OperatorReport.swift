@@ -108,9 +108,10 @@ extension Attention {
   /// Acknowledge, and `sb ack --undo` accepts it. This mark has no recheck time, because closed reports never
   /// come back on their own. It keeps the verdict's state, because the operator is not in the Inbox without an item.
   public static func shown(
-    _ verdict: Verdict, _ facts: SessionFacts, now: Int64, acknowledgedMs: Int64, kind: SessionKind
+    _ verdict: Verdict, _ facts: SessionFacts, now: Int64, acknowledgedMs: Int64, kind: SessionKind,
+    messageStartsTurn: Bool = false
   ) -> Verdict {
-    var out = shown(verdict, facts, now: now, acknowledgedMs: acknowledgedMs)
+    var out = shown(verdict, facts, now: now, acknowledgedMs: acknowledgedMs, messageStartsTurn: messageStartsTurn)
     if kind == .operator, !facts.acknowledgedReports.isEmpty, Triage.operatorItem(facts, verdict) == nil {
       out.acknowledged = true
     }

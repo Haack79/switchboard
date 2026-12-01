@@ -162,7 +162,7 @@ import Testing
     let busy = try sbd.new(prompt: "slow 30", name: "busy")
     try sbd.waitFor(busy.id, "busy's slow tool") { $0.state == .working && $0.claudePid != nil }
     let s = try new(sbd, "--plan-mode", name: "planner")
-    try sbd.waitFor(s.id, "the queued start") { $0.reason == "queued: 1 of 1 live" }
+    try sbd.waitFor(s.id, "the queued start") { $0.reason == "queued: 1 of 1 live, 1st in line" }
 
     try sbd.sb("live", "--set", "2")
 
