@@ -71,12 +71,18 @@ private func summaryText(_ item: TriageItem) -> String {
     }
   }
 
-  @Test func aQuestionShowsWhileAWaitIsOpen() {
+  @Test func aQuestionShowsWhileAWaitIsOpen() throws {
     let s = session(wait: "check the recalc tomorrow")
     let asked = facts([event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, cohortQuestion)])
     withKnownIssue("D9: Stage 3 puts a question above an open wait") {
       #expect(Attention.evaluate(s, asked, now: 10).state == .needsYou)
       #expect(!auditChecks(asked, session: s).contains(.unansweredQuestion))
+    }
+    let approved = readyPR(
+      reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED", on: samplePRHead)], checks: "PENDING")
+    let underChecks = try prFacts(approved, reply: cohortQuestion)
+    withKnownIssue("D9: Stage 3 puts a question above an approved PR whose checks run") {
+      #expect(Attention.evaluate(session(), underChecks, now: 10).state == .needsYou)
     }
     let offered = facts([event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, "Pushed.\n\nWant me to merge it?")])
     #expect(Attention.evaluate(s, offered, now: 10).state == .waiting)

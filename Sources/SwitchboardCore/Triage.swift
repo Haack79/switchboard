@@ -606,6 +606,11 @@ public enum Triage {
   /// The start of the callout title that `addReplyAsk` puts on a rule item.
   static let replyAskPrefix = "The session asked: "
 
+  /// The callout that `addReplyAsk` put on `item`, or nil.
+  static func replyAskCallout(_ item: TriageItem) -> Callout? {
+    item.callouts.first { $0.kind == .decision && $0.title.hasPrefix(replyAskPrefix) }
+  }
+
   /// A reply of at most this many characters, after trimming, shows whole. A Details pane at 1024 pt shows about
   /// that much without scrolling.
   public static let wholeReplyCharacters = 1_200
@@ -625,9 +630,7 @@ public enum Triage {
     case .session: whole = .collapsed
     case .summary, .fallback: whole = .replacesSummary
     case .rule:
-      guard item.callouts.contains(where: { $0.kind == .decision && $0.title.hasPrefix(replyAskPrefix) }) else {
-        return .none
-      }
+      guard replyAskCallout(item) != nil else { return .none }
       whole = .expanded
     }
     guard let first = reply.firstIndex(where: { !$0.isWhitespace }),

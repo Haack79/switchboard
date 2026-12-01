@@ -78,6 +78,11 @@ private func checks(_ s: SessionSummary) -> [InboxAudit.Check] { InboxAudit.chec
   @Test func aRuleSummaryThatRepeatsItsTitleIsAFindingWhenTheSessionReplied() {
     #expect(checks(summary(state: .needsYou, reply: "Pushed.", item: ruleItem())) == [.summaryRepeatsTitle])
     #expect(checks(summary(state: .needsYou, item: ruleItem())).isEmpty)
+    let conflict = TriageItem(
+      title: "Merge main in: #42 conflicts with main", kind: .action,
+      summary: "Merge main in; #42 conflicts with main.",
+      options: [fixChecks], source: .rule)
+    #expect(checks(summary(state: .needsYou, reply: "Pushed.", item: conflict)) == [.summaryRepeatsTitle])
     let told = ruleItem(summary: "Last reply: the review found 1 blocking issue.")
     #expect(checks(summary(state: .needsYou, reply: "Pushed.", item: told)).isEmpty)
   }

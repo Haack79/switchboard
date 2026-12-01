@@ -63,8 +63,8 @@ public enum InboxAudit {
       $0.action == .send && !Triage.offerAnswers.contains($0.message ?? $0.label)
     }
     guard ruleSends else { return out }
-    if let ask = item.callouts.first(where: { $0.kind == .decision && $0.title.hasPrefix(Triage.replyAskPrefix) }) {
-      out.append(Finding(.mixedButtons, "\"\(item.title)\" also carries \"\(ask.title)\" and the buttons for both"))
+    if let ask = Triage.replyAskCallout(item) {
+      out.append(Finding(.mixedButtons, "\"\(item.title)\" also carries \"\(ask.title)\" beside the rule's button"))
     }
     if (s.backgroundJobs ?? 0) > 0 || (s.subagents ?? 0) > 0 {
       out.append(
@@ -77,7 +77,9 @@ public enum InboxAudit {
     guard let board = s.board else { return [] }
     var out: [Finding] = []
     // `BoardColumn.waitingOn` gives a card without a wait the line of a dependency that holds its PR, else of a job.
-    let namesAnotherHold = s.dependencies?.contains(where: \.holds) == true || (s.backgroundJobs ?? 0) > 0
+    // A stuck dependency's line is the hold that `blockedPR` puts in the Inbox, so the user does hold it.
+    let namesAnotherHold =
+      s.dependencies?.first(where: \.holds).map { $0.problem == nil } ?? ((s.backgroundJobs ?? 0) > 0)
     if board.column == .waiting, board.holder == .you, !setAside, s.waits.isEmpty, namesAnotherHold,
       let line = board.line
     {
@@ -93,6 +95,6 @@ public enum InboxAudit {
 
   /// The text in lower case, without the mark that a cut title or a sentence ends with.
   private static func normalized(_ text: String) -> String {
-    text.lowercased().trimmingCharacters(in: titleEnd)
+    text.lowercased().replacingOccurrences(of: "; ", with: ": ").trimmingCharacters(in: titleEnd)
   }
 }
