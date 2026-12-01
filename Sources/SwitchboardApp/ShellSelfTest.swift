@@ -247,18 +247,16 @@ enum ShellSelfTest {
       guard let id = model.selection, let stack = model.summary(id)?.stack else { return "none" }
       return StackChip.text(for: stack) + " | " + stack.entries.reversed().map { "\($0.number)" }.joined(separator: ",")
     case "toolbar-segments":
-      // VoiceOver reads an image segment by its image's accessibility description.
       guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
       else { return "none" }
-      return (0..<control.segmentCount).map {
-        control.image(forSegment: $0)?.accessibilityDescription ?? control.label(forSegment: $0) ?? ""
-      }.joined(separator: ",")
+      return (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }.joined(separator: ",")
     case "frame":
-      // The theme frame holds the toolbar's views as well as the content view.
-      guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root.superview ?? root) else {
-        return "none"
-      }
+      guard let anchor = windowAnchor(rest) else { return "none" }
       return size(anchor.bounds)
+    case "span":
+      guard let anchor = windowAnchor(rest) else { return "none" }
+      let rect = anchor.convert(anchor.bounds, to: nil)
+      return "\(Int(rect.minX.rounded())) \(Int(rect.maxX.rounded()))"
     default:
       return "unknown command"
     }
@@ -433,7 +431,9 @@ enum ShellSelfTest {
       savedFrame = nil
       return "restored"
     }
-    guard let width = Double(arg), width > 0 else { return "no width" }
+    guard let width = arg == "min" ? Double(ContentView.windowMinWidth) : Double(arg), width > 0 else {
+      return "no width"
+    }
     if savedFrame == nil {
       savedFrame = (window.frame, window.frameAutosaveName)
       // AppKit saves the main window's frame on every change. A killed app would keep the test's width.
@@ -484,6 +484,12 @@ enum ShellSelfTest {
 
   private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
     (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(segmentedControl(in:)).first
+  }
+
+  /// The theme frame holds the toolbar's views as well as the content view.
+  private static func windowAnchor(_ name: String) -> ClickAnchorView? {
+    guard let root = window?.contentView else { return nil }
+    return ClickAnchorView.find(name, in: root.superview ?? root)
   }
 
   private static func size(_ rect: NSRect) -> String { "\(Int(rect.width))x\(Int(rect.height))" }
