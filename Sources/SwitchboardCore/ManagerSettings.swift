@@ -19,7 +19,9 @@ public struct ManagerSettings: Codable, Equatable, Sendable {
     let d = ManagerSettings()
     model = SessionModel.configModel(try c.decodeIfPresent(JSON.self, forKey: .model), key: "manager.model") ?? d.model
     autoCompactWindow = try c.decodeIfPresent(Int.self, forKey: .autoCompactWindow) ?? d.autoCompactWindow
-    mcp = Self.configServers(try c.decodeIfPresent(JSON.self, forKey: .mcp)) ?? d.mcp
+    if let value = try c.decodeIfPresent(JSON.self, forKey: .mcp), value != .null {
+      do { mcp = try Manager.servers(from: value) } catch { logLine("skipping manager.mcp: \(error)") }
+    }
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -31,19 +33,6 @@ public struct ManagerSettings: Codable, Equatable, Sendable {
 
   /// The word that stands for the full setup in config.json's `manager.mcp` and in `sb manager new --mcp`.
   public static let allServers = "all"
-
-  /// The servers that config.json's `manager.mcp` names, as `mcp` holds them, or nil when the value is missing or
-  /// is neither a list of names nor `"all"`.
-  static func configServers(_ value: JSON?) -> [String]?? {
-    guard let value, value != .null else { return nil }
-    if value.string == allServers { return .some(nil) }
-    if let items = value.array {
-      let names = items.compactMap(\.string)
-      if names.count == items.count { return .some(Manager.serverList(names)) }
-    }
-    logLine("skipping manager.mcp: its value must be a list of MCP server names, or \"all\"")
-    return nil
-  }
 }
 
 /// Claude Code's auto-compact window, which sbd sets for the kinds of session that config.json gives a window.

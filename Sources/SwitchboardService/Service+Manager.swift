@@ -52,12 +52,7 @@ extension Service {
         return config.manager.mcp
       }
     }
-    if value.string == ManagerSettings.allServers { return nil }
-    let names = value.array?.compactMap(\.string)
-    guard let names, names.count == value.array?.count else {
-      throw APIError("mcp is a list of MCP server names, or all")
-    }
-    let servers = Manager.serverList(names)
+    guard let servers = try Manager.servers(from: value) else { return nil }
     let available = availableMCPServers(account: activeAccount)
     let unknown = servers.filter { available[$0] == nil }
     if !unknown.isEmpty { throw unknownMCPServers(unknown, available: available) }
