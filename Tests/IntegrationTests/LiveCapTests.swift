@@ -108,12 +108,12 @@ extension Instance {
   /// The reason for a queued start when no idle session can make room.
   func capFullReason(cap: Int) -> String { "the cap of \(cap) is full and no idle session can stop" }
 
-  /// The reason of a queued session while every slot is taken.
-  func queuedReason(cap: Int) -> String { "queued: \(cap) of \(cap) live" }
+  /// The reason of a queued session while every slot is taken, with its place among the queued starts.
+  func queuedReason(cap: Int, place: String = "1st") -> String { "queued: \(cap) of \(cap) live, \(place) in line" }
 
   @discardableResult
   func waitForQueued(_ sbd: Instance, _ id: String, cap: Int) throws -> SessionSummary {
-    try sbd.waitFor(id, "the queued start") { $0.reason == queuedReason(cap: cap) }
+    try sbd.waitFor(id, "the queued start") { $0.reason.hasPrefix("queued: \(cap) of \(cap) live, ") }
   }
 
   // MARK: The cap holds
@@ -132,6 +132,39 @@ extension Instance {
     try sbd.advanceClock(1_000)
     #expect(!sbd.stubArgs().contains { $0.contains(c.claudeSessionId) })
     #expect(try sbd.get(c.id).claudePid == nil)
+  }
+
+  /// A queued start's prompt will start its first turn, so the new session waits outside the Inbox instead of
+  /// asking for a first prompt.
+  @Test func aNewSessionWhoseStartQueuedWaitsOutsideTheInbox() throws {
+    let sbd = try instance(cap: 1)
+    _ = try busySession(sbd, name: "a")
+    let b = try sbd.new(prompt: "hello", name: "b")
+    let c = try sbd.new(prompt: "hello", name: "c")
+
+    try waitForQueued(sbd, b.id, cap: 1)
+    let queued = try sbd.waitFor(c.id, "c's queued start") { $0.reason == queuedReason(cap: 1, place: "2nd") }
+
+    #expect(queued.state == .waiting)
+    #expect(queued.triage == nil)
+    #expect(try sbd.get(b.id).state == .waiting)
+  }
+
+  /// A queued start whose claude dies before its SessionStart leaves its message for the next launch, so the
+  /// session comes back to the Inbox.
+  @Test func aQueuedStartThatDiesBeforeSessionStartComesBackToTheInbox() throws {
+    let sbd = try instance(cap: 1)
+    let a = try busySession(sbd, name: "a")
+    let b = try sbd.new(prompt: "hello", name: "b")
+    try waitForQueued(sbd, b.id, cap: 1)
+    sbd.hold("hold-start")
+
+    try sbd.sb("stop", a.id)
+
+    let started = try sbd.waitFor(b.id, "b's claude before its SessionStart") { $0.claudePid != nil }
+    #expect(started.state == .waiting)
+    kill(pid_t(try #require(started.claudePid)), SIGKILL)
+    try sbd.waitFor(b.id, "b back in the Inbox") { $0.claudePid == nil && $0.state == .needsYou }
   }
 
   @Test(arguments: ["ls", "get"])
@@ -554,6 +587,37 @@ extension Instance {
     #expect(try sbd.liveStatus()["cap"]?.int == 5)
   }
 
+  // MARK: sb live --unlimited
+
+  /// With no cap, the queued start runs at once, and the config keeps `liveCap: null` across a restart.
+  @Test func unlimitedStartsTheQueuedStartAndSurvivesARestart() throws {
+    let sbd = try instance(cap: 1)
+    _ = try busySession(sbd, name: "a")
+    let b = try sbd.new(prompt: "hello", name: "b")
+    try waitForQueued(sbd, b.id, cap: 1)
+
+    let result = JSON.parse(try sbd.sb("live", "--unlimited", "--json"))
+
+    #expect(result != nil)
+    #expect(result?["cap"] == nil)
+    try sbd.waitFor(b.id, "the start after the cap went") { $0.lastReply == "Done: hello" }
+    #expect(try sbd.config()["liveCap"] == .null)
+    #expect(try sbd.autoContinueStatus().liveCap == nil)
+    #expect(try sbd.sb("live").contains("2 claude processes live, no cap, 0 queued"))
+    sbd.stopSbd()
+    try sbd.startSbd()
+    #expect(try sbd.liveStatus()["cap"] == nil)
+  }
+
+  @Test func unlimitedRefusesASetInTheSameCommand() throws {
+    let sbd = try instance(cap: 2)
+
+    let r = try sbd.run("live", "--set", "3", "--unlimited")
+
+    #expect(r.status != 0)
+    #expect(try sbd.liveStatus()["cap"]?.int == 2)
+  }
+
   @Test(arguments: ["0", "-1", "1.5", "two"])
   func setRefusesAnythingButAWholeNumberOfAtLeastOne(_ value: String) throws {
     let sbd = try instance(cap: 2)
@@ -572,6 +636,15 @@ extension Instance {
     let before = try sbd.config()
 
     #expect(throws: (any Error).self) { try sbd.client.call("live", ["cap": cap]) }
+    #expect(try sbd.config() == before)
+    #expect(try sbd.liveStatus()["cap"]?.int == 2)
+  }
+
+  @Test func theServiceRefusesACapTogetherWithUnlimited() throws {
+    let sbd = try instance(cap: 2)
+    let before = try sbd.config()
+
+    #expect(throws: (any Error).self) { try sbd.client.call("live", ["cap": 3, "unlimited": true]) }
     #expect(try sbd.config() == before)
     #expect(try sbd.liveStatus()["cap"]?.int == 2)
   }

@@ -28,7 +28,7 @@ struct SettingsView: View {
 struct GeneralSettings: View {
   @EnvironmentObject var model: BoardModel
   /// The number in the cap field. It reaches sbd on Return or when the field loses focus, not on each keystroke.
-  @State private var capDraft = 1
+  @State private var capDraft = Config.defaultLiveCap
   @FocusState private var capFocused: Bool
 
   var body: some View {
@@ -38,23 +38,30 @@ struct GeneralSettings: View {
         Text("sbd isn't running, so these settings can't change.").foregroundStyle(.secondary)
       }
       Section {
-        let cap = Binding(get: { model.liveCap ?? 1 }, set: { model.setLiveCap($0) })
+        let cap = Binding(get: { model.liveLimit?.cap ?? capDraft }, set: { model.setLiveCap($0) })
+        let unlimited = Binding(
+          get: { model.liveLimit == .unlimited },
+          set: { $0 ? model.removeLiveCap() : model.setLiveCap(capDraft) })
+        Toggle("No live cap on this Mac", isOn: unlimited)
+          .disabled(offline || model.liveLimit == nil)
         LabeledContent("Live cap on this Mac") {
           HStack {
             TextField("Live cap", value: $capDraft, format: .number)
               .focused($capFocused)
               .onSubmit { model.setLiveCap(capDraft) }
-              .onChange(of: capFocused) { if !capFocused { model.setLiveCap(capDraft) } }
-              .onChange(of: model.liveCap, initial: true) { capDraft = model.liveCap ?? 1 }
+              .onChange(of: capFocused) { if !capFocused, model.liveLimit?.cap != nil { model.setLiveCap(capDraft) } }
+              .onChange(of: model.liveLimit, initial: true) { if let n = model.liveLimit?.cap { capDraft = n } }
               .labelsHidden()
               .multilineTextAlignment(.trailing)
               .frame(width: 56)
             Stepper("Live cap", value: cap, in: 1...999).labelsHidden()
           }
         }
-        .disabled(offline || model.liveCap == nil)
-        Text("The most claude processes that run at once on this Mac. Starts past the cap wait in a queue.")
-          .font(.caption).foregroundStyle(.secondary)
+        .disabled(offline || model.liveLimit?.cap == nil)
+        Text(
+          "The most claude processes that run at once on this Mac. Starts past the cap wait in a queue. With no cap, every start runs at once."
+        )
+        .font(.caption).foregroundStyle(.secondary)
       }
       Section {
         Toggle(

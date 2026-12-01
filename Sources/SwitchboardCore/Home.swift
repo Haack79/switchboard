@@ -96,8 +96,10 @@ public struct Config: Codable, Equatable, Sendable {
   public var codex: String = "codex"
   /// How long a session sits idle after its turn ends before sbd stops claude.
   public var idleStopSeconds: Int = 900
-  /// The most claude processes that may run at once. Further starts queue.
-  public var liveCap = 10
+  /// The most claude processes that may run at once, or nil for no limit. Further starts queue. A missing key means
+  /// 10, and `null` means no limit.
+  public var liveCap: Int? = Config.defaultLiveCap
+  public static let defaultLiveCap = 10
   /// Orgs and repositories whose sessions get a live slot first, highest
   /// first (`LivePriority`).
   public var livePriority: [String] = []
@@ -260,7 +262,7 @@ public struct Config: Codable, Equatable, Sendable {
     codex = try c.decodeIfPresent(String.self, forKey: .codex) ?? d.codex
     idleStopSeconds = try c.decodeIfPresent(Int.self, forKey: .idleStopSeconds) ?? d.idleStopSeconds
     tickSeconds = try c.decodeIfPresent(Double.self, forKey: .tickSeconds) ?? d.tickSeconds
-    liveCap = try c.decodeIfPresent(Int.self, forKey: .liveCap) ?? d.liveCap
+    liveCap = try c.contains(.liveCap) ? c.decodeIfPresent(Int.self, forKey: .liveCap) : d.liveCap
     // A bad entry is skipped. Throwing would make sbd ignore all of config.json.
     let priority = LivePriority.parse(try c.decodeIfPresent(JSON.self, forKey: .livePriority))
     livePriority = priority.entries

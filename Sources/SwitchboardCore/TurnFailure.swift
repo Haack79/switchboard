@@ -89,7 +89,8 @@ public struct LoginResumeInput {
   public var busy = false
   /// Sessions whose claude runs or is starting, this one included.
   public var live = 0
-  public var liveCap = 12
+  /// Nil for no limit.
+  public var liveCap: Int? = 12
   /// The key of the account that the session's claude runs under now.
   public var account = ""
   /// Whether sbd read the failed account's usage without an error after the failure.
@@ -128,7 +129,7 @@ public enum LoginResume {
     }
     let recent = f.loginResumes.filter { input.now - $0 < AutoContinue.hourMs }.count
     if recent >= perHour { return "continued \(recent) times after a failed login in the last hour" }
-    if input.process == .stopped, input.live >= input.liveCap { return "the live cap of \(input.liveCap) is full" }
+    if input.process == .stopped, let cap = input.liveCap, input.live >= cap { return "the live cap of \(cap) is full" }
     return nil
   }
 }

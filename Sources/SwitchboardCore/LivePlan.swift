@@ -55,6 +55,14 @@ public struct LivePlan: Equatable, Sendable {
     self.order = order
   }
 
+  /// The starts in the order in which they get a slot: the newest jump first, then the highest rank, then the
+  /// oldest start.
+  public static func order(_ queued: [Start]) -> [Start] {
+    queued.sorted {
+      (-($0.jumped ?? 0), -$0.rank, $0.since, $0.session) < (-($1.jumped ?? 0), -$1.rank, $1.since, $1.session)
+    }
+  }
+
   /// `candidates` are the sessions that sbd may stop, in the order to stop
   /// them. `names` gives the reasons readable names and falls back to the id.
   ///
@@ -67,9 +75,7 @@ public struct LivePlan: Equatable, Sendable {
     names: [String: String] = [:]
   ) -> LivePlan {
     var plan = LivePlan()
-    let ordered = queued.sorted {
-      (-($0.jumped ?? 0), -$0.rank, $0.since, $0.session) < (-($1.jumped ?? 0), -$1.rank, $1.since, $1.session)
-    }
+    let ordered = order(queued)
     plan.order = ordered.map(\.session)
     // `occupied` counts every live claude. `held` leaves out the claudes that
     // are exiting and counts each slot that a waiting start already claimed.
