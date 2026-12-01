@@ -351,6 +351,9 @@ public final class Service {
   var memoryPinOff = false
   /// The key that hashes message text for the activity log. sbd reads or makes it at the first hash.
   var activityKey: SymmetricKey?
+  /// True from the start of `load` until its trailing state-queue block runs. Events that `load` records off the
+  /// state queue start no turn summary, because that block starts the summaries itself.
+  var loading = false
   /// The most claude processes that may run at once on this Mac, or nil for no limit. `sb live --set` and
   /// `sb live --unlimited` change it.
   var liveCap: Int?
@@ -444,6 +447,7 @@ public final class Service {
   /// paste may have reached claude. Its last step queues the pastes of each
   /// running claude's queued messages on the state queue.
   public func load() throws {
+    loading = true
     loadChosenAccount()
     for refusal in Account.survey(claudeConfigDirs: config.claudeConfigDirs, codexHomes: config.codexHomes).refusals {
       logLine("not listing an account: \(refusal)")
@@ -485,10 +489,6 @@ public final class Service {
     migrateReadState()
     try? refreshManagerGuide()
     try? refreshChatGuides()
-    // A summary that was running when sbd stopped never finished.
-    for (id, e) in entries {
-      afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
-    }
     try startMCPServers()
     github = GitHubPoller(service: self, settings: config.github, depot: config.depot, trunk: config.trunk)
     let reader = UsageReader(service: self, settings: config.usage)
@@ -496,6 +496,12 @@ public final class Service {
     quota = reader
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
+      loading = false
+      // A summary that was running when sbd stopped never finished. `summarizeTurn` builds the summary on the state
+      // queue, so it starts after load's own changes.
+      for (id, e) in entries {
+        afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
+      }
       for id in entries.keys {
         if case .running = claudeState(id) { deliverPending(id, after: 0) }
       }

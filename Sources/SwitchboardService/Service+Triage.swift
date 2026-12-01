@@ -260,7 +260,7 @@ extension Service {
   /// sbd calls it after each event and tick, and once at startup. A turn gets
   /// one attempt per run of sbd.
   func summarizeTurn(_ id: String, _ verdict: Verdict) {
-    guard config.triage.enabled, let e = entries[id], Triage.needsSummary(e.facts, verdict) else { return }
+    guard config.triage.enabled, !loading, let e = entries[id], Triage.needsSummary(e.facts, verdict) else { return }
     let stop = e.facts.lastStop
     guard e.summaryAttempt != stop else { return }
     // A skip records an event, which calls this again. Setting `summaryAttempt` first makes that call return at the
@@ -271,19 +271,27 @@ extension Service {
       record(id, "triage", ["stop": .number(Double(stop)), "skipped": .string(skip)])
       return
     }
-    var session = summary(id)
-    // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
-    session.state = verdict.state
-    guard Triage.summarizes(session.kind) else { return }
     let reply = e.facts.lastReply ?? ""
-    let input = TriageSummarizer.input(session: session, reply: reply)
-    let env = headlessEnv(session: id, account: triage.account)
-    triageJobs.addOperation { [self] in
-      let call = headlessCall(
-        .triage, session: id, arguments: TriageSummarizer.arguments(model: config.triage.model), input: input, env: env,
-        folder: home.path, timeout: config.triage.timeoutSeconds
-      ) { try TriageSummarizer.parse($0, reply: reply) }
-      queue.async { self.finishSummary(id, stop: stop, call) }
+    let state = verdict.state
+    guard Triage.summarizes(e.session.kind) else { return }
+    // `fold` calls this deep inside whatever recorded the event, such as a poll on a server thread with a 512 KB
+    // stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. The block below runs
+    // them later on a state-queue thread, whose stack holds only that block.
+    queue.async { [self] in
+      // A turn that ended after this one gets its own summary.
+      guard entries[id]?.facts.lastStop == stop else { return }
+      var session = summary(id)
+      // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
+      session.state = state
+      let input = TriageSummarizer.input(session: session, reply: reply)
+      let env = headlessEnv(session: id, account: triage.account)
+      triageJobs.addOperation { [self] in
+        let call = headlessCall(
+          .triage, session: id, arguments: TriageSummarizer.arguments(model: config.triage.model), input: input,
+          env: env, folder: home.path, timeout: config.triage.timeoutSeconds
+        ) { try TriageSummarizer.parse($0, reply: reply) }
+        queue.async { self.finishSummary(id, stop: stop, call) }
+      }
     }
   }
 
