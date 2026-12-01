@@ -8,6 +8,7 @@ struct NavLocation: Hashable {
     case board
     case issues
     case loops
+    case selfDriving
     case session(String)
 
     /// The list view that the place shows, or nil for a session.
@@ -17,6 +18,7 @@ struct NavLocation: Hashable {
       case .board: .board
       case .issues: .issues
       case .loops: .loops
+      case .selfDriving: .selfDriving
       case .session: nil
       }
     }
@@ -46,6 +48,7 @@ extension BoardModel {
     case .board: return NavLocation(place: .board, terminal: false)
     case .issues: return NavLocation(place: .issues, terminal: false)
     case .loops: return NavLocation(place: .loops, terminal: false)
+    case .selfDriving: return NavLocation(place: .selfDriving, terminal: false)
     case .inbox: return NavLocation(place: .inbox(currentInboxItem), terminal: showingTerminal)
     }
   }
@@ -54,16 +57,20 @@ extension BoardModel {
   func summary(_ id: String?) -> SessionSummary? { allBoard.first { $0.id == id } }
 
   /// Maps a location to the place it shows now, or nil when its session is removed or the filter hides
-  /// it. A hidden session counts as unavailable, because selecting it would widen the filter.
+  /// it. A hidden session counts as unavailable, because selecting it would widen the filter. So is the Self-driving
+  /// view while the picker doesn't offer it.
   func resolver() -> (NavLocation) -> NavLocation? {
     let shown = Set(board.map(\.id))
     let pending = pendingSelection
     let inbox = Set(sessions.map(\.id))
     let first = triage.first?.id
+    let showsSelfDriving = shownMainViews.contains(.selfDriving)
     return { location in
       switch location.place {
       case .board, .issues, .loops:
         return NavLocation(place: location.place, terminal: false)
+      case .selfDriving:
+        return showsSelfDriving ? NavLocation(place: .selfDriving, terminal: false) : nil
       case .inbox(let item):
         let current = item.flatMap { inbox.contains($0) ? $0 : nil } ?? first
         return NavLocation(place: .inbox(current), terminal: location.terminal)
@@ -143,7 +150,7 @@ extension BoardModel {
       inboxFocus = item
       showingTerminal = location.terminal
       inboxJumps += 1
-    case .board, .issues, .loops:
+    case .board, .issues, .loops, .selfDriving:
       break
     }
   }
@@ -155,7 +162,7 @@ extension BoardModel {
     switch location.place {
     case .inbox(let item): text = name(item).map { "\(MainView.inbox.title): \($0)" } ?? MainView.inbox.title
     case .session(let id): text = name(id) ?? id
-    case .board, .issues, .loops: text = location.place.mainView?.title ?? ""
+    case .board, .issues, .loops, .selfDriving: text = location.place.mainView?.title ?? ""
     }
     return location.terminal ? "\(text) (terminal)" : text
   }

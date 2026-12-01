@@ -10,6 +10,20 @@ enum MainView: CaseIterable {
   case board
   case issues
   case loops
+  /// PostHog's self-driving inbox reports. It shows only while sbd's `selfdriving` answer says so.
+  case selfDriving
+
+  /// The main view that `SB_HISTORY` names, or nil for any other name, which is a session id.
+  init?(historyName name: String) {
+    switch name {
+    case "inbox": self = .inbox
+    case "board": self = .board
+    case "issues": self = .issues
+    case "loops": self = .loops
+    case "selfdriving": self = .selfDriving
+    default: return nil
+    }
+  }
 
   var title: String {
     switch self {
@@ -17,6 +31,7 @@ enum MainView: CaseIterable {
     case .board: "Board"
     case .issues: "Issues"
     case .loops: "Loops"
+    case .selfDriving: "Self-driving"
     }
   }
 
@@ -26,6 +41,7 @@ enum MainView: CaseIterable {
     case .board: "square.grid.3x3"
     case .issues: "smallcircle.filled.circle"
     case .loops: "clock.arrow.circlepath"
+    case .selfDriving: "sparkles"
     }
   }
 
@@ -36,6 +52,7 @@ enum MainView: CaseIterable {
     case .board: .showBoard
     case .issues: .showIssues
     case .loops: .showLoops
+    case .selfDriving: .showSelfDriving
     }
   }
 }
@@ -341,6 +358,29 @@ final class BoardModel: ObservableObject {
   }
   /// The Issues sections that the user collapsed, by section id.
   @Published var collapsedIssueSections: Set<String> = IssueSection.collapsedAtFirst
+  /// sbd's last `selfdriving` answer, or nil before the first one. It decides whether the Self-driving view shows.
+  @Published var selfDrivingList: SelfDrivingList?
+  /// Whether the Self-driving list keeps only the reports with one of the list's tags. The installed app saves it.
+  @Published var selfDrivingFlagsOnly: Bool {
+    didSet {
+      if selfDrivingFlagsOnly != oldValue {
+        viewSettingsStore?.set(selfDrivingFlagsOnly, forKey: Self.selfDrivingFlagsOnlyKey)
+      }
+    }
+  }
+  /// The report that the user last moved to in the Self-driving view, by id.
+  @Published var reportFocus: String? {
+    didSet { if let oldValue, oldValue != reportFocus { startedReports[oldValue] = nil } }
+  }
+  /// Counts moves in the Self-driving view. Each one scrolls to the current report.
+  @Published var reportJumps = 0
+  /// Each report's detail as `selfdriving-report` last answered it, or sbd's refusal, by report id.
+  @Published var reportDetails: [String: Result<InboxReportDetail, APIError>] = [:]
+  /// Each report's Run in PostHog, by report id. A report with no entry has not run since the app started.
+  @Published var reportRuns: [String: ReportRunState] = [:]
+  /// The report of each Run that is on its way or started, by report id. The detail pane keeps showing it after the
+  /// list refresh that follows the run drops it, until the user focuses another report.
+  var startedReports: [String: InboxReport] = [:]
   /// The issues whose Start is on its way to sbd.
   @Published var startingIssues: Set<String> = []
   /// sbd's refusal of the last Start, by issue id. The issue's pane shows it.
@@ -439,6 +479,11 @@ final class BoardModel: ObservableObject {
   /// Issue reads and Starts, which wait on GitHub, gh, or git. They run here so the session list and other
   /// actions do not wait behind them.
   let issueWork = DispatchQueue(label: "switchboard.issues", attributes: .concurrent)
+  /// Self-driving list reads and Runs, which wait on PostHog. A Run can take about 70 s, so they run apart from
+  /// `worker` and from each other.
+  let selfDrivingWork = DispatchQueue(label: "switchboard.selfdriving", attributes: .concurrent)
+  /// Report detail reads. The queue is serial, so two reads of one report answer in the order the user asked for them.
+  let reportWork = DispatchQueue(label: "switchboard.selfdriving-report")
   /// Item-context and reply reads, which can take seconds for a long or remote transcript. They run apart from the
   /// poll. The queue is serial, so two reads for one session answer in the order the user asked for them.
   private let contextWork = DispatchQueue(label: "switchboard.context")
@@ -481,6 +526,7 @@ final class BoardModel: ObservableObject {
   static let groupFilterKey = "groupFilter"
   static let hidesBacklogKey = "issuesHideBacklog"
   static let loopSortKey = "loopsSort"
+  static let selfDrivingFlagsOnlyKey = "selfDrivingFlagsOnly"
   /// Where the org filter, the group filter, and the other saved view settings are saved. It is nil outside the
   /// installed app, so a debug or test run never saves a setting that changes a later run.
   private let viewSettingsStore: UserDefaults?
@@ -500,6 +546,8 @@ final class BoardModel: ObservableObject {
       org: viewSettingsStore?.stringArray(forKey: Self.orgFilterKey).map { OrgFilter(keys: $0) } ?? orgFilter,
       group: viewSettingsStore?.stringArray(forKey: Self.groupFilterKey).map { GroupFilter(keys: $0) } ?? groupFilter)
     hidesBacklog = viewSettingsStore?.bool(forKey: Self.hidesBacklogKey) ?? false
+    // `bool(forKey:)` reads a missing key as false, and the filter starts on.
+    selfDrivingFlagsOnly = viewSettingsStore?.object(forKey: Self.selfDrivingFlagsOnlyKey) as? Bool ?? true
     loopSort = viewSettingsStore?.string(forKey: Self.loopSortKey).flatMap(LoopSort.init) ?? .status
     makeHoverCards()
   }
@@ -761,11 +809,16 @@ final class BoardModel: ObservableObject {
     case .board: 0
     case .issues: issueCount
     case .loops: loopAttentionCount(now: now)
+    case .selfDriving: shownReports.count
     }
   }
 
-  /// The main views that the view picker and the View menu offer, in picker order.
-  var shownMainViews: [MainView] { MainView.allCases }
+  /// The main views that the view picker and the View menu offer, in picker order. Self-driving shows only while
+  /// sbd's last `selfdriving` answer shows it.
+  var shownMainViews: [MainView] {
+    let showsSelfDriving = selfDrivingList?.shown == true
+    return MainView.allCases.filter { $0 != .selfDriving || showsSelfDriving }
+  }
 
   /// The repo label of each session in the sidebar. The Inbox uses the same
   /// labels. A session therefore shows the same repo in both lists.
@@ -825,6 +878,7 @@ final class BoardModel: ObservableObject {
       let suggestions = readFollowups ? try? client.call("group-suggest", as: [GroupSuggestion].self) : nil
       let proposals = readFollowups ? try? client.call("plan-proposals", as: [PlanProposal].self) : nil
       let issues = readFollowups ? try? client.call("issues", as: IssueList.self) : nil
+      let selfDriving = readFollowups ? try? client.call("selfdriving", as: SelfDrivingList.self) : nil
       let usage = readUsage ? try? client.usage() : nil
       let removed = readRemoved ? try? client.call("removed-ls", as: [RemovedSession].self) : nil
       let activity = readFollowups ? try? client.call("activity", ["counts": false], as: ActivityStatus.self) : nil
@@ -835,6 +889,7 @@ final class BoardModel: ObservableObject {
         if let suggestions, self.suggestions != suggestions { self.suggestions = suggestions }
         if let proposals, self.planProposals != proposals { self.planProposals = proposals }
         if let issues, self.issueList != issues { self.issueList = issues }
+        if let selfDriving { self.apply(selfDrivingList: selfDriving) }
         if let usage, self.usage != usage { self.usage = usage }
         if let notices, self.removalNotices != notices { self.removalNotices = notices }
         self.apply(result, followups: more, groups: groups, removed: removed, readRemoved: readRemoved)
@@ -2168,8 +2223,9 @@ final class BoardModel: ObservableObject {
     Result { try client.importSessions(refs, stop: stop) }
   }
 
-  /// Clears the selected session and shows a main view.
+  /// Clears the selected session and shows a main view. A view that the picker doesn't offer changes nothing.
   func show(_ view: MainView) {
+    guard shownMainViews.contains(view) else { return }
     navigate {
       selection = nil
       mainView = view

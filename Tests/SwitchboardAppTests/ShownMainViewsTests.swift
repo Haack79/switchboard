@@ -4,8 +4,13 @@ import Testing
 
 @MainActor
 @Suite struct ShownMainViews {
-  /// The view picker and the View menu offer every main view, in order.
-  @Test func listsEveryMainView() {
-    #expect(offlineModel().shownMainViews == MainView.allCases)
+  /// The view picker and the View menu offer every main view but Self-driving, in order, until sbd's `selfdriving`
+  /// answer shows it.
+  @Test func listsEveryMainViewButSelfDrivingBeforeTheFirstAnswer() {
+    #expect(offlineModel().shownMainViews == MainView.allCases.filter { $0 != .selfDriving })
+  }
+
+  @Test func listsEveryMainViewInOrderOnceSelfDrivingShows() {
+    #expect(selfDrivingModel().shownMainViews == MainView.allCases)
   }
 }

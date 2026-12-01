@@ -188,6 +188,8 @@ public struct SelfDrivingList: Codable, Equatable, Sendable {
   /// Why the last read failed, or nil when it succeeded.
   public var error: SelfDrivingError?
   public var tags: [String]
+  /// The PostHog app that the links open, such as `https://eu.posthog.com`.
+  public var appURL: String
   public var inboxURL: String
   public var projectId: Int
   public var reviewers: [String]
@@ -202,6 +204,7 @@ public struct SelfDrivingList: Codable, Equatable, Sendable {
     self.reading = reading
     self.error = error
     tags = settings.tags
+    appURL = settings.appURL
     inboxURL = SelfDriving.inboxURL(appURL: settings.appURL, projectId: settings.projectId)
     projectId = settings.projectId
     reviewers = settings.reviewers

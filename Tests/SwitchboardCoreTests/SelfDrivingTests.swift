@@ -297,6 +297,19 @@ private func sortedIds(_ rows: [JSON]) throws -> [String] {
       SelfDriving.reportURL(appURL: "https://eu.posthog.com", projectId: 7, id: "abc-123")
         == "https://eu.posthog.com/project/7/inbox/reports/abc-123")
   }
+
+  /// The app links the key steps to the key page of the app that the settings name, such as PostHog's EU app.
+  @Test(arguments: ["https://us.posthog.com", "https://eu.posthog.com", "http://127.0.0.1:8010"])
+  func theListCarriesTheSettingsAppToTheApp(_ appURL: String) throws {
+    var settings = SelfDrivingSettings()
+    settings.appURL = appURL
+    settings.projectId = 42
+    let list = SelfDrivingList(settings: settings, reports: [], polledAt: nil, reading: false, error: nil)
+
+    let decoded = try JSONCoding.decode(SelfDrivingList.self, from: try JSONCoding.encode(list))
+
+    #expect(decoded.appURL == appURL)
+  }
 }
 
 // MARK: - List parsing

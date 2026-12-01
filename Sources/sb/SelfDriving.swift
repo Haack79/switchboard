@@ -44,7 +44,7 @@ private func printSelfDrivingList(_ result: JSON, _ a: Args) {
     return print(
       "Self-driving is off. Turn it on with: sb self-driving settings --enable --project <id> --reviewer <team UUID>")
   }
-  if let error = list.error { printSelfDrivingError(error) }
+  if let error = list.error { printSelfDrivingError(error, appURL: list.appURL) }
   for r in list.reports {
     let age = r.createdMs.map { ago($0) } ?? "?"
     let repo = r.repoSlug.map { "  \($0)" } ?? ""
@@ -58,14 +58,13 @@ private func printSelfDrivingList(_ result: JSON, _ a: Args) {
 }
 
 /// The error, then the steps that fix a missing, refused, or short-scoped key.
-private func printSelfDrivingError(_ error: SelfDrivingError) {
+private func printSelfDrivingError(_ error: SelfDrivingError, appURL: String) {
   warn(error.message)
   switch error.code {
   case .noKey, .refused, .scope:
-    let settings = SelfDrivingSettings()
     warn(
       """
-      Make a personal API key at \(SelfDriving.keyURL(appURL: settings.appURL)) with the scopes \(SelfDriving.keyScopes). \
+      Make a personal API key at \(SelfDriving.keyURL(appURL: appURL)) with the scopes \(SelfDriving.keyScopes). \
       A new scope can take about 2 minutes to work. Then add the key to the login Keychain, which prompts for it:
         \(SelfDriving.keyCommand)
       """)

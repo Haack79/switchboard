@@ -62,7 +62,7 @@ See [Live cap and auto-continue](docs/live-cap.md).
 
 1. Make a personal API key at https://us.posthog.com/settings/user-api-keys with the scopes Inbox: Read and Write and Task: Write, from "AI & context management tools". A new scope can take about 2 minutes to work.
 2. Add the key to the login Keychain. `security` prompts for it, so it stays out of your shell history: `security add-generic-password -U -s switchboard-posthog -a "$USER" -w`
-3. Turn the feature on with your project and team UUIDs, either with `sb self-driving settings --enable --project 2 --reviewer <UUID>...` or in `config.json`. This example lists the Feature Flags team's reports:
+3. Turn the feature on with your project and team UUIDs, in Settings ▸ Self-driving, with `sb self-driving settings --enable --project 2 --reviewer <UUID>...`, or in `config.json`. This example lists the Feature Flags team's reports:
 
 ```json
 {
@@ -81,7 +81,7 @@ See [Live cap and auto-continue](docs/live-cap.md).
 }
 ```
 
-`sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` (the app that links open) in the section.
+Once the feature is on, the toolbar's Self-driving view (⌘5) lists the reports, highest priority first. Its flags button keeps only the reports with one of the configured tags. Select a report to read its summary, and Run in PostHog starts PostHog's cloud agent on a report that no one has claimed. Each Run makes a new cloud task, so the button turns into Open Run once the task exists. `sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` (the app that links open) in the section.
 
 ## Quick start
 
