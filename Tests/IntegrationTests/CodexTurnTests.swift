@@ -46,7 +46,7 @@ struct CodexTurnTests {
   @Test func givesTheModelsShellTheThreadId() throws {
     let c = try CodexPane()
     try c.start()
-    let command = #"echo "$CODEX_THREAD_ID $SB_SESSION_ID""#
+    let command = #"echo "$CODEX_THREAD_ID $SB_SESSION_ID"; env | grep -c "^CLAUDE" || true"#
     let prompt = "Run exactly this shell command: \(command)\nThen reply with \(c.nonce) and nothing else."
     try c.paste(prompt)
     let stop = try c.waitForHook("Stop")
@@ -57,7 +57,7 @@ struct CodexTurnTests {
     #expect(pre["tool_name"] == "Bash")
     #expect(pre["tool_input"]?["command"]?.string == command)
     #expect(post["tool_use_id"] == pre["tool_use_id"])
-    #expect(post["tool_response"]?.string == "\(id) codex-test\n")
+    #expect(post["tool_response"]?.string == "\(id) codex-test\n0\n")
     #expect(stop.payload["last_assistant_message"]?.string?.contains(c.nonce) == true)
     try c.record("tool", hooks, prompts: [prompt], commands: [command])
   }

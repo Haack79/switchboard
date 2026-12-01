@@ -310,13 +310,17 @@ final class CodexPane {
     args += CodexFlags.hooks(hooks) + CodexFlags.trustProject(repo)
     args += (CodexTier.model.map { ["-m", $0] } ?? []) + ["-c", #"model_reasoning_effort="low""#] + flags
     args += prompt.map { [$0] } ?? []
-    // The pane inherits the runner's environment, which can hold Claude
-    // Code's variables.
+    // The pane inherits the test runner's environment, which can hold the
+    // variables and tokens of the Claude Code session that ran the tests.
+    // codex gets only a login's basics, as a pane that sbd starts from
+    // launchd's environment does.
+    let env = [
+      "CODEX_HOME=\(home)", "SB_SESSION_ID=codex-test", "SB_HOME=\(sbHome ?? base)",
+    ].map(shellQuote).joined(separator: " ")
     let script = """
       cd \(shellQuote(repo))
-      unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CONFIG_DIR
-      export CODEX_HOME=\(shellQuote(home)) SB_SESSION_ID=codex-test SB_HOME=\(shellQuote(sbHome ?? base))
-      exec \(args.map(shellQuote).joined(separator: " "))
+      exec env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" PATH="$PATH" SHELL="$SHELL" TMPDIR="$TMPDIR" \\
+        TERM="$TERM" LANG="${LANG:-en_US.UTF-8}" \(env) \(args.map(shellQuote).joined(separator: " "))
 
       """
     try script.write(toFile: "\(base)/launch.sh", atomically: true, encoding: .utf8)
@@ -460,7 +464,8 @@ final class CodexPane {
     // The rollout's name holds the time that the thread started.
     let transcripts = Set(payloads.compactMap { $0["transcript_path"]?.string }).map { ($0, "{{transcript_path}}") }
     try write(
-      step, Recording.normalize(payloads, context(prompts, commands, keys, transcripts, fixed: ["description"])))
+      step,
+      Recording.normalize(payloads, context(prompts, commands, keys, transcripts, fixed: ["description", "model"])))
   }
 
   /// Writes the rollout's turn lines that sbd reads, with run-specific values
