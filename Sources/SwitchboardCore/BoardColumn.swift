@@ -102,13 +102,15 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     let awaits =
       pr.needsReview == true
       || (pr.needsReview == false && pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)
-    return awaits && pr.changesRequestedLine == nil ? .inReview : nil
+    // A change request holds the PR until the author asks each requester to review again.
+    let held = pr.changesRequestedLine != nil && !pr.changesRerequested
+    return awaits && !held ? .inReview : nil
   }
 
   /// Whether a review nudge quotes the PR's details, which it does for a PR
-  /// In review. A re-review nudge quotes none.
+  /// In review without a re-review. A re-review nudge quotes none.
   public static func wantsNudgeDetails(_ pr: PullRequest) -> Bool {
-    prColumn(pr) == .inReview
+    prColumn(pr) == .inReview && pr.rereview == nil
   }
 
   /// The reviewers that the PR asks, as its code owner requests and

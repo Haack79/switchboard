@@ -11,7 +11,7 @@ enum Nudge {
   static let smallLines = 100
 
   /// Whether the card offers Nudge: its PR has waited in review for `delay`,
-  /// or its author answered the change requests `delay` ago.
+  /// or its Waiting PR's author answered the change requests `delay` ago.
   static func shows(_ s: SessionSummary, now: Int64) -> Bool {
     guard let board = s.board, let pr = s.pr, !MergeBoard.isDone(s) else { return false }
     switch board.column {
@@ -24,7 +24,7 @@ enum Nudge {
   /// The nudge for the session's PR, or nil while the card offers no Nudge.
   static func text(for s: SessionSummary, now: Int64) -> String? {
     guard shows(s, now: now), let pr = s.pr, let board = s.board else { return nil }
-    if board.column == .waiting, let rereview = pr.rereview { return rereviewText(pr: pr, rereview: rereview) }
+    if let rereview = pr.rereview { return rereviewText(pr: pr, rereview: rereview) }
     return text(pr: pr, reviewers: board.reviewers ?? [])
   }
 
@@ -99,10 +99,11 @@ enum Nudge {
   }
 
   /// Each team that two or more In review cards with Nudge ask to review, by
-  /// mention, with those cards in board order.
+  /// mention, with those cards in board order. A card with a re-review is
+  /// left out, because its nudge asks only the reviewers who requested changes.
   static func teams(_ sessions: [SessionSummary], now: Int64) -> [TeamNudge] {
     var teams: [TeamNudge] = []
-    for s in MergeBoard.cards(sessions, in: .inReview) where shows(s, now: now) {
+    for s in MergeBoard.cards(sessions, in: .inReview) where shows(s, now: now) && s.pr?.rereview == nil {
       guard let pr = s.pr else { continue }
       for reviewer in s.board?.reviewers ?? [] {
         let team = mention(reviewer, pr: pr)

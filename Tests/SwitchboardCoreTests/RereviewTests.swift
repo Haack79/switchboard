@@ -366,9 +366,16 @@ extension RereviewTests {
       #expect(rereview.repliedAt == replyTime(firstReply))
     }
 
-    /// The column does not change, so an answered change request still sits in Waiting.
-    @Test func anAnsweredChangeRequestStaysOutOfInReview() {
+    /// A reply alone does not ask the requester to review again, so the PR stays out of In review.
+    @Test func anAnsweredChangeRequestThatIsNotAskedAgainStaysOutOfInReview() {
       #expect(BoardColumn.prColumn(answeredPR()) == nil)
+    }
+
+    @Test func anAnsweredChangeRequestThatIsAskedAgainIsInReview() {
+      let pr = answeredPR { $0.reviewRequests = ["team-managed-warehouse", "mariusandra"] }
+
+      #expect(pr.rereview?.reviewers == ["mariusandra"])
+      #expect(BoardColumn.prColumn(pr) == .inReview)
     }
   }
 }
@@ -413,6 +420,25 @@ extension RereviewTests {
 
       #expect(pr.rereview != nil)
       #expect(!BoardColumn.wantsNudgeDetails(pr))
+    }
+
+    @Test func anInReviewPRWithAReReviewDoesNotWantThem() {
+      let pr = answeredPR { $0.reviewRequests = ["mariusandra"] }
+
+      #expect(BoardColumn.prColumn(pr) == .inReview)
+      #expect(!BoardColumn.wantsNudgeDetails(pr))
+    }
+
+    /// The author asked the requester again without a reply, so the nudge is the first-review ask.
+    @Test func anInReviewPRAskedAgainWithoutAReplyWantsThem() {
+      let pr = reviewedPR(
+        verdicts: [changesVerdict("mariusandra")],
+        reviews: [entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest)]
+      ) { $0.reviewRequests = ["mariusandra"] }
+
+      #expect(pr.rereview == nil)
+      #expect(BoardColumn.prColumn(pr) == .inReview)
+      #expect(BoardColumn.wantsNudgeDetails(pr))
     }
 
     @Test func aReadyToMergePRDoesNotWantThem() {

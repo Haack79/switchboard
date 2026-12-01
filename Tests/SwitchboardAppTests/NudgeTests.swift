@@ -455,7 +455,7 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
     }
 
     @Test(arguments: [BoardColumn.inProgress, .approved, .merging, .done])
-    func neverShowsOutsideWaiting(_ column: BoardColumn) {
+    func neverShowsOutsideWaitingAndInReview(_ column: BoardColumn) {
       var s = rereviewCard(repliedAt: now - 5 * hour)
       s.board?.column = column
 
@@ -473,6 +473,28 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
 
     @Test func theSessionsNudgeIsNilBeforeTheDelay() {
       #expect(Nudge.text(for: rereviewCard(repliedAt: now - 3 * hour), now: now) == nil)
+    }
+
+    /// The author asked the requester again, so sbd puts the card In review, and the delay counts from then.
+    @Test func anInReviewCardsNudgeIsTheReReviewText() {
+      var s = placed(.inReview, since: now - 5 * hour, reviewers: ["team-managed-warehouse", "mariusandra"])
+      s.pr?.rereview = Rereview(reviewers: ["mariusandra"], repliedAt: now - 6 * hour)
+
+      #expect(
+        Nudge.text(for: s, now: now)
+          == "@mariusandra could you take another look at #1234? Ready for a re-review (I replied to the feedback). \(url1234)"
+      )
+    }
+
+    @Test func anInReviewCardWithAReReviewJoinsNoTeamNudge() {
+      let team = ["@PostHog/team-hogql"]
+      var rereview = placed(.inReview, since: now - 5 * hour, reviewers: team, pr: nudgePR(number: 3), id: "c")
+      rereview.pr?.rereview = Rereview(reviewers: ["mariusandra"], repliedAt: now - 6 * hour)
+      let board = [reviewCard("a", number: 1, reviewers: team), reviewCard("b", number: 2, reviewers: team), rereview]
+
+      let teams = Nudge.teams(board, now: now)
+
+      #expect(teams.map { Set($0.sessions.map(\.id)) } == [["a", "b"]])
     }
   }
 

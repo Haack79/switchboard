@@ -334,6 +334,18 @@ public struct PullRequest: Codable, Equatable, Sendable {
     verdicts.filter(\.requestsChanges).map(\.author).sorted()
   }
 
+  /// Whether the PR asks again for a review from each reviewer whose last
+  /// verdict requests changes. GitHub removes a reviewer from
+  /// `reviewRequests` when they submit a review, so a requester in the list
+  /// was asked after their newest review. False when no verdict requests
+  /// changes, and when the poll did not read the review requests.
+  var changesRerequested: Bool {
+    let requested = changesRequestedBy
+    guard !requested.isEmpty, let asked = reviewRequests else { return false }
+    let names = Set(asked.map { $0.lowercased() })
+    return requested.allSatisfy { names.contains($0.lowercased()) }
+  }
+
   /// The change requests that the author answered, or nil unless the PR
   /// author replied after each requester's newest review and the PR would be
   /// In review without the change requests. A bot's change request gives nil.
