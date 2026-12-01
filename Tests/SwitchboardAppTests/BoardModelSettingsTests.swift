@@ -6,7 +6,7 @@ import Testing
 
 /// A write that the General tab of the Settings window sends to sbd.
 enum SettingsWrite: String, CaseIterable, CustomTestStringConvertible, Sendable {
-  case cap, autoMode, openShell, account
+  case cap, autoMode, openShell, autoRemove, account
 
   /// The op that carries the write.
   var op: String {
@@ -14,6 +14,7 @@ enum SettingsWrite: String, CaseIterable, CustomTestStringConvertible, Sendable 
     case .cap: "live"
     case .autoMode: "auto-mode"
     case .openShell: "open-shell"
+    case .autoRemove: "auto-remove"
     case .account: "account-use"
     }
   }
@@ -23,6 +24,7 @@ enum SettingsWrite: String, CaseIterable, CustomTestStringConvertible, Sendable 
     case .cap: model.setLiveCap(4)
     case .autoMode: model.setAutoMode(true)
     case .openShell: model.setOpenShell(false)
+    case .autoRemove: model.setAutoRemoveDays(7)
     case .account: model.setDefaultAccount(BoardModelSettingsTests.folder)
     }
   }
@@ -36,7 +38,8 @@ private final class TabBox {
 }
 
 /// The Settings window's model: the General tab reads and writes the live cap, auto mode, the open shell setting,
-/// and the account through sbd, and its refusals stay in the Settings window instead of the main window's banner.
+/// the Done removal age, and the account through sbd, and its refusals stay in the Settings window instead of the
+/// main window's banner.
 @MainActor
 @Suite struct BoardModelSettingsTests {
   nonisolated static let folder = "/Users/me/.claude-work"
@@ -50,6 +53,8 @@ private final class TabBox {
     var autoMode = false
     /// The setting that `open-shell` answers, with or without a set.
     var openShell = true
+    /// The age that `auto-remove` answers, with or without a set.
+    var autoRemoveDays = 0
     /// The op whose write sbd refuses with `refusal`. A read of that op, which has no arguments, is still answered.
     var refusing: String?
   }
@@ -66,6 +71,9 @@ private final class TabBox {
       case "live": return try JSON(encoding: LiveStatus(cap: sbd.cap, live: [], queued: []))
       case "auto-mode": return ["autoMode": .bool(sbd.autoMode)]
       case "open-shell": return ["openShell": .bool(sbd.openShell)]
+      case "auto-remove":
+        let run = AutoRemoveRun(at: 1, queued: [], skipped: [.init(id: "a", name: "fix-login", reason: "dirty")])
+        return try JSON(encoding: AutoRemoveStatus(days: sbd.autoRemoveDays, lastRun: run))
       case "account-move": return try JSON(encoding: AccountMove(account: Self.folder, moved: ["a"]))
       default: return .null
       }
@@ -73,7 +81,8 @@ private final class TabBox {
     return (model, sent)
   }
 
-  /// Whether the model read `live`, `auto-mode`, and `open-shell` without arguments after it sent the write of `op`.
+  /// Whether the model read `live`, `auto-mode`, `open-shell`, and `auto-remove` without arguments after it sent the
+  /// write of `op`.
   func rereads(_ sent: SentRequests, after op: String) -> Bool {
     let value = sent.value
     guard let write = value.firstIndex(where: { $0.op == op && !$0.args.isEmpty }) else { return false }
@@ -81,6 +90,7 @@ private final class TabBox {
     return later.contains { $0.op == "live" && $0.args.isEmpty }
       && later.contains { $0.op == "auto-mode" && $0.args.isEmpty }
       && later.contains { $0.op == "open-shell" && $0.args.isEmpty }
+      && later.contains { $0.op == "auto-remove" && $0.args.isEmpty }
   }
 
   /// Waits a moment for a request that should not come.
@@ -88,17 +98,22 @@ private final class TabBox {
 
   // MARK: - Reading
 
-  /// A read with a `cap`, `autoMode`, or `openShell` argument would be a set. sbd answers open-shell off, which
-  /// differs from the default, so that value can only come from the read.
-  @Test func loadSettingsReadsTheCapAutoModeAndOpenShell() async {
-    let (model, sent) = model(Sbd(cap: 7, autoMode: false, openShell: false))
+  /// A read with a `cap`, `autoMode`, `openShell`, or `days` argument would be a set. sbd answers open-shell off,
+  /// which differs from the default, so that value can only come from the read.
+  @Test func loadSettingsReadsTheCapAutoModeOpenShellAndAutoRemove() async {
+    let (model, sent) = model(Sbd(cap: 7, autoMode: false, openShell: false, autoRemoveDays: 3))
 
     model.loadSettings()
-    await settle { model.liveCap != nil && model.defaultAutoMode != nil && model.openShellByDefault != nil }
+    await settle {
+      model.liveCap != nil && model.defaultAutoMode != nil && model.openShellByDefault != nil
+        && model.autoRemove != nil
+    }
 
     #expect(model.liveCap == 7)
     #expect(model.defaultAutoMode == false)
     #expect(model.openShellByDefault == false)
+    #expect(model.autoRemove?.days == 3)
+    #expect(model.autoRemove?.lastRun?.skipped.map(\.name) == ["fix-login"])
     #expect(sent.value.allSatisfy { $0.args.isEmpty })
   }
 
@@ -161,6 +176,30 @@ private final class TabBox {
 
     #expect(sent.value.first { $0.op == "open-shell" }?.args == ["openShell": false])
     #expect(model.openShellByDefault == true)
+  }
+
+  /// The Settings window reads the last sweep again while it is open, so a sweep that the picker started shows.
+  @Test func loadAutoRemoveReadsTheLastSweepWithoutArguments() async {
+    let (model, sent) = model(Sbd(autoRemoveDays: 7))
+
+    model.loadAutoRemove()
+    await settle { model.autoRemove != nil }
+
+    #expect(model.autoRemove?.days == 7)
+    #expect(model.autoRemove?.lastRun?.skipped.map(\.name) == ["fix-login"])
+    #expect(sent.value.allSatisfy { $0.op == "auto-remove" && $0.args.isEmpty })
+  }
+
+  /// sbd's answer wins over the age that the picker sent.
+  @Test func setAutoRemoveDaysSendsTheAgeAndShowsSbdsAnswer() async {
+    let (model, sent) = model(Sbd(autoRemoveDays: 1))
+
+    model.setAutoRemoveDays(7)
+    await sent.wait(for: "auto-remove")
+    await settle { model.autoRemove?.days == 1 }
+
+    #expect(sent.value.first { $0.op == "auto-remove" }?.args == ["days": 7])
+    #expect(model.autoRemove?.days == 1)
   }
 
   /// The move dialog is attached to the main window, so it would open behind the Settings window.

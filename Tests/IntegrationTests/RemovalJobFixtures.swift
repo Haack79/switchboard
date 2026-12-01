@@ -34,9 +34,9 @@ struct MergedPRRepo {
   let repo: String
   let origin: String
 
-  init() throws {
+  init(config: [String: JSON] = [:]) throws {
     github = try FakeGitHub()
-    sbd = try Instance.withGitHub(github)
+    sbd = try Instance.withGitHub(github, config: config)
     repo = try Repos.create("\(sbd.home.path)/posthog", origin: Instance.posthogURL)
     origin = "\(sbd.home.path)/origin.git"
     try sbd.git(sbd.home.path, "init", "-q", "--bare", origin)

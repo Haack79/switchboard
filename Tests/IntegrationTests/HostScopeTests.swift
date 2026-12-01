@@ -394,7 +394,8 @@ private let otherDestination = "haacked@other.local"
     "account-move",
     "usage", "mcp",
     "hosts",
-    "host-connect", "host-disconnect", "live", "auto-mode", "open-shell", "autocontinue", "snapshots", "poll",
+    "host-connect", "host-disconnect", "live", "auto-mode", "open-shell", "auto-remove", "autocontinue", "snapshots",
+    "poll",
     "sources", "repos",
     "repo-add",
     "clock",
@@ -498,6 +499,8 @@ private let otherDestination = "haacked@other.local"
     add("auto-mode", ["autoMode": true])
     add("open-shell")
     add("open-shell", ["openShell": false])
+    add("auto-remove")
+    add("auto-remove", ["days": 0])
     add("poll")
     add("importable")
     add("import", ["refs": [text]])

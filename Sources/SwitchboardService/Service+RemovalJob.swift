@@ -173,9 +173,10 @@ extension Service {
   }
 
   /// Clears the queued removal of each session in `sessions`. The job stopped nothing yet, so the session is as
-  /// it was before `rm-queue`. It clears a queued removal whose `notBefore` passed too. It refuses each id that
-  /// names no session, no removal, a running or failed removal, or a queued removal whose folder is in the trash.
-  /// A refusal does not stop the other ids. It runs on the state queue.
+  /// it was before `rm-queue`. It clears a queued removal whose `notBefore` passed too. It records the session's
+  /// `doneSince` as `keptDoneSince`, so the `removeDoneAfterDays` sweep doesn't queue it again in the same state. It
+  /// refuses each id that names no session, no removal, a running or failed removal, or a queued removal whose
+  /// folder is in the trash. A refusal does not stop the other ids. It runs on the state queue.
   private func cancelRemovals(_ args: JSON) throws -> RemovalCancelled {
     var result = RemovalCancelled(cancelled: [], refused: [])
     for id in try idList(args, key: "sessions", op: "rm-cancel") {
@@ -197,7 +198,10 @@ extension Service {
         continue
       }
       do {
-        try updateOrRestore([id]) { _, s in s.removal = nil }
+        try updateOrRestore([id]) { _, s in
+          s.removal = nil
+          s.keptDoneSince = s.doneSince
+        }
       } catch {
         result.refused.append(.init(id: id, name: session.name, reason: "\(error)"))
         continue
@@ -291,6 +295,9 @@ extension Service {
   /// failure before the session is forgotten records the removal as failed
   /// with `rm`'s message, and the session stays. A branch or remote branch
   /// that stayed becomes a removal notice, stored as the session is forgotten.
+  /// A turn that runs when the job would stop a removal that the
+  /// `removeDoneAfterDays` sweep queued drops the removal instead, unless an
+  /// earlier run moved the folder to the trash.
   /// It runs on `removalQueue`.
   private func runRemoval(_ id: String, _ removal: Removal) {
     do {
@@ -298,7 +305,7 @@ extension Service {
       var trash: String?
       _ = try removeAtSite(
         id, worktree: removal.worktree, branch: removal.branch, remoteBranch: removal.remoteBranch,
-        resolving: Set(removal.resolve), ancestry: nil, by: .job
+        resolving: Set(removal.resolve), ancestry: nil, whileIdle: removal.auto && inTrash == nil, by: .job
       ) { check, checked, site in
         trash = try releaseThroughTrash(check, checked, removal, inTrash: inTrash)
         if trash == nil, let repo = checked.repo {
@@ -309,9 +316,34 @@ extension Service {
           remoteBranch: check.remoteTarget, at: site)
       }
       if let trash { purge(trash) }
+    } catch let error as TurnRunsError where removal.auto {
+      queue.sync { dropAutoRemoval(id, because: error.description) }
     } catch {
       queue.sync { failRemoval(id, error) }
     }
+  }
+
+  /// Clears a removal that the `removeDoneAfterDays` sweep queued and that the job has not started, when the session
+  /// left Done. A removal whose folder already moved goes on, so the folder doesn't stay in the trash. It runs on the
+  /// state queue.
+  func dropUnstartedAutoRemoval(_ id: String) {
+    guard let e = entries[id], let removal = e.session.removal, removal.auto, removal.state == .queued,
+      !removal.released, trashedFolder(id) == nil
+    else { return }
+    removalOrder.removeAll { $0 == id }
+    dropAutoRemoval(id, because: "\(e.session.name) is no longer in Done")
+  }
+
+  /// Clears a removal that the `removeDoneAfterDays` sweep queued, so the session stays where it was, and pastes the
+  /// messages that waited while the job held it. It runs on the state queue.
+  private func dropAutoRemoval(_ id: String, because reason: String) {
+    do {
+      try clearRemoval(id)
+    } catch {
+      return failRemoval(id, error)
+    }
+    deliverPending(id, after: 0)
+    logLine("auto-remove dropped \(id): \(reason)")
   }
 
   /// Records the removal as failed, and pastes the messages that waited

@@ -361,6 +361,9 @@ final class BoardModel: ObservableObject {
   @Published var defaultAutoMode: Bool?
   /// Whether new sessions open a shell, as sbd last answered it, or nil before the Settings window reads it.
   @Published var openShellByDefault: Bool?
+  /// How many days a session stays Done before sbd removes it, and sbd's last sweep, as sbd last answered them, or
+  /// nil before the Settings window reads them.
+  @Published var autoRemove: AutoRemoveStatus?
   /// sbd's refusal of the last change in Settings ▸ General. The tab shows it instead of the main window's banner.
   @Published var settingsError: String?
   /// Where sbd learns of PR changes, for the GitHub row of Settings ▸ General.

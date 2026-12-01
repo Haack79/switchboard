@@ -7,18 +7,20 @@ enum SettingsTab: String, CaseIterable {
 }
 
 extension BoardModel {
-  /// Reads this Mac's live cap and the auto mode and shell settings from sbd for Settings ▸ General. The reads change nothing,
-  /// so they skip the refresh that `perform` runs after each request.
+  /// Reads this Mac's live cap and the auto mode, shell, and Done removal settings from sbd for Settings ▸ General. The
+  /// reads change nothing, so they skip the refresh that `perform` runs after each request.
   func loadSettings() {
     let send = send
     worker.async {
       let live = try? send("live", [:])
       let autoMode = try? send("auto-mode", [:])
       let openShell = try? send("open-shell", [:])
+      let autoRemove = try? send("auto-remove", [:])
       Task { @MainActor in
         if self.pendingSettingWrites["live", default: 0] == 0 { live.map(self.applyLive) }
         if self.pendingSettingWrites["auto-mode", default: 0] == 0 { autoMode.map(self.applyAutoMode) }
         if self.pendingSettingWrites["open-shell", default: 0] == 0 { openShell.map(self.applyOpenShell) }
+        if self.pendingSettingWrites["auto-remove", default: 0] == 0 { autoRemove.map(self.applyAutoRemove) }
       }
     }
   }
@@ -67,6 +69,24 @@ extension BoardModel {
     changeSetting("open-shell", ["openShell": .bool(on)], apply: applyOpenShell)
   }
 
+  /// Reads the Done removal age and sbd's last sweep, which the Settings window shows while it is open. A sweep starts
+  /// on a tick after a set, so the answer to the set carries the sweep before it.
+  func loadAutoRemove() {
+    let send = send
+    worker.async {
+      let reply = try? send("auto-remove", [:])
+      Task { @MainActor in
+        if self.pendingSettingWrites["auto-remove", default: 0] == 0 { reply.map(self.applyAutoRemove) }
+      }
+    }
+  }
+
+  /// Sets how many days a session stays Done before sbd removes it. 0 turns the removal off.
+  func setAutoRemoveDays(_ days: Int) {
+    autoRemove?.days = days
+    changeSetting("auto-remove", ["days": .number(Double(days))], apply: applyAutoRemove)
+  }
+
   /// Makes new sessions run under the account. Unlike the toolbar's account menu, it never offers to move
   /// sessions, because that dialog belongs to the main window and would open behind Settings.
   func setDefaultAccount(_ folder: String) {
@@ -111,5 +131,9 @@ extension BoardModel {
 
   private func applyOpenShell(_ reply: JSON) {
     if let on = reply["openShell"]?.bool { openShellByDefault = on }
+  }
+
+  private func applyAutoRemove(_ reply: JSON) {
+    if let status = try? JSONCoding.convert(reply, to: AutoRemoveStatus.self) { autoRemove = status }
   }
 }
