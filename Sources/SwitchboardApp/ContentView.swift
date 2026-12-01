@@ -728,8 +728,11 @@ struct BoardView: View {
                     }
                   }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
-                .background(.background)
+                // The pinned header hides the cards that scroll under it. Its fill also covers the Board's padding
+                // beside it. The Board draws no background of its own. The window's color shows around the header.
+                .background { Color(nsColor: .windowBackgroundColor).padding(.horizontal, -Self.boardPadding) }
                 .onGeometryChange(for: CGRect.self) {
                   $0.frame(in: .named(Self.contentSpace))
                 } action: {
