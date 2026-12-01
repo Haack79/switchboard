@@ -57,7 +57,6 @@ final class EventStreamsProvider: NSObject, PRChangeProvider, URLSessionDataDele
   }
 
   private var availability: Availability = .available
-  private var stopped = false
   /// The PRs that sbd wants, most wanted first, cut to `maxSubscriptions`.
   private var wanted: [PRRef] = []
   /// Whether the subscriptions that GitHub lists were read since the start or the last recheck.
@@ -131,22 +130,12 @@ final class EventStreamsProvider: NSObject, PRChangeProvider, URLSessionDataDele
     }
   }
 
-  func stop() {
-    queue.async { [self] in
-      stopped = true
-      for ref in Array(streams.keys) { close(ref, reason: "sbd stopped") }
-      session.invalidateAndCancel()
-      publish()
-    }
-  }
-
   // MARK: Subscriptions
 
   /// Brings the subscriptions and streams to the wanted PRs: deletes each subscription whose PR left, creates one
   /// for each wanted PR without one, and opens each stream that isn't open and whose retry time has come.
   private func update() {
     defer { publish() }
-    guard !stopped else { return }
     let now = nowMs()
     if case .unavailable(_, let retryAt) = availability {
       guard let retryAt, now >= retryAt else { return }
