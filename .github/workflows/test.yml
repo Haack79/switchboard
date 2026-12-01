@@ -3,8 +3,9 @@ name: Test
 on:
   pull_request:
     # A draft PR runs no macOS job, so marking it ready starts the run that
-    # tests it.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # tests it. A closed event, merged or not, runs no job. Its run cancels
+    # the PR's run in progress, which frees that run's macOS runners.
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   push:
     branches: [main]
 
@@ -20,7 +21,11 @@ env:
   SB_CI_PARTS: 4
 
 concurrency:
-  group: test-${{ github.ref }}
+  # A PR's runs share a group named for the PR's number. Pushes to main share
+  # a group named for main's ref. A PR's group can't use github.ref, because a
+  # merged PR's closed event sets github.ref to the base branch. That run would
+  # then join main's group and cancel main's run.
+  group: test-${{ github.event.pull_request.number || github.ref }}
   # A push to main never cancels the main run in progress, so every main run
   # that starts gets to finish. GitHub keeps at most one pending run in the
   # group. A newer push replaces the pending run.
@@ -37,8 +42,11 @@ jobs:
   # runs none, and a push to main runs all of them. A ready PR runs the
   # swift-test parts and gui-test that its changed files can affect. A
   # skipped job counts as passed, so a PR whose files no job reads still gets
-  # passing checks.
+  # passing checks. A closed event skips this job and every job that needs
+  # it. A closed PR needs no test. Its merge ref may also be gone. The
+  # checkout reads that ref.
   changes:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
