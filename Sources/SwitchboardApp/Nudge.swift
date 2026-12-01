@@ -12,8 +12,9 @@ enum Nudge {
 
   /// Whether the card offers Nudge: its author answered the change requests
   /// `delay` ago, or its PR has waited in review for `delay`. An answered
-  /// change request on the head commit keeps the card in Waiting. An answered
-  /// change request on an older commit puts the card In review.
+  /// change request on the head commit keeps the card in Waiting until the
+  /// author asks each requester to review again. An answered change request
+  /// on an older commit puts the card In review.
   static func shows(_ s: SessionSummary, now: Int64) -> Bool {
     guard let board = s.board, let pr = s.pr, !MergeBoard.isDone(s),
       board.column == .inReview || board.column == .waiting
