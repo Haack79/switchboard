@@ -8,44 +8,9 @@ import Testing
 // acknowledgment's time back instead.
 
 private let sessionId = "s1"
-private let repo = "acme/widgets"
-private let prId = "PR_42"
+private let repo = StatusReads.repo
+private let prId = StatusReads.prId
 private let hour: Int64 = 3_600_000
-
-/// A GitHub GraphQL API that answers each status read with the session's PR. The PR is an open draft that conflicts
-/// with main, so it polls at the idle rate, which the harness sets to a day.
-private final class StatusReads: @unchecked Sendable {
-  private let lock = NSLock()
-  private var answered = 0
-  private var down = false
-
-  /// How many status reads named the PR and got an answer.
-  var reads: Int { lock.withLock { answered } }
-
-  /// While true, every request fails, as when GitHub can't be reached.
-  var failing: Bool {
-    get { lock.withLock { down } }
-    set { lock.withLock { down = newValue } }
-  }
-
-  func answer(_ request: URLRequest) throws -> (Int, [String: String], Data) {
-    if failing { throw URLError(.notConnectedToInternet) }
-    let body = JSON.parse(String(decoding: request.httpBody ?? Data(), as: UTF8.self))
-    let ids = body?["variables"]?["ids"]?.array?.compactMap(\.string) ?? []
-    var data: [String: JSON] = ["rateLimit": ["cost": 1]]
-    if body?["query"]?.string == GitHub.statusQuery, ids.contains(prId) {
-      lock.withLock { answered += 1 }
-      data["nodes"] = .array(ids.map { $0 == prId ? Self.node : .null })
-    }
-    return (200, [:], Data(JSON.object(["data": .object(data)]).text.utf8))
-  }
-
-  private static let node: JSON = [
-    "id": .string(prId), "number": 42, "state": "OPEN", "isDraft": true, "mergeable": "CONFLICTING",
-    "headRefName": "haacked/dlq", "baseRefName": "main", "body": "",
-    "repository": ["nameWithOwner": .string(repo), "defaultBranchRef": ["name": "main"]],
-  ]
-}
 
 /// A `Service` in a temporary home that never loads, with a GitHub poller that polls only when a test calls `poll`.
 private final class AckHarness {

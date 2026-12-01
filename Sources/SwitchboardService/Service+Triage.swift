@@ -271,19 +271,26 @@ extension Service {
       record(id, "triage", ["stop": .number(Double(stop)), "skipped": .string(skip)])
       return
     }
-    var session = summary(id)
-    // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
-    session.state = verdict.state
-    guard Triage.summarizes(session.kind) else { return }
     let reply = e.facts.lastReply ?? ""
-    let input = TriageSummarizer.input(session: session, reply: reply)
-    let env = headlessEnv(session: id, account: triage.account)
-    triageJobs.addOperation { [self] in
-      let call = headlessCall(
-        .triage, session: id, arguments: TriageSummarizer.arguments(model: config.triage.model), input: input, env: env,
-        folder: home.path, timeout: config.triage.timeoutSeconds
-      ) { try TriageSummarizer.parse($0, reply: reply) }
-      queue.async { self.finishSummary(id, stop: stop, call) }
+    let state = verdict.state
+    // `fold` calls this at the bottom of the stack of whatever recorded the event, such as a poll on a server thread
+    // with a 512 KB stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. They
+    // run later, from the top of a state-queue thread.
+    queue.async { [self] in
+      guard entries[id] != nil else { return }
+      var session = summary(id)
+      // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
+      session.state = state
+      guard Triage.summarizes(session.kind) else { return }
+      let input = TriageSummarizer.input(session: session, reply: reply)
+      let env = headlessEnv(session: id, account: triage.account)
+      triageJobs.addOperation { [self] in
+        let call = headlessCall(
+          .triage, session: id, arguments: TriageSummarizer.arguments(model: config.triage.model), input: input,
+          env: env, folder: home.path, timeout: config.triage.timeoutSeconds
+        ) { try TriageSummarizer.parse($0, reply: reply) }
+        queue.async { self.finishSummary(id, stop: stop, call) }
+      }
     }
   }
 
