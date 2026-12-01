@@ -31,8 +31,22 @@ extension Service {
       && liveCount(onHost: host) < liveCap(onHost: host)
   }
 
-  func queuedReason(onHost host: String?) -> String {
-    "queued: \(liveCount(onHost: host)) of \(liveCap(onHost: host)) live\(host.map { " on \($0)" } ?? "")"
+  /// The reason of a queued start, with its place among the site's queued starts.
+  func queuedReason(_ id: String, onHost host: String?) -> String {
+    let site = host.map { " on \($0)" } ?? ""
+    let place = queuedOrder(onHost: host).firstIndex(of: id).map { ", \(Service.ordinal($0 + 1)) in line" } ?? ""
+    return "queued: \(liveCount(onHost: host)) of \(liveCap(onHost: host)) live\(site)\(place)"
+  }
+
+  static func ordinal(_ n: Int) -> String {
+    let suffix = (11...13).contains(n % 100) ? "th" : ["th", "st", "nd", "rd"][n % 10 < 4 ? n % 10 : 0]
+    return "\(n)\(suffix)"
+  }
+
+  /// Whether a message waits to start the session's next turn: it waits for a start that the live cap queued, or
+  /// for the paste after that start ran.
+  func messageStartsTurn(_ e: Entry, now: Int64) -> Bool {
+    (e.queuedSince != nil && !e.pending.isEmpty) || (e.startedFromQueue && messageWaiting(e, now: now))
   }
 
   /// The session, when its folder exists, its claude is stopped, it isn't paused, no `rm` is removing it,
@@ -91,6 +105,7 @@ extension Service {
         entries[id]?.queuedTrigger = nil
         do {
           try startClaude(id, prompt: nil, trigger: trigger)
+          entries[id]?.startedFromQueue = true
         } catch let error as HostUnread {
           // The host may answer later, so the start keeps its place.
           entries[id]?.queuedSince = since
@@ -107,16 +122,30 @@ extension Service {
   /// a host that sbd can't read would fail and lose its place, so the plan
   /// leaves it out until the reconcile.
   func livePlan(onHost host: String?, now: Int64) -> LivePlan {
-    let queued = entries.values.filter {
+    LivePlan.make(
+      cap: liveCap(onHost: host),
+      live: liveEntries(onHost: host).map { LivePlan.Process(session: $0.session.id, exiting: $0.facts.exiting) },
+      queued: plannedStarts(onHost: host), candidates: stoppable(onHost: host, now: now),
+      mcpStarting: mcpStarting(now: now), names: entries.mapValues(\.session.name))
+  }
+
+  /// The queued starts of the site that the live plan can run.
+  private func plannedStarts(onHost host: String?) -> [LivePlan.Start] {
+    entries.values.filter {
       $0.session.host == host && claudeState($0.session.id) != .unknown && !removing.contains($0.session.id)
         && Pause.blocker($0.session) == nil
         && $0.session.removal?.holdsSession != true
     }.compactMap(liveStart)
-    return LivePlan.make(
-      cap: liveCap(onHost: host),
-      live: liveEntries(onHost: host).map { LivePlan.Process(session: $0.session.id, exiting: $0.facts.exiting) },
-      queued: queued, candidates: stoppable(onHost: host, now: now), mcpStarting: mcpStarting(now: now),
-      names: entries.mapValues(\.session.name))
+  }
+
+  /// The site's queued starts in the order in which they get a slot. A start on a host that sbd can't read isn't
+  /// in the plan, so it waits after the others.
+  func queuedOrder(onHost host: String?) -> [String] {
+    let planned = LivePlan.order(plannedStarts(onHost: host)).map(\.session)
+    let rest = entries.values.filter {
+      $0.queuedSince != nil && $0.session.host == host && !planned.contains($0.session.id)
+    }.sorted { ($0.queuedSince!, $0.session.id) < ($1.queuedSince!, $1.session.id) }.map(\.session.id)
+    return planned + rest
   }
 
   /// The session's queued start, as the live plan sees it.
@@ -200,11 +229,7 @@ extension Service {
     }
     func queued(_ host: String?) -> [LiveStatus.QueuedStart] {
       let plan = livePlan(onHost: host, now: now)
-      // A start on a host that sbd can't read isn't in the plan. It waits after the others.
-      let unread = entries.values.filter {
-        $0.queuedSince != nil && $0.session.host == host && !plan.order.contains($0.session.id)
-      }.sorted { ($0.queuedSince!, $0.session.id) < ($1.queuedSince!, $1.session.id) }.map(\.session.id)
-      return (plan.order + unread).map { id in
+      return queuedOrder(onHost: host).map { id in
         let e = entries[id]!
         var s = LiveStatus.QueuedStart(session: id, name: e.session.name, since: e.queuedSince!)
         s.priority = livePriorityEntry(e)

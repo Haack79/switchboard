@@ -157,6 +157,18 @@ extension LoginFailureTests {
       #expect(Attention.evaluate(onAccount(failedFolder), f, now: 5).state == .needsYou)
     }
 
+    /// The turn that a queued message starts can't run until the login works, so the item stays in the Inbox.
+    @Test func aQueuedMessageLeavesAnExpiredLoginInTheInbox() {
+      let f = facts(failedTurn(stopFailure(4)))
+      let verdict = Attention.evaluate(onAccount(failedFolder), f, now: 5)
+
+      let shown = Attention.shown(
+        verdict, f, now: 5, acknowledgedMs: RecheckSettings().acknowledgedMs, messageStartsTurn: true)
+
+      #expect(shown.state == .needsYou)
+      #expect(!shown.queued)
+    }
+
     @Test func theReasonSaysTheLoginExpiredAndToRunLogin() {
       let f = facts(failedTurn(stopFailure(4)))
 

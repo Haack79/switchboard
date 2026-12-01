@@ -75,6 +75,9 @@ public final class Service {
     var queuedSince: Int64?
     /// What caused the queued start. It is set and cleared with `queuedSince`.
     var queuedTrigger: LaunchTrigger?
+    /// Set when a queued start runs, until claude's next turn starts or claude exits. While the start's message
+    /// waits for its paste, the session keeps the queued start's place in Waiting.
+    var startedFromQueue = false
     /// When the user opened the stopped session, which starts it ahead of
     /// every queued start. A start of claude clears it.
     var jumpedAt: Int64?
@@ -121,6 +124,9 @@ public final class Service {
 
   /// How long a message counts as in flight without its UserPromptSubmit.
   static let inFlightMs: Int64 = 10_000
+
+  /// The events that say claude exited.
+  static let exitEvents: Set<String> = ["SessionEnd", "stopped", "exited"]
 
   /// A message that sbd pasted or launched claude with, which claude has not confirmed.
   struct InFlight: Equatable {
@@ -1118,6 +1124,7 @@ public final class Service {
       e.facts.apply(event)
       if e.skillBypass == .turn, Service.endsSkillBypass(event) { e.skillBypass = nil }
       let verdict = Attention.track(e.session, &e.facts, now: event.t, stateOf: lastState)
+      if e.facts.turnRunning || Service.exitEvents.contains(event.kind) { e.startedFromQueue = false }
       e.events += 1
       entries[id] = e
       // A reply can decide the state after its turn ended, as when a
@@ -3081,8 +3088,10 @@ public final class Service {
     out.pr?.mergeMethod = facts.mergeMethod
     if verdict.state == .readyToMerge, let since = facts.readyToMergeSince { out.since = since }
     if e.queuedSince != nil {
-      out.reason = queuedReason(onHost: e.session.host)
+      out.reason = queuedReason(id, onHost: e.session.host)
       out.queued = true
+    } else if verdict.queued {
+      out.reason = "starting with its queued message"
     }
     if let host = s.host {
       out.host = host

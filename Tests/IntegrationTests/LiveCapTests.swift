@@ -108,12 +108,12 @@ extension Instance {
   /// The reason for a queued start when no idle session can make room.
   func capFullReason(cap: Int) -> String { "the cap of \(cap) is full and no idle session can stop" }
 
-  /// The reason of a queued session while every slot is taken.
-  func queuedReason(cap: Int) -> String { "queued: \(cap) of \(cap) live" }
+  /// The reason of a queued session while every slot is taken, with its place among the queued starts.
+  func queuedReason(cap: Int, place: String = "1st") -> String { "queued: \(cap) of \(cap) live, \(place) in line" }
 
   @discardableResult
   func waitForQueued(_ sbd: Instance, _ id: String, cap: Int) throws -> SessionSummary {
-    try sbd.waitFor(id, "the queued start") { $0.reason == queuedReason(cap: cap) }
+    try sbd.waitFor(id, "the queued start") { $0.reason.hasPrefix("queued: \(cap) of \(cap) live, ") }
   }
 
   // MARK: The cap holds
@@ -132,6 +132,22 @@ extension Instance {
     try sbd.advanceClock(1_000)
     #expect(!sbd.stubArgs().contains { $0.contains(c.claudeSessionId) })
     #expect(try sbd.get(c.id).claudePid == nil)
+  }
+
+  /// A queued start's prompt will start its first turn, so the new session waits outside the Inbox instead of
+  /// asking for a first prompt.
+  @Test func aNewSessionWhoseStartQueuedWaitsOutsideTheInbox() throws {
+    let sbd = try instance(cap: 1)
+    _ = try busySession(sbd, name: "a")
+    let b = try sbd.new(prompt: "hello", name: "b")
+    let c = try sbd.new(prompt: "hello", name: "c")
+
+    try waitForQueued(sbd, b.id, cap: 1)
+    let queued = try sbd.waitFor(c.id, "c's queued start") { $0.reason == queuedReason(cap: 1, place: "2nd") }
+
+    #expect(queued.state == .waiting)
+    #expect(queued.triage == nil)
+    #expect(try sbd.get(b.id).state == .waiting)
   }
 
   @Test(arguments: ["ls", "get"])
