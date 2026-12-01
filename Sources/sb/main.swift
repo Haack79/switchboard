@@ -75,9 +75,11 @@ let usage = """
                                   the others: the one named by id or name, else the
                                   most recent, starting one the first time. With
                                   text, send it a message
-    manager new [--name N] [<text>]
+    manager new [--name N] [--mcp <server>,…|all|none] [<text>]
                                   start a conversation. Without --name, its first
-                                  prompt names it
+                                  prompt names it. --mcp picks the MCP servers it
+                                  loads besides switchboard, in place of
+                                  manager.mcp in config.json
     manager ls                    list the conversations, newest activity first
     manager <conv> --log          the conversation's last messages
     manager <conv> --read         mark the conversation's replies read
@@ -99,7 +101,8 @@ let usage = """
     manager mcp <conv> [add <server>… | rm <server>… | --all | --none]
                                   show or change the MCP servers that the
                                   conversation loads besides switchboard. A new
-                                  conversation loads none. --all loads the full
+                                  conversation loads manager.mcp from config.json,
+                                  none by default. --all loads the full
                                   setup, which a claude.ai connector needs. A change
                                   restarts its claude, after the turn when one runs
     manager model [<name>]        show or set the model of each Manager conversation
@@ -712,6 +715,7 @@ struct Args {
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
       "--reason", "--message", "--drop", "--end", "--template-file", "--rubric-file", "--input", "--agent", "--run",
+      "--mcp",
     ]).union(waitFlags.keys)
     var rest = argv
     while let arg = rest.popFirst() {

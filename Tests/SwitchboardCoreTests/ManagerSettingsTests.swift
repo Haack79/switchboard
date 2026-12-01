@@ -71,6 +71,44 @@ import Testing
     #expect(c.branchPrefix == "haacked/")
   }
 
+  // MARK: MCP servers
+
+  @Test(arguments: ["{}", #"{"manager": {}}"#, #"{"manager": {"mcp": null}}"#])
+  func withoutAServerListANewConversationLoadsSwitchboardOnly(_ text: String) throws {
+    #expect(try JSONCoding.decode(Config.self, from: text).manager.mcp == [])
+  }
+
+  @Test func configListsTheServersInOrderWithoutSwitchboardDuplicatesOrEmptyNames() throws {
+    let c = try JSONCoding.decode(
+      Config.self, from: #"{"manager": {"mcp": ["posthog-db", "switchboard", "grafana", "", "posthog-db"]}}"#)
+
+    #expect(c.manager.mcp == ["posthog-db", "grafana"])
+  }
+
+  @Test func allIsTheFullSetup() throws {
+    #expect(try JSONCoding.decode(Config.self, from: #"{"manager": {"mcp": "all"}}"#).manager.mcp == nil)
+  }
+
+  @Test(arguments: [#""grafana""#, "5", "true", #"["grafana", 5]"#, #"{"grafana": true}"#])
+  func aBadServerListFallsBackToSwitchboardOnlyAndKeepsTheOtherSettings(_ value: String) throws {
+    let c = try JSONCoding.decode(
+      Config.self, from: #"{"manager": {"mcp": \#(value), "model": "haiku"}, "branchPrefix": "haacked/"}"#)
+
+    #expect(c.manager.mcp == [])
+    #expect(c.manager.model == "haiku")
+    #expect(c.branchPrefix == "haacked/")
+  }
+
+  @Test(arguments: [[String]?.none, [], ["grafana", "posthog-db"]])
+  func theServerListRoundTripsThroughConfig(_ servers: [String]?) throws {
+    var config = Config()
+    config.manager.mcp = servers
+
+    let decoded = try JSONCoding.decode(Config.self, from: try JSON(encoding: config).text)
+
+    #expect(decoded.manager.mcp == servers)
+  }
+
   // MARK: Model names
 
   @Test(arguments: ["", " ", "a b", "a\tb", " haiku", "haiku\n", "a\u{00A0}b", "-p", "--model"])
