@@ -3083,13 +3083,13 @@ public final class Service {
     }
     let shown = Triage.itemAndDecisions(facts, verdict, kind: s.kind)
     out.triage = shown.item
+    out.decisions = shown.decisions
     if out.triage != nil {
       let details = Triage.details(for: out)
       out.triage?.details = details
       if let callout = Triage.branchCallout(for: out) { out.triage?.callouts.append(callout) }
       checkPRs(&out, of: id, host: s.host, for: origin)
     }
-    out.decisions = shown.decisions
     if shown.decisionsSent { out.decisionsSent = true }
     out.decisionsDelivery = facts.decisionsDelivery
     out.followup = s.followup

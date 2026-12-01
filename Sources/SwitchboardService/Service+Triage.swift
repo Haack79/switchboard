@@ -223,7 +223,9 @@ extension Service {
   /// memory, because the app asks for every summary each second. It runs on the state queue.
   func checkPRs(_ out: inout SessionSummary, of id: String, host: String?, for origin: RequestOrigin) {
     guard var item = out.triage else { return }
-    PRCrossCheck.apply(to: &item, repo: out.pr?.repo ?? out.repository, own: out.pr.map(PRCrossCheck.KnownPR.init)) {
+    PRCrossCheck.apply(
+      to: &item, list: &out.decisions, repo: out.pr?.repo ?? out.repository, own: out.pr.map(PRCrossCheck.KnownPR.init)
+    ) {
       repo, number in
       if let owner = prOwner(
         besides: id, onHost: host, where: { $0.number == number && Dependencies.sameRepo($0.repo, repo) })

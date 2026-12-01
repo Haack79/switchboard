@@ -44,18 +44,24 @@ public enum PRCrossCheck {
     pattern: #"\b(?:merge|merging|enqueue|enqueuing|enqueueing|queue|queuing|queueing|land|landing|ship|shipping)\b"#,
     options: [.caseInsensitive])
   static let negation = try! NSRegularExpression(
-    pattern: #"\b(?:no|not|never|hold|wait|skip|later|cancel|don['’]?t|won['’]?t)\b"#, options: [.caseInsensitive])
+    pattern: #"\b(?:no|not|never|hold|wait|skip|cancel|don['’]?t|won['’]?t)\b"#, options: [.caseInsensitive])
+  static let deferral = try! NSRegularExpression(pattern: #"\b(?:later|yet)\b"#, options: [.caseInsensitive])
 
-  /// Adds a warning callout for each PR that an option or the title asks to merge while sbd's facts show a
-  /// blocker. Each such option, unless it says no, loses its recommendation and gets a caution, so it is never
-  /// the main option. An option that names no PR answers the title, so it takes the title's PRs and verb. A merge
-  /// action acts on `own`. A bare `#N` names a PR in `repo`. `lookup` gives what sbd knows of any other PR, or
-  /// nil when it knows nothing.
+  /// Adds a warning callout for each PR that an option, a decision, or the title asks to merge while sbd's facts
+  /// show a blocker. Each such option, unless it says no before its merge verb, loses its recommendation, and an
+  /// option of the item also gets a caution, so it is never the main option. An option that names no PR answers its
+  /// question, so it takes the question's PRs. A merge action acts on `own`. A bare `#N` names a PR in `repo`.
+  /// `lookup` gives what sbd knows of any other PR, or nil when it knows nothing. `list` is the stored copy of an
+  /// open decision list, which the app shows in place of the item's decisions.
   public static func apply(
-    to item: inout TriageItem, repo: String?, own: KnownPR?, lookup: (_ repo: String, _ number: Int) -> KnownPR?
+    to item: inout TriageItem, list: inout DecisionList?, repo: String?, own: KnownPR?,
+    lookup: (_ repo: String, _ number: Int) -> KnownPR?
   ) {
     guard checked.contains(item.source) else { return }
     var blocked: [KnownPR] = []
+    func note(_ prs: [KnownPR]) {
+      for pr in prs where !blocked.contains(where: { $0.same(repo: pr.repo, number: pr.number) }) { blocked.append(pr) }
+    }
     /// The blocked PRs that `refs` name, when `text` asks to merge.
     func known(_ refs: [Wait.PullRequest], in text: String) -> [KnownPR] {
       guard !refs.isEmpty, matches(mergeVerb, text) else { return [] }
@@ -65,37 +71,29 @@ public enum PRCrossCheck {
         return lookup(target, ref.number)
       }.filter { !$0.blockers.isEmpty }
     }
-    /// The blocked PRs that a question asks to merge.
-    func asked(_ question: String) -> [KnownPR] {
-      let prs = known(refs(in: question), in: question)
-      note(prs)
-      return prs
-    }
-    /// The blocked PRs that an option asks to merge, or the question's when the option names no PR. An option that
-    /// names only PRs from the question takes those. Empty when the label says no. The PRs get a callout either way.
-    func acting(_ label: String, _ message: String?, question: [KnownPR]) -> [KnownPR] {
+    /// The blocked PRs that an option asks to merge. All of them get a callout. The result is empty when the label
+    /// says no.
+    func acting(_ label: String, _ message: String?, question: String) -> [KnownPR] {
       let text = [label, message ?? ""].joined(separator: "\n")
       let named = refs(in: text)
-      let prs: [KnownPR]
-      if named.isEmpty {
-        prs = question
-      } else if matches(mergeVerb, text) {
-        prs = known(named, in: text)
-      } else {
-        prs = question.filter { q in
-          named.contains { r in (r.repository ?? repo).map { q.same(repo: $0, number: r.number) } ?? false }
+      let prs = named.isEmpty ? known(refs(in: question), in: question + "\n" + text) : known(named, in: text)
+      note(prs)
+      return declines(label) ? [] : prs
+    }
+    func check(_ decisions: inout [PendingDecision]) {
+      for d in decisions.indices {
+        let question = decisions[d].question
+        note(known(refs(in: question), in: question))
+        for o in decisions[d].options.indices
+        where !acting(decisions[d].options[o].label, nil, question: question).isEmpty {
+          decisions[d].options[o].recommended = false
         }
       }
-      note(prs)
-      return matches(negation, label) ? [] : prs
     }
-    func note(_ prs: [KnownPR]) {
-      for pr in prs where !blocked.contains(where: { $0.same(repo: pr.repo, number: pr.number) }) { blocked.append(pr) }
-    }
-    let titlePRs = asked(item.title)
+    note(known(refs(in: item.title), in: item.title))
     for i in item.options.indices {
       let option = item.options[i]
-      var prs = acting(option.label, option.message, question: titlePRs)
+      var prs = acting(option.label, option.message, question: item.title)
       if option.action == .merge, let own, !own.blockers.isEmpty,
         !prs.contains(where: { $0.same(repo: own.repo, number: own.number) })
       {
@@ -106,18 +104,31 @@ public enum PRCrossCheck {
       item.options[i].recommended = false
       item.options[i].caution = prs.map { title($0, repo: repo) }.joined(separator: "; ")
     }
-    for d in item.decisions.indices {
-      let question = asked(item.decisions[d].question)
-      for o in item.decisions[d].options.indices
-      where !acting(item.decisions[d].options[o].label, nil, question: question).isEmpty {
-        item.decisions[d].options[o].recommended = false
-      }
-    }
+    check(&item.decisions)
+    if list != nil { check(&list!.decisions) }
     item.callouts += blocked.map { pr in
       var body = "GitHub showed this at Switchboard's last check. It can differ from what the reply says."
       if let owner = pr.owner { body += " It is \(owner)'s PR." }
       return Callout(kind: .warning, title: title(pr, repo: repo), body: body)
     }
+  }
+
+  /// `apply` for an item without a stored decision list.
+  public static func apply(
+    to item: inout TriageItem, repo: String?, own: KnownPR?, lookup: (_ repo: String, _ number: Int) -> KnownPR?
+  ) {
+    var list: DecisionList?
+    apply(to: &item, list: &list, repo: repo, own: own, lookup: lookup)
+  }
+
+  /// Whether the label says no before it asks to merge, as in "No" or "Don't merge #5", or puts the merge off, as in
+  /// "Merge #5 later". A no after the merge verb, as in "Merge #5, it has no conflicts", does not count.
+  static func declines(_ label: String) -> Bool {
+    if matches(deferral, label) { return true }
+    let range = NSRange(label.startIndex..., in: label)
+    guard let no = negation.firstMatch(in: label, range: range) else { return false }
+    guard let verb = mergeVerb.firstMatch(in: label, range: range) else { return true }
+    return no.range.location < verb.range.location
   }
 
   /// "#144914: review required, conflicts with master", with owner/name when the PR is in another repo.

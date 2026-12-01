@@ -203,13 +203,47 @@ private func mergeDecision(_ question: String, options: [PendingDecision.Option]
     #expect(result.options[1] == no)
   }
 
-  @Test func anOptionThatNamesOnlyTheTitlesPRWithoutAVerbTakesTheTitlesMerge() {
-    let item = crossItem(title: "Enqueue #144914?", options: [choice("Yes, go ahead with #144914")])
+  /// An option that names a PR acts only by its own merge verb, so a repair under a merge title keeps its star.
+  @Test func anOptionThatNamesTheTitlesPRWithoutAVerbKeepsItsRecommendation() {
+    let item = crossItem(title: "Merge #144914?", options: [choice("Fix the failing checks on #144914")])
+
+    let result = checked(item, others: [known()])
+
+    #expect(result.options[0].recommended == true)
+    #expect(result.options[0].caution == nil)
+    #expect(result.callouts.map(\.title) == [reviewAndConflictCaution])
+  }
+
+  @Test func anOptionThatAsksToMergeTakesThePRFromATitleWithoutAVerb() {
+    let item = crossItem(title: "Next step for #144914?", options: [choice("Enqueue it")])
 
     let result = checked(item, others: [known()])
 
     #expect(result.options[0].recommended == false)
     #expect(result.options[0].caution == reviewAndConflictCaution)
+  }
+
+  @Test func aNoAfterTheMergeVerbDoesNotKeepTheRecommendation() {
+    let item = crossItem(options: [choice("Merge #144914, it has no conflicts")])
+
+    let result = checked(item, others: [known()])
+
+    #expect(result.options[0].recommended == false)
+    #expect(result.options[0].caution == reviewAndConflictCaution)
+  }
+
+  @Test func theStoredDecisionListLosesTheRecommendationToo() {
+    let decision = mergeDecision(
+      "Enqueue #144914?", options: [PendingDecision.Option(label: "Yes", recommended: true), .init(label: "No")])
+    var item = crossItem(decisions: [decision])
+    var list: DecisionList? = DecisionList(decisions: [decision], ref: "stop:1")
+
+    PRCrossCheck.apply(to: &item, list: &list, repo: ownRepo, own: nil) { r, n in
+      known().same(repo: r, number: n) ? known() : nil
+    }
+
+    #expect(list?.decisions[0].options.map(\.recommended) == [false, false])
+    #expect(item.decisions[0].options.map(\.recommended) == [false, false])
   }
 
   @Test(arguments: ["Yes, enqueue #144914 and wait for it to land", "Yes, merge #144914, it has no conflicts"])
