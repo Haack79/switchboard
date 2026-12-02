@@ -103,11 +103,6 @@ public struct ReviewerSuggestion: Codable, Equatable, Sendable {
   /// A login, or `@copilot`, which gh takes for Copilot's review.
   public var login: String
   public var reason: String
-
-  public init(login: String, reason: String) {
-    self.login = login
-    self.reason = reason
-  }
 }
 
 /// The reviewers that the review card suggests and the reviewers that a

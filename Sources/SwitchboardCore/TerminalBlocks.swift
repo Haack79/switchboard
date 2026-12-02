@@ -6,11 +6,6 @@ public struct SourceBlock: Equatable, Sendable {
   public var kind: Kind
   /// What the copy button copies: a quote's Markdown without one level of `>`, or a code block's content.
   public var text: String
-
-  init(kind: Kind, text: String) {
-    self.kind = kind
-    self.text = text
-  }
 }
 
 /// A block quote or code block that Claude Code drew on the terminal screen.
@@ -19,12 +14,6 @@ public struct TerminalBlock: Equatable, Sendable {
   /// Visible rows, 0 being the top of the screen.
   public var rows: ClosedRange<Int>
   public var copyText: String
-
-  public init(kind: SourceBlock.Kind, rows: ClosedRange<Int>, copyText: String) {
-    self.kind = kind
-    self.rows = rows
-    self.copyText = copyText
-  }
 }
 
 /// The quotes and code blocks of a session's recent assistant messages, with the keys that matching compares.

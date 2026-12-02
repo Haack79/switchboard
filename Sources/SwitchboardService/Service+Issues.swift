@@ -63,7 +63,7 @@ extension Service {
       // The Issues view sends it as it opens. Presets edited in config.json then show without a restart.
       reloadIssueSettings()
       // A refresh waits for a running poll. The reply includes that poll's issues. A recent poll needs no refresh.
-      let age = Int64(args["maxAgeSeconds"]?.int ?? 0) * 1000
+      let age = Self.maxAgeMs(args)
       if GitHub.elapsed(since: queue.sync(execute: { issueCache.polledAt }), age, now: nowMs()) {
         github?.refreshIssues(olderThan: age)
       }
@@ -111,18 +111,12 @@ extension Service {
 
   func loadIssueCache() {
     guard let text = try? String(contentsOfFile: home.issues, encoding: .utf8) else { return }
-    do {
-      issueCache = try JSONCoding.decode(IssueCache.self, from: text)
-    } catch {
-      logLine("ignoring \(home.issues): \(error)")
-    }
+    logFailure("ignoring \(home.issues)") { issueCache = try JSONCoding.decode(IssueCache.self, from: text) }
   }
 
   func saveIssueCache() {
-    do {
+    logFailure("can't save \(home.issues)") {
       try (JSONCoding.encode(issueCache) + "\n").write(toFile: home.issues, atomically: true, encoding: .utf8)
-    } catch {
-      logLine("can't save \(home.issues): \(error)")
     }
   }
 

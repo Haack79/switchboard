@@ -42,12 +42,8 @@ public enum KnownRepos {
     for s in sessions where s.group == group && s.kind == .work {
       if let checkout = s.checkout { counts[checkout, default: 0] += 1 }
     }
-    var best: (repo: KnownRepo, count: Int)?
-    for repo in known {
-      let count = counts[repo.path, default: 0]
-      if count > (best?.count ?? 0) { best = (repo, count) }
-    }
-    return best?.repo ?? known.first
+    // `max(by:)` keeps the first of equal elements.
+    return known.max { counts[$0.path, default: 0] < counts[$1.path, default: 0] }
   }
 
   /// The group that Start from an issue in `repository` (owner/name) selects: the one that holds the most work

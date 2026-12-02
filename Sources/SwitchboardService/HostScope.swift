@@ -103,7 +103,7 @@ enum HostScope {
       "slash-commands", "removed-ls", "manager-pin", "manager-model", "operator-model", "operator-judge",
       "item-context", "manager-mcp-request", "operator",
       "operator-report", "operator-reports", "wait-approve", "wait-check", "quick-ask", "ref-details", "pause",
-      "snooze", "unsnooze",
+      "pause-reminder", "pause-keep-waiting", "snooze", "unsnooze",
       "highlight",
       "schedule",
       "schedules", "remove-schedule", "pause-schedule", "edit-schedule", "run-schedule", "schedule-log",
@@ -126,6 +126,8 @@ enum HostScope {
       "draft-post", "draft-check", "issues",
       "issues-refresh", "issues-start", "issues-clone", "issues-source-add", "issues-source-rm", "issues-settings",
       "issues-dismiss", "link-open",
+      // They read the PostHog key from this Mac's Keychain, and selfdriving-run starts a cloud task.
+      "selfdriving", "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-settings",
     ] {
       refused[op] = actsHere
     }

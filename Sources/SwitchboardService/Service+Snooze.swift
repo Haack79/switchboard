@@ -36,10 +36,9 @@ extension Service {
       throw APIError("for takes a duration such as 30m, 2h, or 1d, not \(duration)")
     }
     guard let text = until ?? duration else { return now + Snooze.defaultMs }
-    guard let time = Wait.parseTime(text, now: now) else { throw APIError("can't read the time \(text)") }
-    guard time > now else { throw APIError("\(text) has passed") }
-    // The event stores the time as a JSON number. A JSON number is a Double, which holds every integer only up to 2^53.
-    guard time <= 1 << 53 else { throw APIError("\(text) is too far away") }
+    guard let time = try Wait.parseFutureTime(text, now: now, name: text) else {
+      throw APIError("can't read the time \(text)")
+    }
     return time
   }
 }

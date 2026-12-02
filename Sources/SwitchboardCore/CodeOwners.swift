@@ -145,21 +145,12 @@ public enum CodeOwnersConfig: Sendable {
 /// approves the group.
 public struct CodeOwnerRequirement: Codable, Equatable, Sendable {
   public var groups: [[String]]
-
-  public init(groups: [[String]]) {
-    self.groups = groups
-  }
 }
 
 /// One owner group and whether one of its owners approved the PR's head.
 public struct CodeOwnerGroup: Codable, Equatable, Sendable {
   public var owners: [String]
   public var approved: Bool
-
-  public init(owners: [String], approved: Bool) {
-    self.owners = owners
-    self.approved = approved
-  }
 }
 
 /// What a PR's tiles show about its code owner review.

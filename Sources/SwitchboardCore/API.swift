@@ -219,12 +219,6 @@ public struct ImportList: Codable, Equatable, Sendable {
   /// Every repo that has a session to import, whatever the repo filter, sorted.
   public var repos: [String]
 
-  public init(sessions: [ClaudeSession], hidden: Int, repos: [String]) {
-    self.sessions = sessions
-    self.hidden = hidden
-    self.repos = repos
-  }
-
   /// The list of the candidates that Switchboard doesn't have: the sessions in
   /// a linked worktree, or with `all` every one, and only those of the repo
   /// named exactly `repo` when it is set.
@@ -364,12 +358,12 @@ public final class Client: Sendable {
   }
 
   /// Sends one request and returns its result. When `cancel` is cancelled,
-  /// the call throws `CancellationError`, and sbd sees the connection close.
+  /// the call throws `CancellationError`, and sbd sees the connection close. A nil `timeout` waits 30 s.
   public func call(
-    _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 30, cancel: CallCancel? = nil
+    _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = nil, cancel: CallCancel? = nil
   ) throws -> JSON {
     if cancel?.isCancelled == true { throw CancellationError() }
-    let fd = try unreachable { try UnixSocket.connect(path: home.socket, timeout: timeout) }
+    let fd = try unreachable { try UnixSocket.connect(path: home.socket, timeout: timeout ?? 30) }
     cancel?.attach(fd)
     defer {
       cancel?.detach()
@@ -390,7 +384,7 @@ public final class Client: Sendable {
   }
 
   public func call<T: Decodable>(
-    _ op: String, _ args: [String: JSON] = [:], as type: T.Type, timeout: TimeInterval = 30
+    _ op: String, _ args: [String: JSON] = [:], as type: T.Type, timeout: TimeInterval? = nil
   )
     throws -> T
   {

@@ -57,6 +57,15 @@ extension SlackThreadRef {
     guard target.kind == .slack, let channel = target.channel, let thread = target.thread else { return nil }
     self.init(key: target.key, channel: channel, thread: thread)
   }
+
+  /// The Slack thread that a link names: the link as `ExternalLink.cleanURL` cleans it, its target, and its thread.
+  /// It returns nil for a link that names no Slack thread.
+  public static func link(_ text: String) -> (url: String, target: LinkTarget, ref: SlackThreadRef)? {
+    guard let url = try? ExternalLink.cleanURL(text), let target = LinkTarget.parse(url),
+      let ref = SlackThreadRef(target: target)
+    else { return nil }
+    return (url, target, ref)
+  }
 }
 
 /// Which Slack links sbd reads.

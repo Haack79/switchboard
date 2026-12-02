@@ -81,7 +81,7 @@ public struct PlanUpdateSettings: Codable, Equatable, Sendable {
 
 /// The model turn that rewrites the status cells of a plan's out-of-date
 /// rows, and the checks on what it returns.
-public enum PlanUpdates {
+public enum PlanUpdates: HeadlessPrompt {
   /// The least time between two batches of one plan.
   public static let batchMs: Int64 = 30 * 60_000
   /// The longest status cell that sbd writes.
@@ -124,7 +124,7 @@ public enum PlanUpdates {
     }.joined(separator: "\n\n")
   }
 
-  static var system: String { Prompts.text(.planUpdates) }
+  public static var system: String { Prompts.text(.planUpdates) }
 
   public static let schema: JSON = [
     "type": "object",
@@ -145,11 +145,6 @@ public enum PlanUpdates {
     "required": ["rows"],
     "additionalProperties": false,
   ]
-
-  /// The arguments of the `claude` command, after the program.
-  public static func arguments(model: String) -> [String] {
-    Headless.arguments(model: model, schema: schema, system: system)
-  }
 
   /// The out-of-date rows with a status cell, numbered from 1, between `<rows>` tags.
   public static func input(rows: [PlanRow]) -> String {
@@ -175,11 +170,6 @@ public enum PlanUpdates {
   public struct Answer: Codable, Equatable, Sendable {
     public var row: String
     public var status: String
-
-    public init(row: String, status: String) {
-      self.row = row
-      self.status = status
-    }
   }
 
   /// Reads the output of `claude -p --output-format json`.

@@ -1,7 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
+@testable import SwitchboardCore
 @testable import SwitchboardService
 
 /// A clock that only the test moves, in ms.

@@ -141,13 +141,14 @@ final class UsageReader: @unchecked Sendable {
   private func credentials(_ account: ClaudeAccount) throws -> (token: String, expiresAt: Int64?)? {
     var keychainFailure: String?
     if settings.keychain {
-      do {
-        let r = try runCommand(
-          "/usr/bin/security", ["find-generic-password", "-s", account.keychainService, "-w"],
-          timeout: 10)
-        if r.status == 0, let creds = Usage.credentials(from: Data(r.stdout.utf8)) { return creds }
-        keychainFailure = Self.keychainFailure(status: r.status, stderr: r.stderr)
-      } catch {
+      switch Keychain.genericPassword(service: account.keychainService).read {
+      case .found(let stdout):
+        if let creds = Usage.credentials(from: Data(stdout.utf8)) { return creds }
+      case .notFound:
+        break
+      case .failed(let reason, _):
+        keychainFailure = reason
+      case .cannotRun(let error):
         keychainFailure = "\(error)"
       }
     }
@@ -160,14 +161,10 @@ final class UsageReader: @unchecked Sendable {
     return nil
   }
 
-  /// The exit status of `security find-generic-password` when no item matches.
-  private static let keychainItemNotFound: Int32 = 44
-
   /// Why `security find-generic-password` failed, or nil when it succeeded or
   /// found no item. A missing item means the account is signed out.
   static func keychainFailure(status: Int32, stderr: String) -> String? {
-    guard status != 0, status != keychainItemNotFound else { return nil }
-    return "security exited with status \(status): \(stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+    Keychain.failure(status: status, stderr: stderr)
   }
 
   /// claude refreshes an expired token when `claude mcp get` looks up the

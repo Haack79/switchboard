@@ -23,21 +23,13 @@ protocol PRChangeProvider: AnyObject {
   /// The kinds of change that the provider reports.
   var signals: ChangeSignals { get }
   /// Starts the provider. It calls `sink` from any queue.
-  func start(sink: PRChangeSink)
+  func start(sink: PRChangeHub.Sink)
   /// The PRs that sbd wants signals for, most important first. The provider subscribes and unsubscribes to match. A
   /// provider that covers whole repos ignores the list or uses it as a filter.
   func setInterest(_ prs: [PRRef])
-  func stop()
   /// Tries again at once what made the provider unavailable, as `sb sources --recheck` asks.
   func recheck()
   var status: ProviderStatus { get }
-}
-
-/// Where a provider sends what it reports. Each method may be called from any queue.
-protocol PRChangeSink: AnyObject {
-  func signal(_ s: PRSignal)
-  func coverage(_ change: CoverageChange)
-  func availability(_ provider: String, _ a: Availability)
 }
 
 /// What the hub asks the GitHub poller to do. `GitHubPoller` conforms. Each method runs on the poller's queue.

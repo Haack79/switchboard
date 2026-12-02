@@ -95,12 +95,7 @@ enum DraftSelfTest {
   private static func escape(_ view: NSView) {
     guard let window = view.window else { return }
     for type in [NSEvent.EventType.keyDown, .keyUp] {
-      guard
-        let event = NSEvent.keyEvent(
-          with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-          isARepeat: false, keyCode: 53)
-      else { continue }
+      guard let event = NSEvent.key(type, "\u{1b}", code: 53, in: window) else { continue }
       window.sendEvent(event)
     }
   }

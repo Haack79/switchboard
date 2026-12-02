@@ -3,6 +3,10 @@ import Foundation
 extension GitHub {
   static let notFound = "NOT_FOUND"
 
+  /// The most verdicts that the status query reads. GitHub gives no total, so
+  /// a full page can leave out a reviewer's verdict.
+  static let verdictsRead = 20
+
   public static let statusQuery = """
     query Status($ids: [ID!]!) {
       rateLimit { cost }
@@ -20,7 +24,7 @@ extension GitHub {
               requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug combinedSlug } }
             }
           }
-          latestOpinionatedReviews(first: 20) { nodes { author { __typename login } state submittedAt commit { oid } } }
+          latestOpinionatedReviews(first: \(verdictsRead)) { nodes { author { __typename login } state submittedAt commit { oid } } }
           reviews(last: 20) { nodes { author { __typename login } state submittedAt } }
           commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state } } } }
           firstComments: comments(first: 5) { nodes { ...comment } }

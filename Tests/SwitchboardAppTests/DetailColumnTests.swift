@@ -88,6 +88,7 @@ enum DetailColumnShape: String, CaseIterable, Sendable, CustomTestStringConverti
     case .docket:
       model = appliedModel(Self.plain + [docketSession("d1")])
     }
+    model.apply(selfDrivingList: selfDrivingListFixture())
     model.mainView = view
 
     switch self {
@@ -175,12 +176,12 @@ enum DetailColumnShape: String, CaseIterable, Sendable, CustomTestStringConverti
   }
 }
 
-/// `DetailColumn.isListDetail` holds only for the Inbox, the Issues view, and the Loops view.
+/// `DetailColumn.isListDetail` holds only for the Inbox, the Issues view, the Loops view, and the Self-driving view.
 @MainActor
 @Suite struct DetailColumnListDetail {
   @Test(arguments: MainView.allCases)
   func holdsForTheMainViewsWithAList(_ view: MainView) {
-    #expect(DetailColumn.main(view).isListDetail == [.inbox, .issues, .loops].contains(view))
+    #expect(DetailColumn.main(view).isListDetail == [.inbox, .issues, .loops, .selfDriving].contains(view))
   }
 
   @Test func neverHoldsForASessionOrTheMultiSelectionPane() {

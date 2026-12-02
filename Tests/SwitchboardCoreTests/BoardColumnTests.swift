@@ -36,6 +36,16 @@ private func changesRequestedPR(_ logins: [String] = ["alex"]) -> PullRequest {
     checks: "SUCCESS", reviewDecisionRead: true)
 }
 
+/// A PR on which `logins` requested changes and that asks `requests` for a review.
+private func rerequestedPR(_ logins: [String] = ["alex"], requests: [String]? = ["alex"]) -> PullRequest {
+  pr(changesRequestedPR(logins)) { $0.reviewRequests = requests }
+}
+
+/// Approvals by `count` reviewers whose logins differ from every other test login.
+private func approvals(_ count: Int) -> [Review] {
+  (0..<count).map { sampleVerdict("approver\($0)", "APPROVED") }
+}
+
 /// A PR in Trunk's queue in `queue`, as `trunk merge status` reads it when `label` and `text` are set.
 private func trunkPR(_ queue: TrunkQueueState, label: String? = nil, text: String? = nil) -> PullRequest {
   pr(approvedPR(queue: queue)) {
@@ -86,8 +96,7 @@ private func shownPlace(_ events: [Event], waits: [Wait] = []) -> BoardPlacement
   let f = facts(events)
   let v = Attention.shown(
     Attention.evaluate(s, f, now: 100), f, now: 100, acknowledgedMs: RecheckSettings().acknowledgedMs)
-  return BoardColumn.place(
-    state: v.state, setAside: v.setAside, stateSince: 50, waits: waits, facts: f, created: 0)
+  return BoardColumn.place(state: v.state, setAside: v.setAside, stateSince: 50, waits: waits, facts: f, created: 0)
 }
 
 /// The `ack` event at `t` for the Inbox item in `state` that a session shows after `events`.
@@ -415,6 +424,65 @@ extension BoardColumnTests {
     ])
     func prThatGitHubDoesNotAskToReviewOrThatCannotBeReviewedIsWaiting(_ label: String, _ pr: PullRequest) throws {
       #expect(try place(.waiting, pr: pr).column == .waiting)
+    }
+
+    @Test(
+      arguments: idleStates,
+      [
+        ("the requester", rerequestedPR()),
+        ("the requester and a team", rerequestedPR(requests: ["team-managed-warehouse", "alex"])),
+        ("the requester in another case", rerequestedPR(requests: ["Alex"])),
+        ("both requesters", rerequestedPR(["alex", "bob"], requests: ["bob", "alex"])),
+        (
+          "the head requester, beside a request on an older commit",
+          pr(rerequestedPR()) { $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "head0")) }
+        ),
+        ("the requester, with no review decision", pr(rerequestedPR()) { $0.reviewDecision = nil }),
+        ("the requester, with an approving decision", pr(rerequestedPR()) { $0.reviewDecision = .approved }),
+        (
+          "the requester, beside approvals one short of a full page",
+          pr(rerequestedPR()) { $0.verdicts += approvals(GitHub.verdictsRead - 2) }
+        ),
+      ] as [(String, PullRequest)])
+    func changeRequestWhoseRequestersAreAskedAgainIsInReview(_ state: AttentionState, _ c: (String, PullRequest)) throws
+    {
+      #expect(try place(state, pr: c.1).column == .inReview, "\(c.0)")
+    }
+
+    @Test(arguments: [
+      ("nobody asked", rerequestedPR(requests: [])),
+      ("only a team asked", rerequestedPR(requests: ["team-managed-warehouse"])),
+      ("someone else asked", rerequestedPR(requests: ["alice"])),
+      ("one of two requesters asked", rerequestedPR(["alex", "bob"], requests: ["alex"])),
+      (
+        "only the requester on an older commit asked",
+        pr(rerequestedPR(requests: ["bob"])) {
+          $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "head0"))
+        }
+      ),
+      ("the review requests not read", rerequestedPR(requests: nil)),
+      (
+        "a full page of verdicts, which can leave out a requester",
+        pr(rerequestedPR()) { $0.verdicts += approvals(GitHub.verdictsRead - 1) }
+      ),
+      ("asked again, but checks failed", pr(rerequestedPR()) { $0.checks = "FAILURE" }),
+      ("asked again, but conflicts with its base", pr(rerequestedPR()) { $0.mergeable = .conflicting }),
+      ("asked again, but a draft", pr(rerequestedPR()) { $0.draft = true }),
+      (
+        "a decision that requests changes no verdict names",
+        pr(rerequestedPR()) { $0.verdicts = [] }
+      ),
+    ])
+    func changeRequestThatIsNotAskedAgainOrCannotBeReviewedIsWaiting(_ label: String, _ pr: PullRequest) throws {
+      #expect(try place(.waiting, pr: pr).column == .waiting)
+    }
+
+    @Test func workingSessionWithARerequestedPRIsInProgress() throws {
+      #expect(try place(.working, pr: rerequestedPR()).column == .inProgress)
+    }
+
+    @Test func rerequestedLineNamesTheRequester() throws {
+      #expect(try place(.waiting, pr: rerequestedPR()).line == "waits on alex")
     }
 
     /// Kanban decision 6: someone was asked to read it.
@@ -991,6 +1059,17 @@ extension BoardColumnTests {
       #expect(try back(after: leftApproved + [(30, approvedPR(headSha: "head2"))]) == nil)
     }
 
+    /// alex requested changes at t=20. The author asked alex again at t=30.
+    @Test func changeRequestNoteClearsWhenTheAuthorAsksTheRequesterAgain() throws {
+      let events = try prEvents([(10, awaitingReviewPR()), (20, rerequestedPR(requests: [])), (30, rerequestedPR())])
+
+      let placement = place(.waiting, events: events)
+
+      #expect(placement.column == .inReview)
+      #expect(placement.since == 30)
+      #expect(placement.back == nil)
+    }
+
     @Test func noteClearsWhenThePRPassesTheColumnItLeft() throws {
       #expect(try back(after: leftApproved + [(30, approvedPR(headSha: "head2", queue: .testing))]) == nil)
     }
@@ -1296,7 +1375,40 @@ extension BoardColumnTests {
 private func pausedPlace(_ pause: Pause, pr: PullRequest? = nil, waits: [Wait] = []) throws -> BoardPlacement {
   let events = try pr.map { [try prEvent(10, $0)] } ?? []
   return BoardColumn.place(
-    state: .waiting, stateSince: pause.since, waits: waits, facts: facts(events), created: 0, pause: pause)
+    state: .waiting, stateSince: pause.since, waits: waits, facts: facts(events), created: 0, pause: pause,
+    pauseDue: pause.due(now: pause.since))
+}
+
+/// The placement of a paused session at `now`, from the verdict that sbd gives it then, as `Service` places it.
+private func pausedPlace(_ pause: Pause, now: Int64) -> (placement: BoardPlacement, verdict: Verdict) {
+  let f = facts([])
+  let v = Attention.evaluate(pausedSession(pause), f, now: now)
+  let p = BoardColumn.place(
+    state: v.state, stateSince: pause.since, waits: [], facts: f, created: 0, pause: pause, pauseDue: v.pauseDue)
+  return (p, v)
+}
+
+/// The pauses with a reminder whose Board card must show the verdict's line.
+enum ReminderCardShape: String, CaseIterable, Sendable {
+  case byYou, byTheManager, withACondition, withoutAnInterval, byTheManagerWithAConditionAndNoInterval
+
+  static let remindAt: Int64 = 50_000_000
+
+  var byYou: Bool { self == .byYou || self == .withACondition || self == .withoutAnInterval }
+
+  var pause: Pause {
+    let merge = Wait(id: "w9", kind: .merge, pr: Wait.PullRequest(number: 123), created: 0)
+    let fiveDays = 5 * Attention.dayMs
+    switch self {
+    case .byYou: return pauseOf(reason: "waiting on the deploy", remindAt: Self.remindAt, remindAfter: fiveDays)
+    case .byTheManager:
+      return pauseOf(by: .claude, from: managerPauser, remindAt: Self.remindAt, remindAfter: fiveDays)
+    case .withACondition: return pauseOf(until: merge, remindAt: Self.remindAt, remindAfter: fiveDays)
+    case .withoutAnInterval: return pauseOf(reason: "waiting on the deploy", remindAt: Self.remindAt)
+    case .byTheManagerWithAConditionAndNoInterval:
+      return pauseOf(by: .claude, from: managerPauser, until: merge, remindAt: Self.remindAt)
+    }
+  }
 }
 
 extension BoardColumnTests {
@@ -1346,6 +1458,37 @@ extension BoardColumnTests {
     ])
     func aPRColumnStillWins(_ label: String, _ pr: PullRequest, _ column: BoardColumn) throws {
       #expect(try pausedPlace(pauseOf(), pr: pr).column == column, "\(label)")
+    }
+
+    /// The card takes the verdict's `pauseDue`, so their lines agree before and after the reminder.
+    @Test(arguments: ReminderCardShape.allCases, [-1, 0, Attention.dayMs] as [Int64])
+    func theCardLineIsTheVerdictReason(_ shape: ReminderCardShape, _ offset: Int64) {
+      let (p, v) = pausedPlace(shape.pause, now: ReminderCardShape.remindAt + offset)
+
+      #expect(p.line == v.reason)
+    }
+
+    @Test(arguments: ReminderCardShape.allCases, [0, Attention.dayMs] as [Int64])
+    func aDueReminderIsInWaitingAndHeldByYou(_ shape: ReminderCardShape, _ offset: Int64) {
+      let (p, v) = pausedPlace(shape.pause, now: ReminderCardShape.remindAt + offset)
+
+      #expect(v.state == .needsYou)
+      #expect(p.column == .waiting)
+      #expect(p.holder == .you)
+    }
+
+    @Test(arguments: ReminderCardShape.allCases)
+    func beforeTheReminderTheCardIsHeldByWhoPaused(_ shape: ReminderCardShape) {
+      let (p, v) = pausedPlace(shape.pause, now: ReminderCardShape.remindAt - 1)
+
+      #expect(v.state == .waiting)
+      #expect(p.holder == (shape.byYou ? .you : .session))
+    }
+
+    @Test func aDueReminderCardShowsTheReminderLine() {
+      let (p, _) = pausedPlace(ReminderCardShape.byYou.pause, now: ReminderCardShape.remindAt)
+
+      #expect(p.line == "Reminder: still paused after 5d: paused by you: waiting on the deploy")
     }
   }
 }
@@ -1636,8 +1779,9 @@ extension BoardColumnTests {
 
 extension BoardColumnTests {
   /// `Attention.openPR` asks the user to address a change request exactly when the Board holds the card for
-  /// it, and both name the same requesters. Each path runs for real on the same PR and is checked against
-  /// the case's holders, so the two agree.
+  /// it, and both name the same requesters. The exception is a PR that asks each head requester to review
+  /// again: the Board puts it In review, and `openPR` still asks. Each path runs for real on the same PR and
+  /// is checked against the case's holders, so the two agree.
   @Suite struct ChangeRequestHoldParity {
     private func openPRReason(_ pr: PullRequest) throws -> String? {
       Attention.openPR(facts([try prEvent(10, pr)]))?.reason
@@ -1668,6 +1812,13 @@ extension BoardColumnTests {
       } else {
         #expect(p.column == .inReview, "\(p)")
       }
+    }
+
+    @Test func aPRWhoseRequestersAreAskedAgainIsInReviewWhileOpenPRStillAsks() throws {
+      let pr = rerequestedPR()
+
+      #expect(try place(.waiting, pr: pr).column == .inReview)
+      #expect(try openPRReason(pr)?.hasPrefix("address") == true)
     }
 
     /// Guards against a table in which every case lands on the same side.

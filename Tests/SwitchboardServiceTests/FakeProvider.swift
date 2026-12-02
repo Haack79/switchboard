@@ -16,7 +16,7 @@ final class FakeProvider: PRChangeProvider {
 
   let id: String
   let signals: ChangeSignals
-  private(set) var sink: (any PRChangeSink)?
+  private(set) var sink: PRChangeHub.Sink?
   private(set) var starts = 0
   /// How many times `recheck()` ran.
   private(set) var rechecks = 0
@@ -34,14 +34,12 @@ final class FakeProvider: PRChangeProvider {
   /// The last interest list that the hub gave the provider, or nil before the first one.
   var interest: [PRRef]? { interests.last }
 
-  func start(sink: any PRChangeSink) {
+  func start(sink: PRChangeHub.Sink) {
     self.sink = sink
     starts += 1
   }
 
   func setInterest(_ prs: [PRRef]) { interests.append(prs) }
-
-  func stop() {}
 
   func recheck() { rechecks += 1 }
 
@@ -62,6 +60,6 @@ final class FakeProvider: PRChangeProvider {
   /// Sets the availability that `status` shows and reports it through the sink.
   func report(_ a: Availability) {
     availability = a
-    sink?.availability(id, a)
+    sink?.availability(a)
   }
 }

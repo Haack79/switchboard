@@ -42,7 +42,7 @@ struct ReviewerPicker: View {
         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).lineLimit(4)
       } else if let suggestions {
         ForEach(suggestions, id: \.login) { s in
-          Toggle(isOn: checked(s.login)) {
+          Toggle(isOn: $picked.contains(s.login)) {
             VStack(alignment: .leading, spacing: 1) {
               Text(s.login).fontWeight(.medium)
               Text(s.reason).font(.caption).foregroundStyle(.secondary)
@@ -85,14 +85,6 @@ struct ReviewerPicker: View {
         AccessibilityNotification.Announcement("Can't read the suggested reviewers: \(error)").post()
       }
     }
-  }
-
-  private func checked(_ login: String) -> Binding<Bool> {
-    Binding(
-      get: { picked.contains(login) },
-      set: { on in
-        if on { picked.insert(login) } else { picked.remove(login) }
-      })
   }
 
   /// The picked reviewers, in the order that the suggestions list them.

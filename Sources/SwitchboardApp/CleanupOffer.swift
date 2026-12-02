@@ -35,16 +35,13 @@ struct CleanupButton: View {
   let session: SessionSummary
 
   var body: some View {
-    Button {
+    CardIconButton(
+      systemImage: "sparkles", label: "Clean up \(session.name): delete its worktree and local branch",
+      help: "Clean up: delete the worktree and the local branch, and keep the session in Done…",
+      disabled: model.cleaningUp.contains(session.id)
+    ) {
       model.confirmingCleanup = session.id
-    } label: {
-      Image(systemName: "sparkles")
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(.secondary)
-    .disabled(model.cleaningUp.contains(session.id))
-    .accessibilityLabel("Clean up \(session.name): delete its worktree and local branch")
-    .help("Clean up: delete the worktree and the local branch, and keep the session in Done…")
   }
 }
 

@@ -208,15 +208,6 @@ public struct DecisionExchange: Codable, Equatable, Sendable {
   public var error: String?
   /// True until the reply or an error arrives.
   public var pending: Bool
-
-  public init(askId: String, number: Int, text: String, reply: String? = nil, error: String? = nil, pending: Bool) {
-    self.askId = askId
-    self.number = number
-    self.text = text
-    self.reply = reply
-    self.error = error
-    self.pending = pending
-  }
 }
 
 /// The turn that a question about a decision starts: the turn of the next prompt that is the message sbd sent

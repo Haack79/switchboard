@@ -44,14 +44,6 @@ public struct UsageLimit: Codable, Equatable, Sendable {
   public func isSpent(limit: Double = 100, now: Int64 = nowMs()) -> Bool {
     percent >= limit && (resetsAt ?? .max) > now
   }
-
-  public init(kind: String, label: String, percent: Double, resetsAt: Int64? = nil, severity: String? = nil) {
-    self.kind = kind
-    self.label = label
-    self.percent = percent
-    self.resetsAt = resetsAt
-    self.severity = severity
-  }
 }
 
 /// The last reading of one account's usage.

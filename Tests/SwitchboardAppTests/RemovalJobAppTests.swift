@@ -1,8 +1,8 @@
 import AppKit
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// A session in `state` with a removal in the state `removal`, or with no removal when `removal` is nil.
 func removalSession(_ id: String, _ removal: Removal.State?, state: AttentionState = .needsYou) -> SessionSummary {

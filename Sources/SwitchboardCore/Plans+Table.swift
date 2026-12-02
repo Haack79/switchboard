@@ -151,7 +151,7 @@ extension Plans {
     guard line.hasPrefix("|") else { return false }
     let cells = line.split(separator: "|", omittingEmptySubsequences: true).map(String.init)
     return !cells.isEmpty
-      && cells.allSatisfy { separatorCell.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+      && cells.allSatisfy { separatorCell.hasMatch($0) }
   }
 
   /// The row that `ref` names: by its whole text, else by its `#` cell, else

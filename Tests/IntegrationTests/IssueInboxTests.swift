@@ -467,6 +467,16 @@ private final class Inbox {
     #expect(inbox.github.requests.filter { $0.kind == "issues" }.count == before)
   }
 
+  /// A client can send any whole number, and one this far from 0 would overflow when sbd turns it into ms.
+  @Test(arguments: [1e17, -1e17])
+  func aRefreshWithAnAgeFarFromZeroAnswers(_ seconds: Double) throws {
+    let inbox = try Inbox()
+
+    let list = try inbox.sbd.client.call("issues-refresh", ["maxAgeSeconds": .number(seconds)], as: IssueList.self)
+
+    #expect(list.issues.isEmpty)
+  }
+
   @Test func repoSourceReadsOnlyTheIssuesWithItsLabel() throws {
     let inbox = try Inbox()
     for issue in fourBuckets { inbox.github.put(issue) }

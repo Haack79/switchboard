@@ -40,12 +40,6 @@ public struct PlanTable: Codable, Equatable, Sendable {
   public var last: String
   /// The largest number in the `#` column, or nil when it has none.
   public var lastNumber: Int?
-
-  public init(header: [String], last: String, lastNumber: Int? = nil) {
-    self.header = header
-    self.last = last
-    self.lastNumber = lastNumber
-  }
 }
 
 /// A table row of a plan that links at least one PR, or that links none and
@@ -59,13 +53,6 @@ public struct PlanRow: Codable, Equatable, Sendable {
     public var seen: PlanStage?
     /// The PR's stage at sbd's last read.
     public var now: PlanStage?
-
-    public init(repo: String, number: Int, seen: PlanStage? = nil, now: PlanStage? = nil) {
-      self.repo = repo
-      self.number = number
-      self.seen = seen
-      self.now = now
-    }
 
     public var link: PlanLink { PlanLink(repo: repo, number: number) }
 

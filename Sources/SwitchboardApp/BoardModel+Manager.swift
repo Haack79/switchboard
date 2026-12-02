@@ -34,18 +34,17 @@ extension BoardModel {
   /// `resolve` names its open to-dos. The user saw both lists in the confirmation. sbd refuses the end when the
   /// conversation holds an id that they do not name. The refusal shows in the error banner.
   func endConversation(_ s: SessionSummary, new: Bool, drop: [String], resolve: [String] = []) {
-    guard deleting.insert(s.id).inserted else { return }
     var args: [String: JSON] = ["session": .string(s.id), "drop": .array(drop.map(JSON.string))]
     if new { args["new"] = true }
-    perform(
-      "manager-end", Self.resolving(args, resolve),
+    performOnce(
+      s.id, in: \.deleting, "manager-end", Self.resolving(args, resolve),
       then: { value in
         if let id = value["started"]?["id"]?.string {
           self.selectUnlisted(id)
         } else {
           self.deselect([s.id])
         }
-      }, finally: { self.deleting.remove(s.id) })
+      })
   }
 
   /// Hides the conversation's end hint until the hint's key changes, as when another spawned session reaches Done.

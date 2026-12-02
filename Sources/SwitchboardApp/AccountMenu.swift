@@ -165,8 +165,7 @@ private struct AccountList: View {
       Text(
         "A session that another session starts uses its parent's account. Choosing an account asks whether to move the sessions whose claude is stopped. A session whose group names an account stays on it."
       )
-      .font(.caption)
-      .foregroundStyle(.secondary)
+      .secondaryCaption()
       .fixedSize(horizontal: false, vertical: true)
     }
     .padding(12)

@@ -363,6 +363,19 @@ public struct PullRequest: Codable, Equatable, Sendable {
     verdicts.filter { $0.requestsChanges && $0.bot != true && !isOnHead($0) }.map(\.author).sorted()
   }
 
+  /// Whether the PR asks again for a review from each reviewer whose change
+  /// request is on the head commit. GitHub removes a reviewer from
+  /// `reviewRequests` when they submit a review. A requester in the list was
+  /// therefore asked after their newest review. False when no verdict on the
+  /// head commit requests changes or when the poll did not read the review
+  /// requests. False when the poll read a full page of verdicts, because the
+  /// page can leave out a requester who was not asked again.
+  var changeRequestersAskedAgain: Bool {
+    let requested = changesRequestedOnHead
+    guard !requested.isEmpty, verdicts.count < GitHub.verdictsRead, let asked = reviewRequests else { return false }
+    return requested.allSatisfy { r in asked.contains { Wait.sameLogin($0, r) } }
+  }
+
   /// The change requests that the author answered, or nil unless the PR
   /// author replied after each requester's newest review and the PR would be
   /// In review without its change requests on the head commit. A bot's change
@@ -449,11 +462,6 @@ public struct Rereview: Codable, Equatable, Sendable {
   public var reviewers: [String]
   /// The author's newest reply, in milliseconds since the epoch.
   public var repliedAt: Int64
-
-  public init(reviewers: [String], repliedAt: Int64) {
-    self.reviewers = reviewers
-    self.repliedAt = repliedAt
-  }
 }
 
 /// What `sb ls` and the GUI show of a session's PR. The app asks for every

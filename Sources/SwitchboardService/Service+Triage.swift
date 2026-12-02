@@ -271,12 +271,6 @@ extension Service {
     config.triage.account.flatMap { claudeAccount(folder: $0) }
   }
 
-  /// Starts each model call that `verdict` asks for: the turn's summary and the PR's merge brief.
-  func startSummaries(_ id: String, _ verdict: Verdict) {
-    summarizeTurn(id, verdict)
-    summarizeMerge(id, verdict)
-  }
-
   /// Starts the summary of the turn that just ended, when `verdict`, the
   /// session's current verdict, comes from the last reply and no card or
   /// rule decides it. The result is a `triage` event keyed by the Stop event.
@@ -290,7 +284,8 @@ extension Service {
     // guard above.
     entries[id]?.summaryAttempt = stop
     let triage = triageAccount(for: id)
-    if let skip = summarySkip(e.facts, account: triage.key) {
+    let skip = e.facts.sessionSummary != nil ? "the session wrote its card" : budgetSkip(e.facts, account: triage.key)
+    if let skip {
       record(id, "triage", ["stop": .number(Double(stop)), "skipped": .string(skip)])
       return
     }
@@ -363,12 +358,6 @@ extension Service {
         self.record(id, MergeBrief.event, .object(data))
       }
     }
-  }
-
-  /// Why the turn summary does not run: the session wrote its card, or the budget is spent.
-  private func summarySkip(_ facts: SessionFacts, account: String) -> String? {
-    if facts.sessionSummary != nil { return "the session wrote its card" }
-    return budgetSkip(facts, account: account)
   }
 
   /// Why a model call does not run: the account has no quota left, or the

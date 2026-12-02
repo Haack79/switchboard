@@ -37,7 +37,7 @@ enum ShortcutKind: Equatable {
 /// menu bar before the terminal's program, as long as `shouldSendCommandKeyToTerminal` stays nil.
 enum AppShortcut: CaseIterable, Identifiable {
   // Navigation
-  case showInbox, showBoard, showIssues, showLoops, filterSessions
+  case showInbox, showBoard, showIssues, showLoops, showSelfDriving, filterSessions
   case back, forward, showRecentPlaces, nextNeedingYou, nextSession, previousSession
   case searchSessions, quickAsk, focusList, keyboardShortcuts
   case listNext, listPrevious, listOpen
@@ -73,8 +73,9 @@ enum AppShortcut: CaseIterable, Identifiable {
 
   var area: ShortcutArea {
     switch self {
-    case .showInbox, .showBoard, .showIssues, .showLoops, .filterSessions, .back, .forward, .showRecentPlaces,
-      .nextNeedingYou, .nextSession, .previousSession, .searchSessions, .quickAsk, .focusList, .keyboardShortcuts,
+    case .showInbox, .showBoard, .showIssues, .showLoops, .showSelfDriving, .filterSessions, .back, .forward,
+      .showRecentPlaces, .nextNeedingYou, .nextSession, .previousSession, .searchSessions, .quickAsk, .focusList,
+      .keyboardShortcuts,
       .listNext, .listPrevious, .listOpen, .searchResultMove, .searchResultOpen, .searchClose:
       .navigation
     case .newSession, .newSessionInGroup, .newConversation, .importSessions, .openManager, .openOperatorTranscript,
@@ -98,6 +99,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .showBoard: "Show the Board"
     case .showIssues: "Show Issues"
     case .showLoops: "Show Loops"
+    case .showSelfDriving: "Show Self-driving"
     case .filterSessions: "Filter sessions by org or group"
     case .back: "Back"
     case .forward: "Forward"
@@ -164,6 +166,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .showBoard: ["Show Board"]
     case .showIssues: ["Show Issues"]
     case .showLoops: ["Show Loops"]
+    case .showSelfDriving: ["Show Self-driving"]
     case .filterSessions: ["Filter Sessions…"]
     case .back: ["Back"]
     case .forward: ["Forward"]
@@ -200,6 +203,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .showBoard: [Self.command("2")]
     case .showIssues: [Self.command("3")]
     case .showLoops: [Self.command("4")]
+    case .showSelfDriving: [Self.command("5")]
     case .filterSessions: [Self.command("o", .shift)]
     // An unshifted ⌘[ sends "[", so it can't match Previous Session's "{".
     case .back: [Self.command("[")]
@@ -274,10 +278,12 @@ enum AppShortcut: CaseIterable, Identifiable {
   /// alternate menu items, so Open Operator Transcript has no key there.
   func isAvailable(macOSMajor: Int) -> Bool { self != .openOperatorTranscript || macOSMajor >= 15 }
 
-  /// The entries that the app binds on this Mac, in list order.
-  static var available: [AppShortcut] {
+  /// The entries that the app binds on this Mac while it shows `views`, in list order. The View menu has no item
+  /// for a main view that the app hides, so that view's Show entry has no key.
+  static func available(showing views: [MainView]) -> [AppShortcut] {
     let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-    return allCases.filter { $0.isAvailable(macOSMajor: major) }
+    let hidden = Set(MainView.allCases.filter { !views.contains($0) }.map(\.shortcut))
+    return allCases.filter { $0.isAvailable(macOSMajor: major) && !hidden.contains($0) }
   }
 
   /// The key that a `.menu` or `.view` entry binds.

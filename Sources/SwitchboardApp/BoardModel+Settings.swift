@@ -17,7 +17,7 @@ enum LiveLimit: Equatable {
 
 /// A tab of the Settings window.
 enum SettingsTab: String, CaseIterable {
-  case general, issues, advanced
+  case general, issues, selfDriving, advanced
 }
 
 extension BoardModel {

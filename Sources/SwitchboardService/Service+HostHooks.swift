@@ -124,11 +124,7 @@ extension Service {
 
   /// Applies an event that no hook waits on. A failure is logged. The event stays in the host's spool.
   private func applyWaitingHostEvent(_ session: String, _ id: HostEventID, _ payload: JSON) {
-    do {
-      _ = try applyHostEvent(session, id, payload)
-    } catch {
-      logLine("can't record the hook event \(id) of \(session): \(error)")
-    }
+    logFailure("can't record the hook event \(id) of \(session)") { _ = try applyHostEvent(session, id, payload) }
   }
 
   private static func notAClaudeHook(_ host: String) -> APIError {
@@ -175,9 +171,7 @@ extension Service {
     // A recorded id may be forgotten only when a read of the host's spool showed that its line is gone. sbd
     // knows what the spool holds only for a host whose spool a reconcile of this sbd read.
     for (host, floor) in spoolFloors {
-      do { try store.pruneHostEvents(host: host, nowNs: clock, keeping: floor) } catch {
-        logLine("host \(host): \(error)")
-      }
+      logFailure("host \(host)") { try store.pruneHostEvents(host: host, nowNs: clock, keeping: floor) }
     }
   }
 }

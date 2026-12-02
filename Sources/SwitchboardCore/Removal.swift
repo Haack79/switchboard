@@ -206,13 +206,6 @@ public struct RemovalNotice: Codable, Equatable, Sendable {
   public var session: String
   public var name: String
   public var message: String
-
-  public init(id: Int64, session: String, name: String, message: String) {
-    self.id = id
-    self.session = session
-    self.name = name
-    self.message = message
-  }
 }
 
 /// What `rm-queue` returns: the sessions it queued, and those it skipped with the reason.

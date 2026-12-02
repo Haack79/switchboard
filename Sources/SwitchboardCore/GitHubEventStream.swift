@@ -5,14 +5,16 @@ public enum GitHubEventStream {
   /// The id of the source of PR changes that reads Event Streams.
   public static let provider = "github-events"
 
-  /// Every event type that GitHub sends for a PR, sorted as GitHub lists them. sbd subscribes to all of them, so a
+  /// Every event type that GitHub sends for a PR, sorted by name. sbd subscribes to all of them, so a
   /// PR has one subscription.
-  public static let eventTypes = [
-    "com.github.pull_request.check_suite.status.changed.v1",
-    "com.github.pull_request.head.changed.v1",
-    "com.github.pull_request.merge_conflict.v1",
-    "com.github.pull_request.review.submitted.v1",
-    "com.github.pull_request.state.changed.v1",
+  public static let eventTypes = kinds.keys.sorted()
+
+  static let kinds: [String: PRSignal.Kind] = [
+    "com.github.pull_request.check_suite.status.changed.v1": .checks,
+    "com.github.pull_request.head.changed.v1": .head,
+    "com.github.pull_request.merge_conflict.v1": .conflict,
+    "com.github.pull_request.review.submitted.v1": .review,
+    "com.github.pull_request.state.changed.v1": .state,
   ]
 
   /// The SSE event name of the last event of a stream.
@@ -41,15 +43,7 @@ public enum GitHubEventStream {
     }
     let type = json["type"]?.string ?? event.event ?? ""
     let conclusion = json["data"]?["conclusion"]?.string
-    let kind: PRSignal.Kind =
-      switch type {
-      case "com.github.pull_request.check_suite.status.changed.v1": .checks
-      case "com.github.pull_request.review.submitted.v1": .review
-      case "com.github.pull_request.state.changed.v1": .state
-      case "com.github.pull_request.head.changed.v1": .head
-      case "com.github.pull_request.merge_conflict.v1": .conflict
-      default: .other
-      }
+    let kind = kinds[type] ?? .other
     let id = json["id"]?.string ?? event.id ?? "\(type) \(json["time"]?.string ?? "")"
     return .signal(
       PRSignal(
@@ -58,11 +52,12 @@ public enum GitHubEventStream {
   }
 
   private static let whole = ISO8601DateFormatter()
+  private static let timestamp = #/(.+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)/#
 
   /// The time in ms of a timestamp such as 2026-11-24T22:52:19.563896417Z. GitHub sends nanoseconds, which
   /// `ISO8601DateFormatter` doesn't read, so the fraction is cut to ms.
   static func milliseconds(_ text: String) -> Int64? {
-    guard let match = text.wholeMatch(of: #/(.+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)/#),
+    guard let match = text.wholeMatch(of: timestamp),
       let date = whole.date(from: "\(match.1)\(match.3)")
     else { return nil }
     let fraction = match.2.map { String($0.prefix(3)).padding(toLength: 3, withPad: "0", startingAt: 0) } ?? "0"

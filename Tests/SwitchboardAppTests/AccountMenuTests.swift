@@ -1,9 +1,9 @@
 import AppKit
-import SwitchboardCore
 import Testing
 import os
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 @Suite struct AccountMenuText {
   let limits = [

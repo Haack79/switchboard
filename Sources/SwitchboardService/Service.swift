@@ -3,6 +3,24 @@ import Foundation
 import SwitchboardCore
 import os
 
+private func jobQueue(_ name: String, width: Int) -> OperationQueue {
+  let jobs = OperationQueue()
+  jobs.name = name
+  jobs.maxConcurrentOperationCount = width
+  return jobs
+}
+
+/// Runs `body` and logs "`what`: <the error>" when it throws. It returns whether `body` finished.
+@discardableResult func logFailure(_ what: @autoclosure () -> String, _ body: () throws -> Void) -> Bool {
+  do {
+    try body()
+    return true
+  } catch {
+    logLine("\(what()): \(error)")
+    return false
+  }
+}
+
 /// sbd's state and operations. Every change runs on `queue`, so requests,
 /// hooks, and the stop rule see one consistent state. Work that takes long,
 /// such as git, a process snapshot, or a paste, runs off that queue, because
@@ -93,6 +111,8 @@ public final class Service {
     /// queued resume message once that claude exits, even when it exited before its SessionStart. It stays set
     /// until a launch starts claude or the running claude reports SessionStart.
     var resumeLaunch: LaunchTrigger?
+    /// The judge of the session's Slack pause condition.
+    var slackJudge: SlackJudgeState?
     /// The user's "Run here anyway" for a work skill in a manager-kind session.
     var skillBypass: SkillBypass?
 
@@ -254,12 +274,7 @@ public final class Service {
   var hostSendTimeoutSeconds: Double = 30
   /// When sbd last pruned the recorded ids of the hosts' events.
   var hostEventsPruned: Int64 = 0
-  let triageJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.triage"
-    jobs.maxConcurrentOperationCount = 2
-    return jobs
-  }()
+  let triageJobs = jobQueue("sbd.triage", width: 2)
   /// The skills that each account's Manager conversations and operator can load, by account folder and name.
   var skillIndex: [String: [String: CatalogEntry]] = [:]
   /// The classifier's labels, as `Home.skillLabels` holds them.
@@ -277,29 +292,14 @@ public final class Service {
   /// The reason, account folder, and cache key of each `skill_unchecked` event that this run of sbd recorded.
   var skillUnchecked: Set<String> = []
   /// Runs the skill classifier, one run at a time, because a first scan can queue dozens.
-  let skillJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.skills"
-    jobs.maxConcurrentOperationCount = 1
-    return jobs
-  }()
+  let skillJobs = jobQueue("sbd.skills", width: 1)
   /// Runs the calls that name new sessions, apart from `triageJobs`, so names and turn summaries don't wait on each
   /// other.
-  let nameJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.session-names"
-    jobs.maxConcurrentOperationCount = 2
-    return jobs
-  }()
+  let nameJobs = jobQueue("sbd.session-names", width: 2)
   /// Runs the scans of the accounts' skill folders, one at a time.
   let skillScanQueue = DispatchQueue(label: "sbd.skill-scan")
   /// Runs the gh reads of draft reply targets.
-  let ghJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.gh"
-    jobs.maxConcurrentOperationCount = 2
-    return jobs
-  }()
+  let ghJobs = jobQueue("sbd.gh", width: 2)
   var mcp: [SharedServer] = []
   /// The ssh link of each remote host that has one, by host name.
   let hostLinks: [String: HostLink]
@@ -335,6 +335,7 @@ public final class Service {
   var remembered: [String: ClaudeSession] = [:]
   var github: GitHubPoller?
   var usageReader: UsageReader?
+  var selfDriving: SelfDrivingPoller?
   /// Why the Trunk poller couldn't read trunk, such as a missing login.
   var trunkProblem: String?
   /// The account that `sb account use` chose, or nil before the first use.
@@ -381,18 +382,13 @@ public final class Service {
   /// The plans whose update turn is running.
   var planUpdatesRunning: Set<String> = []
   /// Runs the update turns that the poller starts, one at a time.
-  let planJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.plans"
-    jobs.maxConcurrentOperationCount = 1
-    return jobs
-  }()
+  let planJobs = jobQueue("sbd.plans", width: 1)
   var docketPoll = DocketPoll()
   /// The stored Slack threads by `LinkTarget.key`.
   var slackThreads: [String: SlackThread] = [:]
   var slackPoll = SlackPollState()
-  /// Only `Service.slackQueue` touches it.
-  var slackAccounts: [String: SlackAccountState] = [:]
+  /// Slack calls read and write it from more than one thread. No call holds the lock while claude runs.
+  let slackAccounts = OSAllocatedUnfairLock(initialState: [String: SlackAccountState]())
   let keeper: SnapshotKeeper
 
   /// The panes and processes from one tmux and ps pass.
@@ -494,6 +490,7 @@ public final class Service {
     let reader = UsageReader(service: self, settings: config.usage)
     usageReader = reader
     quota = reader
+    selfDriving = SelfDrivingPoller(settings: config.selfDriving)
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
       loading = false
@@ -611,8 +608,10 @@ public final class Service {
       return .success(try mergeRequest(request.args))
     case "review":
       return .success(try reviewRequest(request.args))
-    case "draft-post", "draft-check":
-      return .success(try draftReplyRequest(request.op, request.args, caller: caller))
+    case "draft-post":
+      return .success(try postDraft(request.args, caller: caller))
+    case "draft-check":
+      return .success(try checkDraft(request.args))
     case "wait-approve":
       // The check reads the client's panes, so it takes a new snapshot.
       let fresh = buildSnapshot()
@@ -640,14 +639,25 @@ public final class Service {
           return try scheduleRequest(request.op, request.args, origin: origin, caller: caller)
         })
     case "wait", "clear-wait", "resolve-wait":
+      let wait = request.op == "wait" ? try? JSONCoding.convert(request.args, to: WaitRequest.self) : nil
+      // A reply wait's Slack read can take minutes, so it runs before the state queue block.
+      let probe = try probeSlackThread(for: request, wait: wait, clientGone: hookGone)
       // An action's check reads the client's panes, so it takes a new snapshot.
-      let arms =
-        request.op == "wait" && (try? JSONCoding.convert(request.args, to: WaitRequest.self))?.actionKind != nil
+      let arms = wait?.actionKind != nil
       let fresh = arms ? buildSnapshot() : nil
       return try .success(
         prepared(request, origin: origin) {
           install(fresh)
-          return try waitRequest(request.op, request.args, origin: origin, caller: caller)
+          if let probe { applySlackProbe(probe) }
+          return try waitRequest(request.op, request.args, origin: origin, caller: caller, probed: probe?.ref)
+        })
+    case "pause":
+      // A Slack condition's read can take minutes, so it runs before the state queue block.
+      let probe = try probeSlackThread(for: request, clientGone: hookGone)
+      return try .success(
+        prepared(request, origin: origin) {
+          if let probe { applySlackProbe(probe) }
+          return try pauseRequest(request.args, probed: probe?.ref)
         })
     // An advance runs a tick before the reply, so the stop rule sees the
     // new time. `tick` takes the state queue itself, so `clock` runs here
@@ -660,8 +670,17 @@ public final class Service {
         runRemovals()
       }
       return .success(now)
-    case "followup-add", "followup-ls", "followup-start", "followup-rm", "followup-import":
-      return .success(try followupRequest(request.op, request.args))
+    // The follow-up requests take the state queue themselves, because `add` and `start` run git first.
+    case "followup-add":
+      return .success(try JSON(encoding: addFollowup(request.args)))
+    case "followup-ls":
+      return .success(try JSON(encoding: queue.sync { summaries().filter(\.waitsToStart) }))
+    case "followup-start":
+      return .success(try JSON(encoding: startFollowup(request.args)))
+    case "followup-rm":
+      return .success(try removeFollowup(request.args))
+    case "followup-import":
+      return .success(try importFollowups(request.args))
     case "importable":
       let all = request.args["all"]?.bool ?? false
       return .success(try JSON(encoding: importList(all: all, repo: request.args["repo"]?.string)))
@@ -687,6 +706,9 @@ public final class Service {
       return .success(try JSON(encoding: planFollowup(request.args)))
     case "issues-refresh", "issues-start", "issues-clone":
       return .success(try issueWorkRequest(request.op, request.args))
+    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run":
+      // They wait on PostHog, so they run off the state queue.
+      return .success(try selfDrivingWorkRequest(request.op, request.args))
     case "poll":
       if request.args["stats"]?.bool == true { return .success(github?.usageReport() ?? [:]) }
       // A poll waits on GitHub, so it runs off the state queue.
@@ -846,8 +868,10 @@ public final class Service {
       return try sendRequest(args, by: Service.author(args))
     case "dependency-resolved":
       return try dependencyResolved(args)
-    case "pause":
-      return try pauseRequest(args)
+    case "pause-reminder":
+      return try pauseReminderRequest(args)
+    case "pause-keep-waiting":
+      return try pauseKeepWaitingRequest(args)
     case "resume":
       return try resumeRequest(args, origin: origin)
     case "done":
@@ -901,13 +925,20 @@ public final class Service {
     case "manager-hint":
       return try managerHint(args)
     case "manager-model":
-      return try managerModelRequest(args)
+      return try modelRequest(args, "manager", example: "sonnet", who: "the Manager", current: { managerModel }) {
+        managerModel = $0
+      }
     case "operator-model":
-      return try operatorModelRequest(args)
+      return try modelRequest(
+        args, "operator", example: "haiku", who: "the operator", current: { operatorSettings.model })
     case "auto-mode":
-      return try autoModeRequest(args)
+      return try onOffRequest(
+        args, "autoMode", \.defaultAutoMode, refusal: "auto mode is on or off", on: "new sessions start in auto mode",
+        off: "new sessions start without auto mode")
     case "open-shell":
-      return try openShellRequest(args)
+      return try onOffRequest(
+        args, "openShell", \.openShellByDefault, refusal: "open shell is on or off", on: "new sessions open a shell",
+        off: "new sessions open without a shell")
     case "auto-remove":
       return try autoRemoveRequest(args)
     case "rename":
@@ -967,7 +998,8 @@ public final class Service {
     case "activity-report":
       return try activityReport(args)
     case "activity-clear":
-      return try activityClear()
+      try store.clearActivity()
+      return try activityRequest([:])
     case "headless-usage":
       return try headlessUsage(args)
     case "activity-record":
@@ -990,6 +1022,8 @@ public final class Service {
       return try planRequest(op, args)
     case "issues", "issues-source-add", "issues-source-rm", "issues-settings", "issues-dismiss":
       return try issuesRequest(op, args)
+    case "selfdriving", "selfdriving-settings":
+      return try selfDrivingRequest(op, args)
     case "plan-proposals", "plan-reject":
       return try planProposalRequest(op, args)
     case "plan-artifact-reject", "plan-artifact-report":
@@ -1162,7 +1196,8 @@ public final class Service {
   /// each tick, and once at startup.
   func afterTrack(_ id: String, _ verdict: Verdict) {
     recordDoneSince(id, verdict)
-    startSummaries(id, verdict)
+    summarizeTurn(id, verdict)
+    summarizeMerge(id, verdict)
     resolveDraftTargets(id, verdict)
     clearHighlightOnDone(id, verdict)
   }
@@ -1794,7 +1829,8 @@ public final class Service {
       }
       if author == .you, id == operatorID() { extra["reports"] = .array(list) }
     }
-    let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+    let delivery = try deliver(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+      .delivery
     if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
@@ -1805,6 +1841,13 @@ public final class Service {
     return .object(reply)
   }
 
+  /// How `deliver` handled a message, and the `sent` event it stored.
+  struct SentMessage {
+    var delivery: Delivery
+    var sent: Event
+  }
+
+  /// Sends `text` to the session and returns how it handled the message and the `sent` event it stored.
   /// `by` is who wrote the message, which the `sent` event records. With `launchesWithPrompt` false, a stopped
   /// claude starts without a prompt and gets the message as a paste, which
   /// checks that the log still holds the `sent` event. It throws, and pastes
@@ -1813,23 +1856,6 @@ public final class Service {
   /// A paused session holds every message in its queue, with no launch and no paste, until the resume.
   /// `runHere` lets the message's work skill run in a manager-kind session, from the moment claude gets it.
   /// `extra` adds fields to the `sent` event.
-  func send(
-    _ id: String, _ text: String, by: MessageAuthor, launchesWithPrompt: Bool = true, trigger: LaunchTrigger,
-    from: String? = nil, runHere: Bool = false, extra: [String: JSON] = [:]
-  ) throws -> Delivery {
-    try deliver(
-      id, text, by: by, launchesWithPrompt: launchesWithPrompt, trigger: trigger, from: from, runHere: runHere,
-      extra: extra
-    ).delivery
-  }
-
-  /// How `deliver` handled a message, and the `sent` event it stored.
-  struct SentMessage {
-    var delivery: Delivery
-    var sent: Event
-  }
-
-  /// As `send`, but it also returns the message's `sent` event.
   func deliver(
     _ id: String, _ text: String, by: MessageAuthor, launchesWithPrompt: Bool = true, trigger: LaunchTrigger,
     from: String? = nil, runHere: Bool = false, extra: [String: JSON] = [:]
@@ -2436,7 +2462,12 @@ public final class Service {
     var released = ReleasedFiles(worktree: repo != nil)
     if let repo, let branch {
       do {
-        released.branch = try deleteBranch(repo, branch, pr: pr, inMain: supacode, at: site)
+        if supacode {
+          released.branch = try deleteBranchInMain(repo, branch, at: site)
+        } else {
+          try deleteMergedBranch(repo, branch, pr: pr, at: site)
+          released.branch = true
+        }
       } catch {
         released.keptBranch = (branch.name, error)
       }
@@ -2498,10 +2529,8 @@ public final class Service {
       }
       if let notice {
         logLine(notice)
-        do {
+        logFailure("can't record the removal notice for \(session.id)") {
           try store.addRemovalNotice(session: session.id, name: session.name, message: notice)
-        } catch {
-          logLine("can't record the removal notice for \(session.id): \(error)")
         }
       }
       terminals?.kill(paneName(session.id, .claude))
@@ -3133,6 +3162,9 @@ public final class Service {
     out.snoozedUntil = facts.snooze.flatMap { $0.isActive(at: now) ? $0.until : nil }
     out.snoozeNote = verdict.snoozeNote
     out.permissionMode = facts.permissionMode
+    if facts.userPromptSinceReply == true { out.replyAnswered = true }
+    if facts.jobs > 0 { out.backgroundJobs = facts.jobs }
+    if facts.subagentsRunning(now: now) { out.subagents = facts.subagents.count }
     out.pr?.mergeMethod = facts.mergeMethod
     if verdict.state == .readyToMerge, let since = facts.readyToMergeSince { out.since = since }
     if e.queuedSince != nil {
@@ -3155,13 +3187,14 @@ public final class Service {
     if s.pause != nil || !e.pending.isEmpty { out.heldMessages = e.pending.count }
     if let pause = s.pause {
       out.pause = pause
+      out.pauseDue = verdict.pauseDue
       // A replay tracks each event under the current session, so the tracked state can start before the pause.
       if !s.done { out.since = pause.since }
     }
     if s.kind == .work && s.docket == nil {
       out.board = BoardColumn.place(
         state: verdict.state, setAside: verdict.setAside, stateSince: out.since, waits: s.waits ?? [],
-        facts: facts, created: s.created, pause: s.pause)
+        facts: facts, created: s.created, pause: s.pause, pauseDue: verdict.pauseDue)
       if s.runsClaude { out.issues = Issues.shown(set: s.issue, pr: facts.pr, branch: e.branch) }
     }
     if s.kind.isUserConversation { addConversationFields(to: &out, e, facts) }
@@ -3228,6 +3261,12 @@ public final class Service {
       hooks[event] = [["matcher": "", "hooks": [handler]]]
     }
     return ["hooks": .object(hooks)]
+  }
+
+  /// A refresh request's `maxAgeSeconds` in ms, 0 when it names none. A client can send any whole number. The
+  /// clamp keeps the multiplication from overflowing, which would trap.
+  static func maxAgeMs(_ args: JSON) -> Int64 {
+    max(0, min(Int64(args["maxAgeSeconds"]?.int ?? 0), Int64.max / 1000)) * 1000
   }
 }
 

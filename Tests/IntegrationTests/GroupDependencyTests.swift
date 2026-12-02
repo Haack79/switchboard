@@ -1,6 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
+
+@testable import SwitchboardCore
 
 private let posthog = "PostHog/posthog"
 /// #122953's head branch.

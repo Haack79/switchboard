@@ -22,10 +22,9 @@ public enum OperatorJudge {
 
   /// One judge: its kind, its `claude` arguments, how it reads the output, and the word that the `judge` event
   /// records for an answer.
-  public protocol Spec {
+  public protocol Spec: HeadlessPrompt {
     associatedtype Answer
     static var kind: Kind { get }
-    static func arguments(model: String) -> [String]
     static func parse(_ output: String) throws -> Answer
     /// The `answer` field of the `judge` event.
     static func word(_ answer: Answer) -> String
@@ -67,11 +66,6 @@ public enum OperatorJudge {
       ],
       "required": ["answer", "question", "reason"],
     ]
-
-    /// The arguments of the `claude` command, after the program.
-    public static func arguments(model: String) -> [String] {
-      Headless.arguments(model: model, schema: schema, system: system)
-    }
 
     /// The prompt for the PR `repo#number` with `title`, of the session named `session`, whose last reply is
     /// `reply`. The reply goes in whole.
@@ -116,12 +110,6 @@ public enum OperatorJudge {
       public var workflow: String
       public var name: String
       public var lines: [String]
-
-      public init(workflow: String, name: String, lines: [String]) {
-        self.workflow = workflow
-        self.name = name
-        self.lines = lines
-      }
     }
 
     /// What the reader answered.
@@ -154,11 +142,6 @@ public enum OperatorJudge {
       ],
       "required": ["cause", "message"],
     ]
-
-    /// The arguments of the `claude` command, after the program.
-    public static func arguments(model: String) -> [String] {
-      Headless.arguments(model: model, schema: schema, system: system)
-    }
 
     /// The prompt for the PR `repo#number` with `title`, whose checks failed at `head`, with the failed `jobs`.
     public static func input(repo: String, number: Int, title: String, head: String, jobs: [Job]) -> String {

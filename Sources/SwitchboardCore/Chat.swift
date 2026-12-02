@@ -79,13 +79,6 @@ public struct ChatMessage: Codable, Equatable, Sendable {
   /// The id of the `sent` event whose prompt this message is, when a `chat-log` read with `sent` found it.
   public var sent: Int64?
 
-  public init(role: Role, text: String, t: Int64? = nil, sent: Int64? = nil) {
-    self.role = role
-    self.text = text
-    self.t = t
-    self.sent = sent
-  }
-
   /// Whether the message is a notice that Switchboard pasted into the conversation.
   public var isNotice: Bool { role == .user && text.hasPrefix("Switchboard:") }
 

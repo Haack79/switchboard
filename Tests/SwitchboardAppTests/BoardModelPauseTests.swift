@@ -4,9 +4,9 @@ import Testing
 
 @testable import SwitchboardApp
 
-/// The app's Pause and Resume buttons. sbd refuses a request that names both a session and a group, so a session
-/// button sends only `session` and a lane button sends only `group`. A one-click pause sends no reason, condition,
-/// or message.
+/// The app's Pause and Resume buttons, and a due pause's Remind Me Again, Clear Reminder, and Keep Waiting. sbd
+/// refuses a request that names both a session and a group, so a session button sends only `session` and a lane
+/// button sends only `group`. A one-click pause sends no reason, condition, or message.
 @MainActor
 @Suite struct BoardModelPauseTests {
   // MARK: One session
@@ -41,6 +41,12 @@ import Testing
     #expect(sent.args["group"] == nil)
   }
 
+  @Test func theOpenReminderPickerCountsAsASheet() {
+    let model = offlineModel()
+    model.pickingReminderTime = "s1"
+    #expect(model.presentingSheet)
+  }
+
   @Test func theOpenPausePickerCountsAsASheet() {
     let model = offlineModel()
     #expect(!model.presentingSheet)
@@ -71,6 +77,93 @@ import Testing
     await settle { model.actionError != nil }
 
     #expect(model.actionError == "pause: s1 is a follow-up that hasn't started")
+  }
+
+  // MARK: A due pause
+
+  @Test func remindAgainAtATimeSendsPauseReminderForTheSession() async {
+    let at = Date(timeIntervalSince1970: 1_800_000_000.7)
+    let sent = await firstRequest { $0.remindAgain("s1", at: at) }
+
+    #expect(sent.op == "pause-reminder")
+    #expect(sent.args["session"] == "s1")
+    #expect(sent.args["at"] == "2027-01-15T08:00:00Z")
+  }
+
+  @Test func remindAgainSendsNoClearAndNoGroup() async {
+    let sent = await firstRequest { $0.remindAgain("s1", at: Date(timeIntervalSince1970: 1_800_000_000)) }
+
+    #expect(sent.args["clear"] == nil)
+    #expect(sent.args["group"] == nil)
+  }
+
+  /// sbd reads `at` with `Wait.parseTime`, which refuses fractional seconds.
+  @Test func remindAgainAtADateWithFractionalSecondsSendsATimeSbdReads() async throws {
+    let at = Date(timeIntervalSince1970: 1_800_000_000.25)
+
+    let sent = await firstRequest { $0.remindAgain("s1", at: at) }
+
+    let text = try #require(sent.args["at"]?.string)
+    let parsed = try #require(Wait.parseTime(text, now: 0))
+    #expect(abs(Double(parsed) / 1000 - at.timeIntervalSince1970) < 1)
+  }
+
+  /// Remind Me Again's "In <remindAfter>" item sends the interval, not a time, so sbd keeps `remindAfter` and the
+  /// next reminder offers the same item again.
+  @Test(arguments: [Int64(432_000_000), 129_600_000, 5_400_000, 604_800_000, 90_000])
+  func remindAgainAfterAnIntervalSendsTextThatKeepsTheInterval(_ after: Int64) async throws {
+    let sent = await firstRequest { $0.remindAgain("s1", after: after) }
+
+    let text = try #require(sent.args["at"]?.string)
+    let now = nowMs()
+    let reminder = try Pause.parseReminder(text, flag: "--remind-again", until: nil, now: now)
+    #expect(sent.op == "pause-reminder")
+    #expect(reminder.after == after)
+    #expect(reminder.at == now + after)
+  }
+
+  @Test func clearReminderSendsPauseReminderWithClear() async {
+    let sent = await firstRequest { $0.clearReminder("s1") }
+
+    #expect(sent.op == "pause-reminder")
+    #expect(sent.args["session"] == "s1")
+    #expect(sent.args["clear"] == true)
+  }
+
+  /// sbd refuses a `pause-reminder` that has both `at` and `clear`.
+  @Test func clearReminderSendsNoTime() async {
+    let sent = await firstRequest { $0.clearReminder("s1") }
+
+    #expect(sent.args["at"] == nil)
+    #expect(sent.args["group"] == nil)
+  }
+
+  @Test func keepWaitingSendsPauseKeepWaitingForTheSession() async {
+    let sent = await firstRequest { $0.keepWaiting("s1") }
+
+    #expect(sent.op == "pause-keep-waiting")
+    #expect(sent.args["session"] == "s1")
+    #expect(sent.args["group"] == nil)
+  }
+
+  @Test func aRefusedKeepWaitingShowsSbdsErrorInTheBanner() async {
+    let model = offlineModel()
+    model.send = { _, _ in throw Refusal(description: "s1 has no answer from Slack to keep waiting past") }
+
+    model.keepWaiting("s1")
+    await settle { model.actionError != nil }
+
+    #expect(model.actionError == "pause-keep-waiting: s1 has no answer from Slack to keep waiting past")
+  }
+
+  @Test func aRefusedRemindAgainShowsSbdsErrorInTheBanner() async {
+    let model = offlineModel()
+    model.send = { _, _ in throw Refusal(description: "s1 isn't paused") }
+
+    model.remindAgain("s1", at: Date(timeIntervalSince1970: 1_800_000_000))
+    await settle { model.actionError != nil }
+
+    #expect(model.actionError == "pause-reminder: s1 isn't paused")
   }
 
   // MARK: A group lane

@@ -45,6 +45,10 @@ sb issue <session> --clear
 sb done <session>
 sb pause <session> --reason "free CPU" --until "#1190"   # stops claude and holds its messages until #1190 merges or you resume it
 sb pause <group> --until 2h  # pauses each session in the group; --group <group> when a session has the same name
+sb pause <session> --reason "waiting on the deploy" --remind-after 5d   # moves it to Needs you in 5 days; it stays paused and its messages stay held
+sb pause <session> --remind-again 1d   # moves a paused session's reminder; --clear-reminder clears it
+sb pause <session> --reason "waiting on Slack" --until <slack thread link> --remind-after 5d   # moves it to Needs you with the link when someone else answers in the thread, or after 5 days; it never resumes on its own
+sb pause <session> --keep-waiting   # drops the Slack answer and waits for a later reply; the pause stays
 sb resume <session>          # starts it again with the pause's message, then the messages that waited
 sb rm <session>              # stops claude and forgets the session; the folder and transcript stay
 sb rm <session> --worktree   # also deletes its worktree
@@ -72,6 +76,7 @@ sb repo                      # the repositories that the New Session sheet offer
 sb repo add <path>           # adds the repository that holds the folder; a worktree adds its main checkout
 sb triage                    # what needs you, in the order to go through it
 sb next                      # the first item
+sb audit                     # the sessions whose state, Inbox item, last reply, and Board line disagree
 sb choose <session> 1        # click an option, by number or label
 sb choose <session> 3 --text "Use v2"   # a reply option sends the text
 sb decide <session>          # the item's decisions, with your answers so far
@@ -116,7 +121,7 @@ A headless run obeys the holds, the timeout (30m by default, or the interval whe
 
 ## Slack threads
 
-`sbd` reads the Slack threads among a session's links through the claude.ai Slack connector on `sbd`'s own account (the default account, or the one that `config.env` sets). Every `slack.pollSeconds` (20 minutes by default) it reads each thread whose link entered the session's list in the last 3 days, in one `claude -p` call on `slack.model` (Haiku by default), at most 20 threads per call. See [Settings](settings.md). It also reads the thread of each open `reply` wait (see [Waits and notes](waits-and-notes.md)), whether or not a link lists it and whatever the link's age, until the wait resolves or is cleared or its session is marked done. It makes no call while no thread is watched. `sb get` shows each Slack link's status after the link, such as `3 replies, last from Alice 2h ago, read 5m ago, new reply`, and `sb get --json` and the MCP session tools called with `full: true` show it as the link's `status`: `replies`, `lastReply` (`t`, `user`, `name`, and `you`), `read`, `error`, `watched`, and `newReply`. `newReply` is true when the last reply is someone else's and came after you last looked: after the link entered the list, after you opened the link from Switchboard, and after the session's last acknowledgment, such as `sb ack`. A failed read keeps the last status and sets `error`. In the app, the side panel's Links rows and a Board lane's Links list show the same status after each Slack link's caption. Open on a session's row there counts as opening the link from Switchboard. While any of a session's Slack links has a new reply, a speech bubble marks the session's sidebar row, Board card, and Inbox row.
+`sbd` reads the Slack threads among a session's links through the claude.ai Slack connector on `sbd`'s own account (the default account, or the one that `config.env` sets). Every `slack.pollSeconds` (20 minutes by default) it reads each thread whose link entered the session's list in the last 3 days, in one `claude -p` call on `slack.model` (Haiku by default), at most 20 threads per call. See [Settings](settings.md). It also reads the thread of each open `reply` wait and of each paused session's Slack `--until` (see [Waits and notes](waits-and-notes.md)), whether or not a link lists it and whatever the link's age, until the wait resolves or is cleared, the pause ends, or its session is marked done. While a pause has an answer, sbd doesn't read its thread, and it starts again after `sb pause <session> --keep-waiting`. It makes no call while no thread is watched. `sb get` shows each Slack link's status after the link, such as `3 replies, last from Alice 2h ago, read 5m ago, new reply`, and `sb get --json` and the MCP session tools called with `full: true` show it as the link's `status`: `replies`, `lastReply` (`t`, `user`, `name`, and `you`), `read`, `error`, `watched`, and `newReply`. `newReply` is true when the last reply is someone else's and came after you last looked: after the link entered the list, after you opened the link from Switchboard, and after the session's last acknowledgment, such as `sb ack`. A failed read keeps the last status and sets `error`. In the app, the side panel's Links rows and a Board lane's Links list show the same status after each Slack link's caption. Open on a session's row there counts as opening the link from Switchboard. While any of a session's Slack links has a new reply, a speech bubble marks the session's sidebar row, Board card, and Inbox row.
 
 ## Session links
 

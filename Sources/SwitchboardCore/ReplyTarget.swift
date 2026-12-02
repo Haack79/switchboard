@@ -37,24 +37,20 @@ public struct ReplyTarget: Codable, Equatable, Sendable {
     guard c.query == nil else { throw APIError("replyTo has a query string") }
     var parts = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
     if parts.count == 6, ["files", "changes"].contains(parts[5]) { parts.removeLast() }
-    guard parts.count == 5, parts[0].isEmpty, parts[3] == "pull", fullMatch(name, parts[1]),
-      fullMatch(name, parts[2]), ![parts[1], parts[2]].contains(where: { $0 == "." || $0 == ".." }),
-      fullMatch(positive, parts[4]), let pr = Int(parts[4])
+    guard parts.count == 5, parts[0].isEmpty, parts[3] == "pull", name.hasMatch(parts[1]),
+      name.hasMatch(parts[2]), ![parts[1], parts[2]].contains(where: { $0 == "." || $0 == ".." }),
+      positive.hasMatch(parts[4]), let pr = Int(parts[4])
     else { throw APIError("replyTo doesn't name a pull request on github.com") }
     guard let fragment = c.percentEncodedFragment, !fragment.isEmpty else {
       throw APIError("replyTo has no #discussion_r, #issuecomment-, or #pullrequestreview- fragment")
     }
     for (prefix, kind) in fragments where fragment.hasPrefix(prefix) {
       let digits = String(fragment.dropFirst(prefix.count))
-      if fullMatch(positive, digits), let id = Int64(digits) {
+      if positive.hasMatch(digits), let id = Int64(digits) {
         return ReplyTarget(repo: "\(parts[1])/\(parts[2])", pr: pr, kind: kind, id: id)
       }
     }
     throw APIError("replyTo's fragment \"\(oneLine(fragment, max: 40))\" doesn't name a comment")
-  }
-
-  private static func fullMatch(_ regex: NSRegularExpression, _ text: String) -> Bool {
-    regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
   }
 
   /// Whether the target is on `pr`. GitHub ignores the repo's case.

@@ -8,7 +8,10 @@ func operatorCommand(_ a: Args) {
   case "report": return operatorReport(a)
   case "reports": return operatorReports(a)
   case "approve": return operatorApprove(a)
-  case "model": return operatorModel(a)
+  case "model":
+    return modelCommand(
+      a, Array(a.positional.dropFirst()), "operator", runs: "The operator and its judges run",
+      switches: "The operator switches when its claude next starts.")
   case "judge": return operatorJudge(a)
   default: break
   }
@@ -27,8 +30,7 @@ private func operatorReport(_ a: Args) {
   args["text"] = .string(text)
   args["needsYou"] = .bool(a.switches.contains("--needs-you"))
   if let about = a.values["--session"] { args["session"] = .string(about) }
-  let result = call("operator-report", args)
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "operator-report", args) else { return }
   print(reportLine(result))
 }
 
@@ -38,8 +40,7 @@ private func operatorApprove(_ a: Args) {
   guard a.positional.count == 2 else { die("operator approve needs one wait id") }
   var args = callerArg
   args["wait"] = .string(a.positional[1])
-  let result = call("wait-approve", args)
-  if a.json { return printJSON(result) }
+  guard resultUnlessJSON(a, "wait-approve", args) != nil else { return }
   print("approved wait \(a.positional[1]). sbd checks it again before it merges.")
 }
 
@@ -58,22 +59,6 @@ private func reportLine(_ row: JSON) -> String {
   return "\(time)  \(status)  \(about)\(row["text"]?.string ?? "")".printable
 }
 
-/// `sb operator model [<name>]`.
-private func operatorModel(_ a: Args) {
-  var args: [String: JSON] = [:]
-  let words = a.positional.dropFirst()
-  if let model = words.first {
-    guard words.count == 1 else { die("operator model takes one model name") }
-    // A conversation that read injected instructions could otherwise move the operator to a pricier model.
-    refuseInsideClaudeCode("operator model <name> needs the user, so it doesn't run inside Claude Code")
-    args["model"] = .string(model)
-  }
-  let result = call("operator-model", args)
-  if a.json { return printJSON(result) }
-  print("The operator and its judges run \(result["model"]?.string ?? "")".printable)
-  if !args.isEmpty { print("The operator switches when its claude next starts.") }
-}
-
 /// `sb operator judge --kind K --input FILE [--model M]`.
 private func operatorJudge(_ a: Args) {
   guard let kind = a.values["--kind"], let path = a.values["--input"] else {
@@ -83,7 +68,6 @@ private func operatorJudge(_ a: Args) {
   else { die("\(path) isn't a JSON object") }
   var args: [String: JSON] = ["kind": .string(kind), "input": input]
   if let model = a.values["--model"] { args["model"] = .string(model) }
-  let result = call("operator-judge", args, timeout: 300)
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "operator-judge", args, timeout: 300) else { return }
   print("\(result["answer"]?.string ?? "")  \(result["detail"]?.string ?? "")".printable)
 }

@@ -77,7 +77,9 @@ extension Instance {
     let s = try sbd.new(prompt: "background 100 held two")
     try sbd.waitFor(s.id, "the turn that starts the jobs") { $0.lastReply == "Started a job of 100 s." }
     try sbd.advanceClock(1)
-    #expect(try sbd.get(s.id).reason == "waiting on 2 background jobs")
+    let two = try sbd.get(s.id)
+    #expect(two.reason == "waiting on 2 background jobs")
+    #expect(two.backgroundJobs == 2)
 
     let first = try #require(sbd.stubPid("job.pid"))
     let second = try #require(sbd.stubPid("job2.pid"))
@@ -87,11 +89,14 @@ extension Instance {
     let one = try sbd.get(s.id)
     #expect(one.state == .waiting)
     #expect(one.reason == "waiting on 1 background job")
+    #expect(one.backgroundJobs == 1)
 
     kill(second, SIGTERM)
     try sbd.waitFor("the second job to exit") { kill(second, 0) != 0 }
     try sbd.advanceClock(1)
     try sbd.advanceClock(Attention.jobReportMs)
-    #expect(try sbd.get(s.id).state == .needsYou)
+    let done = try sbd.get(s.id)
+    #expect(done.state == .needsYou)
+    #expect(done.backgroundJobs == nil)
   }
 }

@@ -62,9 +62,7 @@ func commaKeys(_ key: String) -> JSON {
 /// `sb triage` lists the sessions that need you or that Claude can continue,
 /// in the order to go through them.
 func triage(_ a: Args) {
-  let result = call("triage")
-  if a.json { return printJSON(result) }
-  let list = decode(result, as: [SessionSummary].self)
+  guard let list = resultUnlessJSON(a, "triage", as: [SessionSummary].self) else { return }
   if list.isEmpty { return print("Nothing needs you.") }
   for (i, s) in list.enumerated() {
     if i > 0 { print("") }
@@ -126,9 +124,7 @@ func contextCommand(_ a: Args) {
     guard let n = Int(steps) else { die("--steps needs a whole number") }
     args["steps"] = .number(Double(n))
   }
-  let result = call("item-context", args)
-  if a.json { return printJSON(result) }
-  let context = decode(result, as: ItemContext.self)
+  guard let context = resultUnlessJSON(a, "item-context", args, as: ItemContext.self) else { return }
   if let caption = context.caption { print("\(caption) The latest steps:") }
   for (index, step) in context.steps.enumerated() {
     let line = step.kind == .tool ? "→ \(step.summary ?? "")" : "Claude: \(step.text ?? "")"
@@ -160,8 +156,7 @@ func summaryCommand(_ a: Args) {
     guard let card = try? JSONCoding.decoder.decode(JSON.self, from: input) else {
       die("summary set reads the card as JSON on stdin. See sb summary help")
     }
-    let result = call("summary-set", ["session": .string(session), "card": card])
-    if a.json { return printJSON(result) }
+    guard let result = resultUnlessJSON(a, "summary-set", ["session": .string(session), "card": card]) else { return }
     let options = result["options"]?.int ?? 0
     let callouts = result["callouts"]?.int ?? 0
     let decisions = result["decisions"]?.int ?? 0

@@ -39,22 +39,22 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
   /// `Attention.shown` moved an Inbox verdict to Waiting because the user set
   /// it aside. It decides only a Waiting card's holder. `stateSince` is when the session
   /// entered `state`. A session that no `pr` event has placed counts its PR
-  /// column from `created`. A paused card that lands in Waiting shows the pause's line.
-  /// It waits on you when you paused it.
+  /// column from `created`. A paused card that lands in Waiting shows the pause's line for `pauseDue`, the verdict's
+  /// value. It waits on you when you paused it or when the pause is due.
   public static func place(
     state: AttentionState, setAside: Bool = false, stateSince: Int64, waits: [Wait], facts: SessionFacts,
-    created: Int64, pause: Pause? = nil
+    created: Int64, pause: Pause? = nil, pauseDue: PauseDue? = nil
   ) -> BoardPlacement {
     var placement = column(
       state: state, setAside: setAside, stateSince: stateSince, waits: waits, facts: facts, created: created,
-      pause: pause)
+      pause: pause, pauseDue: pauseDue)
     placement.back = facts.boardBack
     return placement
   }
 
   private static func column(
     state: AttentionState, setAside: Bool, stateSince: Int64, waits: [Wait], facts: SessionFacts, created: Int64,
-    pause: Pause?
+    pause: Pause?, pauseDue: PauseDue?
   ) -> BoardPlacement {
     let pr = facts.pr
     let column = prColumn(pr)
@@ -77,8 +77,9 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
       return BoardPlacement(column: .inReview, since: prSince, line: line, reviewers: names.isEmpty ? nil : names)
     }
     if let pause {
+      let yours = pause.by == .you || pauseDue != nil
       return BoardPlacement(
-        column: .waiting, since: stateSince, line: pause.line, holder: pause.by == .you ? .you : .session)
+        column: .waiting, since: stateSince, line: pause.line(due: pauseDue), holder: yours ? .you : .session)
     }
     let oldest = waits.min { $0.created < $1.created }
     let on = waitingOn(oldest, facts)
@@ -101,16 +102,19 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     // A PR whose rules need no more review still waits on a person whose
     // change request is on an older commit. A branch that requires no review
     // also waits on a reviewer whom someone asked.
+    let askedAgain = pr.changeRequestersAskedAgain
     let awaits =
       pr.needsReview == true
       || (pr.needsReview == false
-        && (!pr.staleChangeRequesters.isEmpty
+        && (!pr.staleChangeRequesters.isEmpty || askedAgain
           || (pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)))
-    return awaits && pr.changesRequestedLine == nil ? .inReview : nil
+    guard awaits else { return nil }
+    // A change request on the head commit holds the PR until the author asks each of its requesters to review again.
+    return pr.changesRequestedLine == nil || askedAgain ? .inReview : nil
   }
 
   /// Whether a review nudge quotes the PR's details, which it does for a PR
-  /// In review. A re-review nudge quotes none.
+  /// In review without a re-review. A re-review nudge quotes none.
   public static func wantsNudgeDetails(_ pr: PullRequest) -> Bool {
     prColumn(pr) == .inReview && pr.rereview == nil
   }
@@ -173,12 +177,6 @@ public struct BoardMove: Codable, Equatable, Sendable {
   /// Milliseconds since the epoch.
   public var at: Int64
 
-  public init(from: BoardColumn, reason: String, at: Int64) {
-    self.from = from
-    self.reason = reason
-    self.at = at
-  }
-
   /// "back from Approved: CI failed", as the card and `sb get` show it.
   public var text: String { "back from \(from.title): \(reason)" }
 
@@ -223,18 +221,6 @@ public struct BoardPlacement: Codable, Equatable, Sendable {
   /// The last move back of the session's PR. It clears when the PR gets back
   /// to the column it left, or when the session's PR changes or goes away.
   public var back: BoardMove?
-
-  public init(
-    column: BoardColumn, since: Int64, line: String? = nil, holder: BoardHolder? = nil, reviewers: [String]? = nil,
-    back: BoardMove? = nil
-  ) {
-    self.column = column
-    self.since = since
-    self.line = line
-    self.holder = holder
-    self.reviewers = reviewers
-    self.back = back
-  }
 }
 
 extension SessionFacts {

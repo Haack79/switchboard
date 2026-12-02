@@ -109,10 +109,8 @@ extension Service {
     let failure = rename(session.cwd, to: trash)
     guard failure != 0 else { return true }
     queue.sync {
-      do {
+      _ = logFailure("can't clear the trash path of \(session.id)'s removal") {
         try update(session.id) { $0.removal?.trash = nil }
-      } catch {
-        logLine("can't clear the trash path of \(session.id)'s removal: \(error)")
       }
     }
     if failure == EXDEV { return false }
@@ -243,11 +241,7 @@ extension Service {
       return
     }
     trashQueue.async {
-      do {
-        try FileManager.default.removeItem(atPath: path)
-      } catch {
-        logLine("can't delete \(path) from the trash: \(error)")
-      }
+      logFailure("can't delete \(path) from the trash") { try FileManager.default.removeItem(atPath: path) }
     }
   }
 }

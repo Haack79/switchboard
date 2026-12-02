@@ -12,8 +12,9 @@ enum Nudge {
 
   /// Whether the card offers Nudge: its author answered the change requests
   /// `delay` ago, or its PR has waited in review for `delay`. An answered
-  /// change request on the head commit keeps the card in Waiting. An answered
-  /// change request on an older commit puts the card In review.
+  /// change request on the head commit keeps the card in Waiting until the
+  /// author asks each requester to review again. An answered change request
+  /// on an older commit puts the card In review.
   static func shows(_ s: SessionSummary, now: Int64) -> Bool {
     guard let board = s.board, let pr = s.pr, !MergeBoard.isDone(s),
       board.column == .inReview || board.column == .waiting
@@ -187,15 +188,12 @@ struct NudgeButton: View {
   @State private var presented = false
 
   var body: some View {
-    Button {
+    CardIconButton(
+      systemImage: "hand.wave", label: session.nudgeButtonLabel,
+      help: "Draft a message that asks the reviewers to take a look"
+    ) {
       presented.toggle()
-    } label: {
-      Image(systemName: "hand.wave")
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(.secondary)
-    .accessibilityLabel(session.nudgeButtonLabel)
-    .help("Draft a message that asks the reviewers to take a look")
     .popover(isPresented: $presented, arrowEdge: .bottom) {
       if let text = Nudge.text(for: session, now: nowMs()), let pr = session.pr {
         NudgeDraftView(title: "Nudge for #\(pr.number)", generated: text)
