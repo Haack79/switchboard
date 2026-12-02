@@ -425,15 +425,16 @@ extension ReadyForReviewTests {
       #expect(Triage.item(f, verdict(f), kind: .work) == nil)
     }
 
-    /// The card leaves Merging. `prColumn` counts every change request. The
-    /// bot's request on an older commit therefore keeps the card out of In review.
-    @Test func boardShowsTheChangeRequestAndNotTheQueue() throws {
+    /// The card leaves Merging. The bot's change request is on an older
+    /// commit, so it does not hold the card, and the card does not name the bot.
+    @Test func boardShowsInReviewWaitingOnTheTeamAndNotTheStaleBotRequest() throws {
       let f = try Self.facts()
 
       let p = BoardColumn.place(state: verdict(f).state, stateSince: now, waits: [], facts: f, created: 0)
 
-      #expect(p.column == .waiting)
-      #expect(p.line == "changes requested by posthog-security-review-bot")
+      #expect(p.column == .inReview)
+      #expect(p.line == "waits on @PostHog/team-feature-flags")
+      #expect(p.reviewers == ["@PostHog/team-feature-flags"])
     }
 
     @Test func boardShowsInReviewWaitingOnTheTeamWithoutTheChangeRequest() throws {

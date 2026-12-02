@@ -126,9 +126,7 @@ extension Triage {
   static func operatorItem(_ facts: SessionFacts, _ verdict: Verdict) -> TriageItem? {
     if let item = promptItem(facts, verdict) ?? operatorSourcedItem(facts, verdict) { return item }
     guard verdict.state == .needsYou, verdict.byWaitRule || facts.exitedAtTrust else { return nil }
-    var item = ruleItem(verdict)
-    item.ref = Triage.ruleRef(item.title)
-    return item
+    return ruleItem(verdict)
   }
 
   /// The item of the open reports. It lists the oldest ones up to `TriageCard.summaryLines` and counts the

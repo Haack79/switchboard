@@ -69,7 +69,9 @@
 # and New Session. On macOS 26 and earlier it accepts those actions in the overflow menu. It checks that the view picker starts right of Recent Places at 1024 pt and at the
 # window's minimum width. It stops claude with sb and checks that the toolbar offers Resume Claude, then shows the
 # session's terminal in the Inbox and checks the toolbar's items again. Last it shows the Board and checks the view
-# picker's place at both widths, after a session view, and in the Inbox.
+# picker's place at both widths, after a session view, and in the Inbox. In the session view with the sidebar at two
+# widths, it checks that the toolbar's background starts at the session header's leading edge and ends at its top, and
+# in the Inbox, whose sidebar hides at 1024 pt, that the app draws no toolbar background of its own.
 # The group check shows the Board in group lanes in a window 1024 pt wide and drives a group's lane header through
 # the app's ShellSelfTest commands. It clicks Accept on a description that Claude wrote and checks through sb that
 # the description is the user's. It opens the Links popover, removes the seeded link, adds a link through the
@@ -1228,20 +1230,25 @@ check_header() {
   toolbar_has() { toolbar_matches ":in," "$@"; }
   # On macOS 26 at 1024 pt the overflow menu can hold some of a session's actions. This match accepts an item there.
   # Later macOS versions must keep every item in the toolbar.
+  local macos_major
+  macos_major=$(sw_vers -productVersion | cut -d. -f1)
   lists_suffix=":in,"
-  [ "$(sw_vers -productVersion | cut -d. -f1)" -gt 26 ] || lists_suffix=":"
+  [ "$macos_major" -gt 26 ] || lists_suffix=":"
   toolbar_lists() { toolbar_matches "$lists_suffix" "$@"; }
   # The click anchors name the view picker and the filter, whose toolbar items have no label.
   main_items=("view-picker" "session-filter")
   session_items=("Stop Claude" "Pause" "Mark Done" "Side Panel" "Remove Session…" "New Session")
-  # Fails when the view picker starts left of the Recent Places button's right edge. Each span is "minX maxX".
+  # Fails when the view picker starts left of the Recent Places button's right edge. Each rect is "minX minY maxX maxY"
+  # in the window, with y up.
   nav_clear() { # <where>
-    local nav picker
-    nav=$(app span nav-history)
-    picker=$(app span view-picker)
+    local nav picker nav_max picker_min
+    nav=$(app rect nav-history)
+    picker=$(app rect view-picker)
     echo "header: $1: Recent Places spans $nav, the view picker spans $picker"
     [ "$nav" != none ] && [ "$picker" != none ] || fail "the toolbar shows no Recent Places button or view picker $1"
-    [ "${picker% *}" -ge "${nav#* }" ] || fail "the view picker overlaps Recent Places $1: $picker against $nav"
+    read -r _ _ nav_max _ <<<"$nav"
+    read -r picker_min _ _ _ <<<"$picker"
+    [ "$picker_min" -ge "$nav_max" ] || fail "the view picker overlaps Recent Places $1: $picker against $nav"
   }
   # Checks the view picker's place at 1024 pt and at the window's minimum width. It then pins the window to 1024 pt.
   nav_clear_at_widths() { # <view>
@@ -1260,6 +1267,23 @@ check_header() {
     echo "header: $1: the view picker's segments read $segments, the filter is $filter"
     [[ "$segments" == Inbox*,Board,Issues*,Loops* ]] || fail "the view picker's segments are not labeled $1: $segments"
     [ "${filter%x*}" -ge 60 ] || fail "the filter shows no label $1: it is $filter"
+  }
+  # CI's macOS 26 build uses Liquid Glass, where DetailToolbarBackground draws nothing. Every other macOS version
+  # draws the old design.
+  toolbar_lines_up() {
+    local bar header bar_x bar_y header_x header_top
+    bar=$(app rect toolbar-background)
+    result="the toolbar background spans $bar"
+    if [ "$macos_major" -eq 26 ]; then [ "$bar" = none ]; return; fi
+    header=$(app rect session-header)
+    result="$result, the session header spans $header"
+    read -r bar_x bar_y _ _ <<<"$bar"
+    read -r header_x _ _ header_top <<<"$header"
+    [ "$bar" != none ] && [ "$bar_x" = "$header_x" ] && [ "$bar_y" = "$header_top" ]
+  }
+  toolbar_aligned() { # <where>
+    wait_for 10 toolbar_lines_up || fail "the toolbar's background does not line up with the session header $1: $result"
+    echo "header: $1: $result"
   }
   show_view() { # <menu view> <where>
     app menu View "Show $1" >/dev/null
@@ -1282,6 +1306,17 @@ check_header() {
   wait_for 10 toolbar_has "${main_items[@]}" || fail "the toolbar does not show the view picker and the filter: $result"
   wait_for 10 toolbar_lists "${session_items[@]}" || fail "the toolbar does not hold every session item: $result"
   labeled "in the session view"
+  toolbar_aligned "at the saved sidebar width"
+  local saved_sidebar
+  saved_sidebar=$(app sidebar)
+  app sidebar 380 >/dev/null
+  # The split view first answers with its maximum width and moves to 380 pt on a later layout pass.
+  sidebar_moved() { result=$(app sidebar); [ "$result" = "sidebar 380" ]; }
+  wait_for 5 sidebar_moved || fail "the app could not set the sidebar to 380 pt: $result"
+  toolbar_aligned "with the sidebar 380 pt wide"
+  app sidebar restore >/dev/null
+  sidebar_restored() { result=$(app sidebar); [ "$result" = "$saved_sidebar" ]; }
+  wait_for 5 sidebar_restored || fail "the app could not restore the sidebar to $saved_sidebar: $result"
   nav_clear_at_widths session
   sb stop "$s" >/dev/null
   # A key or a click in a stopped terminal starts claude again, so the check sends neither.
@@ -1306,6 +1341,9 @@ check_header() {
     fail "the toolbar does not hold the session items beside the Inbox's terminal: $result"
   labeled "beside the Inbox's terminal"
   echo "header: the toolbar beside the Inbox's terminal: $result"
+  # AppKit's background starts at the window's edge, as the Inbox does.
+  result=$(app rect toolbar-background)
+  [ "$result" = none ] || fail "the app draws a toolbar background in the Inbox with the sidebar hidden: $result"
   app width restore >/dev/null
   end_app
 
@@ -1328,7 +1366,7 @@ check_header() {
   app width restore >/dev/null
   end_app
   save_shots
-  echo "ok: header (height, toolbar items, Resume after a stop, the Inbox's terminal, the picker clear of Recent Places at 1024 pt and the minimum width, on the Board and in the Inbox)"
+  echo "ok: header (height, toolbar items, Resume after a stop, the Inbox's terminal, the picker clear of Recent Places at 1024 pt and the minimum width, on the Board and in the Inbox, the toolbar background in line with the session header at two sidebar widths)"
 }
 
 if wants header; then check_header; fi

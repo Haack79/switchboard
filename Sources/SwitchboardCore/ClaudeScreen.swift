@@ -122,18 +122,17 @@ public enum ClaudeScreen {
   }
 
   /// Whether a menu item is the trust dialog's Yes.
-  public static func isTrustYes(_ item: String) -> Bool {
-    item.range(of: "^(\\d+\\. )?Yes, I trust this folder$", options: .regularExpression) != nil
-  }
+  public static func isTrustYes(_ item: String) -> Bool { isItem(item, "Yes, I trust this folder") }
 
   /// Whether a menu item is the trust dialog's No, which exits claude.
-  public static func isTrustNo(_ item: String) -> Bool {
-    item.range(of: "^(\\d+\\. )?No, exit$", options: .regularExpression) != nil
-  }
+  public static func isTrustNo(_ item: String) -> Bool { isItem(item, "No, exit") }
 
   /// Whether a menu item is a permission dialog's plain Yes.
-  public static func isYes(_ item: String) -> Bool {
-    item.range(of: "^(\\d+\\. )?Yes$", options: .regularExpression) != nil
+  public static func isYes(_ item: String) -> Bool { isItem(item, "Yes") }
+
+  /// Whether a menu item, with or without its number, reads `label`.
+  private static func isItem(_ item: String, _ label: String) -> Bool {
+    item.range(of: "^(\\d+\\. )?\(NSRegularExpression.escapedPattern(for: label))$", options: .regularExpression) != nil
   }
 
   /// A line of the conversation: a reply or tool call (⏺), a tool's result
@@ -218,13 +217,9 @@ public enum ClaudeScreen {
     }
   }
 
-  static func isRule(_ line: String) -> Bool {
-    line.range(of: "^─{10,}$", options: .regularExpression) != nil
-  }
+  static func isRule(_ line: String) -> Bool { line.range(of: "^─{10,}$", options: .regularExpression) != nil }
 
-  static func isDashedRule(_ line: String) -> Bool {
-    line.range(of: "^╌{10,}$", options: .regularExpression) != nil
-  }
+  static func isDashedRule(_ line: String) -> Bool { line.range(of: "^╌{10,}$", options: .regularExpression) != nil }
 }
 
 /// Decides when a card's dialog has left the screen. A check is a miss for a

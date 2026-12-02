@@ -150,31 +150,26 @@ final class PRChangeHub {
     for p in providers { p.start(sink: Sink(provider: p.id, hub: self)) }
   }
 
-  /// A provider's sink. It names the provider, so a provider can't report for another one.
-  private final class Sink: PRChangeSink {
+  /// A provider's sink, which a provider may call from any queue. It names the provider, so a provider can't report
+  /// for another one.
+  final class Sink {
     let provider: String
     weak var hub: PRChangeHub?
 
-    init(provider: String, hub: PRChangeHub) {
+    fileprivate init(provider: String, hub: PRChangeHub) {
       self.provider = provider
       self.hub = hub
     }
 
+    func signal(_ s: PRSignal) { forward { $0.receive(s, from: $1, at: $2) } }
+    func coverage(_ change: CoverageChange) { forward { $0.receive(change, from: $1, at: $2) } }
+    func availability(_ a: Availability) { forward { $0.receive(a, from: $1, at: $2) } }
+
     /// Each report is stamped with its arrival here, because the poller's queue can hold it until a poll ends.
-    func signal(_ s: PRSignal) {
+    private func forward(_ work: @escaping (PRChangeHub, String, Int64) -> Void) {
       guard let hub else { return }
       let at = hub.now()
-      hub.onQueue { $0.receive(s, from: self.provider, at: at) }
-    }
-    func coverage(_ change: CoverageChange) {
-      guard let hub else { return }
-      let at = hub.now()
-      hub.onQueue { $0.receive(change, from: self.provider, at: at) }
-    }
-    func availability(_ provider: String, _ a: Availability) {
-      guard let hub else { return }
-      let at = hub.now()
-      hub.onQueue { $0.receive(a, from: self.provider, at: at) }
+      hub.onQueue { work($0, self.provider, at) }
     }
   }
 

@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 private let targetID = "seb4ec"
 private let otherID = "s3k9ap"

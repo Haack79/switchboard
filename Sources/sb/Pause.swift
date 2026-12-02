@@ -1,26 +1,27 @@
 import Foundation
 import SwitchboardCore
 
+/// `by`, and `from` when Claude runs the command inside a session.
+func whoAsks() -> [String: JSON] {
+  fromArg.merging(["by": .string(author.rawValue)]) { $1 }
+}
+
 /// `sb pause <session|group> [--until WHEN] [--reason R] [--message M] [--remind-after WHEN] [--json]`, or
-/// `sb resume <session|group> [--message M | --prompt M] [--json]`, with `--group G` in place of the ref. Each `--k`
-/// in `flags` that is given goes to sbd as `k`, and `extra` goes as it is. sbd reads WHEN on its own clock. It
-/// refuses `--message` with `--prompt`.
+/// `sb resume <session|group> [--message M | --prompt M] [--json]`, with `--group G` in place of the ref. Each flag in
+/// `flags` that is given goes to sbd under its request field. sbd reads WHEN on its own clock, and refuses `--message`
+/// with `--prompt`.
 ///
 /// It sends the ref as `session`, which sbd reads as a group when no session matches it, or `--group` as `group`.
 /// A group prints one line per session, such as `paused  s4k2p  flag-cache`.
-func targetCommand(_ op: String, _ a: Args, flags: [String], extra: [String: JSON] = [:]) {
-  var args = whoAsks().merging(extra) { $1 }
-  for flag in flags {
-    if let value = a.values["--\(flag)"] { args[flag] = .string(value) }
-  }
+func targetCommand(_ op: String, _ a: Args, flags: [String: String]) {
+  var args = whoAsks().merging(a.strings(flags)) { $1 }
   if let group = a.values["--group"] {
     if !a.positional.isEmpty { die("\(op) takes a session or --group, not both") }
     args["group"] = .string(group)
   } else {
     args["session"] = .string(a.session(op))
   }
-  let result = call(op, args, timeout: SlackPoll.setTimeout(op: op, args: args))
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, op, args, timeout: SlackPoll.setTimeout(op: op, args: args)) else { return }
   guard result["sessions"] != nil else { return printSession(summary(result)) }
   for row in decode(result, as: PauseReport.self).sessions {
     let what = row.result.rawValue.replacingOccurrences(of: "_", with: " ")

@@ -88,31 +88,6 @@ extension Service {
     return summary(created.id)
   }
 
-  /// The `manager-model` request. With `model`, it saves the model in config.json's `manager` and uses it from
-  /// the next launch of each conversation. The answer is the model.
-  func managerModelRequest(_ args: JSON) throws -> JSON {
-    if let value = args["model"] {
-      guard let model = value.string else { throw APIError("the model is a name, such as sonnet") }
-      if let problem = Manager.modelProblem(model) { throw APIError(problem) }
-      try saveSetting(section: "manager", "model", .string(model))
-      managerModel = model
-      logLine("the Manager's model is \(model)")
-    }
-    return .object(["model": .string(managerModel)])
-  }
-
-  /// The `operator-model` request. With `model`, it saves the model in config.json's `operator`. The operator uses
-  /// it from its next launch, and every judge call from the next call. The answer is the model.
-  func operatorModelRequest(_ args: JSON) throws -> JSON {
-    if let value = args["model"] {
-      guard let model = value.string else { throw APIError("the model is a name, such as haiku") }
-      if let problem = Manager.modelProblem(model) { throw APIError(problem) }
-      try saveSetting(section: "operator", "model", .string(model))
-      logLine("the operator's model is \(model)")
-    }
-    return .object(["model": .string(operatorSettings.model)])
-  }
-
   /// The `operator` request: sends `text` to the operator, or without text
   /// opens it. It creates the operator when none exists. The answer is the
   /// operator's summary, with `delivery` when it took text. `from` and
@@ -445,9 +420,7 @@ extension Service {
         try? stop(id, reason: "its MCP servers changed")
       case (.stopped, .stopping):
         entries[id]?.mcpRelaunch = nil
-        do { try launch(id, prompt: nil, trigger: .mcp) } catch {
-          logLine("can't relaunch \(id) for its MCP servers: \(error)")
-        }
+        logFailure("can't relaunch \(id) for its MCP servers") { try launch(id, prompt: nil, trigger: .mcp) }
       case (.stopped, .pending):
         entries[id]?.mcpRelaunch = nil
       default:

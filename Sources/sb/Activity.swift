@@ -22,8 +22,7 @@ private func activityStatus(_ a: Args, _ result: JSON) {
 }
 
 private func activityReport(_ a: Args) {
-  let result = call("activity-report", sinceArgs(a.values["--since"]))
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "activity-report", sinceArgs(a.values["--since"])) else { return }
   let report = decode(result, as: ActivityReport.self)
   let window =
     report.since.map { "since \(Wait.formatTime($0))" }

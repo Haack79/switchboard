@@ -48,13 +48,6 @@ public struct LivePlan: Equatable, Sendable {
   /// Every queued start in the order in which it gets a slot.
   public var order: [String] = []
 
-  public init(starts: [String] = [], stops: [String] = [], waits: [String: String] = [:], order: [String] = []) {
-    self.starts = starts
-    self.stops = stops
-    self.waits = waits
-    self.order = order
-  }
-
   /// The starts in the order in which they get a slot: the newest jump first, then the highest rank, then the
   /// oldest start.
   public static func order(_ queued: [Start]) -> [Start] {

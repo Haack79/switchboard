@@ -1,10 +1,10 @@
 import AppKit
 import Combine
 import Foundation
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 private let liveID = "seb4ec"
 private let liveName = "zsh-startup-for-switchboard"

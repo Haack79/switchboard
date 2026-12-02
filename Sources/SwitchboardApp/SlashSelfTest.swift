@@ -130,11 +130,7 @@ enum SlashSelfTest {
 
   /// The open panel of a message field in the window, if any.
   private static func panel() -> SlashCompletionPanel? {
-    func find(_ view: NSView) -> SlashCompletionPanel? {
-      if let anchor = view as? SlashCompletionAnchorView, anchor.panel.isVisible { return anchor.panel }
-      return view.subviews.lazy.compactMap(find).first
-    }
-    return NSApp.switchboardWindow?.contentView.flatMap(find)
+    NSApp.switchboardWindow?.contentView?.firstDescendant(SlashCompletionAnchorView.self) { $0.panel.isVisible }?.panel
   }
 
   private static func rows() -> [String] { panel()?.rows.map(\.name) ?? [] }
@@ -157,11 +153,7 @@ enum SlashSelfTest {
     let presses =
       [(NSEvent.EventType.keyDown, false)] + Array(repeating: (.keyDown, true), count: repeats) + [(.keyUp, false)]
     for (type, isRepeat) in presses {
-      guard
-        let event = NSEvent.keyEvent(
-          with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber, context: nil, characters: characters,
-          charactersIgnoringModifiers: characters, isARepeat: isRepeat, keyCode: code)
+      guard let event = NSEvent.key(type, characters, code: code, flags: flags, isRepeat: isRepeat, in: window)
       else { continue }
       NSApp.postEvent(event, atStart: false)
     }

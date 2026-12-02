@@ -15,18 +15,6 @@ public struct TranscriptStep: Codable, Equatable, Sendable {
   /// The tool_use id.
   public var id: String?
   public var t: Int64?
-
-  public init(
-    kind: Kind, text: String? = nil, tool: String? = nil, summary: String? = nil, id: String? = nil,
-    t: Int64? = nil
-  ) {
-    self.kind = kind
-    self.text = text
-    self.tool = tool
-    self.summary = summary
-    self.id = id
-    self.t = t
-  }
 }
 
 /// The place in a transcript that an Inbox item came from.
@@ -158,7 +146,7 @@ extension Transcript {
     var more = false
     var newestMore = false
     var scanned = 0
-    let complete = eachLineFromEnd(path, on: machine) { data in
+    let complete = eachLineFromEnd(path, on: machine) { data, _ in
       scanned += data.count
       if !found, anchor != .unanchored, newest.count >= steps, scanned > searchBytes {
         newestMore = true

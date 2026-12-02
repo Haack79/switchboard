@@ -17,13 +17,6 @@ public struct SlashCommand: Codable, Equatable, Sendable {
   /// for a command that the gate lets through without a label, and for a built-in.
   public var label: SkillLabel?
 
-  public init(name: String, description: String?, source: Source, label: SkillLabel? = nil) {
-    self.name = name
-    self.description = description
-    self.source = source
-    self.label = label
-  }
-
   /// Claude Code's own commands that the listing never carries. The bundled
   /// skills, such as `init` and `code-review`, are in the listing.
   public static let builtIns: [SlashCommand] = [
@@ -137,7 +130,7 @@ public enum SkillListing {
     var partial = last.first != newline
     var end = size
     var found: [JSON] = []
-    let complete = Transcript.eachLineFromEnd(path, before: size, on: machine) { line in
+    let complete = Transcript.eachLineFromEnd(path, before: size, on: machine) { line, _ in
       if partial {
         partial = false
         end = size - UInt64(line.count)

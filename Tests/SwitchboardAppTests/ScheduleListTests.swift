@@ -1,7 +1,7 @@
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 let scheduleNow: Int64 = 1_700_000_000_000
 let minuteMs: Int64 = 60_000

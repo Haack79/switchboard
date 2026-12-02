@@ -8,12 +8,6 @@ public struct TriageDraft: Codable, Equatable, Sendable {
   public var label: String?
   public var text: String
   public var replyTo: String?
-
-  public init(label: String? = nil, text: String, replyTo: String? = nil) {
-    self.label = label
-    self.text = text
-    self.replyTo = replyTo
-  }
 }
 
 /// A draft as an Inbox item shows it. `number` is the draft's 1-based
@@ -71,8 +65,8 @@ public enum TriageDrafts {
   /// characters adds a line to `dropped`, and the draft stays without it.
   static func draft(_ raw: JSON, index: Int, _ dropped: inout [String]) throws -> TriageDraft {
     let text = raw.string ?? raw["text"]?.string ?? ""
-    let label = oneLine(raw["label"]?.string ?? "", max: TriageCard.labelLength)
-    var draft = try checked(TriageDraft(label: label.isEmpty ? nil : label, text: trimBlankLines(text)))
+    let label = TriageCard.nonEmptyLine(raw["label"], max: TriageCard.labelLength)
+    var draft = try checked(TriageDraft(label: label, text: trimBlankLines(text)))
     func drop(_ reason: String) {
       dropped.append(TriageCard.droppedLine("replyTo of draft", label: draft.label, index: index, APIError(reason)))
     }

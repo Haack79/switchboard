@@ -103,7 +103,7 @@ extension GitHubPoller {
       guard confirmed(s, actions: actions[s.prId]),
         !service.queue.sync(execute: { service.entries[s.session]?.session.done ?? true })
       else { continue }
-      do {
+      logFailure("github: can't resolve wait \(s.wait.id) of \(s.session)") {
         let summary = try service.resolveWait(
           session: s.session, wait: s.wait.id, outcome: s.settlement.outcome, changedAt: s.settlement.changedAt,
           met: s.settlement.met)
@@ -113,8 +113,6 @@ extension GitHubPoller {
         if !summary.waits.contains(where: { $0.id == s.wait.id }) {
           hub.waitResolved(s.prId, kind: s.wait.kind, created: s.wait.created)
         }
-      } catch {
-        logLine("github: can't resolve wait \(s.wait.id) of \(s.session): \(error)")
       }
     }
     for pr in interest.merges {
@@ -155,13 +153,11 @@ extension GitHubPoller {
       }.map(\.prId))
     var reads: [String: ActionsRead] = [:]
     for chunk in GitHub.chunks(ids.sorted()) {
-      do {
+      logFailure("github: can't read the Actions suites") {
         let response = try client.request(GitHub.actionsQuery, idsVariable(chunk), stats: &stats)
         for (id, read) in (response["data"]?["nodes"]?.array ?? []).compactMap(GitHub.parseActions) {
           reads[id] = read
         }
-      } catch {
-        logLine("github: can't read the Actions suites: \(error)")
       }
     }
     return reads

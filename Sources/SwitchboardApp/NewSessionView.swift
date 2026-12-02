@@ -174,8 +174,7 @@ struct NewSessionView: View {
           .help("Claude writes a plan and waits for your approval before it edits a file")
         if form.manualMode {
           Text("Starts in manual mode, because someone outside your team wrote the issue.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryCaption()
         }
         VStack(alignment: .leading) {
           Text("First prompt")
@@ -190,7 +189,9 @@ struct NewSessionView: View {
         Button("Cancel", role: .cancel) { dismiss() }
           .keyboardShortcut(.cancelAction)
         Button("Start") {
-          start()
+          if let session = form.request(worktree: worktree, groups: model.groups) {
+            model.create(session, clearingDraft: form.clearsDraft)
+          }
           dismiss()
         }
         .keyboardShortcut(.defaultAction)
@@ -204,12 +205,6 @@ struct NewSessionView: View {
       model.loadRepos()
     }
     .onChange(of: model.knownRepos) { form.offer(model.knownRepos, sessions: model.allSessions) }
-  }
-
-  private func start() {
-    if let session = form.request(worktree: worktree, groups: model.groups) {
-      model.create(session, clearingDraft: form.clearsDraft)
-    }
   }
 
   /// sbd runs a session that names no account under its parent's account, or else under the active one.

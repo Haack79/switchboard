@@ -157,11 +157,7 @@ extension Service {
   }
 
   private func saveSkillLabels() {
-    do {
-      try skillLabels.save(home.skillLabels)
-    } catch {
-      logLine("can't save the skill labels: \(error)")
-    }
+    logFailure("can't save the skill labels") { try skillLabels.save(home.skillLabels) }
   }
 
   /// The `manager-skills` request. It answers the rows of every account that

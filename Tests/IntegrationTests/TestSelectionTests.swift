@@ -143,8 +143,6 @@ private struct SelectionRun {
   /// The `swift test` invocations that run tests, as opposed to listing them.
   var testRuns: [[String]] { invocations.filter { $0.first == "test" && !Self.isList($0) } }
 
-  var readPackage: Bool { invocations.contains { $0.contains("dump-package") } }
-
   /// The `swift build` invocations that compile, with their position among all invocations.
   var builds: [(index: Int, args: [String])] {
     invocations.enumerated().filter { $0.element.first == "build" && !$0.element.contains("--show-bin-path") }

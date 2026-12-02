@@ -1,8 +1,8 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// An Operator-held wait that is overdue shows as an item on the session that it is about (#410, Decision 38). The
 /// waits stay on the Operator, so for an item with a `held:` ref the card's `WaitPanel` reads and clears the waits

@@ -8,15 +8,16 @@ func manager(_ a: Args) {
   var words = a.positional[...]
   switch words.first {
   case "ls":
-    let result = call("manager-ls")
-    if a.json { return printJSON(result) }
+    guard let result = resultUnlessJSON(a, "manager-ls") else { return }
     return printConversations(result)
   case "mcp":
     words.removeFirst()
     return managerMCP(a, Array(words))
   case "model":
     words.removeFirst()
-    return managerModel(a, Array(words))
+    return modelCommand(
+      a, Array(words), "manager", runs: "Manager conversations and group chats run",
+      switches: "A running conversation switches when its claude next starts.")
   case "skills":
     words.removeFirst()
     return managerSkills(a, Array(words))
@@ -88,8 +89,7 @@ func endConversation(_ a: Args, _ ref: String, scope: [String: JSON] = [:], comm
     args["new"] = true
     if let name = a.values["--name"] { args["name"] = .string(name) }
   }
-  let result = call("manager-end", args, timeout: 300)
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "manager-end", args, timeout: 300) else { return }
   let name = result["name"]?.string ?? ref
   if let transcript = result["transcript"]?.string {
     print("Ended \(name). Its transcript is at \(transcript).".printable)
@@ -117,26 +117,23 @@ private func managerHint(_ a: Args, _ words: [String]) {
     args.merge(callerArg) { $1 }
     args["dismiss"] = true
   }
-  let result = call("manager-hint", args)
-  if a.json { return printJSON(result) }
-  let s = summary(result)
+  guard let s = resultUnlessJSON(a, "manager-hint", args, as: SessionSummary.self) else { return }
   print("\(s.name): \(s.endHint?.text ?? "No suggestion")".printable)
 }
 
-/// `sb manager model [<name>]`.
-private func managerModel(_ a: Args, _ words: [String]) {
+/// `sb manager model [<name>]` and `sb operator model [<name>]`, where `who` is manager or operator. `runs` starts the
+/// line that names the model, and `switches` says when a new model takes effect.
+func modelCommand(_ a: Args, _ words: [String], _ who: String, runs: String, switches: String) {
   var args: [String: JSON] = [:]
   if let model = words.first {
-    guard words.count == 1 else { die("manager model takes one model name") }
-    // A conversation that read injected instructions could otherwise move every conversation to a pricier model.
-    refuseInsideClaudeCode("manager model <name> needs the user, so it doesn't run inside Claude Code")
+    guard words.count == 1 else { die("\(who) model takes one model name") }
+    // A conversation that read injected instructions could otherwise move sessions to a pricier model.
+    refuseInsideClaudeCode("\(who) model <name> needs the user, so it doesn't run inside Claude Code")
     args["model"] = .string(model)
   }
-  let result = call("manager-model", args)
-  if a.json { return printJSON(result) }
-  let model = result["model"]?.string ?? ""
-  print("Manager conversations and group chats run \(model)".printable)
-  if !args.isEmpty { print("A running conversation switches when its claude next starts.") }
+  guard let result = resultUnlessJSON(a, "\(who)-model", args) else { return }
+  print("\(runs) \(result["model"]?.string ?? "")".printable)
+  if !args.isEmpty { print(switches) }
 }
 
 /// `sb manager skills [<conv>]` or `sb manager skills relabel [<name>…]`.
@@ -153,9 +150,8 @@ private func managerSkills(_ a: Args, _ words: [String]) {
     if words.count > 1 { die("manager skills takes one conversation, or relabel and skill names") }
     args["session"] = .string(ref)
   }
-  let result = call("manager-skills", args)
-  if a.json { return printJSON(result) }
-  for row in decode(result, as: [ManagerSkillRow].self) { print(row.line.printable) }
+  guard let rows = resultUnlessJSON(a, "manager-skills", args, as: [ManagerSkillRow].self) else { return }
+  for row in rows { print(row.line.printable) }
 }
 
 /// `sb manager mcp <conv> [add <server>… | rm <server>… | --all | --none]`.
@@ -177,9 +173,7 @@ private func managerMCP(_ a: Args, _ words: [String]) {
       "manager mcp add and --all need the user's approval, so they don't run inside Claude Code. Call the request_mcp_server tool instead"
     )
   }
-  let result = call("manager-mcp", args)
-  if a.json { return printJSON(result) }
-  let answer = decode(result, as: ManagerMCPAnswer.self)
+  guard let answer = resultUnlessJSON(a, "manager-mcp", args, as: ManagerMCPAnswer.self) else { return }
   print("\(answer.name): \(Manager.serversText(answer.servers))".printable)
   if answer.pending { print(Manager.relaunchPendingText) }
   if !answer.available.isEmpty { print("Servers you can add: \(answer.available.joined(separator: ", "))") }

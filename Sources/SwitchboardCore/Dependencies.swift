@@ -1,7 +1,20 @@
 import Foundation
 
+/// A PR or issue that `repo#number` names.
+public protocol RepoNumbered {
+  var repo: String { get }
+  var number: Int { get }
+}
+
+extension RepoNumbered {
+  /// Whether `other#n` is this one. GitHub ignores the case of a repository name.
+  public func same(repo other: String, number n: Int) -> Bool {
+    number == n && Dependencies.sameRepo(repo, other)
+  }
+}
+
 /// A PR that a `Depends on` line in a PR body names.
-public struct DependencyRef: Codable, Equatable, Hashable, Sendable {
+public struct DependencyRef: Codable, Equatable, Hashable, Sendable, RepoNumbered {
   /// owner/name.
   public var repo: String
   public var number: Int
@@ -23,15 +36,11 @@ public struct DependencyRef: Codable, Equatable, Hashable, Sendable {
     self.service = service
     self.environments = environments
   }
-
-  public func same(repo other: String, number n: Int) -> Bool {
-    number == n && Dependencies.sameRepo(repo, other)
-  }
 }
 
 /// A PR that a session's open PR waits on. Its fields follow the `depends`
 /// objects of `~/.dotfiles/bin/claude-sessions`.
-public struct Dependency: Codable, Equatable, Sendable {
+public struct Dependency: Codable, Equatable, Sendable, RepoNumbered {
   public enum Via: String, Codable, Sendable {
     /// The session's PR targets the branch that this PR merges from.
     case stack
@@ -93,10 +102,6 @@ public struct Dependency: Codable, Equatable, Sendable {
   public var closed: Bool { state == .closed }
   /// The PR still holds the session: it is open, unread, or not yet deployed.
   public var holds: Bool { !resolved && !closed }
-
-  public func same(repo other: String, number n: Int) -> Bool {
-    number == n && Dependencies.sameRepo(repo, other)
-  }
 
   /// `#N` for a PR in `repo`, and `owner/name#N` for one in another repo.
   public func label(from repo: String) -> String {

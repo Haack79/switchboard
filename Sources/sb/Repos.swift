@@ -18,10 +18,7 @@ func repo(_ a: Args) {
   default:
     die("unknown repo command \(verb). Use ls or add")
   }
-  if a.json {
-    printJSON(result)
-    return
-  }
+  if a.json { return printJSON(result) }
   let repos = verb == "add" ? [decode(result, as: KnownRepo.self)] : decode(result, as: [KnownRepo].self)
   let width = repos.map(\.name.count).max() ?? 0
   for r in repos { print("\(r.name.padding(toLength: width, withPad: " ", startingAt: 0))  \(r.path)") }

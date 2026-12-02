@@ -33,8 +33,7 @@ struct CardView: View {
               : "Claude Code stopped waiting on Switchboard. Answering cancels the terminal's question and sends your answers as a message.",
             systemImage: "keyboard"
           )
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
           if offersTerminal {
             Spacer(minLength: 8)
             OpenTerminalButton().controlSize(.small)
@@ -82,8 +81,7 @@ struct CardView: View {
           .sendsOnReturn { if Self.deniesOnReturn(draft.message) { deny() } }
       }
       Text("Deny without a message stops the turn. With a message, Claude reads it and goes on.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
       ForEach(extras.compactMap(\.note), id: \.self) { note in
         Text(note).font(.caption).foregroundStyle(.secondary)
       }
@@ -102,8 +100,7 @@ struct CardView: View {
       Text(
         "Trust lets Claude Code read, edit, and run files here. Exit stops it and keeps your message for the next start."
       )
-      .font(.caption)
-      .foregroundStyle(.secondary)
+      .secondaryCaption()
     }
   }
 
@@ -119,8 +116,7 @@ struct CardView: View {
         Button("Deny") { model.answer(card, behavior: "deny") }
       }
       Text(card.mcpRequest?.effect ?? "")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
     }
   }
 
@@ -136,8 +132,7 @@ struct CardView: View {
           Text(verbatim: "In \(proposal.targetName) · \(proposal.folder)")
           Text(verbatim: proposal.timingText)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
         // The Inbox's Details shows the command verbatim, so even the compact card shows it with escapes.
         Self.textBox(proposal.command.printableLines, maxHeight: 160)
           .accessibilityLabel("Command: \(proposal.command.printable)")
@@ -159,8 +154,7 @@ struct CardView: View {
           ExpiryLabel(ms: proposal.expires)
         }
         Text("Nothing runs until you allow it. \(ScriptProposal.worktreeNote)")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
           .fixedSize(horizontal: false, vertical: true)
       }
     }
@@ -207,8 +201,7 @@ struct CardView: View {
         Text(
           "Nothing is sent until you send it. The text can quote PR comments or logs, so read it before you send it."
         )
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
       }
     }
   }
@@ -218,8 +211,7 @@ struct CardView: View {
     return VStack(alignment: .leading, spacing: 14) {
       if card.deferred {
         Label("Claude stopped waiting for this answer. Answering resumes the session.", systemImage: "moon.zzz")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
       }
       ForEach(Array(card.questions.enumerated()), id: \.offset) { i, q in
         VStack(alignment: .leading, spacing: 6) {
@@ -403,7 +395,6 @@ struct ExpiryLabel: View {
       Text("Expires in")
       Text(Date(timeIntervalSince1970: Double(ms) / 1000), style: .relative)
     }
-    .font(.caption)
-    .foregroundStyle(.secondary)
+    .secondaryCaption()
   }
 }

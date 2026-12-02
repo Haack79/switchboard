@@ -431,6 +431,9 @@ let usage = """
                                   continue, in the order to go through them, each
                                   with a title, a summary, and options
     next                          the first of them
+    audit                         the sessions whose state, Inbox item, last
+                                  reply, and Board line disagree, one line per
+                                  finding
     choose <session> <option> [--text T]
                                   click an option, by number or label: run its action,
                                   such as send its message or merge. A reply option
@@ -596,6 +599,18 @@ let usage = """
                                   the cached issues first, else GitHub. #N needs
                                   --repo
 
+  Self-driving, PostHog's self-driving inbox reports for your teams:
+    self-driving                  list the cached reports by priority, then age
+    self-driving show <id>        read one report from PostHog: its state and
+                                  summary
+    self-driving refresh          read the list from PostHog now
+    self-driving settings [--enable] [--project N] [--reviewer UUID]...
+                         [--tag T]...
+                                  show or set the project, the teams whose
+                                  reports it lists, and the tags of the flags
+                                  filter. The key lives in the login Keychain
+                                  as switchboard-posthog
+
   Follow-ups, sessions that haven't started:
     followup add <text> [--title T] [--repo owner/name] [--branch B] [--on WHEN]
                  [--after owner/name#N] [--link URL] [--parent S] [--account A]
@@ -732,7 +747,7 @@ struct Args {
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
       "--reason", "--message", "--drop", "--end", "--template-file", "--rubric-file", "--input", "--agent", "--run",
-      "--mcp", "--remind-after", "--remind-again",
+      "--mcp", "--project", "--reviewer", "--tag", "--remind-after", "--remind-again",
     ]).union(waitFlags.keys)
     var rest = argv
     while let arg = rest.popFirst() {
@@ -754,6 +769,13 @@ struct Args {
   func session(_ command: String) -> String {
     guard let s = positional.first else { die("\(command) needs a session") }
     return s
+  }
+
+  /// The value of each flag in `flags` that the command line gives, under its request field.
+  func strings(_ flags: [String: String]) -> [String: JSON] {
+    flags.reduce(into: [:]) { args, flag in
+      if let value = values[flag.key] { args[flag.value] = .string(value) }
+    }
   }
 }
 
@@ -790,6 +812,28 @@ func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = n
   } catch {
     die("\(error)")
   }
+}
+
+/// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer.
+func resultUnlessJSON(_ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = nil) -> JSON? {
+  let result = call(op, args, timeout: timeout)
+  guard !a.json else {
+    printJSON(result)
+    return nil
+  }
+  return result
+}
+
+/// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer as a `T`.
+func resultUnlessJSON<T: Decodable>(
+  _ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = nil, as type: T.Type
+) -> T? {
+  resultUnlessJSON(a, op, args, timeout: timeout).map { decode($0, as: type) }
+}
+
+/// Prints sbd's answer with --json, and otherwise the session that it describes.
+func printSessionAnswer(_ a: Args, _ result: JSON) {
+  if a.json { printJSON(result) } else { printSession(summary(result)) }
 }
 
 func decode<T: Decodable>(_ value: JSON, as type: T.Type) -> T {
@@ -923,8 +967,7 @@ func printImportable(_ list: ImportList, repo: String? = nil) {
 func sessionCommand(_ op: String, _ a: Args, session: String? = nil, extra: [String: JSON] = [:]) {
   var args = extra
   args["session"] = .string(session ?? a.session(op))
-  let result = call(op, args)
-  if a.json { printJSON(result) } else { printSession(summary(result)) }
+  printSessionAnswer(a, call(op, args))
 }
 
 // MARK: Commands
@@ -1205,8 +1248,7 @@ case "new":
     parent: author == .claude ? ProcessInfo.processInfo.environment["SB_SESSION_ID"] : nil,
     account: a.values["--account"], group: a.values["--group"],
     autoMode: a.switches.contains("--no-auto") ? false : nil, planMode: planMode(a), host: host)
-  let result = call("new", (try? JSON(encoding: args).object) ?? [:], timeout: 300)
-  if a.json { printJSON(result) } else { printSession(summary(result)) }
+  printSessionAnswer(a, call("new", (try? JSON(encoding: args).object) ?? [:], timeout: 300))
 case "spawn":
   spawn(a)
 case "account", "accounts":
@@ -1241,12 +1283,11 @@ case "pause" where a.switches.contains("--keep-waiting"):
 case "pause" where a.values["--remind-again"] != nil || a.switches.contains("--clear-reminder"):
   pauseReminderCommand(a)
 case "pause":
-  // `flags` would send `--remind-after` as `remind-after`, but the request names it `remindAfter`.
   targetCommand(
-    "pause", a, flags: ["until", "reason", "message"],
-    extra: a.values["--remind-after"].map { ["remindAfter": .string($0)] } ?? [:])
+    "pause", a,
+    flags: ["--until": "until", "--reason": "reason", "--message": "message", "--remind-after": "remindAfter"])
 case "resume":
-  targetCommand("resume", a, flags: ["message", "prompt"])
+  targetCommand("resume", a, flags: ["--message": "message", "--prompt": "prompt"])
 case "done":
   sessionCommand("done", a, extra: ["done": .bool(true)])
 case "undone":
@@ -1304,7 +1345,7 @@ case "ack":
 case "snooze":
   snoozeCommand(a)
 case "unsnooze":
-  unsnoozeCommand(a)
+  sessionCommand("unsnooze", a, extra: callerArg)
 case "highlight":
   highlightCommand(a)
 case "cleanup":
@@ -1352,6 +1393,8 @@ case "triage":
   triage(a)
 case "next":
   next(a)
+case "audit":
+  audit(a)
 case "choose":
   choose(a)
 case "decide":
@@ -1400,6 +1443,8 @@ case "followup", "followups":
   followup(a)
 case "issues":
   issues(a)
+case "self-driving":
+  selfDriving(a)
 case "ref":
   refCommand(a)
 case "sources":

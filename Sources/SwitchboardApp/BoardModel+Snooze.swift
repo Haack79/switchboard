@@ -14,10 +14,6 @@ extension BoardModel {
 
   /// Ends the session's snooze, which puts its item back in the Inbox.
   func unsnooze(_ id: String) {
-    guard snoozing.insert(id).inserted else { return }
-    perform(
-      "unsnooze", ["session": .string(id)],
-      then: { self.storeLastSeen(id, reply: $0) },
-      finally: { self.snoozing.remove(id) })
+    performOnce(id, in: \.snoozing, "unsnooze", ["session": .string(id)], then: { self.storeLastSeen(id, reply: $0) })
   }
 }

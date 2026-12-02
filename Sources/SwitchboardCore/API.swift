@@ -219,12 +219,6 @@ public struct ImportList: Codable, Equatable, Sendable {
   /// Every repo that has a session to import, whatever the repo filter, sorted.
   public var repos: [String]
 
-  public init(sessions: [ClaudeSession], hidden: Int, repos: [String]) {
-    self.sessions = sessions
-    self.hidden = hidden
-    self.repos = repos
-  }
-
   /// The list of the candidates that Switchboard doesn't have: the sessions in
   /// a linked worktree, or with `all` every one, and only those of the repo
   /// named exactly `repo` when it is set.

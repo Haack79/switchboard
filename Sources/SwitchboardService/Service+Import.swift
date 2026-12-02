@@ -213,9 +213,7 @@ extension Service {
 
   private func forget(_ claudeSessionId: String) {
     remembered[claudeSessionId] = nil
-    do { try store.delete(claudeSession: claudeSessionId) } catch {
-      logLine("can't forget \(claudeSessionId): \(error)")
-    }
+    logFailure("can't forget \(claudeSessionId)") { try store.delete(claudeSession: claudeSessionId) }
   }
 
   /// Exits the claudes that run the sessions, and returns why a session can't

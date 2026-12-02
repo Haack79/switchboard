@@ -1,7 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
+@testable import SwitchboardCore
 @testable import SwitchboardService
 
 /// A `Service` in a temporary home. config.json runs claude as /bin/sh, so a call's arguments carry a shell script.

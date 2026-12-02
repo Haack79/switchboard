@@ -131,13 +131,9 @@ public struct MCPServer: Codable, Equatable, Sendable {
 
   /// The port of each server in a `--mcp-config` file that sbd wrote.
   public static func ports(inClaudeConfig config: JSON) -> [String: Int] {
-    var ports: [String: Int] = [:]
-    for (name, entry) in config["mcpServers"]?.object ?? [:] {
-      if let url = entry["url"]?.string.flatMap(URLComponents.init(string:)), let port = url.port {
-        ports[name] = port
-      }
+    (config["mcpServers"]?.object ?? [:]).compactMapValues {
+      $0["url"]?.string.flatMap(URLComponents.init(string:))?.port
     }
-    return ports
   }
 }
 

@@ -9,6 +9,16 @@ public struct ProcessRow: Sendable, Equatable {
   /// Microseconds since the epoch. A row parsed from `ps` text holds 0.
   public var startTime: Int64 = 0
   public var isZombie = false
+  /// The device of the controlling terminal, or `noTerminal` for a process without one. A row parsed from `ps` text
+  /// holds nil.
+  public var tty: Int32? = nil
+
+  /// The device that the kernel reports for a process without a controlling terminal, which C names `NODEV`.
+  public static let noTerminal: Int32 = -1
+
+  /// Whether launchd adopted the process: its parent is pid 1, it is not a zombie, and the table holds its start
+  /// time. A row parsed from `ps` holds start time 0, so it is no orphan.
+  public var isOrphan: Bool { ppid == 1 && !isZombie && startTime > 0 }
 }
 
 /// The processes of one machine, from one read.
@@ -57,14 +67,11 @@ public struct ProcessTable: Sendable {
   /// so it comes first. `ps` never lists pid 0, the kernel.
   private init(listing procs: [kinfo_proc]) {
     let listed = procs.lazy.filter { $0.kp_proc.p_pid != 0 }.map { kp in
-      (
-        tty: kp.kp_eproc.e_tdev,
-        row: ProcessRow(
-          pid: Int(kp.kp_proc.p_pid), ppid: Int(kp.kp_eproc.e_ppid), pgid: Int(kp.kp_eproc.e_pgid),
-          startTime: Self.startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB)
-      )
+      ProcessRow(
+        pid: Int(kp.kp_proc.p_pid), ppid: Int(kp.kp_eproc.e_ppid), pgid: Int(kp.kp_eproc.e_pgid),
+        startTime: Self.startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB, tty: kp.kp_eproc.e_tdev)
     }
-    self.init(nativeRows: listed.sorted { ($0.tty, $0.row.pid) < ($1.tty, $1.row.pid) }.map(\.row))
+    self.init(nativeRows: listed.sorted { ($0.tty ?? 0, $0.pid) < ($1.tty ?? 0, $1.pid) })
   }
 
   /// The rows of `ps` output whose columns are pid, ppid, pgid, and the command. A line without three numbers
@@ -134,11 +141,26 @@ public struct ProcessTable: Sendable {
   /// refuses the read, as it does for another user's process.
   public static func argv(of pid: pid_t) -> [String] { argv(fromProcArgs: procArgs(of: pid)) }
 
-  /// The process's environment as it was when the process ran exec, one `NAME=value` string per variable. It is empty
-  /// when the kernel refuses the read, as it does for another user's process. The kernel can also leave the
-  /// environment out of the buffer for a program that ships with macOS, such as /bin/sh. Whether it does depends on
-  /// the Mac: it does on a developer's Mac and doesn't on a CI runner.
-  public static func environment(of pid: pid_t) -> [String] { environment(fromProcArgs: procArgs(of: pid)) }
+  /// What a process's `KERN_PROCARGS2` buffer shows of its environment.
+  public enum Environment: Equatable, Sendable {
+    /// The variables as they were when the process ran exec, one `NAME=value` string each. A process that overwrote
+    /// its own title and environment, as a daemon that retitles itself does, shows none.
+    case readable([String])
+    /// The kernel left the environment out of the buffer, which then ends with the last argument. It does this for
+    /// a program that ships with macOS, such as /bin/sh. Whether it does depends on the Mac: it does on a
+    /// developer's Mac and doesn't on a CI runner.
+    case hidden
+    /// The kernel refused the read, as it does for another user's process, or the buffer ends before its last
+    /// argument.
+    case unreadable
+
+    /// The variables, or none when sbd can't see them.
+    public var variables: [String] {
+      if case .readable(let variables) = self { variables } else { [] }
+    }
+  }
+
+  public static func environment(of pid: pid_t) -> Environment { environment(fromProcArgs: procArgs(of: pid)) }
 
   /// The process's `KERN_PROCARGS2` buffer, or an empty one when the kernel refuses the read.
   private static func procArgs(of pid: pid_t) -> [UInt8] {
@@ -154,16 +176,16 @@ public struct ProcessTable: Sendable {
   /// empty for a buffer that ends before its first argument.
   static func argv(fromProcArgs buffer: [UInt8]) -> [String] { argvAndRest(buffer).argv }
 
-  /// The environment in a `KERN_PROCARGS2` buffer. An empty string ends it. It is empty unless the buffer holds
-  /// every argument.
-  static func environment(fromProcArgs buffer: [UInt8]) -> [String] {
-    guard var rest = argvAndRest(buffer).rest else { return [] }
+  /// The environment in a `KERN_PROCARGS2` buffer. An empty string ends it.
+  static func environment(fromProcArgs buffer: [UInt8]) -> Environment {
+    guard var rest = argvAndRest(buffer).rest else { return .unreadable }
+    if rest.isEmpty { return .hidden }
     var environment: [String] = []
     while let end = rest.firstIndex(of: 0), end > rest.startIndex {
       environment.append(String(decoding: rest[..<end], as: UTF8.self))
       rest = rest[(end + 1)...]
     }
-    return environment
+    return .readable(environment)
   }
 
   /// The argv in a `KERN_PROCARGS2` buffer and the bytes after it, which hold the environment. The buffer holds

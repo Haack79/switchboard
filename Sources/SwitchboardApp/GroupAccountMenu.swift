@@ -45,7 +45,7 @@ struct GroupAccountMenu: View {
       .accessibilityIdentifier("group-account-\(group.id)")
       .confirmationDialog(
         confirming.map { "Run \(group.name)'s sessions under \(Account.name(ofFolder: $0.folder))?" } ?? "",
-        isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+        isPresented: Binding(isPresent: $confirming),
         presenting: confirming
       ) { choice in
         Button("Use \(Account.name(ofFolder: choice.folder))") { model.setGroupAccount(group.id, choice.folder) }

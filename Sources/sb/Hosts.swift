@@ -7,12 +7,7 @@ func host(_ a: Args) {
   let verb = a.positional.first ?? "ls"
   switch verb {
   case "ls":
-    let result = call("hosts")
-    if a.json {
-      printJSON(result)
-      return
-    }
-    let hosts = decode(result, as: [HostStatus].self)
+    guard let hosts = resultUnlessJSON(a, "hosts", as: [HostStatus].self) else { return }
     if hosts.isEmpty {
       print("No hosts. Add them under hosts in \(client.home.config).")
       return
@@ -20,11 +15,7 @@ func host(_ a: Args) {
     printHosts(hosts)
   case "connect", "disconnect":
     guard a.positional.count > 1 else { die("host \(verb) needs a host") }
-    let result = call("host-\(verb)", ["host": .string(a.positional[1])])
-    if a.json {
-      printJSON(result)
-      return
-    }
+    guard let result = resultUnlessJSON(a, "host-\(verb)", ["host": .string(a.positional[1])]) else { return }
     printHosts([decode(result, as: HostStatus.self)])
   default:
     die("unknown host command \(verb). Use ls, connect, or disconnect")

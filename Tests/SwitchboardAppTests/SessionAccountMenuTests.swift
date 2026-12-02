@@ -1,8 +1,8 @@
 import AppKit
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// The "Move to Account" entries of a session, the group lock that disables
 /// them, and the confirmation that a move asks for. The entries mirror sbd's

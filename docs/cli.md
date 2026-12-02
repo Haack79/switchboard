@@ -76,6 +76,7 @@ sb repo                      # the repositories that the New Session sheet offer
 sb repo add <path>           # adds the repository that holds the folder; a worktree adds its main checkout
 sb triage                    # what needs you, in the order to go through it
 sb next                      # the first item
+sb audit                     # the sessions whose state, Inbox item, last reply, and Board line disagree
 sb choose <session> 1        # click an option, by number or label
 sb choose <session> 3 --text "Use v2"   # a reply option sends the text
 sb decide <session>          # the item's decisions, with your answers so far

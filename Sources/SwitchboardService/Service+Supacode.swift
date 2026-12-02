@@ -101,17 +101,6 @@ extension Service {
     return isInMain(session.cwd, branch.tip, at: site) ? branch : nil
   }
 
-  /// Deletes the checked branch once the worktree is gone, by the rule that
-  /// checked it: `deleteBranchInMain` when `supacodeBranch` checked it, and
-  /// otherwise `deleteMergedBranch`. Returns false when the branch stays.
-  func deleteBranch(
-    _ repo: String, _ branch: (name: String, tip: String), pr: PullRequest?, inMain: Bool, at site: any SessionSite
-  ) throws -> Bool {
-    if inMain { return try deleteBranchInMain(repo, branch, at: site) }
-    try deleteMergedBranch(repo, branch, pr: pr, at: site)
-    return true
-  }
-
   /// Deletes the branch that `supacodeBranch` returned, after the worktree is
   /// gone, when origin/main still contains its tip and no worktree has it
   /// checked out. Returns false when the branch stays.

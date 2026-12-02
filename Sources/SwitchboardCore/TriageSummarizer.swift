@@ -2,7 +2,7 @@ import Foundation
 
 /// The request that sbd sends to `claude -p` to summarize a turn, and the
 /// reading of its answer.
-public enum TriageSummarizer {
+public enum TriageSummarizer: HeadlessPrompt {
   /// How much of the reply the model sees. A long reply can list its
   /// decisions near the top.
   public static let replyCharacters = 12_000
@@ -11,7 +11,7 @@ public enum TriageSummarizer {
   /// A summary that lists decisions has a line before them and up to two lines of context after them.
   static let summaryLines = maxDecisions + 3
 
-  static var system: String { Prompts.text(.triageSummarizer) }
+  public static var system: String { Prompts.text(.triageSummarizer) }
 
   public static let schema: JSON = [
     "type": "object",
@@ -82,11 +82,6 @@ public enum TriageSummarizer {
   /// sessions and PR comments wrote, so it never offers a merge, a wait, or
   /// done.
   public static let actions: [TriageAction] = [.send, .reply]
-
-  /// The arguments of the `claude` command, after the program.
-  public static func arguments(model: String) -> [String] {
-    Headless.arguments(model: model, schema: schema, system: system)
-  }
 
   public static func input(session: SessionSummary, reply: String) -> String {
     var lines = ["Session: \(session.name)"]

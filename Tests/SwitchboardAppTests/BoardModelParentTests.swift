@@ -1,8 +1,8 @@
 import AppKit
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// The parent `p1`, named planner, which the app lists as a live work session.
 private func planner(manager: Bool = false) -> SessionSummary {

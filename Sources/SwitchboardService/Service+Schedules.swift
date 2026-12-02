@@ -139,7 +139,9 @@ extension Service {
   func scriptAuthority(
     _ args: JSON, origin: RequestOrigin, ancestry readAncestry: @autoclosure () throws -> Set<Int>?
   ) throws -> ScriptAuthority {
-    try refuseScriptFromHost(origin)
+    guard case .mac = origin else {
+      throw APIError("a script schedule can't come from a host, because sbd runs it on this Mac")
+    }
     guard let ancestry = try readAncestry() else { return .sbd }
     guard ancestry.contains(1) else {
       throw APIError(
@@ -189,12 +191,6 @@ extension Service {
   private func headlessAccountFolder(_ ref: String) throws -> String {
     let name = ref.trimmingCharacters(in: .whitespacesAndNewlines)
     return name.isEmpty ? ref : try resolveClaudeAccount(name).folder
-  }
-
-  private func refuseScriptFromHost(_ origin: RequestOrigin) throws {
-    guard case .mac = origin else {
-      throw APIError("a script schedule can't come from a host, because sbd runs it on this Mac")
-    }
   }
 
   private func listSchedules(_ args: JSON) throws -> JSON {
@@ -443,12 +439,10 @@ extension Service {
       s.gate?.last = check
     }
     mark(&gated)
-    do {
+    let saved = logFailure("can't save the gated check of schedule \(schedule.id) of \(id)") {
       try changeSchedule(id, schedule.id, mark)
-    } catch {
-      logLine("can't save the gated check of schedule \(schedule.id) of \(id): \(error)")
-      return
     }
+    guard saved else { return }
     record(id, "schedule-gated", gateEventData(gated, status: status))
   }
 
@@ -521,12 +515,10 @@ extension Service {
       s.next = next
       if running { s.running = now }
     }
-    do {
+    let saved = logFailure("can't run schedule \(schedule.id) of \(id), because its next run can't be saved") {
       try changeSchedule(id, schedule.id, mark)
-    } catch {
-      logLine("can't run schedule \(schedule.id) of \(id), because its next run can't be saved: \(error)")
-      return nil
     }
+    guard saved else { return nil }
     mark(&schedule)
     return skipped
   }
@@ -561,11 +553,7 @@ extension Service {
       if let check { s.gate?.last = check }
     }
     save(&ran)
-    do {
-      try changeSchedule(id, schedule.id, save)
-    } catch {
-      logLine("can't save the run of schedule \(schedule.id) of \(id): \(error)")
-    }
+    logFailure("can't save the run of schedule \(schedule.id) of \(id)") { try changeSchedule(id, schedule.id, save) }
     var data: [String: JSON] = ["outcome": .string(run.outcome.rawValue), "skipped": .number(Double(run.skipped))]
     data["schedule"] = try? JSON(encoding: ran)
     if let error = run.error { data["error"] = .string(error) }

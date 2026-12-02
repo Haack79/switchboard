@@ -284,11 +284,9 @@ extension Service {
         let settlement = wait.settlement(now: now, stateOf: lastState)
           ?? wait.settlement(thread: { slackThreads[$0] })
       else { continue }
-      do {
+      logFailure("can't resolve wait \(wait.id) of \(session.id)") {
         try resolve(
           session.id, wait, outcome: settlement.outcome, changedAt: settlement.changedAt, met: settlement.met)
-      } catch {
-        logLine("can't resolve wait \(wait.id) of \(session.id): \(error)")
       }
     }
   }
@@ -317,7 +315,7 @@ extension Service {
     var extra: [String: JSON] = ["outcome": .string(outcome)]
     if wait.then == .resume {
       do {
-        _ = try send(
+        _ = try deliver(
           id, wait.message(outcome: outcome, met: met), by: .sbd, trigger: .wait, extra: handedFromData(id, wait))
       } catch let gone as FolderGone {
         extra["error"] = .string(gone.description)

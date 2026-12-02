@@ -1,6 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
+
+@testable import SwitchboardCore
 
 // MARK: FakeGitHub's code owner API
 

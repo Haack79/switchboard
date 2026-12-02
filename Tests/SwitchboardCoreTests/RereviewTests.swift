@@ -13,9 +13,11 @@ private let beforeRequest = "2026-11-14T08:00:00Z"
 private let afterReplies = "2026-11-14T19:00:00Z"
 private let secondRoundReply = "2026-11-14T20:00:00Z"
 
-/// A reviewer's last verdict that requests changes, on the head commit.
-private func changesVerdict(_ login: String, at time: String? = changeRequest, bot: Bool? = nil) -> Review {
-  Review(author: login, state: "CHANGES_REQUESTED", submittedAt: time, commit: samplePRHead, bot: bot)
+/// A reviewer's last verdict that requests changes on `commit`, the head commit unless a test says otherwise.
+private func changesVerdict(
+  _ login: String, at time: String? = changeRequest, on commit: String = samplePRHead, bot: Bool? = nil
+) -> Review {
+  Review(author: login, state: "CHANGES_REQUESTED", submittedAt: time, commit: commit, bot: bot)
 }
 
 /// An entry of GitHub's `reviews(last: 20)`.
@@ -48,12 +50,29 @@ private func answeredPR(edit: (inout PullRequest) -> Void = { _ in }) -> PullReq
     reviews: [entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest), reply()], edit: edit)
 }
 
-/// The same PR as GitHub would see it without its change requests: the change-requesting verdicts are
-/// gone, and a CHANGES_REQUESTED decision reads as REVIEW_REQUIRED. The test builds this copy itself, so
-/// the parity check does not reuse the code under test.
+/// mariusandra requested changes on an older commit than the head, and the author replied after that.
+private func staleAnsweredPR(
+  decision: ReviewDecision? = .changesRequested, edit: (inout PullRequest) -> Void = { _ in }
+) -> PullRequest {
+  reviewedPR(
+    verdicts: [changesVerdict("mariusandra", on: "older")],
+    reviews: [entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest), reply()], reviewDecision: decision,
+    edit: edit)
+}
+
+/// mariusandra requested changes on an older commit than the head, and the author has not replied.
+private func staleUnansweredPR() -> PullRequest {
+  reviewedPR(
+    verdicts: [changesVerdict("mariusandra", on: "older")],
+    reviews: [entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest)])
+}
+
+/// The same PR as GitHub would see it without its change requests on the head commit: those verdicts are
+/// gone, a change request on an older commit stays, and a CHANGES_REQUESTED decision reads as
+/// REVIEW_REQUIRED. The test builds this copy itself, so the parity check does not reuse the code under test.
 private func withoutChangeRequests(_ pr: PullRequest) -> PullRequest {
   var copy = pr
-  copy.verdicts.removeAll(where: \.requestsChanges)
+  copy.verdicts.removeAll { $0.requestsChanges && ($0.commit == nil || $0.commit == pr.headSha) }
   if copy.reviewDecision == .changesRequested { copy.reviewDecision = .reviewRequired }
   return copy
 }
@@ -256,6 +275,34 @@ private let rereviewCases: [RereviewCase] = [
   RereviewCase(name: "Trunk's queue holds the PR", pr: answeredPR { $0.queue = .testing }, reviewers: nil),
   RereviewCase(name: "GitHub's merge queue holds the PR", pr: answeredPR { $0.inMergeQueue = true }, reviewers: nil),
   RereviewCase(
+    name: "the author replied after a change request on an older commit", pr: staleAnsweredPR(),
+    reviewers: ["mariusandra"]),
+  RereviewCase(
+    name: "the author replied after a change request on an older commit under REVIEW_REQUIRED",
+    pr: staleAnsweredPR(decision: .reviewRequired), reviewers: ["mariusandra"]),
+  RereviewCase(
+    name: "the author replied after a head request and a stale one",
+    pr: reviewedPR(
+      verdicts: [changesVerdict("alice"), changesVerdict("mariusandra", on: "older")],
+      reviews: [
+        entry("alice", "CHANGES_REQUESTED", at: changeRequest),
+        entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest), reply(),
+      ]),
+    reviewers: ["alice", "mariusandra"]),
+  RereviewCase(
+    name: "the author replied before a change request on an older commit",
+    pr: reviewedPR(
+      verdicts: [changesVerdict("mariusandra", on: "older")],
+      reviews: [reply(at: beforeRequest), entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest)]),
+    reviewers: nil),
+  RereviewCase(
+    name: "an answered bot request on an older commit gives no re-review",
+    pr: reviewedPR(
+      verdicts: [changesVerdict("posthog-security-review-bot", on: "older", bot: true)],
+      reviews: [entry("posthog-security-review-bot", "CHANGES_REQUESTED", at: changeRequest), reply()],
+      reviewDecision: .reviewRequired),
+    reviewers: nil),
+  RereviewCase(
     name: "the author's reply fell outside the last 20 reviews",
     pr: reviewedPR(
       verdicts: [changesVerdict("mariusandra")],
@@ -302,6 +349,25 @@ private let parityShapes: [(String, PullRequest)] = [
       $0.reviewDecisionRead = nil
     }
   ),
+]
+
+/// Answered change requests on an older commit than the head, in the states that decide `prColumn`.
+private let staleParityShapes: [(String, PullRequest)] = [
+  ("stale, answered", staleAnsweredPR()),
+  ("stale, answered under REVIEW_REQUIRED", staleAnsweredPR(decision: .reviewRequired)),
+  ("stale, CI failed", staleAnsweredPR { $0.checks = "FAILURE" }),
+  ("stale, CI running", staleAnsweredPR { $0.checks = "PENDING" }),
+  ("stale, conflicting", staleAnsweredPR { $0.mergeable = .conflicting }),
+  ("stale, draft", staleAnsweredPR { $0.draft = true }),
+  ("stale, Trunk testing", staleAnsweredPR { $0.queue = .testing }),
+  ("stale, Trunk submitted", staleAnsweredPR { $0.queue = .submitted }),
+  ("stale, closed", staleAnsweredPR { $0.state = .closed }),
+  (
+    "stale, no required review, re-requested",
+    staleAnsweredPR(decision: nil) { $0.reviewRequests = ["mariusandra"] }
+  ),
+  ("stale, no required review, nobody asked", staleAnsweredPR(decision: nil) { $0.reviewRequests = [] }),
+  ("stale, approved", staleAnsweredPR(decision: .approved)),
 ]
 
 /// The suites nest under one name, so `--filter RereviewTests` runs them all.
@@ -366,9 +432,16 @@ extension RereviewTests {
       #expect(rereview.repliedAt == replyTime(firstReply))
     }
 
-    /// The column does not change, so an answered change request still sits in Waiting.
-    @Test func anAnsweredChangeRequestStaysOutOfInReview() {
+    /// A reply alone does not ask the requester to review again. The PR stays out of In review.
+    @Test func anAnsweredChangeRequestThatIsNotAskedAgainStaysOutOfInReview() {
       #expect(BoardColumn.prColumn(answeredPR()) == nil)
+    }
+
+    @Test func anAnsweredChangeRequestThatIsAskedAgainIsInReview() {
+      let pr = answeredPR { $0.reviewRequests = ["team-managed-warehouse", "mariusandra"] }
+
+      #expect(pr.rereview?.reviewers == ["mariusandra"])
+      #expect(BoardColumn.prColumn(pr) == .inReview)
     }
   }
 }
@@ -376,10 +449,10 @@ extension RereviewTests {
 // MARK: - Parity with prColumn
 
 extension RereviewTests {
-  /// The PR has a re-review exactly when `prColumn` would put it In review without its
-  /// change requests, for PRs whose change requests the author answered and that no bot requested.
+  /// The PR has a re-review exactly when `prColumn` would put it In review without its change requests
+  /// on the head commit, for PRs whose change requests the author answered and that no bot requested.
   @Suite struct ColumnParity {
-    @Test(arguments: parityShapes)
+    @Test(arguments: parityShapes + staleParityShapes)
     func aReReviewExistsExactlyWhenThePRWouldBeInReviewWithoutItsChangeRequests(_ name: String, _ pr: PullRequest) {
       let inReviewWithout = BoardColumn.prColumn(withoutChangeRequests(pr)) == .inReview
 
@@ -415,6 +488,25 @@ extension RereviewTests {
       #expect(!BoardColumn.wantsNudgeDetails(pr))
     }
 
+    @Test func anInReviewPRWithAReReviewDoesNotWantThem() {
+      let pr = answeredPR { $0.reviewRequests = ["mariusandra"] }
+
+      #expect(BoardColumn.prColumn(pr) == .inReview)
+      #expect(!BoardColumn.wantsNudgeDetails(pr))
+    }
+
+    /// The author asked the requester again without a reply. The nudge is the first-review ask.
+    @Test func anInReviewPRAskedAgainWithoutAReplyWantsThem() {
+      let pr = reviewedPR(
+        verdicts: [changesVerdict("mariusandra")],
+        reviews: [entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest)]
+      ) { $0.reviewRequests = ["mariusandra"] }
+
+      #expect(pr.rereview == nil)
+      #expect(BoardColumn.prColumn(pr) == .inReview)
+      #expect(BoardColumn.wantsNudgeDetails(pr))
+    }
+
     @Test func aReadyToMergePRDoesNotWantThem() {
       let pr = samplePR(
         reviewDecision: .approved, verdicts: [sampleVerdict("alice", "APPROVED", on: samplePRHead)], checks: "SUCCESS",
@@ -438,6 +530,88 @@ extension RereviewTests {
         reviewDecision: .reviewRequired, checks: "FAILURE", reviewRequests: ["alice"], reviewDecisionRead: true)
 
       #expect(!BoardColumn.wantsNudgeDetails(pr))
+    }
+  }
+}
+
+// MARK: Answered change requests on an older commit
+
+extension RereviewTests {
+  /// A change request on an older commit does not hold the PR, so an answered one is In review, and its
+  /// re-review moves with it.
+  @Suite struct StaleRequests {
+    /// A stale request never holds the PR, so its re-review exists exactly when the PR is In review.
+    @Test(arguments: staleParityShapes)
+    func anAnsweredStaleRequestHasAReReviewExactlyWhenItIsInReview(_ name: String, _ pr: PullRequest) {
+      #expect((pr.rereview != nil) == (BoardColumn.prColumn(pr) == .inReview), "\(name)")
+    }
+
+    @Test func theStaleShapesCoverBothSides() {
+      let sides = Set(staleParityShapes.map { BoardColumn.prColumn($0.1) == .inReview })
+
+      #expect(sides == [true, false])
+    }
+
+    /// A branch that requires no review, where nobody asked for one, still waits on the person whose change
+    /// request is on an older commit.
+    @Test func anAnsweredStaleRequestOnABranchThatRequiresNoReviewIsInReviewWithAReReview() {
+      let pr = staleAnsweredPR(decision: nil) { $0.reviewRequests = [] }
+
+      #expect(BoardColumn.prColumn(pr) == .inReview)
+      #expect(pr.rereview?.reviewers == ["mariusandra"])
+    }
+
+    /// An unanswered stale request is In review with no re-review, so its nudge is the generic one.
+    @Test func anUnansweredStaleRequestIsInReviewWithoutAReReview() {
+      let pr = staleUnansweredPR()
+
+      #expect(BoardColumn.prColumn(pr) == .inReview)
+      #expect(pr.rereview == nil)
+    }
+
+    /// A head request beside an answered stale one still holds the PR.
+    @Test func anAnsweredStaleRequestBesideAnUnansweredHeadRequestStaysOutOfInReview() {
+      let pr = reviewedPR(
+        verdicts: [changesVerdict("alice", at: afterReplies), changesVerdict("mariusandra", on: "older")],
+        reviews: [
+          entry("mariusandra", "CHANGES_REQUESTED", at: changeRequest), reply(),
+          entry("alice", "CHANGES_REQUESTED", at: afterReplies),
+        ])
+
+      #expect(BoardColumn.prColumn(pr) == nil)
+      #expect(pr.rereview == nil)
+    }
+  }
+}
+
+// MARK: wantsNudgeDetails with stale requests
+
+extension RereviewTests {
+  @Suite struct WantsNudgeDetailsWithStaleRequests {
+    /// The PR is In review, and its nudge is the re-review, which quotes no gist or size.
+    @Test(arguments: [ReviewDecision.changesRequested, .reviewRequired])
+    func aPRWithAnAnsweredStaleRequestDoesNotWantThem(_ decision: ReviewDecision) {
+      let pr = staleAnsweredPR(decision: decision)
+
+      #expect(BoardColumn.prColumn(pr) == .inReview)
+      #expect(pr.rereview != nil)
+      #expect(!BoardColumn.wantsNudgeDetails(pr))
+    }
+
+    /// The nudge is the generic one, which quotes the details.
+    @Test func aPRWithAnUnansweredStaleRequestWantsThem() {
+      #expect(BoardColumn.wantsNudgeDetails(staleUnansweredPR()))
+    }
+
+    /// The bot guard leaves the PR without a re-review, so its nudge is the generic one.
+    @Test func aPRWithAnAnsweredStaleBotRequestWantsThem() {
+      let pr = reviewedPR(
+        verdicts: [changesVerdict("posthog-security-review-bot", on: "older", bot: true)],
+        reviews: [entry("posthog-security-review-bot", "CHANGES_REQUESTED", at: changeRequest), reply()],
+        reviewDecision: .reviewRequired)
+
+      #expect(pr.rereview == nil)
+      #expect(BoardColumn.wantsNudgeDetails(pr))
     }
   }
 }
