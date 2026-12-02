@@ -59,18 +59,12 @@ struct MergeReviewPanel: View {
     if line.details.isEmpty {
       header(line)
     } else {
-      DisclosureGroup(isExpanded: expanded(line.row)) {
+      DisclosureGroup(isExpanded: $open.contains(line.row)) {
         content(line).padding(.top, 6)
       } label: {
         header(line)
       }
     }
-  }
-
-  private func expanded(_ row: MergeReview.Row) -> Binding<Bool> {
-    Binding(
-      get: { open.contains(row) },
-      set: { if $0 { open.insert(row) } else { open.remove(row) } })
   }
 
   private func header(_ line: MergeReview.Line) -> some View {

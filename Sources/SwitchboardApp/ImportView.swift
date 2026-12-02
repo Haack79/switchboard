@@ -96,7 +96,7 @@ struct ImportView: View {
         ForEach(form.list?.groups ?? [], id: \.title) { group in
           Section {
             ForEach(group.sessions) { s in
-              ImportRow(session: s, selected: selection(s))
+              ImportRow(session: s, selected: $form.selected.contains(s.id))
             }
           } header: {
             let selectable = group.sessions.filter(\.importable).map(\.id)
@@ -133,14 +133,6 @@ struct ImportView: View {
   }
 
   private var inRepo: String { form.repo.map { " in \($0)" } ?? "" }
-
-  private func selection(_ s: ClaudeSession) -> Binding<Bool> {
-    Binding(
-      get: { form.selected.contains(s.id) },
-      set: { on in
-        if on { form.selected.insert(s.id) } else { form.selected.remove(s.id) }
-      })
-  }
 
   /// Clears the last import's problems and lists the sessions again.
   private func reload() {
@@ -218,12 +210,10 @@ struct ImportRow: View {
           Text(session.title).fontWeight(.medium).lineLimit(1)
           Spacer()
           Text((session.account as NSString).abbreviatingWithTildeInPath)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryCaption()
         }
         Text("\(session.idPrefix) · \(session.summary) · \((session.cwd as NSString).abbreviatingWithTildeInPath)")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
           .lineLimit(1)
           .truncationMode(.middle)
         if session.stoppable {

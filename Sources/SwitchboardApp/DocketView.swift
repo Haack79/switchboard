@@ -10,10 +10,6 @@ struct DocketView: View {
   @State private var removal: TodoDeletion?
   @State private var log: [Event] = []
 
-  private var isConfirmingRemove: Binding<Bool> {
-    Binding(get: { removal != nil }, set: { if !$0 { removal = nil } })
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .top) {
@@ -66,8 +62,9 @@ struct DocketView: View {
       }
     }
     .padding(16)
-    .task(id: docket) { await loadLog() }
-    .confirmationDialog("Remove \(session.name)?", isPresented: isConfirmingRemove, presenting: removal) { todos in
+    .task(id: docket) { log = await model.events(session.id, kind: "docket") }
+    .confirmationDialog("Remove \(session.name)?", isPresented: Binding(isPresent: $removal), presenting: removal) {
+      todos in
       Button(todos.button("Remove Row"), role: .destructive) { model.remove(session.id, resolve: todos.ids) }
     } message: { todos in
       Text(
@@ -86,9 +83,5 @@ struct DocketView: View {
     let state = status.review?.state ?? "?"
     guard let detail = status.review?.progress?.detail, !detail.isEmpty else { return state }
     return "\(state) · \(detail)"
-  }
-
-  private func loadLog() async {
-    log = await model.events(session.id, kind: "docket")
   }
 }

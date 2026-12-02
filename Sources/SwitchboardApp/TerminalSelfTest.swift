@@ -47,27 +47,15 @@ enum TerminalSelfTest {
 
   /// The text field under `view`, `view` included, whose placeholder is `placeholder`.
   static func textField(placeholder: String, in view: NSView) -> NSTextField? {
-    if let field = view as? NSTextField, field.placeholderString == placeholder { return field }
-    return view.subviews.lazy.compactMap { textField(placeholder: placeholder, in: $0) }.first
+    view.firstDescendant(NSTextField.self) { $0.placeholderString == placeholder }
   }
 
   /// The window's terminals from left to right.
   static func panes() -> [TerminalView] {
     guard let root = window?.contentView else { return [] }
-    return panes(in: root).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
-  }
-
-  private static func panes(in view: NSView) -> [TerminalView] {
-    var found: [TerminalView] = []
-    func walk(_ v: NSView) {
-      if let terminal = v as? TerminalView {
-        found.append(terminal)
-      } else {
-        v.subviews.forEach(walk)
-      }
+    return root.descendants(TerminalView.self).sorted {
+      $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX
     }
-    walk(view)
-    return found
   }
 
   /// The key code that types `char` on the current keyboard layout, so the script
@@ -93,13 +81,9 @@ enum TerminalSelfTest {
   ) {
     guard let window = view.window else { return }
     for type in [NSEvent.EventType.keyDown, .keyUp] {
-      guard
-        let event = NSEvent.keyEvent(
-          with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber, context: nil, characters: chars,
-          charactersIgnoringModifiers: plain ?? chars,
-          isARepeat: false, keyCode: code)
-      else { continue }
+      guard let event = NSEvent.key(type, chars, ignoringModifiers: plain, code: code, flags: mods, in: window) else {
+        continue
+      }
       if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
     }
   }
@@ -114,9 +98,7 @@ enum TerminalSelfTest {
     at point: NSPoint, in window: NSWindow, on view: NSView? = nil, count: Int = 1, flags: NSEvent.ModifierFlags = []
   ) -> Bool {
     func mouse(_ type: NSEvent.EventType) -> NSEvent? {
-      NSEvent.mouseEvent(
-        with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)
+      NSEvent.mouse(type, at: point, flags: flags, count: count, in: window)
     }
     guard let down = mouse(.leftMouseDown), let up = mouse(.leftMouseUp) else { return false }
     NSApp.postEvent(up, atStart: false)
@@ -126,11 +108,7 @@ enum TerminalSelfTest {
 
   /// A modifier key on its own, which AppKit reports as flagsChanged. `flags` are the modifiers held after the change.
   private static func modifier(_ view: NSView, code: UInt16, flags: NSEvent.ModifierFlags) {
-    guard let window = view.window,
-      let event = NSEvent.keyEvent(
-        with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
-        isARepeat: false, keyCode: code)
+    guard let window = view.window, let event = NSEvent.key(.flagsChanged, "", code: code, flags: flags, in: window)
     else { return }
     view.flagsChanged(with: event)
   }

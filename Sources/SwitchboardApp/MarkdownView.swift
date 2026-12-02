@@ -303,45 +303,32 @@ private struct CappedWidthLayout: Layout {
 }
 
 extension MarkdownBlock.AlertKind {
-  /// GitHub's icons for the alerts are outlines, so these are too.
-  var icon: String {
+  /// GitHub's icons for the alerts are outlines, so these are too. The system colors adapt to the dark appearance.
+  private var style: (icon: String, color: Color) {
     switch self {
-    case .note: "info.circle"
-    case .tip: "lightbulb"
-    case .important: "exclamationmark.bubble"
-    case .warning: "exclamationmark.triangle"
-    case .caution: "exclamationmark.octagon"
+    case .note: ("info.circle", .blue)
+    case .tip: ("lightbulb", .green)
+    case .important: ("exclamationmark.bubble", .purple)
+    case .warning: ("exclamationmark.triangle", .orange)
+    case .caution: ("exclamationmark.octagon", .red)
     }
   }
 
-  /// The system colors adapt to the dark appearance.
-  var color: Color {
-    switch self {
-    case .note: .blue
-    case .tip: .green
-    case .important: .purple
-    case .warning: .orange
-    case .caution: .red
-    }
-  }
+  var icon: String { style.icon }
+  var color: Color { style.color }
 }
 
 extension MarkdownBlock.Alignment {
-  fileprivate var horizontal: HorizontalAlignment {
+  private var style: (horizontal: HorizontalAlignment, text: TextAlignment) {
     switch self {
-    case .leading: .leading
-    case .center: .center
-    case .trailing: .trailing
+    case .leading: (.leading, .leading)
+    case .center: (.center, .center)
+    case .trailing: (.trailing, .trailing)
     }
   }
 
-  fileprivate var text: TextAlignment {
-    switch self {
-    case .leading: .leading
-    case .center: .center
-    case .trailing: .trailing
-    }
-  }
+  var horizontal: HorizontalAlignment { style.horizontal }
+  var text: TextAlignment { style.text }
 }
 
 /// The bar at the left edge of a Markdown quote. An alert's bar takes the alert's color.

@@ -10,13 +10,7 @@ enum IssueScope: String, CaseIterable {
   /// Every bucket.
   case all
 
-  var title: String {
-    switch self {
-    case .mine: "Mine"
-    case .team: "Team"
-    case .all: "All"
-    }
-  }
+  var title: String { rawValue.capitalized }
 
   var buckets: [IssueBucket] {
     switch self {

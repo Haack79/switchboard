@@ -88,15 +88,9 @@ struct ResumeButton: View {
   let session: SessionSummary
 
   var body: some View {
-    Button {
+    CardIconButton(systemImage: "play.circle", label: "Resume \(session.name)", help: PauseBanner.resumeHelp) {
       model.resume(session.id)
-    } label: {
-      Image(systemName: "play.circle")
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(.secondary)
-    .accessibilityLabel("Resume \(session.name)")
-    .help(PauseBanner.resumeHelp)
   }
 }
 

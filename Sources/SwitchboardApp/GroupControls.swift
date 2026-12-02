@@ -50,8 +50,7 @@ extension View {
   func groupDeleteDialog(_ model: BoardModel) -> some View {
     confirmationDialog(
       "Delete \(model.confirmingGroupDelete?.name ?? "this group")?",
-      isPresented: Binding(
-        get: { model.confirmingGroupDelete != nil }, set: { if !$0 { model.confirmingGroupDelete = nil } }),
+      isPresented: model.isPresent(\.confirmingGroupDelete),
       presenting: model.confirmingGroupDelete
     ) { group in
       Button("Delete Group", role: .destructive) { model.deleteGroup(group.id) }

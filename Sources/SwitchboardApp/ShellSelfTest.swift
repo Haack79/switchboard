@@ -125,12 +125,7 @@ enum ShellSelfTest {
     case "panes":
       return "\(panes().count)"
     case "cmd-w":
-      guard let window,
-        let event = NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w",
-          isARepeat: false, keyCode: TerminalSelfTest.code(for: "w"))
-      else { return "no window" }
+      guard let window, let event = keyDown("w", flags: .command, in: window) else { return "no window" }
       let handled = NSApp.mainMenu?.performKeyEquivalent(with: event) == true
       let owner = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
         $0.keyEquivalent == "w" && $0.keyEquivalentModifierMask == .command
@@ -248,7 +243,9 @@ enum ShellSelfTest {
       guard let id = model.selection, let stack = model.summary(id)?.stack else { return "none" }
       return StackChip.text(for: stack) + " | " + stack.entries.reversed().map { "\($0.number)" }.joined(separator: ",")
     case "toolbar-segments":
-      guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
+      guard
+        let control = window?.toolbar?.items.lazy.compactMap({ $0.view?.firstDescendant(NSSegmentedControl.self) })
+          .first
       else { return "none" }
       return (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }.joined(separator: ",")
     case "frame":
@@ -319,13 +316,6 @@ enum ShellSelfTest {
     return anchor.convert(anchor.bounds, to: nil)
   }
 
-  private static func mouse(_ type: NSEvent.EventType, at point: NSPoint, flags: NSEvent.ModifierFlags) -> NSEvent? {
-    guard let window else { return nil }
-    return NSEvent.mouseEvent(
-      with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
-  }
-
   /// The view that the window hits at `point`.
   private static func hitView(at point: NSPoint) -> NSView? {
     guard let root = window?.contentView else { return nil }
@@ -361,16 +351,18 @@ enum ShellSelfTest {
     acceptFirstMouse(view)
     DragWatch.watch(view)
     Task { @MainActor in
-      guard let down = mouse(.leftMouseDown, at: start, flags: flags) else { return }
-      window?.sendEvent(down)
+      guard let window, let down = NSEvent.mouse(.leftMouseDown, at: start, flags: flags, in: window) else { return }
+      window.sendEvent(down)
       for step in 1...10 {
         try? await Task.sleep(for: .milliseconds(30))
         let t = CGFloat(step) / 10
         let point = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-        if let moved = mouse(.leftMouseDragged, at: point, flags: flags) { window?.sendEvent(moved) }
+        if let moved = NSEvent.mouse(.leftMouseDragged, at: point, flags: flags, in: window) {
+          window.sendEvent(moved)
+        }
       }
       try? await Task.sleep(for: .milliseconds(30))
-      if let up = mouse(.leftMouseUp, at: end, flags: flags) { window?.sendEvent(up) }
+      if let up = NSEvent.mouse(.leftMouseUp, at: end, flags: flags, in: window) { window.sendEvent(up) }
     }
     return "posted on \(type(of: view))"
   }
@@ -401,7 +393,7 @@ enum ShellSelfTest {
       return "nothing at \(name) (\(Int(point.x)),\(Int(point.y)) in a window of \(size(frameView.frame)), content "
         + "\(size(root.frame)) at \(Int(root.frame.minX)),\(Int(root.frame.minY)))"
     }
-    if let row = enclosingRow(of: anchor), !hit.isDescendant(of: row) {
+    if let row = anchor.ancestor(NSTableRowView.self), !hit.isDescendant(of: row) {
       return "\(type(of: hit)) covers \(name)"
     }
     if firstMouse { acceptFirstMouse(hit) }
@@ -430,10 +422,8 @@ enum ShellSelfTest {
   /// `restore` puts back the width from before the first move. The split view saves no width in between, so a killed
   /// app keeps the user's width.
   private static func setSidebarWidth(_ arg: String) -> String {
-    func outerSplit(_ view: NSView) -> NSSplitView? {
-      (view as? NSSplitView) ?? view.subviews.lazy.compactMap(outerSplit).first
-    }
-    guard let content = window?.contentView, let split = outerSplit(content), let sidebar = split.arrangedSubviews.first
+    guard let content = window?.contentView, let split = content.firstDescendant(NSSplitView.self),
+      let sidebar = split.arrangedSubviews.first
     else { return "no split view" }
     if arg == "restore" {
       guard let saved = savedSidebar else { return "restored" }
@@ -516,10 +506,6 @@ enum ShellSelfTest {
     return item.view.flatMap { ClickAnchorView.all(prefix: "", in: $0).first?.name }
   }
 
-  private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
-    (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(segmentedControl(in:)).first
-  }
-
   /// The theme frame holds the toolbar's views as well as the content view.
   private static func windowAnchor(_ name: String) -> ClickAnchorView? {
     guard let root = window?.contentView else { return nil }
@@ -541,9 +527,7 @@ enum ShellSelfTest {
     guard let anchor = ClickAnchorView.find(name, in: root) ?? scrollIntoView(name, in: root) else {
       return "no \(name)"
     }
-    var next = anchor.superview
-    while let v = next, !(v is NSTableView) { next = v.superview }
-    guard let table = next as? NSTableView else { return "\(name) is not in a table" }
+    guard let table = anchor.ancestor(NSTableView.self) else { return "\(name) is not in a table" }
     let row = table.row(for: anchor)
     guard row >= 0 else { return "\(name) has no row" }
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: true)
@@ -553,7 +537,7 @@ enum ShellSelfTest {
   /// The anchor named `name` in a row of a table under `view`, after that table scrolls the row into view. A
   /// SwiftUI List builds views only for the rows near its visible area.
   private static func scrollIntoView(_ name: String, in view: NSView) -> ClickAnchorView? {
-    for table in tables(in: view) {
+    for table in view.descendants(NSTableView.self) {
       for row in 0..<table.numberOfRows {
         table.scrollRowToVisible(row)
         table.layoutSubtreeIfNeeded()
@@ -567,25 +551,14 @@ enum ShellSelfTest {
     return nil
   }
 
-  private static func enclosingRow(of view: NSView) -> NSTableRowView? {
-    var next = view.superview
-    while let v = next, !(v is NSTableRowView) { next = v.superview }
-    return next as? NSTableRowView
-  }
-
-  private static func tables(in view: NSView) -> [NSTableView] {
-    (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables)
-  }
-
   /// A key press of `char` in `window`, with ⇧ added when a US keyboard types `char` with ⇧.
   private static func keyDown(
     _ char: String, ignoringModifiers: String? = nil, flags: NSEvent.ModifierFlags = [], in window: NSWindow
   ) -> NSEvent? {
     let (code, shift) = TerminalSelfTest.keystroke(for: char)
-    return NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: shift ? flags.union(.shift) : flags,
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-      characters: char, charactersIgnoringModifiers: ignoringModifiers ?? char, isARepeat: false, keyCode: code)
+    return NSEvent.key(
+      .keyDown, char, ignoringModifiers: ignoringModifiers, code: code, flags: shift ? flags.union(.shift) : flags,
+      in: window)
   }
 
   /// Reports the menu item that `shortcut` runs. When none runs, it reports the item that owns the key and
@@ -682,11 +655,7 @@ final class ClickAnchorView: NSView {
   }
 
   static func find(_ name: String, in view: NSView) -> ClickAnchorView? {
-    if let anchor = view as? ClickAnchorView, anchor.name == name { return anchor }
-    for subview in view.subviews {
-      if let found = find(name, in: subview) { return found }
-    }
-    return nil
+    view.firstDescendant(ClickAnchorView.self) { $0.name == name }
   }
 }
 

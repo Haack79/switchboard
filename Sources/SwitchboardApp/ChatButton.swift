@@ -69,17 +69,13 @@ struct ChatMarkView: View {
       Image(systemName: "exclamationmark")
         .pill(AttentionState.needsYou.color)
     case .unread(let n, let working):
-      if working { progress }
+      if working { ProgressView().controlSize(.mini) }
       Text("\(n)").monospacedDigit()
         .pill(.accentColor, filled: true)
     case .working:
-      progress
+      ProgressView().controlSize(.mini)
     case .idle:
       Circle().fill(.secondary).frame(width: 5, height: 5)
     }
-  }
-
-  private var progress: some View {
-    ProgressView().controlSize(.mini)
   }
 }
