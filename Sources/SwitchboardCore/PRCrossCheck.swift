@@ -4,7 +4,7 @@ import Foundation
 /// on a claim, such as another session's "approved and ready to merge", that sbd's own data contradicts.
 public enum PRCrossCheck {
   /// What sbd knows of one PR.
-  public struct KnownPR: Equatable, Sendable {
+  public struct KnownPR: Equatable, Sendable, RepoNumbered {
     /// owner/name.
     public var repo: String
     public var number: Int
@@ -28,10 +28,6 @@ public enum PRCrossCheck {
 
     public init(_ entry: PRStack.Entry) {
       self.init(repo: entry.repo, number: entry.number, blockers: entry.blockers)
-    }
-
-    public func same(repo other: String, number n: Int) -> Bool {
-      number == n && Dependencies.sameRepo(repo, other)
     }
   }
 
@@ -68,7 +64,7 @@ public enum PRCrossCheck {
     }
     /// The blocked PRs that `refs` name, when `text` asks to merge.
     func known(_ refs: [Wait.PullRequest], in text: String) -> [KnownPR] {
-      guard !refs.isEmpty, matches(mergeVerb, text) else { return [] }
+      guard !refs.isEmpty, mergeVerb.hasMatch(text) else { return [] }
       var prs: [KnownPR] = []
       for ref in refs {
         guard let target = ref.repository ?? repo, !prs.contains(where: { $0.same(repo: target, number: ref.number) })
@@ -84,7 +80,7 @@ public enum PRCrossCheck {
       let text = [label, message ?? ""].joined(separator: "\n")
       let named = refs(in: text)
       // A yes answers the question, so it takes the question's PRs and verb even when it repeats a PR.
-      let answers = named.isEmpty || matches(affirmation, label)
+      let answers = named.isEmpty || affirmation.hasMatch(label)
       let prs = answers ? known(refs(in: question) + named, in: question + "\n" + text) : known(named, in: text)
       note(prs)
       return declines(label) ? [] : prs
@@ -122,18 +118,10 @@ public enum PRCrossCheck {
     }
   }
 
-  /// `apply` for an item without a stored decision list.
-  public static func apply(
-    to item: inout TriageItem, repo: String?, own: KnownPR?, lookup: (_ repo: String, _ number: Int) -> KnownPR?
-  ) {
-    var list: DecisionList?
-    apply(to: &item, list: &list, repo: repo, own: own, lookup: lookup)
-  }
-
   /// Whether the label says no before it asks to merge, as in "No" or "Don't merge #5", or puts the merge off, as in
   /// "Merge #5 later". A no after the merge verb, as in "Merge #5, it has no conflicts", does not count.
   static func declines(_ label: String) -> Bool {
-    if matches(deferral, label) { return true }
+    if deferral.hasMatch(label) { return true }
     let range = NSRange(label.startIndex..., in: label)
     guard let no = negation.firstMatch(in: label, range: range) else { return false }
     guard let verb = mergeVerb.firstMatch(in: label, range: range) else { return true }
@@ -168,10 +156,6 @@ public enum PRCrossCheck {
     Dependencies.prRef.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
       Range($0.range, in: text).flatMap { Wait.PullRequest(parsing: String(text[$0])) }
     }
-  }
-
-  private static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
-    regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
   }
 }
 

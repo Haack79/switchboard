@@ -1,7 +1,7 @@
 import Foundation
 
 /// The one-shot judge that picks which candidates a top-up starts.
-public enum TopupPick {
+public enum TopupPick: HeadlessPrompt {
   /// A candidate that the judge picked, and why.
   public struct Pick: Equatable, Sendable {
     public var candidate: TopupCandidates.Candidate
@@ -19,7 +19,7 @@ public enum TopupPick {
   static let maxBody = 1500
   static let maxReason = 200
 
-  static var system: String { Prompts.text(.topupPick) }
+  public static var system: String { Prompts.text(.topupPick) }
 
   private static let choice: JSON = [
     "type": "object",
@@ -32,11 +32,6 @@ public enum TopupPick {
     "properties": ["picks": ["type": "array", "items": choice], "skips": ["type": "array", "items": choice]],
     "required": ["picks", "skips"],
   ]
-
-  /// The arguments of the `claude` command, after the program.
-  public static func arguments(model: String) -> [String] {
-    Headless.arguments(model: model, schema: schema, system: system)
-  }
 
   /// The judge's input. `sessions` are the group's active sessions, so the judge doesn't pick work that one of them does.
   public static func input(rubric: String, k: Int, candidates: [TopupCandidates.Candidate], sessions: [QueueStatus.Row])

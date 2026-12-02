@@ -46,37 +46,19 @@ public enum JSON: Codable, Equatable, Sendable {
 
   public subscript(key: String) -> JSON? { object?[key] }
 
-  public var object: [String: JSON]? {
-    if case .object(let o) = self { return o }
-    return nil
-  }
+  public var object: [String: JSON]? { if case .object(let o) = self { o } else { nil } }
 
-  public var string: String? {
-    if case .string(let s) = self { return s }
-    return nil
-  }
+  public var string: String? { if case .string(let s) = self { s } else { nil } }
 
   /// Nil for a number that isn't a whole number in Int's range. Int(n) would
   /// stop the process on such a number. A client can send any number.
-  public var int: Int? {
-    if case .number(let n) = self { return Int(exactly: n) }
-    return nil
-  }
+  public var int: Int? { if case .number(let n) = self { Int(exactly: n) } else { nil } }
 
-  public var double: Double? {
-    if case .number(let n) = self { return n }
-    return nil
-  }
+  public var double: Double? { if case .number(let n) = self { n } else { nil } }
 
-  public var bool: Bool? {
-    if case .bool(let b) = self { return b }
-    return nil
-  }
+  public var bool: Bool? { if case .bool(let b) = self { b } else { nil } }
 
-  public var array: [JSON]? {
-    if case .array(let a) = self { return a }
-    return nil
-  }
+  public var array: [JSON]? { if case .array(let a) = self { a } else { nil } }
 
   /// The value as a list of strings, or nil unless it is a list whose every item is a string.
   public var strings: [String]? {

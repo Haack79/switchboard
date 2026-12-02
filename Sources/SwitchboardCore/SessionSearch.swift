@@ -6,51 +6,34 @@ public enum SessionSearch {
   public enum Field: Sendable {
     case name, branch, pr, issue, repo, prTitle, group, reason, note, transcript
 
-    var weight: Int {
+    /// Each case's `title`, `weight`, `allowsSubsequence`, and `shownOnRow`, in that order.
+    private var traits: (title: String, weight: Int, subsequence: Bool, shown: Bool) {
       switch self {
-      case .name: 10
-      case .branch, .pr, .issue: 9
-      case .repo: 8
-      case .prTitle, .group: 7
-      case .reason: 5
-      case .note: 4
+      case .name: ("Name", 10, true, true)
+      case .branch: ("Branch", 9, true, true)
+      case .pr: ("PR", 9, false, true)
+      case .issue: ("Issue", 9, false, true)
+      case .repo: ("Repo", 8, true, true)
+      case .prTitle: ("PR", 7, false, false)
+      case .group: ("Group", 7, true, false)
+      case .reason: ("Reason", 5, false, false)
+      case .note: ("Note", 4, false, false)
       // A transcript match scores `substring` × 1, which is below the weakest match in any other field.
-      case .transcript: 1
+      case .transcript: ("Transcript", 1, false, false)
       }
     }
+
+    var weight: Int { traits.weight }
 
     /// Whether a term may match the field's characters with gaps between them. Only short identifiers
     /// allow it, because in long text nearly every short term matches that way.
-    var allowsSubsequence: Bool {
-      switch self {
-      case .name, .branch, .repo, .group: true
-      case .pr, .issue, .prTitle, .reason, .note, .transcript: false
-      }
-    }
+    var allowsSubsequence: Bool { traits.subsequence }
 
-    public var title: String {
-      switch self {
-      case .name: "Name"
-      case .branch: "Branch"
-      case .pr: "PR"
-      case .issue: "Issue"
-      case .repo: "Repo"
-      case .prTitle: "PR"
-      case .group: "Group"
-      case .reason: "Reason"
-      case .note: "Note"
-      case .transcript: "Transcript"
-      }
-    }
+    public var title: String { traits.title }
 
     /// Whether a result row shows the field, so a match in it needs no hint. `searchable` overrides it for a value
     /// that the row leaves out.
-    public var shownOnRow: Bool {
-      switch self {
-      case .name, .branch, .pr, .issue, .repo: true
-      case .prTitle, .group, .reason, .note, .transcript: false
-      }
-    }
+    public var shownOnRow: Bool { traits.shown }
   }
 
   public struct Hit: Equatable, Sendable {
@@ -127,12 +110,8 @@ public enum SessionSearch {
       results.append((result, values[0].folded))
     }
     results.sort { a, b in
-      if a.result.score != b.result.score { return a.result.score > b.result.score }
-      if a.result.session.lastActivity != b.result.session.lastActivity {
-        return a.result.session.lastActivity > b.result.session.lastActivity
-      }
-      if a.name != b.name { return a.name < b.name }
-      return a.result.id < b.result.id
+      (b.result.score, b.result.session.lastActivity, a.name, a.result.id)
+        < (a.result.score, a.result.session.lastActivity, b.name, b.result.id)
     }
     return results.map(\.result)
   }

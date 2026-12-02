@@ -66,11 +66,6 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
     return true
   }
 
-  /// The text on one line, with each whitespace run, line breaks included, as one space.
-  static func collapsingWhitespace(_ text: String) -> String {
-    text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-  }
-
   /// The text as a one-line Markdown quote. A line break would end the quote, so every whitespace run becomes one
   /// space.
   static func quoted(_ text: String) -> String { "> " + collapsingWhitespace(text) }

@@ -124,10 +124,6 @@ public struct MergeDetails: Codable, Equatable, Sendable {
     options: [.caseInsensitive])
   static let testHeading = try! NSRegularExpression(pattern: #"\btest"#, options: [.caseInsensitive])
 
-  static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
-    regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
-  }
-
   static let gap = try! NSRegularExpression(
     pattern:
       #"(?:\b(?:not|never)|n['’]t)\s+(?:been\s+)?(?:tested|run|verified)\b|\buntested\b|\b(?:did|could)(?:\s+not|n['’]t)\s+(?:test|run|verify)\b"#,
@@ -165,8 +161,8 @@ public struct MergeDetails: Codable, Equatable, Sendable {
         headings.removeAll { $0.level >= level }
         headings.append((level, heading.plain.lowercased()))
         section += 1
-        inBoilerplate = headings.contains { matches(boilerplate, $0.text) }
-        inTests = headings.contains { matches(testHeading, $0.text) }
+        inBoilerplate = headings.contains { boilerplate.hasMatch($0.text) }
+        inTests = headings.contains { testHeading.hasMatch($0.text) }
         if !inBoilerplate { lines.append(heading.plain) }
         continue
       }
@@ -186,7 +182,7 @@ public struct MergeDetails: Codable, Equatable, Sendable {
   static func units(_ block: MarkdownBlock, section: Int) -> [Unit] {
     switch block {
     case .paragraph(let text):
-      let plain = collapsed(text.plain)
+      let plain = collapsingWhitespace(text.plain)
       return kept(plain) ? [Unit(text: plain, section: section, prose: true)] : []
     case .list(_, let items):
       return items.filter { $0.checked == nil }.compactMap { item in
@@ -208,7 +204,7 @@ public struct MergeDetails: Codable, Equatable, Sendable {
   static func testGaps(_ block: MarkdownBlock) -> [String] {
     switch block {
     case .paragraph(let text):
-      return gapSentences(collapsed(text.plain))
+      return gapSentences(collapsingWhitespace(text.plain))
     case .list(_, let items):
       return items.flatMap { item -> [String] in
         let plain = itemText(item)
@@ -249,7 +245,7 @@ public struct MergeDetails: Codable, Equatable, Sendable {
 
   /// The text's sentences that say something was not tested, each cut to one line.
   static func gapSentences(_ text: String) -> [String] {
-    Attention.sentences(text, trimming: .whitespaces).filter { matches(gap, $0) }
+    Attention.sentences(text, trimming: .whitespaces).filter { gap.hasMatch($0) }
       .map { oneLine($0, max: TriageCard.lineLength) }
   }
 
@@ -261,7 +257,7 @@ public struct MergeDetails: Codable, Equatable, Sendable {
   }
 
   static func itemText(_ item: MarkdownBlock.Item) -> String {
-    collapsed(item.blocks.map(\.plainText).joined(separator: " "))
+    collapsingWhitespace(item.blocks.map(\.plainText).joined(separator: " "))
   }
 
   /// Whether a unit's text says something: it is not a lone URL or a lone
@@ -271,10 +267,6 @@ public struct MergeDetails: Codable, Equatable, Sendable {
     if text.isEmpty || urlOnly.firstMatch(in: text, range: range) != nil { return false }
     let rest = Issues.closingRef.stringByReplacingMatches(in: text, range: range, withTemplate: "")
     return !rest.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).allSatisfy { $0.lowercased() == "and" }
-  }
-
-  static func collapsed(_ text: String) -> String {
-    text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
   }
 }
 
