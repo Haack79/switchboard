@@ -299,11 +299,15 @@ private let p0Billing = reportFixture("b0", priority: "P0", tags: ["billing"])
     #expect(model.shownReports.isEmpty)
   }
 
-  @Test func shownReportsComeInPriorityThenNewestOrder() {
-    let older = reportFixture("a3", priority: "P1", createdAt: "2026-11-01T10:00:00Z")
-    let model = selfDrivingModel([p2, older, reportFixture("e9", priority: nil), p1, p0])
+  /// sbd sorts the list, so the app keeps the order of sbd's answer.
+  @Test func shownReportsKeepTheOrderOfSbdsAnswer() {
+    let model = selfDrivingModel()
+    var list = selfDrivingListFixture()
+    list.reports = [p2, reportFixture("e9", priority: nil), p1, p0]
 
-    #expect(model.shownReports.map(\.id) == [p0.id, p1.id, older.id, p2.id, "e9"])
+    model.apply(selfDrivingList: list)
+
+    #expect(model.shownReports.map(\.id) == [p2.id, "e9", p1.id, p0.id])
   }
 
   // MARK: Counts

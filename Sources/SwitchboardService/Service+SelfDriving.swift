@@ -41,9 +41,7 @@ extension Service {
     let poller = try requireSelfDriving()
     switch op {
     case "selfdriving-refresh":
-      // A client can send any whole number. The clamp keeps the multiplication from overflowing, which would trap.
-      let seconds = max(0, min(Int64(args["maxAgeSeconds"]?.int ?? 0), Int64.max / 1000))
-      return try JSON(encoding: poller.refresh(olderThan: seconds * 1000))
+      return try JSON(encoding: poller.refresh(olderThan: Self.maxAgeMs(args)))
     case "selfdriving-report":
       return try JSON(encoding: poller.report(id: args["id"]?.string ?? ""))
     case "selfdriving-run":

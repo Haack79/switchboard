@@ -444,7 +444,8 @@ enum SelfDrivingHiddenBy: String, CaseIterable, Sendable, CustomTestStringConver
   var testDescription: String { rawValue }
 }
 
-/// The `selfdriving` answer for `reports`. It shows the view unless `hiddenBy` names a setting that hides it.
+/// The `selfdriving` answer for `reports`, which it sorts as sbd does. It shows the view unless `hiddenBy` names a
+/// setting that hides it.
 func selfDrivingListFixture(
   _ reports: [InboxReport] = [], hiddenBy: SelfDrivingHiddenBy? = nil, tags: [String] = [flagsTag],
   error: SelfDrivingError? = nil
@@ -454,7 +455,8 @@ func selfDrivingListFixture(
   settings.reviewers = hiddenBy == .noReviewers ? [] : [reviewerTeam]
   settings.projectId = hiddenBy == .noProject ? 0 : 2
   settings.tags = tags
-  return SelfDrivingList(settings: settings, reports: reports, polledAt: 1_000, reading: false, error: error)
+  return SelfDrivingList(
+    settings: settings, reports: SelfDriving.sorted(reports), polledAt: 1_000, reading: false, error: error)
 }
 
 /// The detail that `inbox-reports-retrieve` gives for `report`, parsed from PostHog's snake-case fields. A nil

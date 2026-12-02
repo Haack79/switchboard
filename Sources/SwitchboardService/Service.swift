@@ -3228,6 +3228,12 @@ public final class Service {
     }
     return ["hooks": .object(hooks)]
   }
+
+  /// A refresh request's `maxAgeSeconds` in ms, 0 when it names none. A client can send any whole number. The
+  /// clamp keeps the multiplication from overflowing, which would trap.
+  static func maxAgeMs(_ args: JSON) -> Int64 {
+    max(0, min(Int64(args["maxAgeSeconds"]?.int ?? 0), Int64.max / 1000)) * 1000
+  }
 }
 
 extension SessionFacts {

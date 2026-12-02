@@ -75,7 +75,9 @@ public struct InboxReport: Codable, Equatable, Identifiable, Sendable {
 
   /// A report from PostHog's snake-case fields. A missing or empty `_posthogUrl` falls back to the report's link.
   public init(posthog value: JSON, appURL: String, projectId: Int) throws {
-    guard let id = value["id"]?.string, !id.isEmpty else { throw APIError("PostHog sent a report without an id") }
+    guard let id = value["id"]?.string, !id.isEmpty else {
+      throw SelfDrivingError(code: .other, message: "PostHog sent a report without an id")
+    }
     self.id = id
     title = value["title"]?.string ?? ""
     summaryLead = value["summary_lead"]?.string
@@ -92,7 +94,8 @@ public struct InboxReport: Codable, Equatable, Identifiable, Sendable {
   /// The reports of an `inbox-reports-list` answer, which is an object with `results` or a bare array.
   public static func list(from value: JSON, appURL: String, projectId: Int) throws -> [InboxReport] {
     guard let rows = value.array ?? value["results"]?.array else {
-      throw APIError("PostHog's list of reports is neither a list nor an object with results")
+      throw SelfDrivingError(
+        code: .other, message: "PostHog's list of reports is neither a list nor an object with results")
     }
     return try rows.map { try InboxReport(posthog: $0, appURL: appURL, projectId: projectId) }
   }
@@ -142,8 +145,10 @@ public struct SelfDrivingRun: Codable, Equatable, Sendable {
 
   public static func parse(_ value: JSON) throws -> SelfDrivingRun {
     guard let taskURL = value["task_url"]?.string, !taskURL.isEmpty else {
-      throw APIError(
-        "PostHog's answer to the run has no task_url, so the run may have started. Check the report in PostHog")
+      throw SelfDrivingError(
+        code: .other,
+        message: "PostHog's answer to the run has no task_url, so the run may have started. Check the report in PostHog"
+      )
     }
     return SelfDrivingRun(taskURL: taskURL, runError: value["run_error"]?.string.flatMap { $0.isEmpty ? nil : $0 })
   }
@@ -170,6 +175,15 @@ public struct SelfDrivingError: Error, Codable, Equatable, Sendable, CustomStrin
     self.code = code
     self.message = message
     self.scopes = scopes
+  }
+
+  /// The error itself when it is a `SelfDrivingError`, else an `other` error with its text.
+  public init(wrapping error: Error) {
+    if let error = error as? SelfDrivingError {
+      self = error
+    } else {
+      self.init(code: .other, message: "\(error)")
+    }
   }
 
   public var description: String { message }
@@ -216,12 +230,19 @@ public enum SelfDriving {
   /// The Keychain item that holds the PostHog key.
   public static let keychainService = "switchboard-posthog"
 
-  /// The command that adds the key to the login Keychain. `-w` without a value makes `security` prompt for the key,
-  /// so the key stays out of shell history.
+  /// The command that adds the key to the login Keychain. `-w` without a value makes `security` prompt for the key.
+  /// The key stays out of shell history.
   public static let keyCommand = "security add-generic-password -U -s \(keychainService) -a \"$USER\" -w"
 
   /// The scopes that the key needs, as PostHog's key page names them.
   public static let keyScopes = "Inbox: Read and Write, Task: Write"
+
+  /// How long PostHog takes to apply a scope that the user adds to a key.
+  public static let scopeDelay = "A new scope can take about 2 minutes to work."
+
+  /// What sbd and sb say while the settings hide the view.
+  public static let offHint =
+    "Self-driving is off. Turn it on with: sb self-driving settings --enable --project <id> --reviewer <team UUID>"
 
   /// The page where the user makes a personal API key.
   public static func keyURL(appURL: String) -> String { "\(appURL)/settings/user-api-keys" }
@@ -256,7 +277,12 @@ public enum SelfDriving {
 
   /// Whether one of the report's tags equals one of the configured tags, ignoring case.
   public static func matches(_ reportTags: [String], tags: [String]) -> Bool {
-    !Set(reportTags.map { $0.lowercased() }).isDisjoint(with: tags.map { $0.lowercased() })
+    matches(reportTags, lowercasedTags: Set(tags.map { $0.lowercased() }))
+  }
+
+  /// `matches(_:tags:)` for tags that the caller lowercased once, to filter many reports.
+  public static func matches(_ reportTags: [String], lowercasedTags tags: Set<String>) -> Bool {
+    reportTags.contains { tags.contains($0.lowercased()) }
   }
 
   /// The title without its conventional-commit prefix, such as `feat(flags)!: `. A title that is only a prefix stays

@@ -22,27 +22,17 @@ enum ReportRunState: Equatable {
 }
 
 extension BoardModel {
-  /// The reports that the Self-driving list shows: with the flags filter on, only the reports with one of the
-  /// list's tags. They come in `SelfDriving.sorted` order.
-  var shownReports: [InboxReport] {
-    guard let list = selfDrivingList else { return [] }
-    let reports =
-      selfDrivingFlagsOnly ? list.reports.filter { SelfDriving.matches($0.tags, tags: list.tags) } : list.reports
-    return SelfDriving.sorted(reports)
-  }
-
   /// The shown P0 and P1 reports, which the list header counts in red.
   var urgentReportCount: Int { shownReports.filter { $0.priority == "P0" || $0.priority == "P1" }.count }
 
   /// The focused report while the list shows it, else the first row. A report whose Run started stays current while
   /// it keeps the focus, even after the list refresh that follows the run drops it.
   var currentReport: InboxReport? {
-    let reports = shownReports
     if let id = reportFocus {
-      if let report = reports.first(where: { $0.id == id }) { return report }
+      if let report = shownReports.first(where: { $0.id == id }) { return report }
       if let kept = startedReports[id] { return kept }
     }
-    return reports.first
+    return shownReports.first
   }
 
   func moveReport(by step: Int, wrap: Bool = true) {
@@ -53,11 +43,11 @@ extension BoardModel {
     reportJumps += 1
   }
 
-  /// Publishes sbd's answer when it differs from the one shown. An answer that hides the view while it shows moves
-  /// the main view to the Inbox, and a selected session stays selected.
+  /// Publishes sbd's answer when it differs from the one shown. An answer that hides the main view moves it to the
+  /// Inbox, and a selected session stays selected.
   func apply(selfDrivingList list: SelfDrivingList) {
     if selfDrivingList != list { selfDrivingList = list }
-    guard !list.shown, mainView == .selfDriving else { return }
+    guard !shownMainViews.contains(mainView) else { return }
     withNavVia("auto") { navigate(.replace) { mainView = .inbox } }
   }
 
@@ -71,9 +61,23 @@ extension BoardModel {
     }
   }
 
-  /// Reads the report's detail from PostHog through sbd into `reportDetails`. A refusal replaces an earlier detail,
-  /// so Run hides when the read fails.
+  /// Reads the report's detail from PostHog through sbd into `reportDetails`, unless the detail has loaded or a read
+  /// of it is on its way. A refused read is tried again on the next call.
   func loadReport(_ id: String) {
+    if case .success = reportDetails[id] { return }
+    guard loadingReports.insert(id).inserted else { return }
+    readReport(id)
+  }
+
+  /// Reads the report's detail again, even when it has loaded or a read of it is on its way. `reportWork` is serial,
+  /// so this read's answer lands after any earlier read's. A refusal replaces the earlier detail, so Run hides when
+  /// the read fails.
+  func reloadReport(_ id: String) {
+    loadingReports.insert(id)
+    readReport(id)
+  }
+
+  private func readReport(_ id: String) {
     let send = send
     reportWork.async {
       let result: Result<InboxReportDetail, APIError>
@@ -83,7 +87,10 @@ extension BoardModel {
       } catch {
         result = .failure(APIError("\(error)"))
       }
-      Task { @MainActor in self.reportDetails[id] = result }
+      Task { @MainActor in
+        self.loadingReports.remove(id)
+        self.reportDetails[id] = result
+      }
     }
   }
 
@@ -127,7 +134,7 @@ extension BoardModel {
     reportRuns[id] = .failed(reason)
     startedReports[id] = nil
     reportDetails[id] = nil
-    loadReport(id)
+    reloadReport(id)
   }
 
   /// Saves Settings ▸ Self-driving. `done` gets sbd's refusal, or nil, so the pane can show it.

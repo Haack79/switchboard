@@ -359,15 +359,21 @@ final class BoardModel: ObservableObject {
   /// The Issues sections that the user collapsed, by section id.
   @Published var collapsedIssueSections: Set<String> = IssueSection.collapsedAtFirst
   /// sbd's last `selfdriving` answer, or nil before the first one. It decides whether the Self-driving view shows.
-  @Published var selfDrivingList: SelfDrivingList?
+  @Published var selfDrivingList: SelfDrivingList? {
+    didSet { filterReports() }
+  }
   /// Whether the Self-driving list keeps only the reports with one of the list's tags. The installed app saves it.
   @Published var selfDrivingFlagsOnly: Bool {
     didSet {
       if selfDrivingFlagsOnly != oldValue {
         viewSettingsStore?.set(selfDrivingFlagsOnly, forKey: Self.selfDrivingFlagsOnlyKey)
+        filterReports()
       }
     }
   }
+  /// The reports that the Self-driving list shows: with the flags filter on, only the reports with one of the list's
+  /// tags. They keep sbd's `SelfDriving.sorted` order. A change to the list or to the filter sets them.
+  private(set) var shownReports: [InboxReport] = []
   /// The report that the user last moved to in the Self-driving view, by id.
   @Published var reportFocus: String? {
     didSet { if let oldValue, oldValue != reportFocus { startedReports[oldValue] = nil } }
@@ -376,6 +382,8 @@ final class BoardModel: ObservableObject {
   @Published var reportJumps = 0
   /// Each report's detail as `selfdriving-report` last answered it, or sbd's refusal, by report id.
   @Published var reportDetails: [String: Result<InboxReportDetail, APIError>] = [:]
+  /// The reports whose detail read is on its way to sbd.
+  var loadingReports: Set<String> = []
   /// Each report's Run in PostHog, by report id. A report with no entry has not run since the app started.
   @Published var reportRuns: [String: ReportRunState] = [:]
   /// The report of each Run that is on its way or started, by report id. The detail pane keeps showing it after the
@@ -810,6 +818,15 @@ final class BoardModel: ObservableObject {
     case .issues: issueCount
     case .loops: loopAttentionCount(now: now)
     case .selfDriving: shownReports.count
+    }
+  }
+
+  private func filterReports() {
+    if let list = selfDrivingList, selfDrivingFlagsOnly {
+      let tags = Set(list.tags.map { $0.lowercased() })
+      shownReports = list.reports.filter { SelfDriving.matches($0.tags, lowercasedTags: tags) }
+    } else {
+      shownReports = selfDrivingList?.reports ?? []
     }
   }
 

@@ -17,14 +17,15 @@ private let scopeRefusal = PostHogMCP.classify(
   status: 403, text: "API key missing the required scope(s): task:write. Add it to the key."
 ).message
 
-/// Loads `report`'s detail with `workState` through `selfdriving-report` and waits until it lands.
+/// Loads `report`'s detail with `workState` through `selfdriving-report` and waits until it lands. With `again`, it
+/// reads a detail that has loaded again, as the run's failure does.
 @MainActor
-private func load(_ model: BoardModel, _ sbd: FakeSelfDrivingSbd, _ report: InboxReport, workState: String?)
-  async throws
-{
+private func load(
+  _ model: BoardModel, _ sbd: FakeSelfDrivingSbd, _ report: InboxReport, workState: String?, again: Bool = false
+) async throws {
   let loads = sbd.count("selfdriving-report")
   sbd.reply("selfdriving-report", try JSON(encoding: reportDetailFixture(report, workState: workState)))
-  model.loadReport(report.id)
+  if again { model.reloadReport(report.id) } else { model.loadReport(report.id) }
   await settle { sbd.count("selfdriving-report") > loads && model.reportDetails[report.id] != nil }
   await grace()
 }
@@ -213,7 +214,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     let model = try await runnable(sbd)
     sbd.refuse("selfdriving-report", "PostHog answered HTTP 502: bad gateway")
 
-    model.loadReport(first.id)
+    model.reloadReport(first.id)
     await settle { !model.showsRun(for: first.id) }
 
     #expect(!model.showsRun(for: first.id))
@@ -259,7 +260,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
   func aClaimedReReadKeepsOpenRun(_ workState: String) async throws {
     let (model, sbd) = try await ranAndDropped()
 
-    try await load(model, sbd, first, workState: workState)
+    try await load(model, sbd, first, workState: workState, again: true)
 
     #expect(!model.showsRun(for: first.id))
     #expect(model.reportRuns[first.id] == .started(started))
@@ -329,5 +330,48 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
 
     #expect(model.showsRun(for: first.id))
     #expect(!model.showsRun(for: second.id))
+  }
+
+  // MARK: Detail reads
+
+  /// The pane asks for the detail each time it shows the report. A loaded detail stays, so sbd reads PostHog once.
+  @Test func aLoadedDetailIsNotReadAgain() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    let model = try await runnable(sbd)
+    let loads = sbd.count("selfdriving-report")
+
+    model.loadReport(first.id)
+    await grace()
+
+    #expect(sbd.count("selfdriving-report") == loads)
+  }
+
+  @Test func aSecondLoadWhileTheFirstIsOnItsWaySendsNothing() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    sbd.reply("selfdriving-report", try JSON(encoding: reportDetailFixture(first, workState: "unclaimed")))
+    let model = selfDrivingModel([first])
+    model.send = sbd.send
+
+    model.loadReport(first.id)
+    model.loadReport(first.id)
+    await settle { model.reportDetails[first.id] != nil }
+    await grace()
+
+    #expect(sbd.count("selfdriving-report") == 1)
+  }
+
+  @Test func aRefusedLoadIsReadAgain() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    sbd.refuse("selfdriving-report", "PostHog answered HTTP 502: bad gateway")
+    let model = selfDrivingModel([first])
+    model.send = sbd.send
+    model.loadReport(first.id)
+    await settle { model.reportDetails[first.id] != nil }
+    await grace()
+
+    try await load(model, sbd, first, workState: "unclaimed")
+
+    #expect(sbd.count("selfdriving-report") == 2)
+    #expect(model.showsRun(for: first.id))
   }
 }

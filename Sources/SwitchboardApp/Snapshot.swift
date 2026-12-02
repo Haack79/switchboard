@@ -43,7 +43,12 @@ enum Snapshot {
         if env["SB_LOOPS"] != nil { model.show(.loops) }
       }
     }
-    if env["SB_SELF_DRIVING"] != nil { whenSelfDrivingShown(model) }
+    if env["SB_SELF_DRIVING"] != nil {
+      // The view stays hidden until sbd's `selfdriving` answer shows it.
+      when({ model.shownMainViews.contains(.selfDriving) }) {
+        model.withNavVia("launch") { model.navigate(.replace) { model.show(.selfDriving) } }
+      }
+    }
     if let tab = env["SB_SETTINGS"].flatMap(SettingsTab.init(rawValue:)) {
       whenListed(model) { model.openSettings(tab) }
     }
@@ -121,27 +126,20 @@ enum Snapshot {
     }
   }
 
-  /// Runs `then` once sbd has listed the sessions.
-  private static func whenListed(_ model: BoardModel, then: @escaping () -> Void) {
+  /// Runs `then` once `ready` is true. It checks every 0.2 s.
+  private static func when(_ ready: @escaping () -> Bool, then: @escaping () -> Void) {
     Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
       MainActor.assumeIsolated {
-        guard !model.allSessions.isEmpty else { return }
+        guard ready() else { return }
         timer.invalidate()
         then()
       }
     }
   }
 
-  /// Shows the Self-driving view as the launch place once sbd's `selfdriving` answer shows it. The view stays hidden
-  /// until that answer arrives.
-  private static func whenSelfDrivingShown(_ model: BoardModel) {
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
-      MainActor.assumeIsolated {
-        guard model.shownMainViews.contains(.selfDriving) else { return }
-        timer.invalidate()
-        model.withNavVia("launch") { model.navigate(.replace) { model.show(.selfDriving) } }
-      }
-    }
+  /// Runs `then` once sbd has listed the sessions.
+  private static func whenListed(_ model: BoardModel, then: @escaping () -> Void) {
+    when({ !model.allSessions.isEmpty }, then: then)
   }
 
   /// Goes to each place in turn as the user would, once sbd lists the sessions, so each one records a history
@@ -163,44 +161,31 @@ enum Snapshot {
 
   /// The panel ranks the sessions it sees when it opens, so the hook waits for the first list.
   private static func openSearch(_ model: BoardModel) {
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
-      MainActor.assumeIsolated {
-        guard !model.sessions.isEmpty else { return }
-        timer.invalidate()
-        model.showingSearch = true
-      }
-    }
+    when({ !model.sessions.isEmpty }) { model.showingSearch = true }
   }
 
   /// The account menu exists only once the accounts are read, so the hook
   /// waits for them before it opens the menu.
   private static func openAccounts(_ model: BoardModel, choose name: String?, move: Bool, confirm answer: String?) {
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
-      MainActor.assumeIsolated {
-        guard !model.accounts.isEmpty, !model.usage.isEmpty else { return }
-        timer.invalidate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showingAccounts = true }
-        let account = model.accounts.first { $0.name == name }
-        guard account != nil || move else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-          if let account { model.useAccount(account.folder) } else if let plan = model.movable { model.offerMove(plan) }
-        }
-        guard let answer else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
-          if let change = model.switchingAccount { model.confirmAccountSwitch(change, move: answer == "move") }
-        }
+    when({ !model.accounts.isEmpty && !model.usage.isEmpty }) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showingAccounts = true }
+      let account = model.accounts.first { $0.name == name }
+      guard account != nil || move else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        if let account { model.useAccount(account.folder) } else if let plan = model.movable { model.offerMove(plan) }
+      }
+      guard let answer else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+        if let change = model.switchingAccount { model.confirmAccountSwitch(change, move: answer == "move") }
       }
     }
   }
 
   /// The move needs the session and the accounts, so the hook waits for both.
   private static func requestAccountMove(_ model: BoardModel, id: String, account name: String) {
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
-      MainActor.assumeIsolated {
-        guard model.summary(id) != nil, let account = model.accounts.first(where: { $0.name == name }) else { return }
-        timer.invalidate()
-        model.requestAccountMove(id, to: account.folder)
-      }
+    let account = { model.accounts.first { $0.name == name } }
+    when({ model.summary(id) != nil && account() != nil }) {
+      if let account = account() { model.requestAccountMove(id, to: account.folder) }
     }
   }
 

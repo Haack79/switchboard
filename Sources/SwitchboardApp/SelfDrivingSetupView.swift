@@ -10,7 +10,7 @@ struct SelfDrivingSetupView: View {
     var projectId = ""
     /// One team UUID per line.
     var reviewers = ""
-    /// Separated by commas.
+    /// Separated by commas, as `IssueSetupView.text` writes them.
     var tags = ""
 
     init() {}
@@ -19,7 +19,7 @@ struct SelfDrivingSetupView: View {
       enabled = list.enabled
       projectId = "\(list.projectId)"
       reviewers = list.reviewers.joined(separator: "\n")
-      tags = list.tags.joined(separator: ", ")
+      tags = IssueSetupView.text(list.tags)
     }
   }
 
@@ -47,7 +47,7 @@ struct SelfDrivingSetupView: View {
           )
           .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(4)
+        .padding(Spacing.xSmall)
       }
       HStack {
         if let problem = projectProblem ?? saveError {
@@ -59,7 +59,7 @@ struct SelfDrivingSetupView: View {
           .keyboardShortcut(.defaultAction)
       }
       .announcesRefusal(saveError)
-      GroupBox("API Key") { SelfDrivingKeySetup(list: model.selfDrivingList).padding(4) }
+      GroupBox("API Key") { SelfDrivingKeySetup(list: model.selfDrivingList).padding(Spacing.xSmall) }
     }
     .padding(20)
     .frame(width: 600)
@@ -85,8 +85,8 @@ struct SelfDrivingSetupView: View {
     let saved = fields
     saveError = nil
     model.saveSelfDrivingSettings(
-      enabled: saved.enabled, projectId: projectId, reviewers: Self.entries(saved.reviewers, separator: "\n"),
-      tags: Self.entries(saved.tags, separator: ",")
+      enabled: saved.enabled, projectId: projectId, reviewers: Self.lines(saved.reviewers),
+      tags: IssueSetupView.list(saved.tags, loaded: model.selfDrivingList?.tags)
     ) { error in
       guard let error else { return }
       saveError = error
@@ -96,8 +96,8 @@ struct SelfDrivingSetupView: View {
     loaded = saved
   }
 
-  /// The non-empty entries of a field, trimmed.
-  static func entries(_ text: String, separator: Character) -> [String] {
-    text.split(separator: separator).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+  /// The non-empty lines of a field, trimmed.
+  static func lines(_ text: String) -> [String] {
+    text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
   }
 }

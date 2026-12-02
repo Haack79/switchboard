@@ -42,11 +42,13 @@ final class SelfDrivingPoller: @unchecked Sendable {
     }
   }
 
-  /// Reads the list when the last good read is older than `age` ms, after a read that runs now ends. The caller
-  /// must not be on `queue` or the service's state queue.
+  /// Reads the list when the last good read is older than `age` ms at the time of the request, after a read that
+  /// runs now ends. A read that ends while the request waits counts, so the request reuses it. The caller must not be
+  /// on `queue` or the service's state queue.
   func refresh(olderThan age: Int64) -> SelfDrivingList {
+    let asked = nowMs()
     queue.sync {
-      if GitHub.elapsed(since: lock.withLock({ polledAt }), age, now: nowMs()) { read() }
+      if GitHub.elapsed(since: lock.withLock({ polledAt }), age, now: asked) { read() }
     }
     return list()
   }
@@ -60,8 +62,7 @@ final class SelfDrivingPoller: @unchecked Sendable {
   func report(id: String) throws -> InboxReportDetail {
     try Self.requireReportId(id)
     let s = try shownSettings()
-    let client = try Self.client(s, key: try PostHogKey.read(security: s.security))
-    return try Self.detail(client, id: id, s)
+    return try Self.detail(try Self.client(s), id: id, s)
   }
 
   /// Starts PostHog's cloud agent on the report. It refuses a second run of the report while one is in flight, and
@@ -74,7 +75,7 @@ final class SelfDrivingPoller: @unchecked Sendable {
       throw APIError("a run of this report is already starting")
     }
     defer { lock.withLock { _ = runs.remove(slot) } }
-    let client = try Self.client(s, key: try PostHogKey.read(security: s.security))
+    let client = try Self.client(s)
     let state = try Self.detail(client, id: id, s).workState
     guard state == "unclaimed" else {
       throw SelfDrivingError(
@@ -95,8 +96,7 @@ final class SelfDrivingPoller: @unchecked Sendable {
   private func shownSettings() throws -> SelfDrivingSettings {
     let s = lock.withLock { settings }
     guard s.shown else {
-      throw APIError(
-        "Self-driving is off. Turn it on with sb self-driving settings --enable --project <id> --reviewer <team UUID>")
+      throw APIError(SelfDriving.offHint)
     }
     return s
   }
@@ -107,10 +107,9 @@ final class SelfDrivingPoller: @unchecked Sendable {
     guard s.shown else { return }
     lock.withLock { reading = true }
     do {
-      let client = try Self.client(s, key: try PostHogKey.read(security: s.security))
-      let fresh = try Self.parsed {
-        try InboxReport.list(from: try client.list(reviewers: s.reviewers), appURL: s.appURL, projectId: s.projectId)
-      }
+      let client = try Self.client(s)
+      let fresh = try InboxReport.list(
+        from: try client.list(reviewers: s.reviewers), appURL: s.appURL, projectId: s.projectId)
       lock.withLock {
         reports = SelfDriving.sorted(fresh)
         polledAt = nowMs()
@@ -118,7 +117,7 @@ final class SelfDrivingPoller: @unchecked Sendable {
         reading = false
       }
     } catch {
-      let failure = Self.classified(error)
+      let failure = SelfDrivingError(wrapping: error)
       lock.withLock {
         self.error = failure
         reading = false
@@ -129,32 +128,19 @@ final class SelfDrivingPoller: @unchecked Sendable {
 
   private static func detail(_ client: PostHogClient, id: String, _ s: SelfDrivingSettings) throws -> InboxReportDetail
   {
-    try parsed { try InboxReportDetail.parse(try client.report(id: id), appURL: s.appURL, projectId: s.projectId) }
+    try InboxReportDetail.parse(try client.report(id: id), appURL: s.appURL, projectId: s.projectId)
   }
 
   private static func requireReportId(_ id: String) throws {
     guard SelfDriving.isReportId(id) else { throw APIError("a report id is 1 to 64 hex digits and hyphens") }
   }
 
-  private static func client(_ s: SelfDrivingSettings, key: String) throws -> PostHogClient {
+  /// A client for the settings' endpoint, with the key that it reads from the login Keychain now.
+  private static func client(_ s: SelfDrivingSettings) throws -> PostHogClient {
+    let key = try PostHogKey.read(security: s.security)
     guard let url = URL(string: s.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
       throw SelfDrivingError(code: .other, message: "selfDriving.url \(s.url) is not an http or https URL")
     }
-    return PostHogClient(url: url, projectId: s.projectId, key: { key })
-  }
-
-  /// Runs a parse of PostHog's answer. A parse that fails throws an `other` error.
-  private static func parsed<T>(_ body: () throws -> T) throws -> T {
-    do {
-      return try body()
-    } catch let error as SelfDrivingError {
-      throw error
-    } catch {
-      throw SelfDrivingError(code: .other, message: "\(error)")
-    }
-  }
-
-  private static func classified(_ error: Error) -> SelfDrivingError {
-    error as? SelfDrivingError ?? SelfDrivingError(code: .other, message: "\(error)")
+    return PostHogClient(url: url, projectId: s.projectId, key: key)
   }
 }

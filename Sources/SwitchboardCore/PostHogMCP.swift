@@ -3,13 +3,17 @@ import Foundation
 /// The pure parts of sbd's client for PostHog's MCP endpoint: the headers, the `exec` command, reply parsing, and
 /// the error classifier.
 public enum PostHogMCP {
+  public static let listTool = "inbox-reports-list"
+  public static let retrieveTool = "inbox-reports-retrieve"
+  public static let runTool = "inbox-report-actions-run"
+
   /// The tools that change PostHog data. An operation of any other tool sends `x-posthog-read-only: true`.
-  public static let writeTools: Set<String> = ["inbox-report-actions-run"]
+  public static let writeTools: Set<String> = [runTool]
 
   /// Whether an operation of the tool sends the read-only header. Only an exact member of `writeTools` doesn't.
   public static func readOnly(tool: String) -> Bool { !writeTools.contains(tool) }
 
-  /// The command of the `exec` tool that calls `tool`. The arguments are compact JSON, so the command is one line,
+  /// The command of the `exec` tool that calls `tool`. The arguments are compact JSON. The command is one line,
   /// as `exec` requires.
   public static func execCommand(tool: String, args: JSON) -> String { "call --json \(tool) \(args.text)" }
 
@@ -52,13 +56,8 @@ public enum PostHogMCP {
     guard let result = message["result"] else {
       throw SelfDrivingError(code: .other, message: "PostHog's answer has no result")
     }
-    if result["isError"]?.bool == true { throw classify(status: 200, text: text(of: result)) }
+    if result["isError"]?.bool == true { throw classify(status: 200, text: MCPClient.text(of: result)) }
     return result
-  }
-
-  /// The text blocks of a tool result, joined.
-  public static func text(of result: JSON) -> String {
-    (result["content"]?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n")
   }
 
   /// The error for an answer with this HTTP status and text. Text that names a missing scope is a `scope` error at

@@ -27,7 +27,7 @@ final class GitHubClient {
   private let usage = OSAllocatedUnfairLock(initialState: GitHubUsage(since: nowMs()))
 
   /// Sends one HTTP request and returns the status, the headers, and the body. Tests replace it.
-  var transport: (URLRequest) throws -> (Int, [String: String], Data) = httpRequest
+  var transport: (URLRequest) throws -> (Int, [String: String], Data) = { try httpRequest($0) }
 
   init(settings: GitHubSettings) {
     self.settings = settings

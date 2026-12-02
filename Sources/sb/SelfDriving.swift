@@ -41,8 +41,7 @@ private func printSelfDrivingList(_ result: JSON, _ a: Args) {
   if a.json { return printJSON(result) }
   let list = decode(result, as: SelfDrivingList.self)
   guard list.shown else {
-    return print(
-      "Self-driving is off. Turn it on with: sb self-driving settings --enable --project <id> --reviewer <team UUID>")
+    return print(SelfDriving.offHint)
   }
   if let error = list.error { printSelfDrivingError(error, appURL: list.appURL) }
   for r in list.reports {
@@ -65,7 +64,7 @@ private func printSelfDrivingError(_ error: SelfDrivingError, appURL: String) {
     warn(
       """
       Make a personal API key at \(SelfDriving.keyURL(appURL: appURL)) with the scopes \(SelfDriving.keyScopes). \
-      A new scope can take about 2 minutes to work. Then add the key to the login Keychain, which prompts for it:
+      \(SelfDriving.scopeDelay) Then add the key to the login Keychain, which prompts for it:
         \(SelfDriving.keyCommand)
       """)
   case .other:

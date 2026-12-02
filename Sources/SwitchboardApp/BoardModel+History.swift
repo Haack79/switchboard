@@ -57,20 +57,19 @@ extension BoardModel {
   func summary(_ id: String?) -> SessionSummary? { allBoard.first { $0.id == id } }
 
   /// Maps a location to the place it shows now, or nil when its session is removed or the filter hides
-  /// it. A hidden session counts as unavailable, because selecting it would widen the filter. So is the Self-driving
-  /// view while the picker doesn't offer it.
+  /// it. A hidden session counts as unavailable, because selecting it would widen the filter. So is a main view that
+  /// the picker doesn't offer.
   func resolver() -> (NavLocation) -> NavLocation? {
     let shown = Set(board.map(\.id))
     let pending = pendingSelection
     let inbox = Set(sessions.map(\.id))
     let first = triage.first?.id
-    let showsSelfDriving = shownMainViews.contains(.selfDriving)
+    let views = Set(shownMainViews)
     return { location in
+      if let view = location.place.mainView, !views.contains(view) { return nil }
       switch location.place {
-      case .board, .issues, .loops:
+      case .board, .issues, .loops, .selfDriving:
         return NavLocation(place: location.place, terminal: false)
-      case .selfDriving:
-        return showsSelfDriving ? NavLocation(place: .selfDriving, terminal: false) : nil
       case .inbox(let item):
         let current = item.flatMap { inbox.contains($0) ? $0 : nil } ?? first
         return NavLocation(place: .inbox(current), terminal: location.terminal)

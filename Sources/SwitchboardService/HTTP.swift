@@ -2,15 +2,10 @@ import Foundation
 import SwitchboardCore
 import os
 
-/// Sends the request and waits for the answer: the status, the headers with
-/// lowercased names, and the body.
-func httpRequest(_ request: URLRequest) throws -> (Int, [String: String], Data) {
-  try httpRequest(request, limit: nil)
-}
-
-/// Sends the request as `httpRequest(_:)` does. URLSession's timeout counts only idle time. With `limit`, the request
-/// is cancelled and throws once it has run that many seconds in all.
-func httpRequest(_ request: URLRequest, limit: TimeInterval?) throws -> (Int, [String: String], Data) {
+/// Sends the request and waits for the answer: the status, the headers with lowercased names, and the body.
+/// URLSession's timeout counts only idle time. With `limit`, the request is cancelled and throws once it has run that
+/// many seconds in all.
+func httpRequest(_ request: URLRequest, limit: TimeInterval? = nil) throws -> (Int, [String: String], Data) {
   let done = DispatchSemaphore(value: 0)
   let result = OSAllocatedUnfairLock<Result<(Int, [String: String], Data), Error>>(
     initialState: .failure(APIError("no answer")))

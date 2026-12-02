@@ -19,11 +19,10 @@ struct SelfDrivingView: View {
     if let list = model.selfDrivingList, list.polledAt != nil || list.error != nil {
       if let error = list.error, error.code != .other, list.reports.isEmpty {
         ScrollView {
-          SelfDrivingKeySetup(list: list).frame(maxWidth: 520).padding(24)
+          SelfDrivingKeySetup(list: list).frame(maxWidth: 520).padding(Spacing.xLarge)
         }
         .frame(maxWidth: .infinity)
       } else {
-        // Each render filters and sorts the reports once.
         let reports = model.shownReports
         ListDetailSplit(widthKey: "listWidth.selfDriving") {
           VStack(spacing: 0) {
@@ -40,7 +39,7 @@ struct SelfDrivingView: View {
         }
       }
     } else {
-      ReportSkeleton()
+      ListSkeleton(title: "P1 A self-driving report's title", caption: "owner/name · 2d", label: "Loading reports")
     }
   }
 }
@@ -77,7 +76,7 @@ private struct SelfDrivingListHeader: View {
           .help("\(urgent) of the shown reports are P0 or P1")
           .accessibilityLabel("\(urgent) P0 or P1")
       }
-      Spacer(minLength: 4)
+      Spacer(minLength: Spacing.xSmall)
       if list.reading { ProgressView().controlSize(.small).accessibilityLabel("Reading the reports") }
       Toggle("flags", isOn: $model.selfDrivingFlagsOnly)
         .toggleStyle(.button)
@@ -99,12 +98,12 @@ private struct SelfDrivingListHeader: View {
       }
     }
     .padding(.horizontal, Design.listInset)
-    .padding(.vertical, 8)
+    .padding(.vertical, Spacing.small)
   }
 }
 
 /// The rows. j and k move around the ends, and ↓ and ↑ stop at them. Return does nothing, because a Run makes a
-/// cloud task, so it takes a click on Run in PostHog.
+/// cloud task. A Run takes a click on Run in PostHog.
 private struct ReportRows: View {
   @EnvironmentObject var model: BoardModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -140,14 +139,14 @@ private struct ReportRow: View {
   let current: Bool
 
   var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
+    HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
       PriorityBadge(priority: report.priority)
       VStack(alignment: .leading, spacing: 2) {
         Text(report.title)
           .fontWeight(.medium)
           .foregroundStyle(report.isSuggestedReviewer ? .primary : .secondary)
           .lineLimit(2)
-        Text(([report.repoSlug] + [report.createdMs.map { ago($0) }]).compactMap { $0 }.joined(separator: " · "))
+        Text(report.repoAndAge.joined(separator: " · "))
           .font(.caption)
           .foregroundStyle(.secondary)
           .lineLimit(1)
@@ -157,7 +156,7 @@ private struct ReportRow: View {
     .listRowChrome(current: current)
     .onTapGesture { model.reportFocus = report.id }
     .help(
-      ([report.summaryLead] + [report.tags.isEmpty ? nil : report.tags.joined(separator: ", ")]).compactMap { $0 }
+      [report.summaryLead, report.tags.isEmpty ? nil : report.tags.joined(separator: ", ")].compactMap { $0 }
         .joined(separator: "\n\n")
     )
     .accessibilityElement(children: .combine)
@@ -197,7 +196,7 @@ private struct ReportDetail: View {
     let loaded = try? detail?.get()
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 6) {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
           PriorityBadge(priority: report.priority)
           Text(SelfDriving.plainTitle(report.title)).font(.title3.bold()).textSelection(.enabled)
         }
@@ -206,7 +205,7 @@ private struct ReportDetail: View {
           Text(verbatim: report.tags.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
         }
         if let loaded, let claim = Self.claim(loaded) {
-          HStack(spacing: 8) {
+          HStack(spacing: Spacing.small) {
             Text(claim)
             if let pr = loaded.implementationPRURL, let url = URL(string: pr) {
               Link("Pull Request", destination: url)
@@ -215,10 +214,10 @@ private struct ReportDetail: View {
           .font(.caption)
         }
       }
-      .padding(12)
+      .padding(Spacing.medium)
       Divider()
       ScrollView {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.small) {
           if case .failure(let error) = detail {
             Text(error.description).font(.caption).foregroundStyle(.red).textSelection(.enabled)
           }
@@ -229,18 +228,18 @@ private struct ReportDetail: View {
           }
           if detail == nil { ProgressView().controlSize(.small).accessibilityLabel("Loading the report") }
         }
-        .padding(12)
+        .padding(Spacing.medium)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       Divider()
-      ReportFooter(report: report).padding(12)
+      ReportFooter(report: report).padding(Spacing.medium)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .task(id: report.id) { model.loadReport(report.id) }
   }
 
   private func facts(_ detail: InboxReportDetail?) -> [String] {
-    var parts = [report.repoSlug, report.createdMs.map { ago($0) }].compactMap { $0 }
+    var parts = report.repoAndAge
     if let n = detail?.signalCount { parts.append(n == 1 ? "1 signal" : "\(n) signals") }
     return parts
   }
@@ -261,7 +260,7 @@ private struct ReportFooter: View {
   var body: some View {
     let run = model.reportRuns[report.id]
     VStack(alignment: .trailing, spacing: 6) {
-      HStack(spacing: 8) {
+      HStack(spacing: Spacing.small) {
         if let url = URL(string: report.posthogURL) {
           Button("Open in PostHog") { NSWorkspace.shared.open(url) }
         }
@@ -303,7 +302,7 @@ private struct NoReports: View {
 
   var body: some View {
     let hidden = list.reports.count
-    VStack(spacing: 8) {
+    VStack(spacing: Spacing.small) {
       Text("No reports to work on.").font(.headline)
       if let polled = list.polledAt { Text("Read \(ago(polled)) ago.").foregroundStyle(.secondary) }
       if model.selfDrivingFlagsOnly, hidden > 0 {
@@ -320,25 +319,6 @@ private struct NoReports: View {
   }
 }
 
-/// Rows of placeholder text while the first read of the reports runs.
-private struct ReportSkeleton: View {
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      ForEach(0..<6, id: \.self) { _ in
-        VStack(alignment: .leading, spacing: 4) {
-          Text("P1 A self-driving report's title").fontWeight(.medium)
-          Text("owner/name · 2d").font(.caption)
-        }
-      }
-    }
-    .redacted(reason: .placeholder)
-    .padding(.horizontal, Design.listInset)
-    .padding(.vertical, 16)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .accessibilityLabel("Loading reports")
-  }
-}
-
 /// How to give sbd a PostHog key: where to make it, its scopes, and the command that adds it to the login Keychain.
 /// The list's empty state and Settings ▸ Self-driving show it.
 struct SelfDrivingKeySetup: View {
@@ -352,26 +332,23 @@ struct SelfDrivingKeySetup: View {
         Text(error.message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
       }
       if let url = URL(string: SelfDriving.keyURL(appURL: list?.appURL ?? SelfDrivingSettings().appURL)) {
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xSmall) {
           Text("1. Make a personal API key in PostHog.")
           Link("Open API Keys", destination: url)
         }
       }
       Text("2. Give it these scopes from “AI & context management tools”: \(SelfDriving.keyScopes).")
       Text("3. Run this command in Terminal and paste the key when it asks. It stores the key in your login Keychain.")
-      HStack(spacing: 8) {
+      HStack(spacing: Spacing.small) {
         Text(verbatim: SelfDriving.keyCommand)
           .font(.system(.caption, design: .monospaced))
           .textSelection(.enabled)
         Spacer(minLength: 0)
-        Button("Copy Command") {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(SelfDriving.keyCommand, forType: .string)
-        }
+        Button("Copy Command") { DraftCopy.copy(SelfDriving.keyCommand) }
       }
-      .padding(8)
-      .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
-      Text("A new scope can take about 2 minutes to work.").font(.caption).foregroundStyle(.secondary)
+      .padding(Spacing.small)
+      .background(RoundedRectangle(cornerRadius: Radius.small).fill(.quaternary))
+      Text(SelfDriving.scopeDelay).font(.caption).foregroundStyle(.secondary)
       Button("Try Again") { model.refreshSelfDriving(olderThan: 0) }
         .disabled(list?.reading ?? true)
     }
@@ -389,4 +366,9 @@ struct SelfDrivingKeySetup: View {
     case nil: return list.polledAt == nil ? "sbd hasn't read PostHog yet." : "The key works."
     }
   }
+}
+
+extension InboxReport {
+  /// The repo and the age, which the row's subtitle and the detail's facts start with.
+  fileprivate var repoAndAge: [String] { [repoSlug, createdMs.map { ago($0) }].compactMap { $0 } }
 }

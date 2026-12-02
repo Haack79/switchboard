@@ -14,9 +14,6 @@ private func fixture(_ name: String) throws -> String {
 private let fakeKey = "phx_FAKEKEY_9f3c2e7a"
 private let reviewers = ["01991b99-37a2-0000-f5df-b09b03210908", "0179f65d-1090-0000-2a9c-4e8901b967bb"]
 private let reportId = "0a1b2c3d-0000-4000-8000-000000000001"
-private let listTool = "inbox-reports-list"
-private let retrieveTool = "inbox-reports-retrieve"
-private let runTool = "inbox-report-actions-run"
 /// No request leaves the process, because the transport is a fake. The port is still one that nothing listens on.
 private let endpoint = URL(string: "http://127.0.0.1:9/mcp")!
 
@@ -66,8 +63,9 @@ final class RecordingTransport: @unchecked Sendable {
 
   init() throws {
     outputs = [
-      listTool: try fixture("list-results.json"), retrieveTool: try fixture("report-unclaimed.json"),
-      runTool: try fixture("run.json"),
+      PostHogMCP.listTool: try fixture("list-results.json"),
+      PostHogMCP.retrieveTool: try fixture("report-unclaimed.json"),
+      PostHogMCP.runTool: try fixture("run.json"),
     ]
   }
 
@@ -115,9 +113,9 @@ final class RecordingTransport: @unchecked Sendable {
 }
 
 private func client(
-  _ transport: RecordingTransport, deadline: TimeInterval = 30, key: @escaping () throws -> String = { fakeKey }
+  _ transport: RecordingTransport, deadline: TimeInterval = 30
 ) -> PostHogClient {
-  PostHogClient(url: endpoint, projectId: 2, key: key, transport: transport.send, deadline: deadline)
+  PostHogClient(url: endpoint, projectId: 2, key: fakeKey, transport: transport.send, deadline: deadline)
 }
 
 private func thrown(_ body: () throws -> Void) -> Error? {
@@ -148,7 +146,7 @@ private func texts(_ error: Error) -> [String] {
 
     #expect(t.sent.map(\.method) == ["initialize", "notifications/initialized", "tools/call"])
     #expect(t.sent.map { $0.header("x-posthog-read-only") } == ["true", "true", "true"])
-    #expect(t.calls.first?.call?.tool == listTool)
+    #expect(t.calls.first?.call?.tool == PostHogMCP.listTool)
   }
 
   @Test func aRetrieveSaysReadOnlyOnAllThreeRequests() throws {
@@ -158,7 +156,7 @@ private func texts(_ error: Error) -> [String] {
 
     #expect(t.sent.map(\.method) == ["initialize", "notifications/initialized", "tools/call"])
     #expect(t.sent.map { $0.header("x-posthog-read-only") } == ["true", "true", "true"])
-    #expect(t.calls.first?.call?.tool == retrieveTool)
+    #expect(t.calls.first?.call?.tool == PostHogMCP.retrieveTool)
   }
 
   @Test func aRunLeavesOutTheReadOnlyHeaderOnAllThreeRequests() throws {
@@ -168,11 +166,12 @@ private func texts(_ error: Error) -> [String] {
 
     #expect(t.sent.map(\.method) == ["initialize", "notifications/initialized", "tools/call"])
     #expect(t.sent.allSatisfy { $0.header("x-posthog-read-only") == nil })
-    #expect(t.calls.first?.call?.tool == runTool)
+    #expect(t.calls.first?.call?.tool == PostHogMCP.runTool)
   }
 
   @Test(arguments: [
-    listTool, retrieveTool, "inbox-report-actions-run ", " inbox-report-actions-run", "INBOX-REPORT-ACTIONS-RUN",
+    PostHogMCP.listTool, PostHogMCP.retrieveTool, "inbox-report-actions-run ", " inbox-report-actions-run",
+    "INBOX-REPORT-ACTIONS-RUN",
     "inbox-report-actions-list", "inbox-report-actions-run-x", "inbox-report-artefacts-create",
   ])
   func anOperationOfAnyOtherToolSaysReadOnlyOnAllThreeRequests(_ tool: String) throws {
@@ -187,7 +186,7 @@ private func texts(_ error: Error) -> [String] {
   @Test func anOperationOfTheWriteToolLeavesOutTheHeaderOnAllThreeRequests() throws {
     let t = try RecordingTransport()
 
-    _ = try client(t).operation(tool: runTool, args: ["id": .string(reportId), "action": "implement"])
+    _ = try client(t).operation(tool: PostHogMCP.runTool, args: ["id": .string(reportId), "action": "implement"])
 
     #expect(t.sent.count == 3)
     #expect(t.sent.allSatisfy { $0.header("x-posthog-read-only") == nil })
@@ -244,7 +243,7 @@ private func texts(_ error: Error) -> [String] {
 
     let call = try #require(t.calls.first)
     #expect(call.body?["params"]?["name"] == "exec")
-    #expect(call.command?.hasPrefix("call --json \(listTool) ") == true)
+    #expect(call.command?.hasPrefix("call --json \(PostHogMCP.listTool) ") == true)
     #expect(call.command?.contains("\n") == false)
   }
 
@@ -266,7 +265,7 @@ private func texts(_ error: Error) -> [String] {
 
     _ = try client(t).report(id: reportId)
 
-    #expect(t.calls.first?.call?.tool == retrieveTool)
+    #expect(t.calls.first?.call?.tool == PostHogMCP.retrieveTool)
     #expect(t.calls.first?.call?.args == ["id": .string(reportId)])
   }
 
@@ -276,7 +275,7 @@ private func texts(_ error: Error) -> [String] {
 
     _ = try client(t).run(id: reportId)
 
-    #expect(t.calls.first?.call?.tool == runTool)
+    #expect(t.calls.first?.call?.tool == PostHogMCP.runTool)
     #expect(t.calls.first?.call?.args == ["id": .string(reportId), "action": "implement"])
   }
 
@@ -291,7 +290,7 @@ private func texts(_ error: Error) -> [String] {
 
   @Test func aRunWhoseRunDidNotStartReturnsTheTaskLinkAndTheRunError() throws {
     let t = try RecordingTransport()
-    t.outputs[runTool] = try fixture("run-error.json")
+    t.outputs[PostHogMCP.runTool] = try fixture("run-error.json")
 
     let run = try client(t).run(id: reportId)
 
@@ -447,7 +446,7 @@ private func texts(_ error: Error) -> [String] {
 
   @Test func theDefaultDeadlineIsThirtySeconds() throws {
     let t = try RecordingTransport()
-    let c = PostHogClient(url: endpoint, projectId: 2, key: { fakeKey }, transport: t.send)
+    let c = PostHogClient(url: endpoint, projectId: 2, key: fakeKey, transport: t.send)
 
     _ = try c.list(reviewers: reviewers)
 
@@ -460,16 +459,6 @@ private func texts(_ error: Error) -> [String] {
 // MARK: - Errors
 
 @Suite struct PostHogClientErrorTests {
-  @Test func aKeyThatCannotBeReadSendsNothing() throws {
-    let t = try RecordingTransport()
-    let c = client(t, key: { throw SelfDrivingError(code: .noKey, message: "no key", scopes: []) })
-
-    let error = thrown { _ = try c.list(reviewers: reviewers) }
-
-    #expect((error as? SelfDrivingError)?.code == .noKey)
-    #expect(t.sent.isEmpty)
-  }
-
   @Test func a401IsRefused() throws {
     let t = try RecordingTransport()
     t.override = { _ in (401, ["content-type": "application/json"], Data(#"{"detail":"Invalid API key."}"#.utf8)) }

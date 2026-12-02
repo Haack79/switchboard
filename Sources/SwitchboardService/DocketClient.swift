@@ -62,13 +62,8 @@ final class DocketClient {
       kill.cancel()
     }
     do {
-      _ = try client.request(
-        "initialize",
-        [
-          "protocolVersion": .string(MCPToolServer.protocolVersion), "capabilities": [:],
-          "clientInfo": ["name": "sbd", "version": "1"],
-        ])
-      try client.send(["jsonrpc": "2.0", "method": "notifications/initialized"])
+      _ = try client.request("initialize", MCPClient.initializeParams)
+      try client.send(MCPClient.initialized)
       return try body(client)
     } catch let failure as Failure {
       try? stdin.fileHandleForWriting.close()
@@ -82,8 +77,8 @@ final class DocketClient {
   /// Calls a docket tool and returns its structured result. A tool error
   /// throws with docket's text.
   func call(_ tool: String, _ arguments: JSON = [:]) throws -> JSON {
-    let result = try request("tools/call", ["name": .string(tool), "arguments": arguments])
-    let text = result["content"]?.array?.compactMap { $0["text"]?.string }.joined(separator: "\n") ?? ""
+    let result = try request("tools/call", MCPClient.toolCall(name: tool, arguments: arguments))
+    let text = MCPClient.text(of: result)
     if result["isError"]?.bool == true {
       throw Failure(description: text.isEmpty ? "docket's \(tool) failed" : text)
     }
@@ -122,7 +117,7 @@ final class DocketClient {
   private func request(_ method: String, _ params: JSON) throws -> JSON {
     let id = nextId
     nextId += 1
-    try send(["jsonrpc": "2.0", "id": .number(Double(id)), "method": .string(method), "params": params])
+    try send(MCPClient.request(id: id, method: method, params: params))
     while true {
       let message = try readMessage()
       // The loop skips notifications and any other message that isn't this request's reply.
