@@ -789,39 +789,12 @@ public enum Attention {
     return idle
   }
 
-  /// The rules for a session whose turn doesn't run and that no prompt, ask, or finished PR decides.
+  /// The verdict of the first hold that the Inbox shows, or the last reply's verdict when none does.
   private static func idleRules(
     _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState?
   ) -> Verdict {
-    if let verdict = waitVerdict(session, facts, now: now) { return verdict }
-    if facts.prompts == 0 && facts.lastReply == nil {
-      if facts.launchPromptPending(now: now) {
-        return Verdict(state: .working, reason: "starting with its first prompt")
-      }
-      return Verdict(state: .needsYou, reason: "give it a first prompt")
-    }
-    if let v = finishedWithoutPR(session, facts, now: now) { return v }
-    if let v = blockedPR(facts, stateOf: stateOf) { return v }
-    if let v = openPR(facts) { return v }
-    if let v = awaitingReview(facts) { return v }
-    if let v = heldPR(facts) { return v }
-    if now - facts.lastActivity > staleAfterMs, !needsPRAction(facts) {
-      return Verdict(state: .stale, reason: "idle for \((now - facts.lastActivity) / dayMs) days")
-    }
-    if facts.subagentsRunning(now: now), case .other = classify(facts.lastReply ?? "") {
-      let n = facts.subagents.count
-      return Verdict(state: .waiting, reason: "waiting on \(n) subagent\(n == 1 ? "" : "s")")
-    }
-    // A question still needs the user's answer while a job runs.
-    if facts.jobsRunning(now: now), !classify(facts.lastReply ?? "").isQuestion {
-      let reason =
-        facts.jobs > 0
-        ? "waiting on \(facts.jobs) background job\(facts.jobs == 1 ? "" : "s")"
-        : "waiting for claude to report its background job"
-      return Verdict(state: .waiting, reason: reason)
-    }
-    if let v = unreviewedPR(facts) { return v }
-    return replyVerdict(facts.lastReply ?? "")
+    holds(session, facts, now: now, stateOf: stateOf).lazy.compactMap(\.verdict).first
+      ?? replyVerdict(facts.lastReply ?? "")
   }
 
   static let trustExitVerdict = Verdict(

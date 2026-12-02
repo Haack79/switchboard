@@ -8,7 +8,9 @@ extension Attention {
   /// or a wait's outcome comes first, because a session can wait on its
   /// merged PR's deploy.
   static func finishedPR(_ session: Session, _ facts: SessionFacts, now: Int64) -> Verdict? {
-    guard let pr = facts.pr, pr.state != .open, waitVerdict(session, facts, now: now) == nil else { return nil }
+    guard let pr = facts.pr, pr.state != .open, waitVerdict(session.waits ?? [], facts, now: now) == nil else {
+      return nil
+    }
     let what = "#\(pr.number) \(pr.state == .merged ? "merged" : "closed")"
     if let cleanup = facts.cleanup, cleanup.state == .removed {
       let removed = cleanup.reason.map { "worktree removed, \($0)" } ?? "worktree and branch removed"
@@ -28,8 +30,8 @@ extension Attention {
   /// nothing and the poller found the folder clean with HEAD on a remote's default branch. A fresh worktree has the
   /// same folder state, so the acknowledgment is the signal that the session finished. The folder check makes sure
   /// that removing the worktree loses nothing. The wait rule and the first-prompt rule run before this one.
-  public static func finishedWithoutPR(_ session: Session, _ facts: SessionFacts, now: Int64) -> Verdict? {
-    guard awaitsFolderCheck(kind: session.kind, facts, now: now), facts.dirty == 0, !facts.folderGone,
+  public static func finishedWithoutPR(kind: SessionKind, _ facts: SessionFacts, now: Int64) -> Verdict? {
+    guard awaitsFolderCheck(kind: kind, facts, now: now), facts.dirty == 0, !facts.folderGone,
       facts.headOnDefault
     else { return nil }
     return Verdict(state: .done, reason: "finished without a PR; nothing to commit or push")

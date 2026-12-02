@@ -82,7 +82,8 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
         column: .waiting, since: stateSince, line: pause.line(due: pauseDue), holder: yours ? .you : .session)
     }
     let oldest = waits.min { $0.created < $1.created }
-    let on = waitingOn(oldest, facts)
+    // The Board reads only each hold's line and holder, which depend neither on the time nor on other sessions.
+    let on = waitingOn(Attention.holds(kind: .work, waits: waits, facts, now: stateSince, stateOf: { _ in nil }))
     let yours = setAside || [.needsYou, .readyToMerge, .canContinue, .stale].contains(state)
     return BoardPlacement(
       column: .waiting, since: oldest?.created ?? stateSince, line: on?.line, holder: yours ? .you : on?.holder)
@@ -135,29 +136,9 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     }
   }
 
-  /// What a Waiting card waits on and who holds it, from the first of these
-  /// that applies: the oldest open wait, a dependency that holds the PR, a
-  /// running background job, and the open PR's failed checks, conflict,
-  /// change request on the head commit, or running checks. A `review`,
-  /// `approval`, or `reply` wait waits on a person, so it gives no holder.
-  static func waitingOn(_ oldest: Wait?, _ facts: SessionFacts) -> (holder: BoardHolder?, line: String)? {
-    if let wait = oldest {
-      let holder: BoardHolder? =
-        switch wait.kind {
-        case .session: .session
-        case .manual: .you
-        case .review, .approval, .reply: nil
-        case .ci, .queue, .merge, .deploy, .date, .botReview: .machine
-        }
-      return (holder, wait.line)
-    }
-    if let d = facts.dependencies.first(where: \.holds) {
-      return (d.session == nil ? .machine : .session, d.waitLine(from: facts.pr?.repo ?? d.repo))
-    }
-    if facts.jobs > 0 { return (.machine, facts.jobs == 1 ? "a background job" : "\(facts.jobs) background jobs") }
-    guard let pr = facts.pr, pr.state == .open else { return nil }
-    if let hold = pr.holdLine { return (.you, hold) }
-    return pr.checksRunning ? (.machine, "CI running") : nil
+  /// The line and holder of the first hold that the Board shows.
+  static func waitingOn(_ holds: [Hold]) -> (holder: BoardHolder?, line: String)? {
+    holds.lazy.compactMap { hold in hold.line.map { (hold.holder, $0) } }.first
   }
 }
 
