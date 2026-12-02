@@ -35,6 +35,44 @@ enum Keychain {
     return (.failed(failure, stdout: r.stdout), r.timedOut)
   }
 
+  /// The longest line, newline included, that `security -i` runs as one command with its own exit status. It reads
+  /// 4096 bytes at most and runs the rest as another command, which prints that text to stderr. A line of exactly 4096
+  /// bytes leaves the newline as an empty command, which resets the exit status to 0.
+  static let maxLineBytes = 4095
+
+  /// The `security -i` line that adds or replaces the item. It throws when the line would pass the limit or holds a
+  /// character that `security` could read as anything but part of a word: the value takes only base64 characters,
+  /// and the service and the account take letters, digits, and `._:-`. The error never holds the value.
+  static func addCommandLine(service: String, account: String, value: String) throws -> String {
+    let name = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-".utf8)
+    let base64 = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=".utf8)
+    guard !service.isEmpty, service.utf8.allSatisfy(name.contains) else {
+      throw APIError("the Keychain service has a character that security -i can't take")
+    }
+    guard !account.isEmpty, account.utf8.allSatisfy(name.contains) else {
+      throw APIError("the Keychain account has a character that security -i can't take")
+    }
+    guard !value.isEmpty, value.utf8.allSatisfy(base64.contains) else {
+      throw APIError("the Keychain value isn't base64")
+    }
+    let line = "add-generic-password -U -s \(service) -a \(account) -w \(value)\n"
+    guard line.utf8.count <= maxLineBytes else {
+      throw APIError("the Keychain line is \(line.utf8.count) bytes, more than security -i reads")
+    }
+    return line
+  }
+
+  /// Adds or replaces the item. The value goes to `security -i` on stdin, so no process list shows it. The item
+  /// trusts `security`, which reads it back, so a rebuilt sbd reads it without a Keychain prompt. A failure
+  /// names the exit status only, because `security` can print the value.
+  static func setGenericPassword(service: String, account: String, value: String, security: String) throws {
+    let line = try addCommandLine(service: service, account: account, value: value)
+    let r = try runCommand(security, ["-i"], input: Data(line.utf8), timeout: 10)
+    guard r.status == 0, !r.timedOut else {
+      throw APIError(r.timedOut ? "security didn't finish in 10 s" : "security exited with status \(r.status)")
+    }
+  }
+
   /// Why `security find-generic-password` failed, or nil when it succeeded or found no item.
   static func failure(status: Int32, stderr: String) -> String? {
     guard status != 0, status != itemNotFound else { return nil }

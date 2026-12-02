@@ -74,6 +74,7 @@ enum PlannedScope {
   /// names only `account-*`, because it lists this Mac's accounts. The `activity`, `draft`, `issues`, and
   /// `live-next`, and `slash-commands` ops came from main after the plan, and the table denies every op it doesn't name.
   /// The `selfdriving` ops read a PostHog key from this Mac's Keychain. `selfdriving-run` also starts a cloud task.
+  /// The `argocd` ops log in through this Mac's browser and keep the login in this Mac's Keychain.
   static let refused: [String] = [
     "rm", "cleanup", "rm-done", "send-group", "send-pending", "group-ls", "group-add", "group-rm", "group-move",
     "group-note", "group-describe", "group-link-add", "group-link-rm", "group-account", "group-suggest", "manager",
@@ -111,6 +112,7 @@ enum PlannedScope {
     "issues", "issues-refresh", "issues-start", "issues-clone", "issues-source-add", "issues-source-rm",
     "issues-settings", "issues-dismiss", "link-open", "wait-check",
     "selfdriving", "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-settings",
+    "argocd-login-start", "argocd-login-wait", "argocd-status",
   ]
 
   /// The ops that `handleHostRequest` sends on their own path before the table: `hook` to `handleHostHook`, and
@@ -247,6 +249,15 @@ private func refuses(_ text: String?, _ body: () throws -> Request) -> (Bool, St
   ])
   func anOpThatNoTableNamesIsRefused(op: String) {
     let (refused, why) = refuses("\(op) can't run from mini") { try authorize(op, ["session": "m1"]) }
+
+    #expect(refused, "\(why)")
+  }
+
+  @Test(arguments: ["argocd-login-start", "argocd-login-wait", "argocd-status"])
+  func theArgoCDOpsAreRefusedBecauseTheLoginRunsOnTheMac(op: String) {
+    let (refused, why) = refuses("the ArgoCD login runs on the Mac, in its browser") {
+      try authorize(op, ["session": "m1"])
+    }
 
     #expect(refused, "\(why)")
   }

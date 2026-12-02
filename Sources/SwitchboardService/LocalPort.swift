@@ -29,19 +29,16 @@ enum LocalPort {
   /// servers do, so a port that only closed connections hold counts as free.
   static func canBind(_ port: Int) -> Bool { withBoundSocket(port, reuseAddress: true) { _ in true } ?? false }
 
+  /// `listen` throws it when another socket holds the port.
+  struct InUse: Error, CustomStringConvertible {
+    let port: Int
+    var description: String { "127.0.0.1:\(port) is in use" }
+  }
+
   /// Binds a new socket to 127.0.0.1 at the port with SO_REUSEADDR and listens on it. The caller closes the socket.
   static func listen(_ port: Int) throws -> Int32 {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
-    guard fd >= 0 else { throw APIError("can't open a socket: \(String(cString: strerror(errno)))") }
-    var on: Int32 = 1
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
-    var addr = loopback(port)
-    let bound = withUnsafePointer(to: &addr) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-      }
-    }
-    guard bound, Darwin.listen(fd, 4) == 0 else {
+    let fd = try boundSocket(port, reuseAddress: true)
+    guard Darwin.listen(fd, 4) == 0 else {
       let reason = String(cString: strerror(errno))
       close(fd)
       throw APIError("can't listen on 127.0.0.1:\(port): \(reason)")
@@ -64,9 +61,15 @@ enum LocalPort {
   /// Binds a new socket to 127.0.0.1 at the port and passes it to `body`, or
   /// returns nil when the bind fails. It closes the socket afterward.
   private static func withBoundSocket<T>(_ port: Int, reuseAddress: Bool, _ body: (Int32) -> T?) -> T? {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
-    guard fd >= 0 else { return nil }
+    guard let fd = try? boundSocket(port, reuseAddress: reuseAddress) else { return nil }
     defer { close(fd) }
+    return body(fd)
+  }
+
+  /// A new socket bound to 127.0.0.1 at the port. The caller closes it.
+  private static func boundSocket(_ port: Int, reuseAddress: Bool) throws -> Int32 {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { throw APIError("can't open a socket: \(String(cString: strerror(errno)))") }
     if reuseAddress {
       var on: Int32 = 1
       setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
@@ -77,10 +80,16 @@ enum LocalPort {
         bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
       }
     }
-    return bound ? body(fd) : nil
+    guard bound else {
+      let code = errno
+      close(fd)
+      if code == EADDRINUSE { throw InUse(port: port) }
+      throw APIError("can't bind 127.0.0.1:\(port): \(String(cString: strerror(code)))")
+    }
+    return fd
   }
 
-  static func loopback(_ port: Int) -> sockaddr_in {
+  private static func loopback(_ port: Int) -> sockaddr_in {
     var addr = sockaddr_in()
     addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
     addr.sin_family = sa_family_t(AF_INET)
