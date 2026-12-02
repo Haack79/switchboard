@@ -155,18 +155,27 @@ extension GitHubPoller {
   }
 
   private func gitlabMergeRequests(host: String, project: String, branch: String, state: String) throws -> [JSON] {
-    let (status, json) = try gitlabClient.get(
-      host, "\(GitLab.apiPath(project: project))/merge_requests",
-      [
-        "source_branch": branch, "state": state, "scope": "all", "order_by": "created_at", "sort": "desc",
-        "per_page": "20",
-      ])
-    if status == 404 { return [] }
-    guard status == 200, let list = json?.array else {
-      throw APIError("GitLab \(host) \(project) merge requests answered \(status) \(GitHub.message(json))")
+    var found: [JSON] = []
+    for page in 1...Self.gitlabBranchPages {
+      let (status, json) = try gitlabClient.get(
+        host, "\(GitLab.apiPath(project: project))/merge_requests",
+        [
+          "source_branch": branch, "state": state, "scope": "all", "order_by": "created_at", "sort": "desc",
+          "per_page": "\(Self.gitlabPageSize)", "page": "\(page)",
+        ])
+      if status == 404 { return found }
+      guard status == 200, let list = json?.array else {
+        throw APIError("GitLab \(host) \(project) merge requests answered \(status) \(GitHub.message(json))")
+      }
+      found += list
+      if list.count < Self.gitlabPageSize { break }
     }
-    return list
+    return found
   }
+
+  /// A branch name that other forks reuse can fill several pages, so the lookup reads up to this many.
+  static let gitlabBranchPages = 5
+  static let gitlabPageSize = 100
 
   /// The project's id, default branch, and whether it uses a merge train, or
   /// nil when GitLab has no such project. A cached answer lasts one idle poll.

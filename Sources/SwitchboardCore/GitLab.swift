@@ -87,13 +87,14 @@ public enum GitLab {
     guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
       let host = url.host?.lowercased(), !host.isEmpty
     else { return nil }
+    let hostAndPort = url.port.map { "\(host):\($0)" } ?? host
     let parts = url.path.split(separator: "/").map(String.init)
     guard let marker = parts.firstIndex(of: "-"), marker + 2 < parts.count, parts[marker + 1] == "merge_requests",
       let number = Int(parts[marker + 2]), number > 0, String(number) == parts[marker + 2]
     else { return nil }
     let project = parts[..<marker]
     guard project.count >= 2, project.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
-    return Ref(host: host, project: project.joined(separator: "/"), number: number)
+    return Ref(host: hostAndPort, project: project.joined(separator: "/"), number: number)
   }
 
   /// The merge request's page, which is also the id the poller stores.
@@ -203,13 +204,14 @@ public enum GitLab {
   }
 
   /// The head pipeline as a GitHub check rollup. A skipped pipeline counts as
-  /// passed, which is when GitLab lets the merge request merge. A canceled
-  /// one is neither a pass nor a failure.
+  /// passed unless GitLab still says `ci_must_pass`, because the project does
+  /// not accept skipped pipelines. A canceled one is neither a pass nor a failure.
   public static func checks(of mr: JSON) -> String? {
     let pipeline = mr["head_pipeline"]
     guard let pipeline, pipeline != .null else { return nil }
     switch pipeline["status"]?.string {
-    case "success", "skipped": return "SUCCESS"
+    case "success": return "SUCCESS"
+    case "skipped": return mr["detailed_merge_status"]?.string == "ci_must_pass" ? "FAILURE" : "SUCCESS"
     case "failed": return "FAILURE"
     case "created", "waiting_for_resource", "preparing", "pending", "running", "scheduled":
       return "PENDING"

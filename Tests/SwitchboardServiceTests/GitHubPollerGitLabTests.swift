@@ -129,6 +129,33 @@ import os
     #expect(found[key] == page)
   }
 
+  @Test func aSameNamedBranchOnManyForksDoesNotHideOursOnALaterPage() throws {
+    let h = try signedIn()
+    let fork = #"{"iid":5,"state":"opened","source_project_id":99,"source_branch":"feature"}"#
+    let ours = #"{"iid":4,"state":"opened","source_project_id":7,"source_branch":"feature"}"#
+    let pages = OSAllocatorPagesProbe()
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      let path = url.path(percentEncoded: true)
+      if path.hasSuffix("/projects/acme%2Fwidgets") {
+        return (200, [:], Data(#"{"id":7,"default_branch":"main"}"#.utf8))
+      }
+      let query = url.query ?? ""
+      pages.record(query)
+      if query.contains("&page=1&") {
+        return (200, [:], Data("[\(Array(repeating: fork, count: 100).joined(separator: ","))]".utf8))
+      }
+      return (200, [:], Data("[\(ours)]".utf8))
+    }
+    let key = PRKey.gitlabBranch(
+      host: "gitlab.com", project: "acme/widgets", branch: "feature", source: "acme/widgets")
+
+    let found = h.poller.lookUpGitLab([key])
+
+    #expect(found[key] == page)
+    #expect(pages.queries.contains { $0.contains("&page=2&") })
+  }
+
   @Test func aGitLabComTokenIsNotSentToAnotherHost() throws {
     let h = try PollerHarness(glabBody: "echo no >&2\nexit 1\n", env: ["GITLAB_TOKEN": "from-config"])
     var calls = 0
@@ -916,6 +943,13 @@ private let glabTokens = """
   echo "$n" > "$dir/runs"
   if [ "$n" -eq 1 ]; then echo first-token; else echo second-token; fi
   """
+
+/// The queries a transport saw, safe to read after the poller's threads finish.
+private final class OSAllocatorPagesProbe: @unchecked Sendable {
+  private let lock = OSAllocatedUnfairLock(initialState: [String]())
+  func record(_ query: String) { lock.withLock { $0.append(query) } }
+  var queries: [String] { lock.withLock { $0 } }
+}
 
 private func forkHidesOurs(_ url: URL) throws -> (Int, [String: String], Data) {
   let path = url.path(percentEncoded: true)

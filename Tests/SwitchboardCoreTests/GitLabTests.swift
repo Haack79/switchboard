@@ -90,6 +90,13 @@ private let gitlabMergeStatuses: [(String, Mergeable)] = [
     #expect(GitLab.page(host: "gitlab.com", project: "acme/team/widgets", number: 12) == url)
   }
 
+  @Test func aPageKeepsTheServersPort() {
+    let url = "https://gitlab.example.com:8443/acme/widgets/-/merge_requests/4"
+    let ref = GitLab.ref(url)
+    #expect(ref == GitLab.Ref(host: "gitlab.example.com:8443", project: "acme/widgets", number: 4))
+    #expect(GitLab.page(host: "gitlab.example.com:8443", project: "acme/widgets", number: 4) == url)
+  }
+
   @Test func aPageMayEndInDiffs() {
     let ref = GitLab.ref("https://GitLab.Example.com/acme/widgets/-/merge_requests/3/diffs?q=1")
     #expect(ref == GitLab.Ref(host: "gitlab.example.com", project: "acme/widgets", number: 3))
@@ -213,6 +220,12 @@ private let gitlabMergeStatuses: [(String, Mergeable)] = [
     let v = Attention.evaluate(session(), try prFacts(pr), now: 10)
 
     #expect(v.reason.hasPrefix("GitLab is still checking whether #4 can merge"))
+  }
+
+  @Test(arguments: [("ci_must_pass", "FAILURE"), ("mergeable", "SUCCESS")])
+  func aSkippedPipelineCountsAsPassedOnlyWhenGitLabAcceptsIt(_ detailed: String, _ checks: String) {
+    let skipped = mr(iid: 4, state: "opened", source: 1, pipeline: "skipped", detailed: detailed)
+    #expect(GitLab.checks(of: skipped) == checks)
   }
 
   @Test func aManualJobIsNotChecksRunning() throws {
