@@ -176,12 +176,26 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     let sbd = try Instance(accounts: ["A"], config: ["env": .object([codeMode: "1"]), "claudeArgs": ["--verbose"]])
     let id = UUID().uuidString.lowercased()
     try sbd.writeAgents("A", [OperatorResetTests().agentRow(sbd, id, name: "unprompted")])
+    try sbd.writeTranscript(
+      "A", id,
+      [
+        [
+          "type": "user", "isSidechain": false, "timestamp": "2026-12-01T00:00:00.000Z",
+          "message": ["role": "user", "content": "Begin."],
+        ],
+        [
+          "type": "assistant", "isSidechain": false, "timestamp": "2026-12-01T00:00:01.000Z",
+          "message": ["role": "assistant", "content": [["type": "text", "text": "Begun."]]],
+        ],
+      ])
     let s = try #require(try sbd.client.importSessions([id]).imported.first)
     #expect(try snapshot(sbd, s.id) == nil)
 
     try sbd.sb("send", s.id, "begin")
 
     try sbd.waitFor(s.id, "the first turn's reply") { $0.lastReply == "Done: begin" }
+    let launch = sbd.stubArgs().last { $0.contains(s.claudeSessionId) }
+    #expect(launch?.hasPrefix("--resume \(s.claudeSessionId) ") == true, "\(sbd.stubArgs())")
     #expect(try snapshot(sbd, s.id) == settings(env: [codeMode: "1"], claudeArgs: ["--verbose"]))
   }
 
@@ -239,16 +253,20 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
   /// A session whose transcript is gone starts a new conversation, which takes the current config and saves it in
   /// place of the old snapshot.
   @Test func aNewConversationTakesTheCurrentConfigAndSavesIt() throws {
-    let (sbd, s) = try stoppedSession(env: [codeMode: "1"])
-    try #require(try snapshot(sbd, s.id) == settings(env: [codeMode: "1"], claudeArgs: []))
+    let (sbd, s) = try stoppedSession(env: [codeMode: "1"], claudeArgs: ["--verbose"])
+    try #require(try snapshot(sbd, s.id) == settings(env: [codeMode: "1"], claudeArgs: ["--verbose"]))
     let transcript = try #require(Transcript.find(s.claudeSessionId, account: sbd.inheritedAccount!, cwd: s.cwd))
     try FileManager.default.removeItem(atPath: transcript)
-    try restart(sbd, env: [:])
+    try sbd.restart(setting: "env", to: .object([:]))
+    try sbd.restart(setting: "claudeArgs", to: ["--debug"])
 
     try sbd.sb("send", s.id, "run envdump")
 
     #expect(try claudeEnv(sbd, s.id)[codeMode] == nil)
-    #expect(try snapshot(sbd, s.id) == settings(env: [:], claudeArgs: []))
+    #expect(try snapshot(sbd, s.id) == settings(env: [:], claudeArgs: ["--debug"]))
+    let args = try sbd.launchArguments(s.id)
+    #expect(args.contains("--debug"), "\(args)")
+    #expect(!args.contains("--verbose"), "\(args)")
     let launch = sbd.stubArgs().last { $0.contains(s.claudeSessionId) }
     #expect(launch?.hasPrefix("--session-id \(s.claudeSessionId) ") == true, "\(sbd.stubArgs())")
   }

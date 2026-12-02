@@ -127,7 +127,7 @@ private func programLines(_ screen: String) -> [String] {
     #expect(try bench.site.exitText(bench.pane) == "status \(status)")
   }
 
-  /// Stage 3 reads a signal death as no failure, so the text must tell it apart from a status.
+  /// The follow-up's failure test reads a signal death as no failure, so the text must tell it apart from a status.
   @Test func theExitTextOfAProgramThatASignalKilledNamesTheSignal() throws {
     let bench = try DeadPaneBench()
     try bench.runEarlierProgram()

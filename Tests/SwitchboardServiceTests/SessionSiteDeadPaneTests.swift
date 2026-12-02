@@ -141,7 +141,7 @@ private func captureOptions(_ folder: String) throws -> [String] { try options(o
     }
   }
 
-  /// Stage 3 clears before each respawn, so a clear that got no answer must not read as a cleared scrollback.
+  /// The follow-up clears the history before each respawn, so a clear that got no answer must not read as a cleared scrollback.
   @Test(.timeLimit(.minutes(1)), arguments: unansweredShapes)
   func aHostsHistoryClearThatGotNoAnswerThrowsHostUnread(shape: String) throws {
     try withDeadPaneTmux("an error\n") { b, service, folder in
