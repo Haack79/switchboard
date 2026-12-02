@@ -66,6 +66,8 @@ final class GitHubPoller {
   var issuesReadAt: Int64?
   /// The stack of each session PR, by node id. `Service.summary` reads it off `queue`, so a lock guards it.
   let stacks = OSAllocatedUnfairLock(initialState: [String: CachedStack]())
+  /// Each PR's `CachedPR.polled`, by node id, as of the end of the last poll. `Service.summary` reads it off `queue`.
+  let polledAt = OSAllocatedUnfairLock(initialState: [String: Int64]())
   /// How long a PR's stack lasts before a poll walks it again, in ms.
   var stackRefreshMs: Int64 = 600_000
 
@@ -392,6 +394,7 @@ final class GitHubPoller {
     let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
+    polledAt.withLock { $0 = prs.mapValues(\.polled) }
     recordedDepot = recordedDepot.filter { kept.contains($0.key) }
     pruneCodeOwners()
     pruneMergeDetails()

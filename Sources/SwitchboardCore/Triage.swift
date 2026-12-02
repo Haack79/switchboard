@@ -169,6 +169,19 @@ public struct Callout: Codable, Equatable, Sendable {
   }
 }
 
+/// The PR line and the state that the writer of a summary or a card saw when it wrote it.
+public struct TriageSeen: Codable, Equatable, Sendable {
+  /// The PR's `PRSummary.line`, or nil when the session had no PR.
+  public var pr: String?
+  /// nil in an event that sbd recorded before it saved the state.
+  public var state: AttentionState?
+
+  public init(pr: String?, state: AttentionState? = nil) {
+    self.pr = pr
+    self.state = state
+  }
+}
+
 /// What a session's card or Haiku's summary says about a turn.
 public struct TriageSummary: Codable, Equatable, Sendable {
   public var title: String
@@ -181,6 +194,8 @@ public struct TriageSummary: Codable, Equatable, Sendable {
   /// The separate decisions that the reply asks for, each with its own options.
   public var decisions: [PendingDecision]
   public var drafts: [TriageDraft]
+  /// What sbd recorded beside the card or the summary. The session and the model never set it.
+  public var seen: TriageSeen?
 
   public init(
     title: String, kind: TriageKind, summary: String, options: [TriageOption] = [], callouts: [Callout] = [],
@@ -208,6 +223,7 @@ public struct TriageSummary: Codable, Equatable, Sendable {
     multiSelect = try c.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
     decisions = try c.decodeIfPresent([PendingDecision].self, forKey: .decisions) ?? []
     drafts = try c.decodeIfPresent([TriageDraft].self, forKey: .drafts) ?? []
+    seen = try c.decodeIfPresent(TriageSeen.self, forKey: .seen)
   }
 }
 
@@ -240,6 +256,8 @@ public struct TriageItem: Codable, Equatable, Sendable {
   /// ended. `choose` refuses a ref that is no longer the session's, so a
   /// click never lands on an item the user did not see.
   public var ref: String
+  /// What the writer of a `session` or `summary` item saw. Other items have none.
+  public var seen: TriageSeen?
 
   public init(
     title: String, kind: TriageKind, summary: String, options: [TriageOption] = [], callouts: [Callout] = [],
@@ -265,10 +283,11 @@ public struct TriageItem: Codable, Equatable, Sendable {
       title: summary.title, kind: summary.kind, summary: summary.summary, options: summary.options,
       callouts: summary.callouts, multiSelect: summary.multiSelect, decisions: summary.decisions,
       drafts: summary.drafts.enumerated().map { InboxDraft($1, number: $0 + 1) }, source: source, ref: ref)
+    seen = summary.seen
   }
 
   private enum CodingKeys: String, CodingKey {
-    case title, kind, summary, options, callouts, multiSelect, decisions, source, ref, message
+    case title, kind, summary, options, callouts, multiSelect, decisions, source, ref, seen, message
   }
 
   private struct Sections: Decodable {
@@ -298,6 +317,7 @@ public struct TriageItem: Codable, Equatable, Sendable {
     decisions = try c.decodeIfPresent([PendingDecision].self, forKey: .decisions) ?? []
     source = try c.decode(TriageSource.self, forKey: .source)
     ref = try c.decode(String.self, forKey: .ref)
+    seen = try c.decodeIfPresent(TriageSeen.self, forKey: .seen)
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -311,6 +331,7 @@ public struct TriageItem: Codable, Equatable, Sendable {
     try c.encode(decisions, forKey: .decisions)
     try c.encode(source, forKey: .source)
     try c.encode(ref, forKey: .ref)
+    try c.encodeIfPresent(seen, forKey: .seen)
     try c.encode(message, forKey: .message)
   }
 
@@ -565,14 +586,31 @@ public enum Triage {
       item = cardItem(card)
     } else if let own = facts.sessionSummary?.value, let ref = sessionSummaryRef(facts) {
       item = TriageItem(own, source: .session, ref: ref)
+      addPRChange(to: &item, pr: facts.pr)
       if verdict.source != .reply { addRule(verdict, to: &item) }
     } else if !fromReply(facts, verdict) {
       item = ruleItem(verdict)
     } else {
       item = facts.triage.map { TriageItem($0.value, source: .summary) } ?? fallbackItem(facts.lastReply ?? "", verdict)
       item.ref = "stop:\(facts.lastStop)"
+      addPRChange(to: &item, pr: facts.pr)
     }
     return item
+  }
+
+  /// Puts the callout that says that the PR changed ahead of the item's own callouts. A rule's callouts go ahead of it.
+  private static func addPRChange(to item: inout TriageItem, pr: PullRequest?) {
+    guard item.seen != nil, let pr, let callout = prChangedCallout(item, pr: PRSummary(pr)) else { return }
+    item.callouts.insert(callout, at: 0)
+  }
+
+  /// The start of the callout that says that the PR changed after the item's writer saw it.
+  public static let prChangedPrefix = "PR changed since this summary: "
+
+  /// The callout that gives the PR's line now, when it differs from the line that the item's writer saw.
+  public static func prChangedCallout(_ item: TriageItem, pr: PRSummary?) -> Callout? {
+    guard let seen = item.seen, let line = pr?.line, seen.pr != line else { return nil }
+    return Callout(kind: .info, title: prChangedPrefix + line)
   }
 
   /// Adds what a rule found after the session wrote its card. The rule's

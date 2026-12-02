@@ -42,7 +42,10 @@ extension Service {
     }
     guard let raw = args["card"] else { throw APIError("summary set needs the card as JSON") }
     let cleaned = try TriageCard.clean(raw, now: nowMs())
-    let event = record(id, Triage.sessionEvent, try JSON(encoding: cleaned.card))
+    var card = cleaned.card
+    let shown = summary(id)
+    card.seen = TriageSeen(pr: shown.pr?.line, state: shown.state)
+    let event = record(id, Triage.sessionEvent, try JSON(encoding: card))
     let asks = !cleaned.card.options.isEmpty || !cleaned.card.decisions.isEmpty
     return [
       "session": .string(id), "event": .number(Double(event.id)),
@@ -303,13 +306,14 @@ extension Service {
       // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
       session.state = state
       let input = TriageSummarizer.input(session: session, reply: reply)
+      let seen = TriageSeen(pr: session.pr?.line, state: state)
       let env = headlessEnv(session: id, account: triage.account)
       triageJobs.addOperation { [self] in
         let call = headlessCall(
           .triage, session: id, arguments: TriageSummarizer.arguments(model: config.triage.model), input: input,
           env: env, folder: home.path, timeout: config.triage.timeoutSeconds
         ) { try TriageSummarizer.parse($0, reply: reply) }
-        queue.async { self.finishSummary(id, stop: stop, call) }
+        queue.async { self.finishSummary(id, stop: stop, seen: seen, call) }
       }
     }
   }
@@ -371,14 +375,16 @@ extension Service {
     return nil
   }
 
-  private func finishSummary(_ id: String, stop: Int64, _ call: HeadlessOutcome<TriageSummary>) {
+  /// `seen` is what the model's input said about the PR and the state. The item compares its PR line with the PR later.
+  private func finishSummary(_ id: String, stop: Int64, seen: TriageSeen, _ call: HeadlessOutcome<TriageSummary>) {
     // A call for a turn the user moved on from still counts toward
     // `triage.perHour`. applyTriage ignores its summary because its stop no
     // longer matches.
     guard entries[id] != nil else { return }
     var data: [String: JSON]
     switch call.result {
-    case .success(let summary):
+    case .success(var summary):
+      summary.seen = seen
       data = (try? JSON(encoding: summary).object) ?? [:]
     case .failure(let error):
       logLine("can't summarize the reply of \(id): \(error)")

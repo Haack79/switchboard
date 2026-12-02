@@ -431,9 +431,11 @@ let usage = """
                                   continue, in the order to go through them, each
                                   with a title, a summary, and options
     next                          the first of them
-    audit                         the sessions whose state, Inbox item, last
+    audit [--fresh]               the sessions whose state, Inbox item, last
                                   reply, and Board line disagree, one line per
-                                  finding
+                                  finding. --fresh first reads every PR from
+                                  GitHub and compares each transcript's last
+                                  reply with the one sbd recorded
     choose <session> <option> [--text T]
                                   click an option, by number or label: run its action,
                                   such as send its message or merge. A reply option

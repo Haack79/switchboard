@@ -23,6 +23,8 @@ public struct Home: Sendable {
   /// The folder of the account that `sb account use` chose, or no file.
   public var activeAccount: String { "\(path)/account" }
   public var log: String { "\(path)/sbd.log" }
+  /// The summaries that sbd saved beside the findings of its audit.
+  public var audit: String { "\(path)/audit" }
   /// Where the app saves the message fields' unsent text and images.
   public var drafts: String { "\(path)/drafts" }
   /// Holds `on` while `sb autocontinue on` is in force.
