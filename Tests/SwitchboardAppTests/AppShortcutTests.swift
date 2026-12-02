@@ -64,11 +64,11 @@ private let labeledEntries = AppShortcut.allCases.filter { $0.label != nil }
   /// store "}" and "{", because a US keyboard sends ⇧⌘] as "}" with ⌘ and ⇧.
   static let literals: [Literal] = [
     Literal("New Session…", "n"),
-    Literal("New Session in Group…", "n", [.command, .shift]),
+    Literal("New Session in Project…", "n", [.command, .shift]),
     Literal("New Session in Flags…", "n", [.command, .shift]),
     Literal("New Conversation", "n", [.command, .option]),
     Literal("Import Sessions…", "i", [.command, .shift]),
-    Literal("New Group", "g", [.command, .shift]),
+    Literal("New Project", "g", [.command, .shift]),
     Literal("Show Inbox", "1"),
     Literal("Show Board", "2"),
     Literal("Show Issues", "3"),

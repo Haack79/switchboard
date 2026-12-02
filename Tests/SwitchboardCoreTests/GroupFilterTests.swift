@@ -51,7 +51,7 @@ private let operatorSession = session("o", kind: .operator)
   }
 
   @Test func allTitleSaysAllGroups() {
-    #expect(GroupFilter.allTitle == "All Groups")
+    #expect(GroupFilter.allTitle == "All Projects")
   }
 
   // MARK: key(of:known:)
@@ -292,7 +292,7 @@ private let operatorSession = session("o", kind: .operator)
   // MARK: label
 
   @Test(arguments: [
-    ([] as [String], "All Groups"),
+    ([] as [String], "All Projects"),
     (["g1"], "Infra"),
     (["g1", "g2"], "Infra, Web"),
     (["g1", ungrouped], "Infra, No Project"),

@@ -196,14 +196,14 @@ struct GroupPauseButtons: View {
           Button("Pause All") { model.pauseGroup(group.id) }
             .buttonStyle(.link).font(.caption)
             .help(
-              "Pause each session in this group that has started and is not done. A session that is already paused keeps its pause."
+              "Pause each session in this project that has started and is not done. A session that is already paused keeps its pause."
             )
             .accessibilityLabel("Pause all sessions in \(group.name)")
         }
         if actions.resume {
           Button("Resume All") { model.resumeGroup(group.id) }
             .buttonStyle(.link).font(.caption)
-            .help("Resume every paused session in this group. Each one gets the message from its own pause.")
+            .help("Resume every paused session in this project. Each one gets the message from its own pause.")
             .accessibilityLabel("Resume all sessions in \(group.name)")
         }
       }

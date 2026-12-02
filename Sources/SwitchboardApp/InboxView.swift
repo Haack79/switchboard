@@ -60,7 +60,7 @@ struct InboxView: View {
     }
   }
 
-  /// The empty Inbox's title. It adds "in these orgs", "in these groups", or "in these orgs and groups" when the
+  /// The empty Inbox's title. It adds "in these orgs", "in these projects", or "in these orgs and projects" when the
   /// filter hides sessions that need the user.
   static func emptyTitle(hiddenNeedingYou: Int, scope: SessionFilter.Scope?, hasPlanProposals: Bool) -> String {
     let subject = hasPlanProposals ? "No session" : "Nothing"
@@ -76,7 +76,7 @@ struct InboxView: View {
     let need = n == 1 ? "needs" : "need"
     return switch scope {
     case .orgs: "\(sessions) in \(n == 1 ? "an org" : "orgs") the filter hides \(need) you."
-    case .groups: "\(sessions) in \(n == 1 ? "a group" : "groups") the filter hides \(need) you."
+    case .groups: "\(sessions) in \(n == 1 ? "a project" : "projects") the filter hides \(need) you."
     case .both: "\(sessions) that the filters hide \(need) you."
     }
   }
@@ -188,8 +188,8 @@ struct GroupChip: View {
       Text(verbatim: name).lineLimit(1).truncationMode(.tail)
     }
     .pill(.secondary)
-    .help("Group: \(name)")
-    .accessibilityLabel("Group \(name)")
+    .help("Project: \(name)")
+    .accessibilityLabel("Project \(name)")
   }
 }
 

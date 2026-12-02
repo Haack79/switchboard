@@ -303,9 +303,10 @@ struct IssueStart: View {
         .help(
           "Start a session on the issue with this preset (\(AppShortcut.startIssueSession.glyphs)). The arrow offers the others"
         )
-        Picker("Group", selection: Binding(get: { model.issueGroup(row) }, set: { model.issueGroupPicks[row.id] = $0 }))
-        {
-          Text("No Group").tag(String?.none)
+        Picker(
+          "Project", selection: Binding(get: { model.issueGroup(row) }, set: { model.issueGroupPicks[row.id] = $0 })
+        ) {
+          Text(BoardRows.ungroupedTitle).tag(String?.none)
           ForEach(model.groups) { Text($0.name).tag(Optional($0.id)) }
         }
         .fixedSize()

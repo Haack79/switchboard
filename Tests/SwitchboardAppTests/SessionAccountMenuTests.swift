@@ -169,7 +169,7 @@ import Testing
 
     #expect(entry?.disabled == true)
     #expect(entry?.title == "max (not signed in)")
-    #expect(entry?.help == "Its group, Flags, runs on work. Change the group's account instead.")
+    #expect(entry?.help == "Its project, Flags, runs on work. Change the project's account instead.")
   }
 
   /// sbd moves a session to an account it has not read yet, so the entry stays enabled.
@@ -204,7 +204,7 @@ import Testing
 
     let lock = SessionAccountMenu.groupLock(for: s, groups: groups(account: Self.personal))
 
-    #expect(lock?.line == "Its group, Flags, runs on personal. Change the group's account instead.")
+    #expect(lock?.line == "Its project, Flags, runs on personal. Change the project's account instead.")
     #expect(lock?.groupName == "Flags")
     #expect(lock?.accountName == "personal")
   }
@@ -229,7 +229,7 @@ import Testing
     let lock = SessionAccountMenu.groupLock(for: s, groups: groups(account: gone))
 
     #expect(enabled(list).isEmpty)
-    #expect(lock?.line == "Its group, Flags, runs on old. Change the group's account instead.")
+    #expect(lock?.line == "Its project, Flags, runs on old. Change the project's account instead.")
   }
 
   /// A chat's group is in `chat`, not `group`, as in sbd's `accountGroup(of:)`.
