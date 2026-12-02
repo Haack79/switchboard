@@ -28,7 +28,7 @@ extension MCPToolServer {
   func pause(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
     var request = try pauseTarget(args, scoped).merging(pick(args, ["until", "reason", "message"])) { $1 }
     request["remindAfter"] = args["remind_after"]
-    return try client.call("pause", request, timeout: SlackPoll.setTimeout(op: "pause", args: request) ?? 30)
+    return try client.call("pause", request, timeout: SlackPoll.setTimeout(op: "pause", args: request))
   }
 
   func resume(_ args: JSON, _ scoped: Scoped?) throws -> JSON {

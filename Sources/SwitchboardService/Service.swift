@@ -644,9 +644,7 @@ public final class Service {
     case "wait", "clear-wait", "resolve-wait":
       let wait = request.op == "wait" ? try? JSONCoding.convert(request.args, to: WaitRequest.self) : nil
       // A reply wait's Slack read can take minutes, so it runs before the state queue block.
-      let probe = try probeSlackThread(for: request, wait: wait)
-      // A client with a shorter timeout can disconnect during the read. Its caller saw a failure, so sbd sets nothing.
-      if probe != nil, hookGone() { throw APIError("cancelled") }
+      let probe = try probeSlackThread(for: request, wait: wait, clientGone: hookGone)
       // An action's check reads the client's panes, so it takes a new snapshot.
       let arms = wait?.actionKind != nil
       let fresh = arms ? buildSnapshot() : nil
@@ -658,8 +656,7 @@ public final class Service {
         })
     case "pause":
       // A Slack condition's read can take minutes, so it runs before the state queue block.
-      let probe = try probeSlackThread(for: request)
-      if probe != nil, hookGone() { throw APIError("cancelled") }
+      let probe = try probeSlackThread(for: request, clientGone: hookGone)
       return try .success(
         prepared(request, origin: origin) {
           if let probe { applySlackProbe(probe) }

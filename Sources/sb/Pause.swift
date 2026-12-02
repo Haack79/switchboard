@@ -19,7 +19,7 @@ func targetCommand(_ op: String, _ a: Args, flags: [String], extra: [String: JSO
   } else {
     args["session"] = .string(a.session(op))
   }
-  let result = call(op, args, timeout: SlackPoll.setTimeout(op: op, args: args) ?? 60)
+  let result = call(op, args, timeout: SlackPoll.setTimeout(op: op, args: args))
   if a.json { return printJSON(result) }
   guard result["sessions"] != nil else { return printSession(summary(result)) }
   for row in decode(result, as: PauseReport.self).sessions {

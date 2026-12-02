@@ -56,7 +56,7 @@ final class BlockingWait: @unchecked Sendable {
       var request = args
       request["then"] = .string(Wait.Then.caller.rawValue)
       let summary = try client.call(
-        "wait", request, as: SessionSummary.self, timeout: SlackPoll.setTimeout(op: "wait", args: request) ?? 30)
+        "wait", request, as: SessionSummary.self, timeout: SlackPoll.setTimeout(op: "wait", args: request))
       // sbd's `wait` request appends the new wait to the session's waits.
       guard let wait = summary.waits.last else { fail(APIError("sbd set no wait")) }
       waitId = wait.id

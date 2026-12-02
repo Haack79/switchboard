@@ -51,7 +51,7 @@ func waitCommand(_ a: Args) {
   if a.switches.contains("--needs-you") { args["needsYou"] = true }
   args.merge(callerArg) { $1 }
   if block { BlockingWait(session: session).run(args, timeout: timeout) }
-  let result = call("wait", args, timeout: SlackPoll.setTimeout(op: "wait", args: args) ?? 60)
+  let result = call("wait", args, timeout: SlackPoll.setTimeout(op: "wait", args: args))
   if a.json { return printJSON(result) }
   let holder = summary(result)
   printSession(holder)

@@ -186,7 +186,7 @@ public struct MCPToolServer: Sendable {
       request["session"] = try sessionOrCaller(args, scoped)
       if let here = args["here"]?.bool { request["here"] = .bool(here) }
       if let caller { request["caller"] = .string(caller) }
-      return try client.call("wait", request, timeout: SlackPoll.setTimeout(op: "wait", args: request) ?? 30)
+      return try client.call("wait", request, timeout: SlackPoll.setTimeout(op: "wait", args: request))
     case "clear_wait":
       var request = pick(args, ["wait"])
       request["session"] = try sessionOrCaller(args, scoped)

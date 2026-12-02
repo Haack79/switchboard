@@ -108,7 +108,7 @@ private func refusal(_ body: () throws -> Void) -> String {
       let request = Request(
         op: "wait", args: ["session": "s1", "kind": "reply", "target": .string(slackRoot), "by": "you"])
 
-      let text = refusal { _ = try service.probeSlackThread(for: request) }
+      let text = refusal { _ = try service.probeSlackThread(for: request, clientGone: { false }) }
 
       #expect(text.contains("has no usage left"), "\(text)")
     }
@@ -118,10 +118,8 @@ private func refusal(_ body: () throws -> Void) -> String {
   /// and leaves the session paused.
   @Test func resumeOnConditionRefusesASlackCondition() throws {
     try withSlackService { service in
-      var condition = Wait(id: "wb", kind: .reply, created: 0)
-      condition.url = slackRoot
-      var pause = Pause(by: .you, since: 1)
-      pause.until = condition
+      let pause = Self.pausedOnSlack()
+      let condition = try #require(pause.until)
       try service.addStarted("s1", pause: pause)
       // With the live cap full, a resume that got through would queue the start instead of launching claude.
       service.queue.sync { service.liveCap = 0 }

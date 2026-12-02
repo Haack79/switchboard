@@ -58,15 +58,11 @@ struct PauseBanner: View {
   let session: SessionSummary
 
   var body: some View {
-    if let pause = session.pause {
+    if session.pause != nil {
       HStack(spacing: 8) {
         Image(systemName: "pause.circle").foregroundStyle(.secondary).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-          Text(pause.line(due: session.pauseDue)).lineLimit(2).textSelection(.enabled)
-          if let held = session.heldMessages, held > 0 {
-            Text(held == 1 ? "1 message waits for the resume" : "\(held) messages wait for the resume")
-              .font(.caption).foregroundStyle(.secondary)
-          }
+          PauseSummary(session: session, due: session.pauseDue, lineLimit: 2)
         }
         Spacer()
         if let due = session.pauseDue {
@@ -87,6 +83,27 @@ struct PauseBanner: View {
     "Start claude again. It gets the resume message first, then each message that waited while it was paused."
   static let pauseHelp =
     "Stop claude and hold every message until you resume it. Nothing starts it again until then."
+}
+
+/// A paused session's due line, the link to the answer in Slack when the pause is due for one, and the count of
+/// held messages. It adds no container, so the enclosing stack lays its rows out.
+struct PauseSummary: View {
+  let session: SessionSummary
+  let due: PauseDue?
+  var lineLimit: Int?
+
+  var body: some View {
+    if let pause = session.pause {
+      Text(pause.line(due: due)).lineLimit(lineLimit).textSelection(.enabled)
+      if due == .answer, let url = pause.answer.flatMap({ URL(string: $0.link) }) {
+        Link("View the reply in Slack", destination: url)
+      }
+      if let held = session.heldMessages, held > 0 {
+        Text(held == 1 ? "1 message waits for the resume" : "\(held) messages wait for the resume")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
 }
 
 /// The buttons of a paused session that needs you, in the Inbox and the pause banner. A reminder offers Resume,

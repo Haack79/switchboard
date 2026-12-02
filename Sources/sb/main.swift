@@ -783,9 +783,10 @@ let cliHost = ProcessInfo.processInfo.environment["SB_CLI_HOST"]
 /// The folder on the host that the host's `sb` ran in, or nil when this `sb` runs on this Mac.
 let cliCwd = cliHost == nil ? nil : ProcessInfo.processInfo.environment["SB_CLI_CWD"] ?? "/"
 
-func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60) -> JSON {
+/// A nil `timeout` waits 60 s.
+func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = nil) -> JSON {
   do {
-    return try client.call(op, args, timeout: timeout)
+    return try client.call(op, args, timeout: timeout ?? 60)
   } catch {
     die("\(error)")
   }

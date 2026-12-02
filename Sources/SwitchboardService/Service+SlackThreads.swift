@@ -250,8 +250,8 @@ extension Service {
   /// A thread with a row reads from the row's `oldest`, as the poll does. It refuses while the poll is off or the
   /// account has no usage left. It returns nil for any other request. `wait` is the `wait` request's arguments when
   /// the caller already decoded them. It runs on the request's thread, outside the state queue and `slackQueue`,
-  /// because the read can take minutes.
-  func probeSlackThread(for request: Request, wait: WaitRequest? = nil) throws -> SlackProbe? {
+  /// because the read can take minutes. It throws when `clientGone` reports after the read that the client closed.
+  func probeSlackThread(for request: Request, wait: WaitRequest? = nil, clientGone: () -> Bool) throws -> SlackProbe? {
     guard let candidate = SlackProbeCandidate(request, wait: wait) else { return nil }
     let setup = try queue.sync {
       () throws -> (ref: SlackThreadRef, url: String, ask: SlackPoll.Ask, slack: SlackCaller, now: Int64)? in
@@ -275,6 +275,8 @@ extension Service {
           "can't read the Slack thread \(setup.url) with \(connector): \(error.reason). sbd would never see a reply")
       }
     }
+    // A client with a shorter timeout can disconnect during the read. Its caller saw a failure, so sbd sets nothing.
+    if clientGone() { throw APIError("cancelled") }
     return SlackProbe(ref: setup.ref, ask: setup.ask, outcome: outcome, now: setup.now)
   }
 
@@ -404,12 +406,10 @@ extension Service {
       case .success(let poll):
         switch poll.reads[i] {
         case .success(let read):
+          if let other = read.lastOther { row.record(other: other) }
           // A read that started before another read of this thread applied its result would count the same replies
           // twice.
-          if before?.oldest != ask.oldest {
-            if let other = read.lastOther { row.record(other: other) }
-            break
-          }
+          guard before?.oldest == ask.oldest else { break }
           row.replies = ask.oldest == nil ? read.count : (row.replies ?? 0) + read.count
           if let ts = read.lastReplyTs, let user = read.lastReplyUser {
             row.lastReplyTs = ts
@@ -417,7 +417,6 @@ extension Service {
             row.lastReplyName = read.lastReplyName
             row.lastReplyYou = user == poll.selfId
           }
-          if let other = read.lastOther { row.record(other: other) }
           row.read = now
           row.error = nil
         case .failure(let error):
