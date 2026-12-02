@@ -40,8 +40,13 @@ final class FakePostHog: @unchecked Sendable {
     var route: Route? { method == "GET" ? Route(path: pathOnly) : nil }
     /// The organization id in the path of a list route.
     var organization: String? {
-      guard route == .projects || route == .members else { return nil }
+      guard route?.isOrganization == true else { return nil }
       return String(pathOnly.split(separator: "/")[2])
+    }
+    /// The project id in the path of the project route.
+    var projectId: Int? {
+      guard route == .project else { return nil }
+      return Int(pathOnly.split(separator: "/")[2])
     }
 
     var tool: String? { call?.tool }
@@ -63,6 +68,9 @@ final class FakePostHog: @unchecked Sendable {
   /// A REST route of PostHog's API that self-driving setup reads.
   enum Route: String, CaseIterable, Sendable {
     case currentKey, projects, members, project
+
+    /// PostHog refuses these routes to a key that is limited to projects.
+    var isOrganization: Bool { self == .projects || self == .members }
 
     init?(path: String) {
       if path == "/api/personal_api_keys/@current/" {
@@ -392,15 +400,15 @@ final class FakePostHog: @unchecked Sendable {
   private func restReply(_ route: Route, _ request: Request) -> Reply {
     if let reply = routeFailures[route] { return reply }
     // PostHog answers a key that is limited to projects only on project routes.
-    let scopedTeams = currentKey["scoped_teams"]?.array?.compactMap(\.int) ?? []
-    if !scopedTeams.isEmpty, route == .projects || route == .members {
+    let scopedTeams = PostHogKeyFacts(posthog: currentKey).scopedTeams
+    if !scopedTeams.isEmpty, route.isOrganization {
       return Reply(
         status: 403, body: #"{"detail":"API keys with scoped projects are only supported on project-based endpoints."}"#
       )
     }
     switch route {
     case .project:
-      let id = Int(request.pathOnly.split(separator: "/")[2]) ?? 0
+      let id = request.projectId ?? 0
       if !scopedTeams.isEmpty && !scopedTeams.contains(id) {
         return Reply(
           status: 403, body: #"{"detail":"API key does not have access to the requested project: ID \#(id)."}"#)

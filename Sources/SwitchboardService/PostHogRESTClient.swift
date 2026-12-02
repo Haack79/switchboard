@@ -34,10 +34,10 @@ struct PostHogRESTClient {
     return (rows.compactMap(PostHogREST.project), cut)
   }
 
-  /// One project, by id. PostHog refuses organization routes to a key that is limited to projects, but it answers
-  /// each of the key's projects on its own route.
-  func project(id: Int) throws -> PostHogProject? {
-    PostHogREST.project(try get("/api/projects/\(id)/"))
+  /// The projects with these ids, one request each, and whether the list stopped at `maxPages` ids.
+  func projects(ids: [Int]) throws -> (rows: [PostHogProject], cut: Bool) {
+    let read = ids.prefix(Self.maxPages)
+    return (try read.compactMap { PostHogREST.project(try get("/api/projects/\($0)/")) }, ids.count > read.count)
   }
 
   /// The organization's members, and whether the list stopped at the page limit.

@@ -83,8 +83,8 @@ struct SelfDrivingSetupView: View {
       ForEach(projects) { Text($0.name).tag($0.id) }
       if fields.projectId > 0, !projects.contains(where: { $0.id == fields.projectId }) {
         Text(
-          setup.map(Self.listedProjects) == true
-            ? "Project \(fields.projectId) (not in this organization)" : "Project \(fields.projectId)"
+          Self.unlisted(fields.projectId, setup)
+            ? "Project \(fields.projectId) (not one of this key's projects)" : "Project \(fields.projectId)"
         )
         .tag(fields.projectId)
       }
@@ -107,17 +107,18 @@ struct SelfDrivingSetupView: View {
     }
     guard let setup else { return lines }
     if saved.enabled, setup.keyError != nil { lines.append("Add a working key above.") }
-    if Self.listedProjects(setup), !setup.projects.contains(where: { $0.id == saved.projectId }) {
+    if Self.unlisted(saved.projectId, setup) {
       lines.append("The saved project \(saved.projectId) isn't one of this key's projects. Pick a project.")
     }
     return lines
   }
 
-  /// Whether PostHog listed the key's projects, even when it listed none.
-  private static func listedProjects(_ setup: SelfDrivingSetup) -> Bool {
+  /// Whether PostHog listed the key's projects, even none, and the list leaves out `id`.
+  private static func unlisted(_ id: Int, _ setup: SelfDrivingSetup?) -> Bool {
+    guard let setup else { return false }
     let keyWorks = setup.keyError == nil || setup.keyError?.code == .scope
     return keyWorks && setup.organizationId != nil && setup.projectsError == nil
-      && !setup.missingScopes.contains("project:read")
+      && !setup.missingScopes.contains("project:read") && !setup.projects.contains(where: { $0.id == id })
   }
 
   /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save.
@@ -152,9 +153,9 @@ struct SelfDrivingKeyField: View {
   @State private var text = ""
   /// sbd's answer for the text in the field.
   @State private var answer: SelfDrivingKeyResult?
-  /// The key that sbd is checking, or nil when no check is in flight.
-  @State private var checkingKey: String?
-  private var checking: Bool { checkingKey != nil }
+  @State private var checking = false
+  /// The number of checks sent. Only the answer to the latest one updates the field.
+  @State private var sent = 0
   @State private var pending: Task<Void, Never>?
 
   private var key: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -207,11 +208,12 @@ struct SelfDrivingKeyField: View {
     pending?.cancel()
     let key = key
     guard SelfDriving.isKeyShaped(key) else { return }
-    checkingKey = key
+    sent += 1
+    let check = sent
+    checking = true
     model.checkSelfDrivingKey(key, save: save) { result in
-      // A later send started its own check, and only its answer stops the spinner.
-      guard checkingKey == key else { return }
-      checkingKey = nil
+      guard check == sent else { return }
+      checking = false
       // The user may have changed the text while sbd checked this key.
       guard self.key == key else { return }
       answer = result

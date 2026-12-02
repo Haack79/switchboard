@@ -449,14 +449,14 @@ private struct KeySetupHarness {
     #expect(s.fake.restCalls(.project).map(\.pathOnly) == ["/api/projects/7/"])
   }
 
-  @Test func aKeyScopedToProjectsWhoseMembersAre403SaysWhy() throws {
+  @Test func aKeyScopedToProjectsSaysWhyItListsNoMembers() throws {
     let s = try KeySetupHarness()
     s.fake.replyCurrentKey(["scoped_teams": [7]])
-    s.fake.fail(.members, status: 403, body: #"{"detail":"You do not have permission to perform this action."}"#)
 
     let setup = try s.setup()
 
     #expect(setup.membersError?.contains("limited to projects") == true, "\(setup.membersError ?? "nil")")
+    #expect(s.fake.restCalls(.members).isEmpty)
     #expect(setup.keyStatus == "ok")
   }
 

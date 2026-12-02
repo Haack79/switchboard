@@ -7,14 +7,8 @@ extension SelfDrivingPoller {
   /// What the stored key can see. It never writes.
   func setup() -> SelfDrivingSetup {
     let s = currentSettings
-    let key: String
     do {
-      key = try PostHogKey.read(security: s.security)
-    } catch {
-      return SelfDrivingSetup(keyError: SelfDrivingError(wrapping: error))
-    }
-    do {
-      return try Self.setup(key: key, appURL: s.appURL)
+      return try Self.setup(key: try PostHogKey.read(security: s.security), appURL: s.appURL)
     } catch {
       return SelfDrivingSetup(keyError: SelfDrivingError(wrapping: error))
     }
@@ -71,41 +65,39 @@ extension SelfDrivingPoller {
       return setup
     }
     setup.organizationId = organization
+    // PostHog refuses organization routes to a key that is limited to projects.
     let projects = list("projects", needs: "project:read", missing: missing) {
-      guard !facts.scopedTeams.isEmpty else { return try client.projects(organization: organization) }
-      let ids = facts.scopedTeams.prefix(PostHogRESTClient.maxPages)
-      return (try ids.compactMap { try client.project(id: $0) }, facts.scopedTeams.count > ids.count)
+      facts.scopedTeams.isEmpty
+        ? try client.projects(organization: organization) : try client.projects(ids: facts.scopedTeams)
     }
     setup.projects = projects.rows
     setup.projectsError = projects.error
+    guard facts.scopedTeams.isEmpty else {
+      setup.membersError =
+        "This key is limited to projects, and PostHog lists organization members only for keys with organization access. Use a key with access to the whole organization, or \(SelfDriving.reviewerFlagHint)."
+      return setup
+    }
     let members = list("reviewers", needs: "organization_member:read", missing: missing) {
       try client.members(organization: organization, owner: facts.userDistinctId)
     }
     setup.members = PostHogREST.sorted(members.rows)
     setup.membersLimited = members.rows.count == 1 && members.rows[0].isKeyOwner
     setup.membersError = members.error
-    if members.refused && !facts.scopedTeams.isEmpty {
-      setup.membersError =
-        "This key is limited to projects, and PostHog lists organization members only for keys with organization access. Use a key with access to the whole organization, or \(SelfDriving.reviewerFlagHint)."
-    }
     return setup
   }
 
-  /// One list that setup reads, unless the key lacks the scope that it needs. `refused` is true when PostHog
-  /// refused the read, which it does for the members of a key that is limited to projects.
+  /// One list that setup reads, unless the key lacks the scope that it needs.
   private static func list<Row>(
     _ what: String, needs scope: String, missing: [String], read: () throws -> (rows: [Row], cut: Bool)
-  ) -> (rows: [Row], error: String?, refused: Bool) {
+  ) -> (rows: [Row], error: String?) {
     if missing.contains(scope) {
-      return ([], "Add the \(PostHogScopes.label(scope)) scope to the key to list its \(what).", false)
+      return ([], "Add the \(PostHogScopes.label(scope)) scope to the key to list its \(what).")
     }
     do {
       let (rows, cut) = try read()
-      let limit = PostHogRESTClient.pageSize * PostHogRESTClient.maxPages
-      return (rows, cut ? "PostHog has more than \(limit) \(what), so the list stops there." : nil, false)
+      return (rows, cut ? "The key can read more \(what) than the list shows." : nil)
     } catch {
-      let error = SelfDrivingError(wrapping: error)
-      return ([], error.message, error.code != .other)
+      return ([], SelfDrivingError(wrapping: error).message)
     }
   }
 }
