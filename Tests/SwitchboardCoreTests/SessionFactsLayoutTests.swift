@@ -4,8 +4,8 @@ import Testing
 @testable import SwitchboardCore
 
 @Suite struct SessionFactsLayoutTests {
-  /// sbd evaluates `SessionFacts` by value on server threads with 512 KB stacks.
-  @Test func sessionFactsStaysSmallEnoughForServerThreads() {
+  /// sbd evaluates `SessionFacts` by value on GCD queue threads, such as the poller's timer, which have 512 KB stacks.
+  @Test func sessionFactsStaysSmallEnoughForGCDThreads() {
     #expect(MemoryLayout<SessionFacts>.size <= 2560)
   }
 
