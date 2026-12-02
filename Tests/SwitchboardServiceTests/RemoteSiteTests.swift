@@ -679,29 +679,20 @@ private func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: So
     }
   }
 
-  @Test(.timeLimit(.minutes(1)))
-  func setupCopiesTheConnectionsClaudeTokenToAFileOnlyItsOwnerReads() throws {
+  /// `earlier` is the token file that the last connection left, at mode 0644.
+  @Test(.timeLimit(.minutes(1)), arguments: [nil, "old"])
+  func setupCopiesTheConnectionsClaudeTokenToAFileOnlyItsOwnerReads(earlier: String?) throws {
     try withSite(environment: { _ in "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01 test' " }) { b in
+      let path = "\(b.boxHome)/.sb/claude-token"
+      if let earlier {
+        try FileManager.default.createDirectory(atPath: "\(b.boxHome)/.sb", withIntermediateDirectories: true)
+        try Data(earlier.utf8).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+      }
+
       try b.ready()
 
-      let path = "\(b.boxHome)/.sb/claude-token"
       #expect(try String(contentsOfFile: path, encoding: .utf8) == "sk-ant-oat01 test")
-      let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
-      #expect(mode == 0o600)
-    }
-  }
-
-  @Test(.timeLimit(.minutes(1)))
-  func setupReplacesTheLastConnectionsClaudeTokenWithThisConnectionsOwn() throws {
-    try withSite(environment: { _ in "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01 new' " }) { b in
-      let path = "\(b.boxHome)/.sb/claude-token"
-      try FileManager.default.createDirectory(atPath: "\(b.boxHome)/.sb", withIntermediateDirectories: true)
-      try Data("old".utf8).write(to: URL(fileURLWithPath: path))
-      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
-
-      try b.ready()
-
-      #expect(try String(contentsOfFile: path, encoding: .utf8) == "sk-ant-oat01 new")
       let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
       #expect(mode == 0o600)
     }
