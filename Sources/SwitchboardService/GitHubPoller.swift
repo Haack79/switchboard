@@ -198,8 +198,8 @@ final class GitHubPoller {
 
   /// The folder's count of commits ahead of and behind its base branch.
   struct DivergenceRead {
-    /// The base ref, the HEAD file, the reflog's size, the base ref's loose file, and the packed refs' modification
-    /// time when git last counted. A change to any of them makes the poller count again.
+    /// The count's target, the base ref, the HEAD file, the reflog's size, the base ref's loose file, and the packed
+    /// refs' modification time when git last counted. A change to any of them makes the poller count again.
     var stamp: [String]?
     var at: Int64?
     var counted: CountedDivergence?
@@ -595,7 +595,8 @@ final class GitHubPoller {
     }
     let ref = "refs/remotes/\(remote)/\(base)"
     let stamp = [
-      ref, head, machine.size("\(gitDir)/logs/HEAD").map { "\($0)" } ?? "", machine.text("\(common)/\(ref)") ?? "",
+      "\(target)", ref, head, machine.size("\(gitDir)/logs/HEAD").map { "\($0)" } ?? "",
+      machine.text("\(common)/\(ref)") ?? "",
       machine.modified("\(common)/packed-refs").map { "\($0.timeIntervalSince1970)" } ?? "",
     ]
     guard all || stamp != d.stamp || GitHub.elapsed(since: d.at, settings.idleMs, now: now) else { return }

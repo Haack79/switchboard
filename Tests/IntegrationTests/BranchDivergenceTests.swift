@@ -44,6 +44,21 @@ import Testing
     #expect(try sbd.get(s.id).divergence == nil)
   }
 
+  /// A PR on the default branch changes only what the count is for, not the ref it reads, so the poll after the PR
+  /// appears must count again without any commit or fetch.
+  @Test func aPRBasedOnTheDefaultBranchStillCountsOnThePollAfterItAppears() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    github.change(DepotTests.number) { $0["baseRefName"] = "main" }
+    let s = try sbd.session(in: DepotTests.posthog, branch: DepotTests.branch)
+    try trackMain(sbd, s)
+    try sbd.poll(all: true)
+    try sbd.waitFor(s.id, "the PR") { $0.pr?.number == DepotTests.number }
+    try sbd.poll()
+
+    #expect(try sbd.get(s.id).divergence == BranchDivergence(base: "origin/main", ahead: 0, behind: 0))
+  }
+
   /// The PR's base is another branch of the stack, so the count is against that branch, not the default branch.
   /// Once the PR merges, the session has no count, even before the next poll counts again.
   @Test func anOpenPRCountsAgainstItsBaseAndAMergedOneHasNoCount() throws {

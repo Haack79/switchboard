@@ -40,7 +40,7 @@ struct SessionHeader: View {
       HStack(spacing: 6) {
         ForEach(Array(SessionHeaderLine.links(for: session).enumerated()), id: \.element.kind) { i, item in
           // The commit counts belong to the branch before them, so no dot divides the two.
-          if i > 0 && item.kind != .commits { Text("·").foregroundStyle(.tertiary) }
+          if i > 0 && item.kind != .commits { Text("·").foregroundStyle(.tertiary).accessibilityHidden(true) }
           link(item)
         }
       }
