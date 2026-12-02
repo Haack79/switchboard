@@ -3004,8 +3004,9 @@ private func session(_ id: String, host: String?) -> Session {
 
 /// The lines that start a remote session's `claude.sh`, sourced by each shell that a box may run.
 @Suite struct LauncherPreambleTests {
-  /// Sources the preamble in `shell` with SB_HOME at a new folder that holds `copied` as `claude-token`, and
-  /// returns what a child process of that shell then prints for CLAUDE_CODE_OAUTH_TOKEN and PATH.
+  /// Sources the preamble in `shell` under `set -u`, which a user's startup files may turn on. SB_HOME names a new
+  /// folder that holds `copied` as `claude-token`. It returns what a child process of that shell then prints for
+  /// CLAUDE_CODE_OAUTH_TOKEN and PATH.
   private func sourced(in shell: String, token: String?, copied: String?) throws -> (token: String?, path: String) {
     let dir = try makeShortTempFolder()
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -3017,7 +3018,7 @@ private func session(_ id: String, host: String?) -> Session {
       shell,
       [
         "-c",
-        #". "$SB_HOME/claude.sh"; /bin/sh -c 'printf "%s\n%s\n" "${CLAUDE_CODE_OAUTH_TOKEN-<unset>}" "$PATH"'"#,
+        #"set -u; . "$SB_HOME/claude.sh"; /bin/sh -c 'printf "%s\n%s\n" "${CLAUDE_CODE_OAUTH_TOKEN-<unset>}" "$PATH"'"#,
       ],
       env: env, timeout: 10)
     #expect(r.status == 0, "\(r.stderr)")
