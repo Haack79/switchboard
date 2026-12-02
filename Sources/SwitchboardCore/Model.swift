@@ -367,6 +367,10 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   /// The stack of PRs that the session's PR belongs to, or nil when no other PR builds on it or under it. Only
   /// `sb get` and the app show it.
   public var stack: PRStack?
+  /// How far the folder's HEAD is from the open PR's base, or from the remote's default branch without a PR. Nil for a
+  /// session that is not work, has a finished PR, or whose folder has no such remote-tracking branch. Only the app and
+  /// `sb get --json` show it.
+  public var divergence: BranchDivergence?
   /// The plans attached to the session and to its group, or nil when there are none.
   public var plans: [PlanSummary]?
   /// The artifacts that the session published, in first-publish order, or nil when there are none.

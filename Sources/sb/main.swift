@@ -612,6 +612,13 @@ let usage = """
                                   filter. The key lives in the login Keychain
                                   as switchboard-posthog
 
+  ArgoCD, sbd's login to PostHog's ArgoCD for deploy tracking:
+    argocd [status] [--json]      whether sbd is logged in, and as whom. It
+                                  exits 1 when it isn't
+    argocd login [--json]         log in through the browser. The login lives in
+                                  the login Keychain as switchboard-argocd and
+                                  lasts 30 days
+
   Follow-ups, sessions that haven't started:
     followup add <text> [--title T] [--repo owner/name] [--branch B] [--on WHEN]
                  [--after owner/name#N] [--link URL] [--parent S] [--account A]
@@ -1455,6 +1462,8 @@ case "issues":
   issues(a)
 case "self-driving":
   selfDriving(a)
+case "argocd":
+  argoCD(a)
 case "ref":
   refCommand(a)
 case "sources":

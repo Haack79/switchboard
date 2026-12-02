@@ -189,6 +189,8 @@ public struct Config: Codable, Equatable, Sendable {
   public var codexHomes: [String]?
   public var github = GitHubSettings()
   public var depot = DepotSettings()
+  /// How sbd logs in to ArgoCD.
+  public var argocd = ArgoCDSettings()
   public var trunk = TrunkSettings()
   /// How many new events a session collects before sbd saves a snapshot of its
   /// state. 0 turns snapshots off, and sbd replays every event at start.
@@ -220,7 +222,7 @@ public struct Config: Codable, Equatable, Sendable {
     case testClock, machineLog, hostWaitSeconds, pasteSettleSeconds, stopWaitSeconds, reviewTimeoutSeconds, mcpServers,
       ssh, hosts, repos, repoRoots, branchPrefix, followupsFile,
       cleanupDeletes, supacode, removalDelaySeconds, removeDoneAfterDays, conversationHintTokens
-    case claudeConfigDirs, codexHomes, github, depot, trunk, snapshotEvery, triage, autoContinue, usage, docket,
+    case claudeConfigDirs, codexHomes, github, depot, argocd, trunk, snapshotEvery, triage, autoContinue, usage, docket,
       slack, planUpdates,
       quickAsk, managerSkills, sessionNames
     case manager
@@ -329,6 +331,7 @@ public struct Config: Codable, Equatable, Sendable {
     codexHomes = try c.decodeIfPresent([String].self, forKey: .codexHomes)
     github = try c.decodeIfPresent(GitHubSettings.self, forKey: .github) ?? d.github
     depot = try c.decodeIfPresent(DepotSettings.self, forKey: .depot) ?? d.depot
+    argocd = try c.decodeIfPresent(ArgoCDSettings.self, forKey: .argocd) ?? d.argocd
     trunk = try c.decodeIfPresent(TrunkSettings.self, forKey: .trunk) ?? d.trunk
     snapshotEvery = try c.decodeIfPresent(Int.self, forKey: .snapshotEvery) ?? d.snapshotEvery
     triage = try c.decodeIfPresent(TriageSettings.self, forKey: .triage) ?? d.triage
