@@ -40,8 +40,7 @@ func scheduleCommand(_ a: Args) {
       guard let n = Int(run), n >= 1 else { die("--run needs a run number, 1 for the newest, not \(run)") }
       args["run"] = .number(Double(n))
     }
-    let answer = call("schedule-log", args)
-    if a.json { return printJSON(answer) }
+    guard let answer = resultUnlessJSON(a, "schedule-log", args) else { return }
     // A command can print escape sequences that a terminal would act on, so each line prints with them escaped.
     let text = answer["text"]?.string ?? ""
     print(text.printableLines, terminator: "")
@@ -96,11 +95,7 @@ func scheduleCommand(_ a: Args) {
 /// `--headless`, with the reason. An empty account or model goes to sbd, which refuses it on an add and resets it to
 /// the session's on an edit.
 func runOptions(_ a: Args) -> [String: JSON] {
-  var args: [String: JSON] = [:]
-  for (flag, key) in [("--timeout", "timeout"), ("--account", "account"), ("--model", "model")] {
-    if let value = a.values[flag] { args[key] = .string(value) }
-  }
-  return args
+  a.strings(["--timeout": "timeout", "--account": "account", "--model": "model"])
 }
 
 /// `args` with `--reason` and the caller, which sbd reads when the request proposes a script.

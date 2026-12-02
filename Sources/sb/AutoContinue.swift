@@ -10,12 +10,7 @@ func autoContinue(_ a: Args) {
   case "status": break
   default: die("autocontinue takes on, off, or status")
   }
-  let result = call("autocontinue", args)
-  if a.json {
-    printJSON(result)
-    return
-  }
-  let status = decode(result, as: AutoContinueStatus.self)
+  guard let status = resultUnlessJSON(a, "autocontinue", args, as: AutoContinueStatus.self) else { return }
   print("auto-continue is \(status.enabled ? "on" : "off")")
   let running = LiveStatus.count(status.live, of: status.liveCap)
   print(

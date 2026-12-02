@@ -15,9 +15,7 @@ func plan(_ a: Args) {
   case "ls", "list", nil:
     var args: [String: JSON] = [:]
     owner(&args)
-    let result = call("plan-ls", args)
-    if a.json { return printJSON(result) }
-    let list = decode(result, as: [PlanSummary].self)
+    guard let list = resultUnlessJSON(a, "plan-ls", args, as: [PlanSummary].self) else { return }
     if list.isEmpty { print("No plans. Attach one with: sb plan attach <doc> --group <group>") }
     for p in list { printPlan(p, indent: "") }
   case "attach", "add":
@@ -29,14 +27,12 @@ func plan(_ a: Args) {
     owner(&args)
     printPlanDocument(call("plan-attach", args, timeout: 120), json: a.json)
   case "detach", "rm":
-    let result = call("plan-detach", named("detach"))
-    if a.json { return printJSON(result) }
+    guard let result = resultUnlessJSON(a, "plan-detach", named("detach")) else { return }
     print("detached \(result["detached"]?.string ?? "")")
   case "get", "show":
     printPlanDocument(call("plan-get", named("get")), json: a.json)
   case "update", "write":
-    let result = call("plan-update", named("update"), timeout: 120)
-    if a.json { return printJSON(result) }
+    guard let result = resultUnlessJSON(a, "plan-update", named("update"), timeout: 120) else { return }
     let p = decode(result, as: PlanDocument.self)
     if p.source.kind == .artifact, result["wrote"]?.bool == true {
       print("proposed the table for \(p.source.text). Apply it with: sb plan artifact apply \(p.id)")
@@ -48,24 +44,18 @@ func plan(_ a: Args) {
     }
   case "followup":
     guard words.count == 2 else { die("usage: sb plan followup <plan> <row>") }
-    let result = call("plan-followup", ["plan": .string(words[0]), "row": .string(words[1])])
-    if a.json { printJSON(result) } else { printSession(summary(result)) }
+    printSessionAnswer(a, call("plan-followup", ["plan": .string(words[0]), "row": .string(words[1])]))
   case "auto":
     guard words.count == 2, ["on", "off"].contains(words[1]) else { die("usage: sb plan auto <plan> on|off") }
     printPlanDocument(call("plan-auto", ["plan": .string(words[0]), "on": .bool(words[1] == "on")]), json: a.json)
   case "propose":
-    let result = call("plan-propose", named("propose"), timeout: 300)
-    if a.json { return printJSON(result) }
+    guard let result = resultUnlessJSON(a, "plan-propose", named("propose"), timeout: 300) else { return }
     let proposal = decode(result, as: PlanProposal.self)
     if result["applied"]?.bool == true { print("applied to \(proposal.source.text)".printable) }
     printProposal(proposal)
   case "proposals":
-    var args: [String: JSON] = [:]
-    if let group = a.values["--group"] { args["group"] = .string(group) }
-    if let plan = a.values["--plan"] { args["plan"] = .string(plan) }
-    let result = call("plan-proposals", args)
-    if a.json { return printJSON(result) }
-    let list = decode(result, as: [PlanProposal].self)
+    let args = a.strings(["--group": "group", "--plan": "plan"])
+    guard let list = resultUnlessJSON(a, "plan-proposals", args, as: [PlanProposal].self) else { return }
     if list.isEmpty { print("No proposals.") }
     list.forEach(printProposal)
   case "apply", "accept":
@@ -73,8 +63,7 @@ func plan(_ a: Args) {
     printPlanDocument(call("plan-apply", ["proposal": .string(id)], timeout: 120), json: a.json)
   case "reject", "decline":
     guard let id = words.first else { die("plan reject needs a proposal") }
-    let result = call("plan-reject", ["proposal": .string(id)])
-    if a.json { return printJSON(result) }
+    guard let result = resultUnlessJSON(a, "plan-reject", ["proposal": .string(id)]) else { return }
     print("rejected \(result["rejected"]?.string ?? id)")
   case "artifact":
     artifact(a, words)
