@@ -1725,10 +1725,9 @@ public final class Service {
       claudeArgs: local ? session.launchSettings.args(current: config.claudeArgs) : [],
       permissionMode: mode, appendedPrompt: appendedPrompt, prompt: prompt, baseEnv: try newPaneEnv(id),
       autoCompactWindow: window)
-    // On a host, `$SB_HOME/bin` goes first on PATH, so claude and its tools run the host's `sb` wrapper.
-    let path = local ? "" : #"export PATH="$SB_HOME/bin:$PATH""# + "\n"
     try writeLauncher(
-      path + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
+      (local ? "" : RemoteSite.launcherPreamble)
+        + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
         + ([claudeCommand(for: session)] + spec.args).map(shellQuote).joined(separator: " ") + "\n",
       for: id, at: site)
     let command =
