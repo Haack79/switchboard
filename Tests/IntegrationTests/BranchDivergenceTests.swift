@@ -45,7 +45,7 @@ import Testing
   }
 
   /// The PR's base is another branch of the stack, so the count is against that branch, not the default branch.
-  /// Once the PR merges, the session has no count.
+  /// Once the PR merges, the session has no count, even before the next poll counts again.
   @Test func anOpenPRCountsAgainstItsBaseAndAMergedOneHasNoCount() throws {
     let github = try FakeGitHub()
     let sbd = try Instance.withGitHub(github)
@@ -56,6 +56,8 @@ import Testing
     try advance("refs/remotes/origin/haacked/base", in: s.cwd)
     try sbd.poll(all: true)
     try sbd.waitFor(s.id, "the PR") { $0.pr?.number == DepotTests.number }
+    // The poll that found the PR counted against the default branch, so the PR's base drops that count.
+    #expect(try sbd.get(s.id).divergence == nil)
     try sbd.poll()
 
     #expect(try sbd.get(s.id).divergence == BranchDivergence(base: "origin/haacked/base", ahead: 0, behind: 1))
@@ -63,7 +65,6 @@ import Testing
     github.change(DepotTests.number) { $0["state"] = "MERGED" }
     try sbd.poll(all: true)
     try sbd.waitFor(s.id, "the merged PR") { $0.pr?.state == .merged }
-    try sbd.poll()
 
     #expect(try sbd.get(s.id).divergence == nil)
   }

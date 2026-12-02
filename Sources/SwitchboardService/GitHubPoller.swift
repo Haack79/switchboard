@@ -66,8 +66,15 @@ final class GitHubPoller {
   var issuesReadAt: Int64?
   /// The stack of each session PR, by node id. `Service.summary` reads it off `queue`, so a lock guards it.
   let stacks = OSAllocatedUnfairLock(initialState: [String: CachedStack]())
-  /// Each session's `Tracked.divergence` value, which the summaries read off the poller's queue.
-  let divergences = OSAllocatedUnfairLock(initialState: [String: BranchDivergence]())
+  /// Each session's `Tracked.divergence` count, which the summaries read off the poller's queue.
+  let divergences = OSAllocatedUnfairLock(initialState: [String: CountedDivergence]())
+
+  /// The session's count, unless `pr` calls for another base than the count used. The poller records a PR change
+  /// after it counts, so a count can lag the PR by one poll.
+  func divergence(of id: String, pr: PullRequest?) -> BranchDivergence? {
+    let counted = divergences.withLock { $0[id] }
+    return counted.flatMap { $0.base == DivergenceBase(pr) ? $0.value : nil }
+  }
   /// How long a PR's stack lasts before a poll walks it again, in ms.
   var stackRefreshMs: Int64 = 600_000
 
@@ -162,13 +169,40 @@ final class GitHubPoller {
     var baseRemote: String?
   }
 
+  /// The branch that a session's commit counts compare HEAD with.
+  enum DivergenceBase: Equatable, Sendable {
+    case defaultBranch
+    case prBase(String)
+
+    /// The open PR's base, else the remote's default branch without a PR. Nil for a finished PR, which gets no count.
+    init?(_ pr: PullRequest?) {
+      guard let pr else {
+        self = .defaultBranch
+        return
+      }
+      guard pr.state == .open, !pr.base.isEmpty else { return nil }
+      self = .prBase(pr.base)
+    }
+
+    var prBranch: String? {
+      guard case .prBase(let name) = self else { return nil }
+      return name
+    }
+  }
+
+  /// A count and the base that it was made against, as the summaries read them.
+  struct CountedDivergence: Sendable {
+    var base: DivergenceBase
+    var value: BranchDivergence
+  }
+
   /// The folder's count of commits ahead of and behind its base branch.
   struct DivergenceRead {
     /// The base ref, the HEAD file, the reflog's size, the base ref's loose file, and the packed refs' modification
     /// time when git last counted. A change to any of them makes the poller count again.
     var stamp: [String]?
     var at: Int64?
-    var value: BranchDivergence?
+    var counted: CountedDivergence?
   }
 
   /// The session's transcript and the PR of its last pr-link line.
@@ -353,7 +387,7 @@ final class GitHubPoller {
     tracked = tracked.filter { ids.contains($0.key) }
     var shared = Shared()
     for s in sessions { refreshLocal(s, all: all, now: now, shared: &shared) }
-    let counted = tracked.compactMapValues(\.divergence.value)
+    let counted = tracked.compactMapValues(\.divergence.counted)
     divergences.withLock { $0 = counted }
     refreshPlans(all: all, now: now, stats: &stats)
     var interest = interests()
@@ -554,10 +588,9 @@ final class GitHubPoller {
     _ d: inout DivergenceRead, _ b: Branch, _ s: Watched, at site: any SessionSite, all: Bool, now: Int64
   ) {
     let machine = site.machine
-    let prBase = s.facts.pr.flatMap { $0.state == .open && !$0.base.isEmpty ? $0.base : nil }
-    guard s.kind == .work, s.facts.pr == nil || prBase != nil, let gitDir = b.gitDir, let common = b.commonDir,
+    guard s.kind == .work, let target = DivergenceBase(s.facts.pr), let gitDir = b.gitDir, let common = b.commonDir,
       let head = b.head, let remote = b.baseRemote,
-      let base = prBase
+      let base = target.prBranch
         ?? machine.text("\(common)/refs/remotes/\(remote)/HEAD").flatMap({
           GitHub.branch(head: $0, under: "refs/remotes/\(remote)/")
         })
@@ -573,8 +606,8 @@ final class GitHubPoller {
     guard all || stamp != d.stamp || GitHub.elapsed(since: d.at, settings.idleMs, now: now) else { return }
     d.stamp = stamp
     d.at = now
-    d.value = git(s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site).flatMap {
-      BranchDivergence(base: "\(remote)/\(base)", revListCount: $0)
+    d.counted = git(s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site).flatMap {
+      BranchDivergence(base: "\(remote)/\(base)", revListCount: $0).map { CountedDivergence(base: target, value: $0) }
     }
   }
 

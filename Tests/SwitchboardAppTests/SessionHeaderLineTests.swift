@@ -314,6 +314,7 @@ private func item(_ kind: SessionHeaderLine.Item.Kind, of s: SessionSummary) -> 
   private func session(divergence: BranchDivergence?, prCommits: Int? = nil) throws -> SessionSummary {
     var s = try linkedWork()
     s.divergence = divergence
+    s.pr?.state = .open
     s.pr?.commitCount = prCommits
     return s
   }
@@ -368,6 +369,14 @@ private func item(_ kind: SessionHeaderLine.Item.Kind, of s: SessionSummary) -> 
 
     #expect(item(.commits, of: s)?.text == "↑1")
     #expect(item(.commits, of: s)?.help == "1 commit on the PR")
+  }
+
+  @Test(arguments: [PRState.merged, .closed])
+  func aFinishedPRsCommitsDoNotStandForAhead(_ state: PRState) throws {
+    var s = try session(divergence: nil, prCommits: 5)
+    s.pr?.state = state
+
+    #expect(!kinds(s).contains(.commits), "\(state)")
   }
 
   @Test func listsNoCountsWithoutTheFoldersOrThePRs() throws {

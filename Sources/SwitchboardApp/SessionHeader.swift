@@ -138,9 +138,10 @@ enum SessionHeaderLine {
   }
 
   /// The commits ahead of the base as "↑1" and behind it as "↓3", leaving out a count of 0. Nil when both are 0.
-  /// Without a count from the folder, the PR's commit count stands for the commits ahead.
+  /// Without a count from the folder, an open PR's commit count stands for the commits ahead. A finished PR's count
+  /// says nothing about the branch, which may have moved on.
   static func commits(for s: SessionSummary) -> Item? {
-    let ahead = s.divergence?.ahead ?? s.pr?.commitCount ?? 0
+    let ahead = s.divergence?.ahead ?? (s.pr?.state == .open ? s.pr?.commitCount : nil) ?? 0
     let behind = s.divergence?.behind ?? 0
     let text = [ahead > 0 ? "↑\(ahead)" : nil, behind > 0 ? "↓\(behind)" : nil].compactMap { $0 }
     guard !text.isEmpty else { return nil }
