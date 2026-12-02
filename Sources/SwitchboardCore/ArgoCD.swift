@@ -258,16 +258,20 @@ public struct ArgoCDTokenResponse: Equatable, Sendable {
     }
     let claims = ArgoCD.claims(ofJWT: idToken)
     let expiresAtMs: Int64
-    if let exp = claims?["exp"]?.double, exp > 0, let ms = Int64(exactly: (exp * 1000).rounded(.down)) {
-      expiresAtMs = ms
-    } else if let seconds = expiresIn, seconds > 0, let ms = Int64(exactly: (seconds * 1000).rounded(.down)),
-      ms <= Int64.max - nowMs
-    {
-      expiresAtMs = nowMs + ms
+    if let exp = Self.milliseconds(claims?["exp"]?.double) {
+      expiresAtMs = exp
+    } else if let ms = Self.milliseconds(expiresIn), case (let sum, false) = nowMs.addingReportingOverflow(ms) {
+      expiresAtMs = sum
     } else {
       expiresAtMs = nowMs + 3_600_000
     }
     return (ArgoCDSession(idToken: idToken, expiresAtMs: expiresAtMs, user: claims?["email"]?.string), refresh)
+  }
+
+  /// A positive count of seconds in milliseconds, or nil when it is missing, not positive, or past Int64's range.
+  private static func milliseconds(_ seconds: Double?) -> Int64? {
+    guard let seconds, seconds > 0 else { return nil }
+    return Int64(exactly: (seconds * 1000).rounded(.down))
   }
 
   /// Why a token request failed: the status and the OAuth `error` and `error_description`, never the rest of the
