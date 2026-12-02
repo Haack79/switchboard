@@ -109,6 +109,29 @@ private struct Lifecycle {
     #expect(!cwd.hasPrefix(NSHomeDirectory()))
   }
 
+  /// The app's New Session sheet sends a `new` request on sbd's socket. That request runs on the host it names. sbd
+  /// resolves its `~` on the box with no CLI in front of it. `local` names this Mac.
+  @Test func aNewRequestRunsOnTheHostItNamesAndLocalRunsOnThisMac() throws {
+    let sbd = try Instance.remote()
+    let folder = try sbd.makeBoxFolder()
+    try sbd.connectHost()
+
+    let remote = try sbd.client.call(
+      "new", ["path": "~/sb-box-repo", "name": "box", "host": "mini"], as: SessionSummary.self)
+    let local = try sbd.client.call(
+      "new", ["path": .string(sbd.work), "name": "mac", "host": "local"], as: SessionSummary.self)
+    try sbd.waitFor(remote.id, "claude to run on the box", timeout: 30) { $0.claudePid != nil }
+    try sbd.waitFor(local.id, "claude to run on this Mac") { $0.claudePid != nil }
+
+    #expect(remote.host == "mini")
+    #expect(real(remote.cwd) == real(folder))
+    #expect(!remote.cwd.hasPrefix(NSHomeDirectory()))
+    #expect(sbd.boxStubArgs().count == 1, "\(sbd.boxStubArgs())")
+    #expect(!sbd.stubArgs().contains { $0.contains(remote.claudeSessionId) }, "the remote claude ran on this Mac")
+    #expect(try sbd.summaryJSON(local.id)["host"] == nil)
+    #expect(sbd.stubArgs().contains { $0.hasPrefix("--session-id \(local.claudeSessionId) ") }, "\(sbd.stubArgs())")
+  }
+
   @Test func theClaudeOfARemoteSessionRunsInTheSessionsFolderOnTheBox() throws {
     let sbd = try Instance.remote()
     let folder = try sbd.makeBoxFolder()
