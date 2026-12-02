@@ -74,7 +74,8 @@ import os
     #expect(calls.withLock { $0 } == 1)
   }
 
-  /// A GitHub request that throws still looks up and reads the merge request.
+  /// A GitHub lookup that throws skips the GitHub status reads, as it does with no merge request, and still looks up
+  /// and reads the merge request.
   @Test func aGitHubFailureStillReadsTheMergeRequest() throws {
     let h = try signedIn()
     let gitlab = "\(h.home.path)/gitlab"
@@ -108,7 +109,7 @@ import os
 
     let result = h.poller.poll(all: true)
 
-    #expect(statusReads == 1)
+    #expect(statusReads == 0)
     #expect(!leaked)
     #expect(result["error"]?.string?.contains("github down") == true)
     let pr = try #require(h.poller.prs[page]?.pr)
@@ -594,6 +595,24 @@ import os
 
     #expect(h.poller.prs[page]?.pr.number == 4)
     #expect(h.poller.prs[other]?.pr.number == 5)
+  }
+
+  @Test func aFailingMergeRequestLogsOnceWhileAnotherOnItsHostReads() throws {
+    let h = try signedIn()
+    let broken = "https://gitlab.com/acme/widgets/-/merge_requests/5"
+    let lines = OSAllocatedUnfairLock(initialState: [String]())
+    h.poller.gitlabClient.log = { line in lines.withLock { $0.append(line) } }
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      if url.path(percentEncoded: true).hasSuffix("/merge_requests/5") { return (500, [:], Data()) }
+      return try gitlabReply(url)
+    }
+
+    _ = h.poller.readGitLab([page, broken], now: 1)
+    _ = h.poller.readGitLab([page, broken], now: 2)
+
+    #expect(h.poller.prs[page]?.pr.number == 4)
+    #expect(lines.withLock { $0 }.count == 1, "\(lines.withLock { $0 })")
   }
 
   @Test func twoKeysAreLookedUpTogether() throws {

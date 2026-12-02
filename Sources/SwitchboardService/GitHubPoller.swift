@@ -363,13 +363,15 @@ final class GitHubPoller {
     interest.keys.formUnion(planKeys())
     targets = targets.filter { interest.keys.contains($0.key) }
     // GitLab lookup and read run inside these catches. The GitHub error is rethrown after them, so a rate limit
-    // or a missing gh token still updates the merge requests from this poll.
+    // or a missing gh token still updates the merge requests from this poll. A failed GitHub lookup skips the
+    // GitHub reads, so the requested reads go back for the next poll.
     do {
       try lookUp(all: all, now: now, interest: interest, stats: &stats)
     } catch {
       failure = "\(error)"
       logLine("github: \(error)")
     }
+    let readGitHub = failure == nil
     do {
       // A requested PR, such as an edge that `recordDependencies` kept, is read at once, as a new wait's PR is.
       var waited = waitedOn(interest)
@@ -385,9 +387,13 @@ final class GitHubPoller {
           waited.created[id] = max(waited.created[id] ?? 0, at + acknowledgedMs)
         }
       }
-      try readPRs(all: all, now: now, waited: waited, requested: requested, queued: queuedPRs(), stats: &stats)
-      try checkDeploys(
-        deployTargets(interest) + edgeDeployTargets(sessions, now: now), all: all, now: now, stats: &stats)
+      try readPRs(
+        all: all, now: now, waited: waited, requested: requested, queued: queuedPRs(), readGitHub: readGitHub,
+        stats: &stats)
+      if readGitHub {
+        try checkDeploys(
+          deployTargets(interest) + edgeDeployTargets(sessions, now: now), all: all, now: now, stats: &stats)
+      }
     } catch {
       logLine("github: \(error)")
       if failure == nil { failure = "\(error)" }
@@ -703,9 +709,10 @@ final class GitHubPoller {
   /// bodies of the new or edited comments from `GitHub.bodyAuthors`. A PR
   /// that GitHub reports NOT_FOUND, as after a deletion, leaves its sessions,
   /// which look their PR up again after the idle interval. A PR that failed
-  /// in another way keeps what the poller last read.
+  /// in another way keeps what the poller last read. Without `readGitHub`, it reads only the due merge requests.
   private func readPRs(
-    all: Bool, now: Int64, waited: Waited, requested: [String: ReadTrigger], queued: Set<String>, stats: inout Stats
+    all: Bool, now: Int64, waited: Waited, requested: [String: ReadTrigger], queued: Set<String>, readGitHub: Bool,
+    stats: inout Stats
   ) throws {
     // A PR that `waited.needs` names or that Trunk queued polls at the pending rate. A PR with any open wait also
     // polls at once when the wait is newer than the last read. That read can't show what happened after the wait
@@ -719,7 +726,8 @@ final class GitHubPoller {
     let triggers = GitHub.dueReads(candidates, all: all, now: now, policy: pollPolicy())
     let ids = triggers.keys.sorted()
     let gitlabIDs = ids.filter(GitLab.isMR)
-    if !hub.providers.isEmpty {
+    let githubIDs = readGitHub ? ids.filter { !GitLab.isMR($0) } : []
+    if readGitHub, !hub.providers.isEmpty {
       let pending = ids.filter { triggers[$0] == .pending && !GitLab.isMR($0) }
       hub.countPendingReads(
         total: pending.count,
@@ -739,7 +747,7 @@ final class GitHubPoller {
     var stacked: [String] = []
     var gone: Set<String> = []
     var githubError: Error?
-    for chunk in GitHub.chunks(ids.filter { !GitLab.isMR($0) }) {
+    for chunk in GitHub.chunks(githubIDs) {
       let before = stats
       var parsed = false
       // A request that throws still cost what `send` counted, so the split keeps it.
@@ -797,6 +805,7 @@ final class GitHubPoller {
       if let prId = target.prId, gone.contains(prId) { targets[key] = Target(prId: nil, lookedUp: now) }
     }
     if let githubError { throw githubError }
+    guard readGitHub else { return }
     for chunk in GitHub.chunks(stacked) {
       let before = stats
       defer { count(chunk, from: before, to: stats, countsReads: false) }
