@@ -668,6 +668,16 @@ private struct KeySetupHarness {
     #expect(s.security.writes.isEmpty)
   }
 
+  @Test func keyWithJSONFailsForARefusedKey() throws {
+    let s = try KeySetupHarness()
+    s.fake.fail(.currentKey, status: 401, body: #"{"detail":"Invalid personal API key."}"#)
+
+    let r = try s.sb(["self-driving", "key", "--json"], stdin: "\(pastedKey)\n")
+
+    #expect(JSON.parse(r.stdout)?["saved"] == false, "\(r.stdout)")
+    #expect(r.status != 0)
+  }
+
   @Test func disableTurnsTheFeatureOff() throws {
     let s = try KeySetupHarness(enabled: true, reviewers: [grace])
 

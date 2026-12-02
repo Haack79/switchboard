@@ -284,6 +284,20 @@ private final class KeyAnswer {
   @Test func aPasteBeforeTheSetupLoadsOnlyChecks() {
     #expect(!SelfDrivingKeyField.savesPaste(stored: nil))
   }
+
+  /// sbd runs overlapping checks at once, so a second paste waits, and the first answer then sends it.
+  @Test func aSecondPasteWaitsForTheRunningCheck() {
+    var checks = SelfDrivingKeyChecks()
+
+    let first = checks.start("phx_first_key_1")
+    let second = checks.start("phx_second_key_2")
+    let firstAnswerApplies = checks.end(current: "phx_second_key_2")
+    let resent = checks.start("phx_second_key_2")
+    let secondAnswerApplies = checks.end(current: "phx_second_key_2")
+
+    #expect(first && !second && !firstAnswerApplies && resent && secondAnswerApplies)
+    #expect(checks.running == nil)
+  }
 }
 
 // MARK: - Risk 5: the save path
@@ -358,6 +372,23 @@ private final class KeyAnswer {
 
     #expect(rows.filter { $0.uuid.lowercased() == hopper }.count == 1)
     #expect(await Self.args(fields)["reviewers"] == [])
+  }
+
+  /// A selected reviewer that the new member list lacks keeps its row, so the user can see it and uncheck it.
+  @Test func aSelectedReviewerMissingFromTheMembersKeepsARow() throws {
+    let rows = SelfDrivingSetupView.reviewerRows(loaded: [], selected: [gone], members: [])
+
+    #expect(rows.map(\.uuid) == [gone])
+    #expect(rows.first?.unknown == true)
+  }
+
+  /// Checking a member doesn't move its row.
+  @Test func checkingAMemberKeepsTheMembersOrder() throws {
+    let members = try setupFixture().members
+
+    let rows = SelfDrivingSetupView.reviewerRows(loaded: [], selected: [hopper], members: members)
+
+    #expect(rows.map(\.uuid) == members.map(\.uuid))
   }
 
   /// Checking a member whose UUID differs from a stored one only in case leaves one entry.

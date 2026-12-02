@@ -23,10 +23,13 @@ func selfDriving(_ a: Args) {
     guard words.isEmpty else { die("usage: sb self-driving key [--check], with the key on stdin") }
     let check = a.switches.contains("--check")
     let result = call("selfdriving-key", ["key": .string(readKey()), "save": .bool(!check)], timeout: 90)
-    if a.json { return printJSON(result) }
     let answer = decode(result, as: SelfDrivingKeyResult.self)
-    if answer.saved { print("Saved the key to the login Keychain as \(SelfDriving.keychainService).") }
-    printSetup(answer.setup)
+    if a.json {
+      printJSON(result)
+    } else {
+      if answer.saved { print("Saved the key to the login Keychain as \(SelfDriving.keychainService).") }
+      printSetup(answer.setup)
+    }
     // A key that PostHog refused, or that sbd couldn't save, fails the command.
     if !answer.saved && (!check || answer.setup.keyError.map { $0.code != .scope } ?? false) { exit(1) }
   case "settings":

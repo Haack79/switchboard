@@ -41,7 +41,8 @@ struct SelfDrivingSetupView: View {
           if let error = setup?.projectsError { caption(error) }
           Text("Reviewers").font(.subheadline)
           SelfDrivingReviewerPicker(
-            rows: SelfDrivingSetup.reviewerRows(stored: loaded?.reviewers ?? [], members: setup?.members ?? []),
+            rows: Self.reviewerRows(
+              loaded: loaded?.reviewers ?? [], selected: fields.reviewers, members: setup?.members ?? []),
             selected: $fields.reviewers)
           if let error = setup?.membersError { caption(error) }
           if setup?.membersLimited == true { caption(SelfDriving.membersLimitedHint) }
@@ -113,6 +114,16 @@ struct SelfDrivingSetupView: View {
     return lines
   }
 
+  /// The saved reviewers, then the members. A selected reviewer outside both keeps a row, so the user can see and
+  /// clear it after the member list changes.
+  static func reviewerRows(loaded: [String], selected: [String], members: [PostHogMember]) -> [SelfDrivingSetup
+    .ReviewerRow]
+  {
+    let known = Set(members.map { $0.uuid.lowercased() })
+    return SelfDrivingSetup.reviewerRows(
+      stored: loaded + selected.filter { !known.contains($0.lowercased()) }, members: members)
+  }
+
   /// Whether PostHog listed the key's projects, even none, and the list leaves out `id`.
   private static func unlisted(_ id: Int, _ setup: SelfDrivingSetup?) -> Bool {
     guard let setup else { return false }
@@ -153,9 +164,8 @@ struct SelfDrivingKeyField: View {
   @State private var text = ""
   /// sbd's answer for the text in the field.
   @State private var answer: SelfDrivingKeyResult?
-  @State private var checking = false
-  /// The number of checks sent. Only the answer to the latest one updates the field.
-  @State private var sent = 0
+  @State private var checks = SelfDrivingKeyChecks()
+  private var checking: Bool { checks.running != nil }
   @State private var pending: Task<Void, Never>?
 
   private var key: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -208,14 +218,10 @@ struct SelfDrivingKeyField: View {
     pending?.cancel()
     let key = key
     guard SelfDriving.isKeyShaped(key) else { return }
-    sent += 1
-    let check = sent
-    checking = true
+    guard checks.start(key) else { return }
     model.checkSelfDrivingKey(key, save: save) { result in
-      guard check == sent else { return }
-      checking = false
-      // The user may have changed the text while sbd checked this key.
-      guard self.key == key else { return }
+      // The text changed while sbd checked the earlier key, so the new text gets its own check.
+      guard checks.end(current: self.key) else { return schedule() }
       answer = result
       if result.saved { text = "" }
     }
@@ -299,5 +305,25 @@ struct SelfDrivingReviewerPicker: View {
         if !row.name.isEmpty { Text(row.email).foregroundStyle(.secondary) }
       }
     }
+  }
+}
+
+/// The key field's checks. Only one runs at a time, because sbd runs overlapping checks at once and the slower save
+/// would replace the newer key in the Keychain.
+struct SelfDrivingKeyChecks: Equatable {
+  /// The key that sbd is checking, or nil when no check runs.
+  private(set) var running: String?
+
+  /// Starts a check of `key`. It returns false while another check runs.
+  mutating func start(_ key: String) -> Bool {
+    guard running == nil else { return false }
+    running = key
+    return true
+  }
+
+  /// Ends the running check. It returns true when the field still holds the checked key, so the answer belongs to it.
+  mutating func end(current: String) -> Bool {
+    defer { running = nil }
+    return running == current
   }
 }
