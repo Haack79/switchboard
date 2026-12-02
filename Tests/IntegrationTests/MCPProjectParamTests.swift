@@ -219,6 +219,7 @@ import Testing
     let result = try mcp.call("pause", ["group": .string(s.other.id)])
 
     #expect(result.isError, "\(result.text)")
+    #expect(result.text.contains("name exactly one of session and project"), "\(result.text)")
     #expect(try sbd.pauseField(s.outside.id) == nil)
     #expect(try sbd.pauseField(s.member.id) == nil)
   }

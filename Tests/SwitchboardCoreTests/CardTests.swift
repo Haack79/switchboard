@@ -406,7 +406,8 @@ func sendDecided(_ card: Int64, _ decision: String, t: Int64 = 20) -> Event {
   @Test(
     arguments: ["PostToolUse", "PostToolUseFailure"],
     [
-      tool("send_group", [:]), tool("mcp__switchboard__send_group", ["group": "Flags", "text": "Rebase on main."]),
+      tool("send_to_project", [:]),
+      tool("mcp__switchboard__send_to_project", ["project": "Flags", "text": "Rebase on main."]),
       tool("Bash", ["command": "sb send --group Flags Rebase"]),
     ])
   func aSendCardSurvivesAToolCallFinishing(_ kind: String, _ call: [String: JSON]) {

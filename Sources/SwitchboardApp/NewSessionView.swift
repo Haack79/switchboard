@@ -157,7 +157,7 @@ struct NewSessionView: View {
         TextField("Name", text: $form.name, prompt: Text("optional: the branch or folder name"))
         if !model.groups.isEmpty || form.group != nil {
           Picker("Project", selection: Binding(get: { form.group }, set: { form.choose(group: $0) })) {
-            Text("None").tag(String?.none)
+            Text(BoardRows.ungroupedTitle).tag(String?.none)
             ForEach(model.groups) { Text($0.name).tag(Optional($0.id)) }
           }
         }

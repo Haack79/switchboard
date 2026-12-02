@@ -68,7 +68,7 @@ sb allow --auto <session>    # allow, and switch the session to auto mode
 sb deny <session> Use the Makefile instead.
 sb answer <session> cherry "red, blue"
 sb mcp                       # the shared MCP servers
-sb mcp-server [--project G]  # the MCP server for Claude, on stdin and stdout
+sb mcp-server [--project <project>]  # the MCP server for Claude, on stdin and stdout
 sb host                      # the remote hosts in config.json and each host's ssh link
 sb host connect <host>       # opens the host's ssh link, keeps it open, and sets up ~/.sb there (needs tmux, git, python3); an open link keeps a devbox running
 sb host disconnect <host>    # closes the host's ssh link
