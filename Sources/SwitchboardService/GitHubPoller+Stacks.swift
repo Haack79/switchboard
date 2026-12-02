@@ -39,7 +39,8 @@ extension GitHubPoller {
       cache = cache.filter { shown[$0.key] != nil }
       return cache
     }
-    var walks = shown.values.compactMap { entry -> StackWalk? in
+    // Walks and reads go in a fixed order. Every sbd process then sends the same query for the same sessions.
+    var walks = shown.values.sorted { $0.pr.id < $1.pr.id }.compactMap { entry -> StackWalk? in
       let pr = entry.pr
       let walk = { (trigger: ReadTrigger) in StackWalk(pr, defaultBranch: entry.defaultBranch, trigger: trigger) }
       if all { return walk(.poll) }
@@ -52,9 +53,8 @@ extension GitHubPoller {
     var asked: Set<StackRead> = []
     var failure: String?
     rounds: while !walks.isEmpty {
-      let wanted = Set(walks.flatMap(\.pending)).subtracting(asked)
-      asked.formUnion(wanted)
-      for chunk in GitHub.chunks(Array(wanted), size: GitHub.lightChunkSize) {
+      let wanted = walks.flatMap(\.pending).filter { asked.insert($0).inserted }
+      for chunk in GitHub.chunks(wanted, size: GitHub.lightChunkSize) {
         let before = stats
         defer {
           let served = walks.filter { !Set($0.pending).isDisjoint(with: chunk) }.map {

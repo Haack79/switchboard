@@ -22,7 +22,7 @@ public enum ActivityField: Sendable {
 /// or error messages.
 public enum ActivityKinds {
   public static let places: Set<String> = [
-    "session", "manager", "chat", "operator", "inbox", "board", "issues", "loops",
+    "session", "manager", "chat", "operator", "inbox", "board", "issues", "loops", "self-driving",
   ]
   /// How the user reached a place. `list` is a sidebar, Inbox, or Board selection by mouse or arrow key.
   /// `launch` is a launch hook such as SB_SELECT. `auto` is a place that the app showed on its own, as when the
@@ -82,7 +82,7 @@ public enum ActivityKinds {
 /// The app's commands that the activity log names.
 public enum ActivityCommand: String, CaseIterable, Sendable {
   case newSession, newSessionInGroup, newConversation, importSessions, newGroup, newLoop
-  case showInbox, showBoard, showIssues, showLoops, filterSessions
+  case showInbox, showBoard, showIssues, showLoops, showSelfDriving, filterSessions
   case back, forward, recentPlaces, nextNeedingYou, nextSession, previousSession, openManager, searchSessions,
     askSwitchboard, focusList, focusTerminal
   case messageClaude, stop, resume, toggleShell, toggleDone, acknowledge

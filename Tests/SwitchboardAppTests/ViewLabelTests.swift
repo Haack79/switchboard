@@ -15,7 +15,7 @@ import Testing
 
   /// The toolbar picker and the View menu's Show items read these titles.
   @Test func mainViewTitlesKeepThePickerAndMenuOrder() {
-    #expect(MainView.allCases.map(\.title) == ["Inbox", "Board", "Issues", "Loops"])
+    #expect(MainView.allCases.map(\.title) == ["Inbox", "Board", "Issues", "Loops", "Self-driving"])
   }
 
   /// The Issues view's scope picker shows these titles.
@@ -23,16 +23,17 @@ import Testing
     #expect(IssueScope.allCases.map(\.title) == ["Mine", "Team", "All"])
   }
 
-  /// The View menu binds Show Inbox, Show Board, Show Issues, and Show Loops to ⌘1 to ⌘4.
-  @Test func mainViewShortcutKeysAreOneToFour() {
-    #expect(MainView.allCases.map { $0.shortcut.binding } == ["1", "2", "3", "4"].map { KeyboardShortcut($0) })
+  /// The View menu binds Show Inbox, Show Board, Show Issues, Show Loops, and Show Self-driving to ⌘1 to ⌘5.
+  @Test func mainViewShortcutKeysAreOneToFive() {
+    #expect(
+      MainView.allCases.map { $0.shortcut.binding } == ["1", "2", "3", "4", "5"].map { KeyboardShortcut($0) })
   }
 
   /// The navigation history menu shows these symbols next to each place.
   @Test func mainViewSymbolsMatchTheHistoryIcons() {
     #expect(
       MainView.allCases.map(\.symbol) == [
-        "tray", "square.grid.3x3", "smallcircle.filled.circle", "clock.arrow.circlepath",
+        "tray", "square.grid.3x3", "smallcircle.filled.circle", "clock.arrow.circlepath", "sparkles",
       ])
   }
 }
