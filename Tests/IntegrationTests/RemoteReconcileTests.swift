@@ -247,7 +247,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     #expect(sbd.boxStubArgs().count == 1, "\(sbd.boxStubArgs())")
   }
 
-  /// The Mac sleeps for an hour while the session works on the box. `advanceClock` moves only sbd's clock. The
+  /// The Mac sleeps for just over an hour while the session works on the box. `advanceClock` moves only sbd's clock. The
   /// reconnect therefore measures an offset of about the hour, and sbd records the spooled hooks at their times on
   /// this Mac. Those times put the end of the last turn within `idleStopSeconds` of now. The session's claude keeps
   /// running.
