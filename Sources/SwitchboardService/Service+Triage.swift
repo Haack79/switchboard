@@ -292,9 +292,10 @@ extension Service {
     let reply = e.facts.lastReply ?? ""
     let state = verdict.state
     guard Triage.summarizes(e.session.kind) else { return }
-    // `fold` calls this deep inside whatever recorded the event, such as a poll on a server thread with a 512 KB
-    // stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. The block below runs
-    // them later on a state-queue thread, whose stack holds only that block.
+    // `fold` calls this deep inside whatever recorded the event, such as a poll that the poller's timer runs on the
+    // `sbd.github` queue, whose GCD thread has a 512 KB stack. `summary` and the evaluation under it take about
+    // 190 KB of stack in a debug build. The block below runs them later on a state-queue thread, whose stack holds
+    // only that block.
     queue.async { [self] in
       // A turn that ended after this one gets its own summary.
       guard entries[id]?.facts.lastStop == stop else { return }
