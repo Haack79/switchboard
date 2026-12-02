@@ -11,6 +11,9 @@ final class ArgoCDCallbackListener: @unchecked Sendable {
   private let outcome = OSAllocatedUnfairLock<Result<String, Error>?>(initialState: nil)
   private let done = DispatchSemaphore(value: 0)
   private let closed = DispatchSemaphore(value: 0)
+  /// The connection that `serve` reads now. The accept loop closes it under this lock, so `cancel` never shuts down
+  /// a descriptor that the process has reused.
+  private let reading = OSAllocatedUnfairLock<Int32?>(initialState: nil)
 
   /// Binds the port at once, so a port in use throws here.
   init(port: Int, expectedState: String, deadline: Date) throws {
@@ -35,10 +38,11 @@ final class ArgoCDCallbackListener: @unchecked Sendable {
     return try outcome.withLock { $0 }!.get()
   }
 
-  /// Ends the login with the error, unless it already ended, and waits up to a second for the port to close, so a
-  /// new login can bind it at once.
+  /// Ends the login with the error, unless it already ended, ends a read in progress, and waits up to a second for the
+  /// port to close, so a new login can bind it at once.
   func cancel(_ error: Error) {
     finish(.failure(error))
+    reading.withLock { client in if let client { shutdown(client, SHUT_RDWR) } }
     if closed.wait(timeout: .now() + 1) == .success { closed.signal() }
   }
 
@@ -67,12 +71,16 @@ final class ArgoCDCallbackListener: @unchecked Sendable {
       guard poll(&pfd, 1, 250) == 1 else { continue }
       let client = accept(fd, nil, nil)
       guard client >= 0 else { continue }
+      reading.withLock { $0 = client }
       serve(client)
+      reading.withLock { current in
+        current = nil
+        close(client)
+      }
     }
   }
 
   private func serve(_ client: Int32) {
-    defer { close(client) }
     UnixSocket.configure(client, timeout: 5)
     guard let head = Self.readHead(client) else { return }
     let parts = head.prefix { $0 != "\r" && $0 != "\n" }.split(separator: " ")

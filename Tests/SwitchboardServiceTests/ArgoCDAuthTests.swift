@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import SwitchboardCore
 @testable import SwitchboardService
@@ -398,6 +399,51 @@ extension ArgoCDAuthTests {
       #expect(status.url == argoURL)
     }
 
+    /// A login whose token exchange ends after a newer login saved fails and leaves the newer login in place.
+    @Test func aReplacedLoginThatFinishesLateKeepsTheNewerLogin() throws {
+      let b = try Bench()
+      let idp = b.idp
+      let entered = DispatchSemaphore(value: 0)
+      let release = DispatchSemaphore(value: 0)
+      let codeGrants = OSAllocatedUnfairLock(initialState: 0)
+      let auth = ArgoCDAuth(
+        settings: b.settings,
+        transport: { request in
+          if FakeArgoIdP.form(request.httpBody)["grant_type"] == "authorization_code",
+            codeGrants.withLock({ n in
+              n += 1
+              return n == 1
+            })
+          {
+            entered.signal()
+            release.wait()
+          }
+          return try idp.send(request)
+        }, keychain: b.keychain, open: idp.browse, nowMs: { idp.nowMs }, log: b.logs.append)
+      let first = BackgroundWait(auth, try auth.startLogin().id)
+      try #require(entered.wait(timeout: .now() + 5) == .success)
+
+      try login(auth)
+      release.signal()
+
+      let outcome = try #require(first.result(within: 5))
+      #expect { try outcome.get() } throws: { "\($0)".contains("replaced") }
+      #expect(b.keychain.stored(b.account)?.refreshToken == b.idp.issuedRefreshTokens.first)
+    }
+
+    /// A refused refresh drops the cached OIDC settings, so the next login reads ArgoCD's client again.
+    @Test func aLoginAfterARefusedRefreshReadsTheSettingsAgain() throws {
+      let b = try Bench()
+      try b.seed()
+      b.idp.refresh = .reject
+      let auth = b.auth()
+      #expect(auth.status().state == .expired)
+
+      try login(auth)
+
+      #expect(b.idp.settingsGets == 2)
+    }
+
     @Test func aLoginStoresTheIssuedRefreshTokenUnderTheURLsHost() throws {
       let b = try Bench()
 
@@ -769,6 +815,21 @@ extension ArgoCDAuthTests {
 
       #expect(status.state == .unreachable)
       #expect(status.message == "ArgoCD answered 503")
+    }
+
+    /// A 2xx userinfo answer counts as a login only when it says loggedIn true.
+    @Test func statusWhenUserinfoDoesNotSayLoggedInIsUnreachable() throws {
+      let b = try Bench()
+      let auth = b.auth()
+      try login(auth)
+
+      for body: [String: JSON] in [[:], ["username": "sbtest-user"], ["loggedIn": "yes"]] {
+        b.idp.userinfoOverride = (200, body)
+        let status = auth.status()
+
+        #expect(status.state == .unreachable)
+        #expect(status.message == "ArgoCD's userinfo answer doesn't say whether it takes the id_token")
+      }
     }
 
     @Test func statusAfterARejectedRefreshIsExpired() throws {

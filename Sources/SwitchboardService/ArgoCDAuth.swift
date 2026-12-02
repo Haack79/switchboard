@@ -137,8 +137,10 @@ final class ArgoCDAuth: @unchecked Sendable {
       s.pending = next
       return old
     }
-    old?.listener.cancel(APIError("a newer sb argocd login replaced this one"))
+    old?.listener.cancel(APIError(Self.replaced))
   }
+
+  private static let replaced = "a newer sb argocd login replaced this one"
 
   /// Waits for the login that `startLogin` answered `id` for, then exchanges the code and saves the login.
   func waitForLogin(id: String) throws -> ArgoCDStatus {
@@ -155,6 +157,8 @@ final class ArgoCDAuth: @unchecked Sendable {
         ], refused: APIError.init)
       let (session, refreshToken) = try response.session(previousRefreshToken: nil, nowMs: nowMs())
       try tokenLock.withLock {
+        // A login that started after this one's callback is the one to keep.
+        guard state.withLock({ $0.pending?.id == id }) else { throw APIError(Self.replaced) }
         try save(refreshToken: refreshToken, user: session.user)
         self.session = session
       }
@@ -236,11 +240,16 @@ final class ArgoCDAuth: @unchecked Sendable {
       return ArgoCDStatus(state: .unreachable, url: url, message: "\(error)")
     }
     let info = JSON.parse(body)
-    if status == 401 || info?["loggedIn"]?.bool == false {
+    let loggedIn = info?["loggedIn"]?.bool
+    if status == 401 || loggedIn == false {
       return ArgoCDStatus(state: .expired, url: url, message: "ArgoCD refused the id_token")
     }
     guard (200..<300).contains(status) else {
       return ArgoCDStatus(state: .unreachable, url: url, message: "ArgoCD answered \(status)")
+    }
+    guard loggedIn == true else {
+      return ArgoCDStatus(
+        state: .unreachable, url: url, message: "ArgoCD's userinfo answer doesn't say whether it takes the id_token")
     }
     return ArgoCDStatus(
       state: .loggedIn, url: url, user: info?["username"]?.string ?? session.user, expiresAtMs: session.expiresAtMs)
@@ -276,8 +285,8 @@ final class ArgoCDAuth: @unchecked Sendable {
     return json
   }
 
-  /// Posts a grant. A 400 or 401 means the IdP refused it. It then throws `refused` with the reason. Any other failure
-  /// is one that a later try can get past. It drops the cached discovery, so the next request reads it again.
+  /// Posts a grant. A 400 or 401 means the IdP refused it. It then throws `refused` with the reason. Any failure drops
+  /// the cached discovery, because ArgoCD may have changed its client, so the next request reads the settings again.
   private func tokenRequest(
     _ oidc: ArgoCDOIDC, _ fields: [(String, String)], refused: (String) -> Error
   ) throws -> ArgoCDTokenResponse {
@@ -286,22 +295,18 @@ final class ArgoCDAuth: @unchecked Sendable {
     request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.httpBody = ArgoCDOIDC.form(fields)
-    let status: Int
-    let body: Data
     do {
-      (status, _, body) = try send(request, to: "the IdP")
+      let (status, _, body) = try send(request, to: "the IdP")
+      guard (200..<300).contains(status) else {
+        let failure = ArgoCDTokenResponse.failure(status: status, body: body)
+        throw status == 400 || status == 401 ? refused(failure) : ArgoCDError.unreachable(failure)
+      }
+      guard let json = JSON.parse(body) else { throw APIError("the IdP's token answer isn't JSON") }
+      return ArgoCDTokenResponse(json: json)
     } catch {
       state.withLock { $0.oidc = nil }
       throw error
     }
-    let failure = ArgoCDTokenResponse.failure(status: status, body: body)
-    if status == 400 || status == 401 { throw refused(failure) }
-    guard (200..<300).contains(status) else {
-      state.withLock { $0.oidc = nil }
-      throw ArgoCDError.unreachable(failure)
-    }
-    guard let json = JSON.parse(body) else { throw APIError("the IdP's token answer isn't JSON") }
-    return ArgoCDTokenResponse(json: json)
   }
 
   /// Sends the request. A failure to connect names only the host, never the request.
