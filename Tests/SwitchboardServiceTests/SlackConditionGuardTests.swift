@@ -1,7 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
+@testable import SwitchboardCore
 @testable import SwitchboardService
 
 private let slackRoot = "https://example.slack.com/archives/C0EXAMPLE01/p1794965000000100"
@@ -132,6 +132,53 @@ private func refusal(_ body: () throws -> Void) -> String {
 
       #expect(text != "no error")
       #expect(service.stored("s1")?.pause?.until?.id == "wb")
+    }
+  }
+
+  private static let ask = SlackJudge.Ask(
+    channel: "C0EXAMPLE01", thread: "1794965000.000100", after: "1794965000.000999", question: nil)
+  private static let header = SlackPoll.Header(user: "U0OTHER", name: "Other", ts: "1794965100.000100")
+
+  private static func pausedOnSlack() -> Pause {
+    var condition = Wait(id: "wb", kind: .reply, created: 0)
+    condition.url = slackRoot
+    var pause = Pause(by: .you, since: 1)
+    pause.until = condition
+    return pause
+  }
+
+  /// A judge that started before the user paused again on the same thread must not answer the new pause.
+  @Test func aJudgmentForAnEarlierConditionSetsNoAnswer() throws {
+    try withSlackService { service in
+      try service.addStarted("s1", pause: Self.pausedOnSlack())
+      let judgment = SlackJudge.Judgment(answer: Self.header, newest: Self.header.ts, reason: "It answers.")
+
+      service.queue.sync {
+        service.applySlackJudgment(
+          "s1", condition: "wa", candidate: Self.header, ask: Self.ask, .success(judgment))
+      }
+
+      #expect(service.stored("s1")?.pause?.answer == nil)
+      #expect(service.stored("s1")?.pause?.until?.judged == nil)
+    }
+  }
+
+  /// A judge that finishes after the pause has an answer must not replace the answer that the user sees.
+  @Test func aJudgmentAfterAnAnswerKeepsTheStoredAnswer() throws {
+    try withSlackService { service in
+      var pause = Self.pausedOnSlack()
+      let kept = Pause.Answer(
+        ts: "1794965100.000100", user: "U0OTHER", name: "Other", link: "https://example.slack.com/x", judged: true)
+      pause.answer = kept
+      try service.addStarted("s1", pause: pause)
+      let later = SlackPoll.Header(user: "U0CAROL", name: "Carol", ts: "1794965200.000100")
+      let judgment = SlackJudge.Judgment(answer: later, newest: later.ts, reason: "It answers.")
+
+      service.queue.sync {
+        service.applySlackJudgment("s1", condition: "wb", candidate: later, ask: Self.ask, .success(judgment))
+      }
+
+      #expect(service.stored("s1")?.pause?.answer == kept)
     }
   }
 }

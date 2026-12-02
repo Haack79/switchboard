@@ -41,6 +41,12 @@ import Testing
     #expect(sent.args["group"] == nil)
   }
 
+  @Test func theOpenReminderPickerCountsAsASheet() {
+    let model = offlineModel()
+    model.pickingReminderTime = "s1"
+    #expect(model.presentingSheet)
+  }
+
   @Test func theOpenPausePickerCountsAsASheet() {
     let model = offlineModel()
     #expect(!model.presentingSheet)

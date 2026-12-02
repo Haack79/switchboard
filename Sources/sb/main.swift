@@ -199,7 +199,8 @@ let usage = """
                                   checks at once that it can read the thread,
                                   and moves the session to Needs you with the
                                   link when someone other than you or a bot
-                                  replies. --remind-after (5d, 2026-11-15
+                                  answers the question. A reply that only
+                                  acknowledges it doesn't count. --remind-after (5d, 2026-11-15
                                   09:00) moves it to Needs you at that time. It
                                   stays paused.
                                   A group pauses each session in it that has

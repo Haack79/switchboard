@@ -2533,3 +2533,20 @@ extension SlackPollTests {
     }
   }
 }
+
+extension SlackPollTests {
+  /// The client's wait must outlast the set-time read, which takes up to 140 s.
+  @Test(
+    arguments: [
+      ("wait", ["kind": JSON.string("reply")], 180),
+      ("wait", ["kind": JSON.string("ci")], nil),
+      ("pause", ["until": JSON.string(LinkFixtures.slackRoot)], 180),
+      ("pause", ["until": JSON.string("#123")], nil),
+      ("pause", ["until": JSON.string("2h")], nil),
+      ("pause", ["until": JSON.string("soon")], nil),
+      ("pause", [:], nil),
+    ] as [(String, [String: JSON], TimeInterval?)])
+  func aSlackSetRequestWaitsLongerThanTheRead(_ op: String, _ args: [String: JSON], _ expected: TimeInterval?) {
+    #expect(SlackPoll.setTimeout(op: op, args: args) == expected)
+  }
+}

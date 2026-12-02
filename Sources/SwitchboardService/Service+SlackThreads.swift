@@ -404,6 +404,12 @@ extension Service {
       case .success(let poll):
         switch poll.reads[i] {
         case .success(let read):
+          // A read that started before another read of this thread applied its result would count the same replies
+          // twice.
+          if before?.oldest != ask.oldest {
+            if let other = read.lastOther { row.record(other: other) }
+            break
+          }
           row.replies = ask.oldest == nil ? read.count : (row.replies ?? 0) + read.count
           if let ts = read.lastReplyTs, let user = read.lastReplyUser {
             row.lastReplyTs = ts

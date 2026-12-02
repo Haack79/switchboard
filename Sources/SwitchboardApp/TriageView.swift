@@ -73,6 +73,16 @@ struct TriageDetail: View {
               FailedRemovalActions(session: session)
               reply
             } else if let due = session.pauseDue {
+              if let pause = session.pause {
+                Text(pause.line(due: due)).textSelection(.enabled)
+                if due == .answer, let url = pause.answer.flatMap({ URL(string: $0.link) }) {
+                  Link("View the reply in Slack", destination: url)
+                }
+                if let held = session.heldMessages, held > 0 {
+                  Text(held == 1 ? "1 message waits for the resume" : "\(held) messages wait for the resume")
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+              }
               PauseDueActions(session: session, due: due)
               reply
             } else if let item = session.triage {
