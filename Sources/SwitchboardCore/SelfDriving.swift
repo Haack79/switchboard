@@ -277,12 +277,8 @@ public enum SelfDriving {
 
   /// Whether one of the report's tags equals one of the configured tags, ignoring case.
   public static func matches(_ reportTags: [String], tags: [String]) -> Bool {
-    matches(reportTags, lowercasedTags: Set(tags.map { $0.lowercased() }))
-  }
-
-  /// `matches(_:tags:)` for tags that the caller lowercased once, to filter many reports.
-  public static func matches(_ reportTags: [String], lowercasedTags tags: Set<String>) -> Bool {
-    reportTags.contains { tags.contains($0.lowercased()) }
+    let wanted = Set(tags.map { $0.lowercased() })
+    return reportTags.contains { wanted.contains($0.lowercased()) }
   }
 
   /// The title without its conventional-commit prefix, such as `feat(flags)!: `. A title that is only a prefix stays

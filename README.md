@@ -62,7 +62,7 @@ See [Live cap and auto-continue](docs/live-cap.md).
 
 1. Make a personal API key at https://us.posthog.com/settings/user-api-keys with the scopes Inbox: Read and Write and Task: Write, from "AI & context management tools". A new scope can take about 2 minutes to work.
 2. Add the key to the login Keychain. `security` prompts for it, so it stays out of your shell history: `security add-generic-password -U -s switchboard-posthog -a "$USER" -w`
-3. Turn the feature on with your project and team UUIDs, in Settings ▸ Self-driving, with `sb self-driving settings --enable --project 2 --reviewer <UUID>...`, or in `config.json`. This example lists the Feature Flags team's reports:
+3. Turn the feature on with your project and team UUIDs, in Settings ▸ Self-driving, with `sb self-driving settings --enable --project 2 --reviewer <UUID> [--reviewer <UUID>]…`, or in `config.json`. This example lists the Feature Flags team's reports:
 
 ```json
 {

@@ -823,8 +823,7 @@ final class BoardModel: ObservableObject {
 
   private func filterReports() {
     if let list = selfDrivingList, selfDrivingFlagsOnly {
-      let tags = Set(list.tags.map { $0.lowercased() })
-      shownReports = list.reports.filter { SelfDriving.matches($0.tags, lowercasedTags: tags) }
+      shownReports = list.reports.filter { SelfDriving.matches($0.tags, tags: list.tags) }
     } else {
       shownReports = selfDrivingList?.reports ?? []
     }

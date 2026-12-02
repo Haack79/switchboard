@@ -421,7 +421,7 @@ private func sortedIds(_ rows: [JSON]) throws -> [String] {
     let d = try SelfDrivingFixtures.detail(try SelfDrivingFixtures.json("report-claimed.json"))
 
     let assignee = try #require(d.assignee)
-    #expect(assignee.contains("Ada") || assignee.contains("ada@example.com"), "\(assignee)")
+    #expect(assignee == "Ada Lovelace", "\(assignee)")
   }
 
   @Test func anAssigneeObjectWithOnlyAnEmailNamesTheEmail() throws {

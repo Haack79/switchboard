@@ -52,7 +52,9 @@ private struct SelfDrivingBanner: View {
   var body: some View {
     if let error = list.error {
       if error.code == .other {
-        WarningBanner(error.message) { Button("Retry") { model.refreshSelfDriving(olderThan: 0) } }
+        WarningBanner(error.message) {
+          Button("Retry") { model.refreshSelfDriving(olderThan: 0) }.disabled(list.reading)
+        }
       } else if !list.reports.isEmpty {
         WarningBanner(error.message) { Button("Set Up Key…") { model.openSettings(.selfDriving) } }
       }
