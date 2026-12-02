@@ -216,7 +216,8 @@ public enum SessionKind: String, Codable, Sendable {
   }
 
   /// Which of the session's items may reach the Inbox, the badge, the menu
-  /// bar, a notification, or Next Needing You.
+  /// bar, a notification, or Next Needing You. A due pause's item reaches them
+  /// on every kind.
   public var inboxItems: InboxItems {
     switch self {
     case .work: .all
