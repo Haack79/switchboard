@@ -6,7 +6,7 @@
 #   bin/screenshots --bin DIR    uses the Switchboard, sbd, and sb in DIR and builds nothing
 #   bin/screenshots --out DIR    writes the PNGs to DIR instead of docs/images
 #
-# It seeds a fake home with made-up repos, sessions, PRs, groups, and Claude accounts, so no real session,
+# It seeds a fake home with made-up repos, sessions, PRs, projects, and Claude accounts, so no real session,
 # repo, or account shows in an image. It never touches ~/.sb, the running sbd, the installed app's
 # settings, or the screen:
 #   - The home is a fresh /tmp/sbt.XXXXXX, which the test fixtures' reap script cleans up.

@@ -4,7 +4,7 @@ import Testing
 
 /// The group block in a work session's `--append-system-prompt`. A work session in a group launches with its
 /// group's name, the description only when the user wrote it, each link's title and URL, the number of notes and
-/// artifacts, and `Read them with: sb group show <id>`. Note bodies and Claude-written text never go in.
+/// artifacts, and `Read them with: sb project show <id>`. Note bodies and Claude-written text never go in.
 @Suite(.blocking(timeLimit: .seconds(120))) struct GroupContextPromptTests {
   let conversations = ManagerConversationsTests()
 
@@ -13,7 +13,7 @@ import Testing
   static let triagePrompt = "Ask with AskUserQuestion."
 
   /// The text that tells a session how to read its group.
-  static func readLine(_ g: GroupSummary) -> String { "Read them with: sb group show \(g.id)" }
+  static func readLine(_ g: GroupSummary) -> String { "Read them with: sb project show \(g.id)" }
 
   func addGroup(_ sbd: Instance, _ name: String, description: String? = nil, env: [String: String] = [:]) throws
     -> GroupSummary
@@ -207,6 +207,7 @@ import Testing
     try relaunch(sbd, s)
 
     let text = try appended(sbd, s.id)
+    #expect(!text.contains("sb project show"), "\(text)")
     #expect(!text.contains("sb group show"), "\(text)")
     #expect(!text.contains("Ship the flag cache."), "\(text)")
   }

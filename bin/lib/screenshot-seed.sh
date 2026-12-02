@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2154 # bin/screenshots sets home.
 # The made-up state that bin/screenshots draws. bin/screenshots sources it with `home` set to a fresh folder
 # and `sb` defined. `seed` writes the folder before sbd starts, and `seed_live` adds what only a running sbd
-# takes, such as held permission prompts, Inbox cards, waits, and the group chat.
+# takes, such as held permission prompts, Inbox cards, waits, and the project chat.
 # Every name, repo, person, and account here is invented. Keep it that way, because the images are public.
 
 # Each account is a folder with a .claude.json, as claude keeps one, and a .credentials.json whose token the

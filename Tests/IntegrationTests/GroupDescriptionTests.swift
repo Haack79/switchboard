@@ -235,7 +235,9 @@ import Testing
     try sbd.sb("group", "note", "Flags", "Ask Ana first.")
     _ = try describe(sbd, "Flags", "Ship the cache.")
 
-    #expect(try !sent(sbd, c.id).contains { $0.contains("this group's description") })
+    let sentTexts = try sent(sbd, c.id)
+    #expect(!sentTexts.contains { $0.contains("this project's description") }, "\(sentTexts)")
+    #expect(!sentTexts.contains { $0.contains("this group's description") }, "\(sentTexts)")
   }
 
   // MARK: Length

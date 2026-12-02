@@ -4,7 +4,7 @@ import Testing
 
 /// The line that a running work session hears when its group's context changes. A change to the notes, the links,
 /// or the user-written description marks the context as changed. At each member's next UserPromptSubmit, sbd adds
-/// one line through `additionalContext` that names the group and `sb group show <id>`. A member hears each change
+/// one line through `additionalContext` that names the group and `sb project show <id>`. A member hears each change
 /// once, and a launch counts as hearing the current context, because the system prompt already has it.
 @Suite(.blocking(timeLimit: .seconds(120))) struct GroupContextNoticeTests {
   let shared = GroupTests()
@@ -19,7 +19,7 @@ import Testing
 
   /// The contexts after the first `count` that hold the group's notice.
   func notices(_ sbd: Instance, _ s: SessionSummary, _ g: GroupSummary, after count: Int) -> [String] {
-    contexts(sbd, s).dropFirst(count).filter { $0.contains("sb group show \(g.id)") }
+    contexts(sbd, s).dropFirst(count).filter { $0.contains("sb project show \(g.id)") }
   }
 
   /// Sends the session a message and waits for its turn to end, which runs its UserPromptSubmit.
@@ -88,7 +88,7 @@ import Testing
     try prompt(sbd, s, "next")
 
     let context = try #require(notices(sbd, s, g, after: before).first)
-    let line = try #require(context.split(separator: "\n").first { $0.contains("sb group show \(g.id)") })
+    let line = try #require(context.split(separator: "\n").first { $0.contains("sb project show \(g.id)") })
     #expect(line.hasPrefix("Switchboard:"), "\(line)")
     #expect(line.contains("Flags"), "\(line)")
     #expect(!context.contains("Ask Ana"), "\(context)")
@@ -106,7 +106,7 @@ import Testing
 
     let heard = notices(sbd, s, g, after: before)
     #expect(heard.count == 1, "\(heard)")
-    let lines = heard.first?.split(separator: "\n").filter { $0.contains("sb group show \(g.id)") } ?? []
+    let lines = heard.first?.split(separator: "\n").filter { $0.contains("sb project show \(g.id)") } ?? []
     #expect(lines.count == 1, "\(heard)")
   }
 
@@ -204,8 +204,10 @@ import Testing
 
     let heardLoose = contexts(sbd, loose).dropFirst(beforeLoose)
     let heardOther = contexts(sbd, other).dropFirst(beforeOther)
-    #expect(!heardLoose.contains { $0.contains("sb group show") }, "\(Array(heardLoose))")
-    #expect(!heardOther.contains { $0.contains("sb group show \(flags.id)") }, "\(Array(heardOther))")
+    for command in ["sb group show", "sb project show"] {
+      #expect(!heardLoose.contains { $0.contains(command) }, "\(Array(heardLoose))")
+      #expect(!heardOther.contains { $0.contains("\(command) \(flags.id)") }, "\(Array(heardOther))")
+    }
   }
 
   /// A Claude-written description never goes into the system prompt, so writing one changes nothing a member reads.
