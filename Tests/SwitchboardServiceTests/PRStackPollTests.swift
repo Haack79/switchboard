@@ -332,6 +332,24 @@ private func isoAgo(hours: Double) -> String {
     #expect(reads.count == Set(reads).count, "reads: \(reads)")
   }
 
+  /// Two sbd processes send the same query for the same sessions. A round sends each walk's reads in the walk's
+  /// order. It takes the walks in the order of their PRs' ids.
+  @Test func aRoundSendsItsReadsInAFixedOrder() throws {
+    let r = try StackReads([
+      FakePR(number: 201, head: "feat/one", base: "release/one"),
+      FakePR(number: 301, head: "feat/two", base: "release/two"),
+    ])
+    r.addSession("s1", name: "second", pr: try r.pr(301))
+    r.addSession("s2", name: "first", pr: try r.pr(201))
+
+    try r.poll()
+
+    #expect(
+      r.reads.map { "\($0.direction) \($0.branch)" } == [
+        "up release/one", "down feat/one", "up feat/one", "up release/two", "down feat/two", "up feat/two",
+      ])
+  }
+
   /// #701 heads develop, the base of the session's #702, which was created on 2026-11-01. #701 is #702's parent only
   /// when it merged after that.
   @Test(arguments: [("2026-10-02T00:00:00Z", false), ("2026-11-02T00:00:00Z", true)])
