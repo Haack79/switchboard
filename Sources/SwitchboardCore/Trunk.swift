@@ -235,10 +235,12 @@ public enum TrunkComments {
 
   /// The person who cancelled the PR in Trunk's queue, as Trunk names them in a removal text such as "…removed from
   /// the merge queue because it was cancelled by Jane Doe (a GitHub user). See more…" in a comment, or "…because it
-  /// was canceled by Jane Doe." in `trunk merge status`. nil when the text names nobody.
+  /// was canceled by Jane Doe." in `trunk merge status`, where the name runs to the end of the line. nil when the text
+  /// names nobody.
   public static func canceller(_ text: String) -> String? {
     let named = text.firstMatch(of: #/because it was cancell?ed by (.+?) \(a GitHub user\)/#)?.1
-    guard let raw = named ?? text.firstMatch(of: #/because it was cancell?ed by (.+?)(?:\.(?:\s|$)|$)/#)?.1 else {
+    let line = #/because it was cancell?ed by ([^\n]+?)\.?(?:\s+See more[^\n]*)?[ \t]*$/#.anchorsMatchLineEndings()
+    guard let raw = named ?? text.firstMatch(of: line)?.1 else {
       return nil
     }
     let name = raw.trimmingCharacters(in: .whitespaces)

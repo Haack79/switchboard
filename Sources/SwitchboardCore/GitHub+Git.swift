@@ -182,23 +182,15 @@ extension GitHub {
   /// when the push remote isn't on GitHub, or when the branch is the push
   /// remote's default branch.
   public static func branchKey(branch: String, config: [String: String], remoteHead: (String) -> String?) -> PRKey? {
-    let (push, upstream) = pushTarget(branch: branch, config: config)
+    let tracksLocal = rawPushRemote(branch: branch, config: config) == "."
+    let push = pushRemote(branch: branch, config: config)
+    let upstream = tracksLocal ? branch : upstreamName(of: branch, config: config) ?? branch
     guard let head = config["remote.\(push).url"].flatMap(repo(remoteURL:)), remoteHead(push) != upstream else {
       return nil
     }
     // A branch pushed to a fork has its PR in the base remote's repo.
     let baseRepo = baseRemote(config: config).flatMap { config["remote.\($0).url"] }.flatMap(repo(remoteURL:)) ?? head
     return .branch(repo: baseRepo, branch: upstream, owner: String(head.split(separator: "/")[0]))
-  }
-
-  /// The remote that git pushes `branch` to, and the branch's name there. A branch that tracks a local branch
-  /// pushes to origin under its own name.
-  public static func pushTarget(branch: String, config: [String: String]) -> (remote: String, branch: String) {
-    let tracksLocal = rawPushRemote(branch: branch, config: config) == "."
-    return (
-      pushRemote(branch: branch, config: config),
-      tracksLocal ? branch : upstreamName(of: branch, config: config) ?? branch
-    )
   }
 
   /// The remote that git pushes `branch` to. A branch that tracks a local branch pushes to origin.

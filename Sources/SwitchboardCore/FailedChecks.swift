@@ -38,7 +38,7 @@ extension GitHub {
 
   /// The checks of a PR's head commit that did not pass. `isRequired` needs the PR, so a request reads one PR:
   /// `$ids` holds only `$id`. The counts cover every check run and status. The suites list names only the failed
-  /// runs. A PostHog/posthog commit has about 60 to 100 suites and about 300 check runs.
+  /// runs, up to 100 in each suite. A PostHog/posthog commit has about 60 to 100 suites and about 300 check runs.
   public static let failedChecksQuery = """
     query FailedChecks($ids: [ID!]!, $id: ID!) {
       rateLimit { cost }
@@ -58,7 +58,7 @@ extension GitHub {
                 }
                 checkSuites(first: 100) {
                   nodes {
-                    checkRuns(first: 20, filterBy: {conclusions: [\(failingConclusions.joined(separator: ", "))]}) {
+                    checkRuns(first: 100, filterBy: {conclusions: [\(failingConclusions.joined(separator: ", "))]}) {
                       nodes { name conclusion isRequired(pullRequestId: $id) }
                     }
                   }

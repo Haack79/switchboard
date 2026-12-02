@@ -555,6 +555,27 @@ extension PRFactsStage6Tests {
       #expect(!isFindOutWhy(try verdictFromComments([status(removal(name, more: "."))], viewer: dana)))
     }
 
+    /// `trunk merge status` ends the name at the end of the line, so an initial's period stays in the name.
+    @Test(arguments: [
+      "Pull request was removed from the merge queue because it was canceled by Dana K. Scully.",
+      "Pull request was removed from the merge queue because it was canceled by Dana K. Scully. See more details here.",
+      "Pull request was removed from the merge queue because it was canceled by Dana K. Scully\nSubmit it again.",
+    ])
+    func aPrintedCancelKeepsTheInitialInTheName(_ text: String) {
+      #expect(TrunkComments.canceller(text) == "Dana K. Scully")
+    }
+
+    /// A timeline read before a later removal still ends in the user's cancel. The newer removal comment decides.
+    @Test func aNewerRemovalCommentOutranksAnOlderCancelInTheTimeline() throws {
+      let comments = [status(trunkFailed, at: "2026-10-20T10:00:00Z")]
+      let timeline = TrunkTimeline.parse(try trunkFixture("cancelled-by-user"), now: ms("2026-10-20T10:00:01.000Z"))
+      let pr = GitHub.shown(samplePR(), comments, trunk: timeline, last: nil, viewer: phil)
+
+      #expect(pr.queue == .removed)
+      #expect(pr.queueCancelledByUser != true)
+      #expect(isFindOutWhy(evaluate(try prFacts(pr, comments: comments))))
+    }
+
     /// Trunk names a person without a display name by login.
     @Test func aCancelByTheUsersLoginDoesNotAskToFindOutWhy() throws {
       let viewer = GitHubViewer(login: "dscully", name: nil)

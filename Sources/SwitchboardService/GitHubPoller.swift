@@ -173,8 +173,8 @@ final class GitHubPoller {
     var reflogSize: UInt64?
     /// The remote that `GitHub.prRemote` picks from the repo's config when HEAD was last on a branch.
     var prRemote: String?
-    /// The branch that HEAD's branch pushes to, as `remote/branch`, when HEAD was last on a branch.
-    var pushRef: String?
+    /// The remote that HEAD's branch pushes to, when HEAD was last on a branch.
+    var pushRemote: String?
   }
 
   /// The branch that a session's commit counts compare HEAD with.
@@ -581,8 +581,7 @@ final class GitHubPoller {
       }
       let config = configs[repo] ?? [:]
       b.prRemote = GitHub.prRemote(branch: branch, config: config)
-      let push = GitHub.pushTarget(branch: branch, config: config)
-      b.pushRef = "\(push.remote)/\(push.branch)"
+      b.pushRemote = GitHub.pushRemote(branch: branch, config: config)
       key = GitHub.branchKey(branch: branch, config: config) { remote in
         GitHub.defaultBranch(of: remote, common: common, read: read)
       }
@@ -622,18 +621,19 @@ final class GitHubPoller {
     }
   }
 
-  /// Counts the commits between HEAD and the branch that it pushes to, while the session's open PR conflicts. Only
-  /// the conflict rule reads the count, because a push fails while that branch has commits that HEAD lacks. git runs
-  /// under the same conditions as in `refreshDivergence`.
+  /// Counts the commits between HEAD and the PR's head branch on the remote that HEAD's branch pushes to, while the
+  /// session's open PR conflicts. Only the conflict rule reads the count, because a push fails while that branch has
+  /// commits that HEAD lacks. git runs under the same conditions as in `refreshDivergence`.
   private func refreshRemoteBranch(
     _ d: inout RemoteBranchRead, _ b: Branch, _ s: Watched, at site: any SessionSite, all: Bool, now: Int64
   ) {
     guard s.kind == .work, let pr = s.facts.pr, pr.state == .open, pr.mergeable == .conflicting,
-      let gitDir = b.gitDir, let common = b.commonDir, let head = b.head, let pushRef = b.pushRef
+      let gitDir = b.gitDir, let common = b.commonDir, let head = b.head, let pushRemote = b.pushRemote
     else {
       d = RemoteBranchRead()
       return
     }
+    let pushRef = "\(pushRemote)/\(pr.head)"
     let ref = "refs/remotes/\(pushRef)"
     let stamp = countStamp(ref, b, gitDir: gitDir, common: common, head: head, site.machine)
     recount(&d, stamp: stamp, ref: ref, base: pushRef, s, at: site, all: all, now: now) { $0 }
