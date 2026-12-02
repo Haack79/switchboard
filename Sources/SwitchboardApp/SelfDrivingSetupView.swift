@@ -210,7 +210,8 @@ struct SelfDrivingKeyField: View {
     pending = Task {
       try? await Task.sleep(for: .milliseconds(500))
       guard !Task.isCancelled else { return }
-      send(save: Self.savesPaste(stored: setup))
+      // The model's setup, not this view value's, because a queued recheck runs from an older view value.
+      send(save: Self.savesPaste(stored: model.selfDrivingSetup))
     }
   }
 
