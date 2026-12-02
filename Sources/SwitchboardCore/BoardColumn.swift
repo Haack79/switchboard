@@ -95,28 +95,40 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     if pr.state == .merged { return .done }
     // Trunk drops a draft from its queue, and GitHub's queue holds no draft.
     guard pr.ready else { return nil }
-    if pr.queue?.isHeld == true || pr.inMergeQueue == true { return .merging }
+    if pr.waitsOnTrunk || pr.inMergeQueue == true { return .merging }
     guard !pr.ciFailed, pr.mergeable != .conflicting else { return nil }
     if pr.reviewSatisfied && !pr.checksRunning { return .approved }
-    // A branch that requires no review still waits on a reviewer whom someone asked.
+    // A PR whose rules need no more review still waits on a person whose
+    // change request is on an older commit. A branch that requires no review
+    // also waits on a reviewer whom someone asked.
+    let askedAgain = pr.changeRequestersAskedAgain
     let awaits =
       pr.needsReview == true
-      || (pr.needsReview == false && pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)
-    return awaits && pr.changesRequestedLine == nil ? .inReview : nil
+      || (pr.needsReview == false
+        && (!pr.staleChangeRequesters.isEmpty || askedAgain
+          || (pr.reviewDecision == nil && pr.reviewRequests?.isEmpty == false)))
+    guard awaits else { return nil }
+    // A change request on the head commit holds the PR until the author asks each of its requesters to review again.
+    return pr.changesRequestedLine == nil || askedAgain ? .inReview : nil
   }
 
   /// Whether a review nudge quotes the PR's details, which it does for a PR
-  /// In review. A re-review nudge quotes none.
+  /// In review without a re-review. A re-review nudge quotes none.
   public static func wantsNudgeDetails(_ pr: PullRequest) -> Bool {
-    prColumn(pr) == .inReview
+    prColumn(pr) == .inReview && pr.rereview == nil
   }
 
-  /// The reviewers that the PR asks, as its code owner requests and
-  /// `requestedReviewers` name them, once each. A reviewer that both name keeps
-  /// the code owner form, which carries the `@` and a team's org.
+  /// The reviewers that the PR waits on, once each: its code owner requests,
+  /// `requestedReviewers`, and the people whose change request is on an older
+  /// commit. GitHub drops a reviewer from the requests once they review, so
+  /// only the change request names them. A stale requester is a login, so it
+  /// gets the `@` form, which a nudge never reads as a team's slug. A
+  /// reviewer that two sources name keeps the first form, so a code owner
+  /// request keeps the `@` and a team's org.
   static func reviewers(_ facts: SessionFacts) -> [String] {
     var seen = Set<String>()
-    return ((facts.pr?.codeOwnerRequests ?? []) + (facts.requestedReviewers ?? [])).filter { name in
+    let stale = (facts.pr?.staleChangeRequesters ?? []).map { "@\($0)" }
+    return ((facts.pr?.codeOwnerRequests ?? []) + (facts.requestedReviewers ?? []) + stale).filter { name in
       let bare = name.lowercased().drop { $0 == "@" }.split(separator: "/").last.map(String.init) ?? ""
       return seen.insert(bare).inserted
     }
@@ -125,8 +137,8 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
   /// What a Waiting card waits on and who holds it, from the first of these
   /// that applies: the oldest open wait, a dependency that holds the PR, a
   /// running background job, and the open PR's failed checks, conflict,
-  /// change request, or running checks. A `review`, `approval`, or `reply`
-  /// wait waits on a person, so it gives no holder.
+  /// change request on the head commit, or running checks. A `review`,
+  /// `approval`, or `reply` wait waits on a person, so it gives no holder.
   static func waitingOn(_ oldest: Wait?, _ facts: SessionFacts) -> (holder: BoardHolder?, line: String)? {
     if let wait = oldest {
       let holder: BoardHolder? =
@@ -164,12 +176,6 @@ public struct BoardMove: Codable, Equatable, Sendable {
   /// Milliseconds since the epoch.
   public var at: Int64
 
-  public init(from: BoardColumn, reason: String, at: Int64) {
-    self.from = from
-    self.reason = reason
-    self.at = at
-  }
-
   /// "back from Approved: CI failed", as the card and `sb get` show it.
   public var text: String { "back from \(from.title): \(reason)" }
 
@@ -181,7 +187,9 @@ public struct BoardMove: Codable, Equatable, Sendable {
         guard let label = new.queueLabel else { return "removed from the queue" }
         return "removed from the queue (\(label))" + (new.queueText.map { ": \($0)" } ?? "")
       }
-      return old.inMergeQueue == true && new.inMergeQueue == false ? "left the merge queue" : nil
+      if old.inMergeQueue == true && new.inMergeQueue == false { return "left the merge queue" }
+      // A submitted PR that needs a review again leaves Merging for the usual reasons.
+      guard new.trunkWaitsOnReview else { return nil }
     }
     if new.draft { return "back to draft" }
     if new.headSha != old.headSha { return "new commits" }
@@ -206,24 +214,12 @@ public struct BoardPlacement: Codable, Equatable, Sendable {
   /// Who holds a Waiting card. nil in the other columns.
   public var holder: BoardHolder?
   /// The reviewers that an In review card waits on: a login or a team's bare
-  /// slug from the review requests, or `@login` or `@org/team` from the code
-  /// owner requests.
+  /// slug from the review requests, `@login` or `@org/team` from the code
+  /// owner requests, or `@login` for a change request on an older commit.
   public var reviewers: [String]?
   /// The last move back of the session's PR. It clears when the PR gets back
   /// to the column it left, or when the session's PR changes or goes away.
   public var back: BoardMove?
-
-  public init(
-    column: BoardColumn, since: Int64, line: String? = nil, holder: BoardHolder? = nil, reviewers: [String]? = nil,
-    back: BoardMove? = nil
-  ) {
-    self.column = column
-    self.since = since
-    self.line = line
-    self.holder = holder
-    self.reviewers = reviewers
-    self.back = back
-  }
 }
 
 extension SessionFacts {

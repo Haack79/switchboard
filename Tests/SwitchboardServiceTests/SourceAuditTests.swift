@@ -159,7 +159,7 @@ enum SourceAudit {
       drawers
         == [
           "CardView.swift", "DecisionCard.swift", "DecisionThread.swift", "DraftView.swift", "IssuesView.swift",
-          "Notes.swift", "QuickAskView.swift",
+          "Notes.swift", "QuickAskView.swift", "SelfDrivingView.swift",
         ].map { SourceAudit.app + $0 })
   }
 

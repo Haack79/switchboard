@@ -10,6 +10,20 @@ enum MainView: CaseIterable {
   case board
   case issues
   case loops
+  /// PostHog's self-driving inbox reports. It shows only while sbd's `selfdriving` answer says so.
+  case selfDriving
+
+  /// The main view that `SB_HISTORY` names, or nil for any other name, which is a session id.
+  init?(historyName name: String) {
+    switch name {
+    case "inbox": self = .inbox
+    case "board": self = .board
+    case "issues": self = .issues
+    case "loops": self = .loops
+    case "selfdriving": self = .selfDriving
+    default: return nil
+    }
+  }
 
   var title: String {
     switch self {
@@ -17,6 +31,7 @@ enum MainView: CaseIterable {
     case .board: "Board"
     case .issues: "Issues"
     case .loops: "Loops"
+    case .selfDriving: "Self-driving"
     }
   }
 
@@ -26,6 +41,7 @@ enum MainView: CaseIterable {
     case .board: "square.grid.3x3"
     case .issues: "smallcircle.filled.circle"
     case .loops: "clock.arrow.circlepath"
+    case .selfDriving: "sparkles"
     }
   }
 
@@ -36,6 +52,7 @@ enum MainView: CaseIterable {
     case .board: .showBoard
     case .issues: .showIssues
     case .loops: .showLoops
+    case .selfDriving: .showSelfDriving
     }
   }
 }
@@ -200,6 +217,7 @@ final class BoardModel: ObservableObject {
   @Published var history = NavHistory(start: NavLocation(place: .inbox(nil), terminal: false))
   @Published var showingRecentPlaces = false
   var navigating = false
+  var activity = ActivityState()
   /// The last reply of the sessions the Inbox showed, read from their
   /// transcripts, by session id. `hook` is the `lastReply` that the read was for.
   @Published var replies: [String: (hook: String?, text: String)] = [:]
@@ -340,6 +358,37 @@ final class BoardModel: ObservableObject {
   }
   /// The Issues sections that the user collapsed, by section id.
   @Published var collapsedIssueSections: Set<String> = IssueSection.collapsedAtFirst
+  /// sbd's last `selfdriving` answer, or nil before the first one. It decides whether the Self-driving view shows.
+  @Published var selfDrivingList: SelfDrivingList? {
+    didSet { filterReports() }
+  }
+  /// Whether the Self-driving list keeps only the reports with one of the list's tags. The installed app saves it.
+  @Published var selfDrivingFlagsOnly: Bool {
+    didSet {
+      if selfDrivingFlagsOnly != oldValue {
+        viewSettingsStore?.set(selfDrivingFlagsOnly, forKey: Self.selfDrivingFlagsOnlyKey)
+        filterReports()
+      }
+    }
+  }
+  /// The reports that the Self-driving list shows: with the flags filter on, only the reports with one of the list's
+  /// tags. They keep sbd's `SelfDriving.sorted` order. A change to the list or to the filter sets them.
+  private(set) var shownReports: [InboxReport] = []
+  /// The report that the user last moved to in the Self-driving view, by id.
+  @Published var reportFocus: String? {
+    didSet { if let oldValue, oldValue != reportFocus { startedReports[oldValue] = nil } }
+  }
+  /// Counts moves in the Self-driving view. Each one scrolls to the current report.
+  @Published var reportJumps = 0
+  /// Each report's detail as `selfdriving-report` last answered it, or sbd's refusal, by report id.
+  @Published var reportDetails: [String: Result<InboxReportDetail, APIError>] = [:]
+  /// The reports whose detail read is on its way to sbd.
+  var loadingReports: Set<String> = []
+  /// Each report's Run in PostHog, by report id. A report with no entry has not run since the app started.
+  @Published var reportRuns: [String: ReportRunState] = [:]
+  /// The report of each Run that is on its way, started, or failed, by report id. The detail pane keeps showing it
+  /// after a list refresh drops it, until the user focuses another report.
+  var startedReports: [String: InboxReport] = [:]
   /// The issues whose Start is on its way to sbd.
   @Published var startingIssues: Set<String> = []
   /// sbd's refusal of the last Start, by issue id. The issue's pane shows it.
@@ -356,11 +405,14 @@ final class BoardModel: ObservableObject {
   /// Whether the Settings window is on screen. The GUI checks read it.
   var settingsShown = false
   /// This Mac's live cap, as sbd last answered it, or nil before the Settings window reads it.
-  @Published var liveCap: Int?
+  @Published var liveLimit: LiveLimit?
   /// Whether new sessions start in auto mode, as sbd last answered it, or nil before the Settings window reads it.
   @Published var defaultAutoMode: Bool?
   /// Whether new sessions open a shell, as sbd last answered it, or nil before the Settings window reads it.
   @Published var openShellByDefault: Bool?
+  /// How many days a session stays Done before sbd removes it, and sbd's last sweep, as sbd last answered them, or
+  /// nil before the Settings window reads them.
+  @Published var autoRemove: AutoRemoveStatus?
   /// sbd's refusal of the last change in Settings ▸ General. The tab shows it instead of the main window's banner.
   @Published var settingsError: String?
   /// Where sbd learns of PR changes, for the GitHub row of Settings ▸ General.
@@ -412,6 +464,11 @@ final class BoardModel: ObservableObject {
   lazy var send: @Sendable (String, [String: JSON]) throws -> JSON = { [client = self.client] op, args in
     try client.call(op, args, timeout: 300)
   }
+  /// Sends one request to sbd as the app quits. It gives up after 1 s, so a busy sbd can't hold the quit. Tests
+  /// replace it.
+  lazy var sendAtQuit: @Sendable (String, [String: JSON]) throws -> JSON = { [client = self.client] op, args in
+    try client.call(op, args, timeout: 1)
+  }
   /// The undo manager that Edit > Undo reads for the session menu's actions. Tests replace it.
   var actionUndoManager: () -> UndoManager? = { NSApp.keyWindow?.undoManager ?? NSApp.mainWindow?.undoManager }
   /// Posts the notification that a session needs the user. Tests replace it.
@@ -430,6 +487,11 @@ final class BoardModel: ObservableObject {
   /// Issue reads and Starts, which wait on GitHub, gh, or git. They run here so the session list and other
   /// actions do not wait behind them.
   let issueWork = DispatchQueue(label: "switchboard.issues", attributes: .concurrent)
+  /// Self-driving list reads and Runs, which wait on PostHog. A Run can take about 70 s, so they run apart from
+  /// `worker` and from each other.
+  let selfDrivingWork = DispatchQueue(label: "switchboard.selfdriving", attributes: .concurrent)
+  /// Report detail reads. The queue is serial, so two reads of one report answer in the order the user asked for them.
+  let reportWork = DispatchQueue(label: "switchboard.selfdriving-report")
   /// Item-context and reply reads, which can take seconds for a long or remote transcript. They run apart from the
   /// poll. The queue is serial, so two reads for one session answer in the order the user asked for them.
   private let contextWork = DispatchQueue(label: "switchboard.context")
@@ -472,6 +534,7 @@ final class BoardModel: ObservableObject {
   static let groupFilterKey = "groupFilter"
   static let hidesBacklogKey = "issuesHideBacklog"
   static let loopSortKey = "loopsSort"
+  static let selfDrivingFlagsOnlyKey = "selfDrivingFlagsOnly"
   /// Where the org filter, the group filter, and the other saved view settings are saved. It is nil outside the
   /// installed app, so a debug or test run never saves a setting that changes a later run.
   private let viewSettingsStore: UserDefaults?
@@ -491,6 +554,8 @@ final class BoardModel: ObservableObject {
       org: viewSettingsStore?.stringArray(forKey: Self.orgFilterKey).map { OrgFilter(keys: $0) } ?? orgFilter,
       group: viewSettingsStore?.stringArray(forKey: Self.groupFilterKey).map { GroupFilter(keys: $0) } ?? groupFilter)
     hidesBacklog = viewSettingsStore?.bool(forKey: Self.hidesBacklogKey) ?? false
+    // `bool(forKey:)` reads a missing key as false, and the filter starts on.
+    selfDrivingFlagsOnly = viewSettingsStore?.object(forKey: Self.selfDrivingFlagsOnlyKey) as? Bool ?? true
     loopSort = viewSettingsStore?.string(forKey: Self.loopSortKey).flatMap(LoopSort.init) ?? .status
     makeHoverCards()
   }
@@ -752,7 +817,23 @@ final class BoardModel: ObservableObject {
     case .board: 0
     case .issues: issueCount
     case .loops: loopAttentionCount(now: now)
+    case .selfDriving: shownReports.count
     }
+  }
+
+  private func filterReports() {
+    if let list = selfDrivingList, selfDrivingFlagsOnly {
+      shownReports = list.reports.filter { SelfDriving.matches($0.tags, tags: list.tags) }
+    } else {
+      shownReports = selfDrivingList?.reports ?? []
+    }
+  }
+
+  /// The main views that the view picker and the View menu offer, in picker order. Self-driving shows only while
+  /// sbd's last `selfdriving` answer shows it.
+  var shownMainViews: [MainView] {
+    let showsSelfDriving = selfDrivingList?.shown == true
+    return MainView.allCases.filter { $0 != .selfDriving || showsSelfDriving }
   }
 
   /// The repo label of each session in the sidebar. The Inbox uses the same
@@ -788,6 +869,7 @@ final class BoardModel: ObservableObject {
     if Bundle.main.bundleIdentifier != nil {
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
+    observeActivity()
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.refresh() }
@@ -812,13 +894,18 @@ final class BoardModel: ObservableObject {
       let suggestions = readFollowups ? try? client.call("group-suggest", as: [GroupSuggestion].self) : nil
       let proposals = readFollowups ? try? client.call("plan-proposals", as: [PlanProposal].self) : nil
       let issues = readFollowups ? try? client.call("issues", as: IssueList.self) : nil
+      let selfDriving = readFollowups ? try? client.call("selfdriving", as: SelfDrivingList.self) : nil
       let usage = readUsage ? try? client.usage() : nil
       let removed = readRemoved ? try? client.call("removed-ls", as: [RemovedSession].self) : nil
+      let activity = readFollowups ? try? client.call("activity", ["counts": false], as: ActivityStatus.self) : nil
       Task { @MainActor in
+        if let activity { self.activityEnabled(activity.enabled) }
+        self.flushActivity()
         if let accounts, self.accounts != accounts { self.accounts = accounts }
         if let suggestions, self.suggestions != suggestions { self.suggestions = suggestions }
         if let proposals, self.planProposals != proposals { self.planProposals = proposals }
         if let issues, self.issueList != issues { self.issueList = issues }
+        if let selfDriving { self.apply(selfDrivingList: selfDriving) }
         if let usage, self.usage != usage { self.usage = usage }
         if let notices, self.removalNotices != notices { self.removalNotices = notices }
         self.apply(result, followups: more, groups: groups, removed: removed, readRemoved: readRemoved)
@@ -966,6 +1053,7 @@ final class BoardModel: ObservableObject {
           if failed == nil { self.actionError = nil }
           then?(value)
         case .failure(let error):
+          self.recordError(op, error)
           if let failed { failed(error) } else { self.actionError = "\(op): \(error)" }
         }
         finally?()
@@ -1109,8 +1197,10 @@ final class BoardModel: ObservableObject {
 
   /// Sends `op` and selects the session whose id its answer holds.
   func performAndSelect(_ op: String, _ args: [String: JSON]) {
+    // The selection lands after sbd answers, when the command that started the navigation has returned.
+    let via = activity.navVia
     perform(op, args) { value in
-      if let id = value["id"]?.string { self.selectUnlisted(id) }
+      if let id = value["id"]?.string { self.withNavVia(via) { self.selectUnlisted(id) } }
     }
   }
 
@@ -1324,7 +1414,7 @@ final class BoardModel: ObservableObject {
     runHere: Bool = false, sent: (() -> Void)? = nil
   ) {
     guard sending.insert(id).inserted else { return }
-    var args: [String: JSON] = ["session": .string(id), "text": .string(text)]
+    var args: [String: JSON] = ["session": .string(id), "text": .string(text), "via": "field"]
     if let ref { args["ref"] = .string(ref) }
     if runHere { args["runHere"] = true }
     if !images.isEmpty { args["images"] = .array(images.map { Attachments.json(name: $0.name, data: $0.data) }) }
@@ -1340,7 +1430,7 @@ final class BoardModel: ObservableObject {
   /// first. A session that the app does not list is left alone.
   func reveal(_ id: String) {
     guard let session = summary(id) else { return }
-    showInSidebar(session)
+    withNavVia("notification") { showInSidebar(session) }
     showWindow?()
   }
 
@@ -2149,8 +2239,9 @@ final class BoardModel: ObservableObject {
     Result { try client.importSessions(refs, stop: stop) }
   }
 
-  /// Clears the selected session and shows a main view.
+  /// Clears the selected session and shows a main view. A view that the picker doesn't offer changes nothing.
   func show(_ view: MainView) {
+    guard shownMainViews.contains(view) else { return }
     navigate {
       selection = nil
       mainView = view

@@ -8,6 +8,7 @@ struct NavLocation: Hashable {
     case board
     case issues
     case loops
+    case selfDriving
     case session(String)
 
     /// The list view that the place shows, or nil for a session.
@@ -17,6 +18,7 @@ struct NavLocation: Hashable {
       case .board: .board
       case .issues: .issues
       case .loops: .loops
+      case .selfDriving: .selfDriving
       case .session: nil
       }
     }
@@ -46,6 +48,7 @@ extension BoardModel {
     case .board: return NavLocation(place: .board, terminal: false)
     case .issues: return NavLocation(place: .issues, terminal: false)
     case .loops: return NavLocation(place: .loops, terminal: false)
+    case .selfDriving: return NavLocation(place: .selfDriving, terminal: false)
     case .inbox: return NavLocation(place: .inbox(currentInboxItem), terminal: showingTerminal)
     }
   }
@@ -54,15 +57,18 @@ extension BoardModel {
   func summary(_ id: String?) -> SessionSummary? { allBoard.first { $0.id == id } }
 
   /// Maps a location to the place it shows now, or nil when its session is removed or the filter hides
-  /// it. A hidden session counts as unavailable, because selecting it would widen the filter.
+  /// it. A hidden session counts as unavailable, because selecting it would widen the filter. So is a main view that
+  /// the picker doesn't offer.
   func resolver() -> (NavLocation) -> NavLocation? {
     let shown = Set(board.map(\.id))
     let pending = pendingSelection
     let inbox = Set(sessions.map(\.id))
     let first = triage.first?.id
+    let views = Set(shownMainViews)
     return { location in
+      if let view = location.place.mainView, !views.contains(view) { return nil }
       switch location.place {
-      case .board, .issues, .loops:
+      case .board, .issues, .loops, .selfDriving:
         return NavLocation(place: location.place, terminal: false)
       case .inbox(let item):
         let current = item.flatMap { inbox.contains($0) ? $0 : nil } ?? first
@@ -101,6 +107,7 @@ extension BoardModel {
     case .replace: updated.replace(location)
     }
     if updated != history { history = updated }
+    noteNavigation(mode)
   }
 
   var canGoBack: Bool { history.canGo(.back, resolve: resolver()) }
@@ -110,11 +117,17 @@ extension BoardModel {
   func goBack() { go(.back) }
   func goForward() { go(.forward) }
 
-  func go(_ direction: NavDirection) {
-    let resolve = resolver()
-    guard let i = history.target(direction, resolve: resolve), let place = resolve(history.entries[i]) else { return }
-    history.move(to: i)
-    navigate(.replace) { restore(place) }
+  /// The menu, the toolbar, the mouse buttons, and swipes all call this to go back or forward. `input` names
+  /// the input when the caller holds the event, as the mouse and swipe handler does.
+  func go(_ direction: NavDirection, input: String? = nil) {
+    track(direction == .back ? .back : .forward, input: input) {
+      let resolve = resolver()
+      guard let i = history.target(direction, resolve: resolve), let place = resolve(history.entries[i]) else {
+        return
+      }
+      history.move(to: i)
+      navigate(.replace) { restore(place) }
+    }
   }
 
   /// The places that Recent Places offers, newest first.
@@ -124,7 +137,7 @@ extension BoardModel {
   func go(to place: NavLocation) {
     showingRecentPlaces = false
     guard let place = resolver()(place) else { return }
-    navigate { restore(place) }
+    withNavVia("recent") { navigate { restore(place) } }
   }
 
   private func restore(_ location: NavLocation) {
@@ -136,7 +149,7 @@ extension BoardModel {
       inboxFocus = item
       showingTerminal = location.terminal
       inboxJumps += 1
-    case .board, .issues, .loops:
+    case .board, .issues, .loops, .selfDriving:
       break
     }
   }
@@ -148,7 +161,7 @@ extension BoardModel {
     switch location.place {
     case .inbox(let item): text = name(item).map { "\(MainView.inbox.title): \($0)" } ?? MainView.inbox.title
     case .session(let id): text = name(id) ?? id
-    case .board, .issues, .loops: text = location.place.mainView?.title ?? ""
+    case .board, .issues, .loops, .selfDriving: text = location.place.mainView?.title ?? ""
     }
     return location.terminal ? "\(text) (terminal)" : text
   }

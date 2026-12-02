@@ -189,11 +189,6 @@ public struct GroupSuggestion: Codable, Equatable, Sendable, Identifiable {
   public struct Merge: Codable, Equatable, Sendable {
     public var group: String
     public var name: String
-
-    public init(group: String, name: String) {
-      self.group = group
-      self.name = name
-    }
   }
 
   /// Stays the same while the groups, sessions, and key it names stay, so

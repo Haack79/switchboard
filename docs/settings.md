@@ -6,7 +6,7 @@ The app's Settings window (Switchboard ▸ Settings…, or ⌘,) changes the mos
 - **Issues:** the issue sources, labels, people, backlog, and default preset of the Issues view.
 - **Advanced:** opens config.json for the settings that the window doesn't show.
 
-`~/.sb/config.json` holds optional settings. Restart `sbd` after a change by hand (`sb service install` restarts it). A change through the Settings window, `sb live --set`, `sb auto-mode`, `sb open-shell`, `sb account use`, `sb manager model`, or `sb issues` applies without a restart.
+`~/.sb/config.json` holds optional settings. Restart `sbd` after a change by hand (`sb service install` restarts it). A change through the Settings window, `sb live --set`, `sb auto-mode`, `sb open-shell`, `sb auto-remove`, `sb account use`, `sb manager model`, or `sb issues` applies without a restart.
 
 ```json
 {
@@ -29,6 +29,7 @@ The app's Settings window (Switchboard ▸ Settings…, or ⌘,) changes the mos
   "slack": {"pollSeconds": 1200, "model": "haiku"},
   "recheckSeconds": {"ci": 7200, "review": 86400, "acknowledged": 3600},
   "removalDelaySeconds": 5,
+  "removeDoneAfterDays": 7,
   "conversationHintTokens": 120000
 }
 ```
@@ -42,6 +43,8 @@ The app's Settings window (Switchboard ▸ Settings…, or ⌘,) changes the mos
 `slack.pollSeconds` (default 1200) sets how often `sbd` reads the watched Slack threads, those among the sessions' links and those of open `reply` waits, and 0 turns that poll off. A `reply` wait needs the poll, so while it is off sbd refuses a new reply wait, from `sb wait --kind reply` or the `set_wait` tool, and a reply wait set before stays open until its recheck time or `--resolve`. `slack.model` (default `haiku`) is the model of that call. The poll runs on the account of `sbd`'s own environment and `config.env`, because only an account with the claude.ai Slack connector can read Slack. See [Slack threads](cli.md#slack-threads).
 
 `removalDelaySeconds` (default 5, from 0 to 86400) sets how long the removal job waits after a delete from the app or `sb rm --done` before it starts a session, which is how long the Removing row offers Undo. 0 starts each session at once and turns Undo off. `sbd` logs a value that isn't a whole number from 0 to 86400 (1 d), and keeps the default. Retry starts a failed delete again with no wait.
+
+`removeDoneAfterDays` (default 0, from 0 to 365) makes `sbd` remove each work session that has been Done for that many days. 0 turns it off, so a Done session stays until you remove it. `sbd` logs a value that isn't a whole number from 0 to 365, and keeps the default, so it removes nothing. The age counts from the moment the session last entered Done, so a session that leaves Done, such as one marked not done, starts over when it is Done again. `sbd` keeps that moment with the session, so a restart doesn't change it. A session that was already Done when you installed this version counts from the first start of the new `sbd`. A Done session whose folder count fails moves out of Done for a while, and that starts its age over too. `sbd` sweeps once an hour, and right after the setting changes. A sweep runs the checks of `sb rm --done --worktree` on each session past the age and hands the ones that pass to the removal job, so each goes with its worktree when sbd made the worktree, and with its local branch when its PR merged. The remote branch stays. The sweep skips a session whose worktree has uncommitted files, files that git status skips, or commits on no remote branch (unless its PR merged), a session with an open to-do, a session whose turn runs or that has a message on its way, a session on a remote host, and a session that is starting, merging, or being deleted. It never forces a removal. The Removing row's Undo works for these deletes too, and a session that you bring back with Undo stays until it leaves Done and has been Done for the age again. When the removal job reaches a session that the sweep queued and finds that it left Done or that its turn runs, it keeps the session and logs why, unless an earlier run already moved its folder to the trash, in which case the job finishes the delete. A session that fails any other check in the job comes back to the Inbox as "Delete failed" with Retry and Keep, as it does for the trash icon. `sb auto-remove` prints the setting and the last sweep, with each session that it skipped and why, and `sbd` logs each skip once until its reason changes. `sb auto-remove 7`, `sb auto-remove off`, and Settings ▸ General change the setting without a restart. A change refuses to run inside Claude Code.
 
 `conversationHintTokens` (default 120000, from 0 to 10,000,000) sets the context size in tokens at which a Manager conversation suggests ending it. 0 turns that suggestion off. `sbd` logs a value that isn't a whole number from 0 to 10,000,000, and keeps the default.
 

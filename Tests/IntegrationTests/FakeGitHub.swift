@@ -132,11 +132,10 @@ final class FakeGitHub {
   private var eventSubscriptions: [EventSubscription] = []
   /// The answer to the next request to an event-subscriptions path.
   private var failingEventRequest: Reply?
-  /// Guards `streams` and `keepAlives`, and serializes every write to a stream so that two writers' chunks never
+  /// Guards `streams` and serializes every write to a stream so that two writers' chunks never
   /// interleave. A holder of `lock` may take `streamLock`. A holder of `streamLock` never takes `lock`.
   private let streamLock = NSLock()
   private var streams: [EventStream] = []
-  private var keepAlives = true
 
   /// An issue that the issues query reads.
   struct FakeIssue {
@@ -285,6 +284,11 @@ final class FakeGitHub {
       if prs[id]!["isInMergeQueue"] == nil { prs[id]!["isInMergeQueue"] = false }
       // Nor the review requests, which GitHub answers as an empty list when nobody is asked.
       if prs[id]!["reviewRequests"] == nil { prs[id]!["reviewRequests"] = ["totalCount": 0, "nodes": []] }
+      // Nor the head branch's owner. Each recorded PR's head branch is in its base repo.
+      if prs[id]!["headRepositoryOwner"] == nil {
+        let repo = prs[id]!["repository"]?["nameWithOwner"]?.string ?? ""
+        prs[id]!["headRepositoryOwner"] = ["login": .string(GitHub.ownerAndName(repo).owner)]
+      }
       // Nor do they hold the fields that the merge details query reads.
       for (key, value) in [
         "additions": 12, "deletions": 3, "changedFiles": 2, "reviewThreads": ["totalCount": 0, "nodes": []],
@@ -1041,6 +1045,34 @@ final class FakeGitHub {
           }
           i += 1
         }
+      case "Stack":
+        kind = "stack"
+        let aliases = query.matches(
+          of: #/q(\d+): repository\(owner: \$o\d+, name: \$n\d+\) \{ pullRequests\((headRefName|baseRefName)/#)
+        for match in aliases {
+          let i = String(match.1)
+          let owner = variables["o\(i)"]?.string ?? ""
+          let repo = "\(owner)/\(variables["n\(i)"]?.string ?? "")"
+          let branch = variables["b\(i)"]?.string ?? ""
+          let up = match.2 == "headRefName"
+          ids.append("\(up ? "up" : "down") \(repo):\(branch)")
+          let found = prs.values.filter {
+            Dependencies.sameRepo($0["repository"]?["nameWithOwner"]?.string ?? "", repo)
+              && $0[up ? "headRefName" : "baseRefName"]?.string == branch
+          }
+          .sorted { ($0["number"]?.int ?? 0) > ($1["number"]?.int ?? 0) }
+          .prefix(up ? 5 : 10)
+          .map { pr -> JSON in
+            [
+              "number": pr["number"] ?? .null, "title": pr["title"] ?? "", "url": pr["url"] ?? "",
+              "state": pr["state"] ?? "OPEN", "isDraft": pr["isDraft"] ?? false, "createdAt": pr["createdAt"] ?? "",
+              "mergedAt": pr["mergedAt"] ?? .null, "closedAt": pr["closedAt"] ?? .null,
+              "headRefName": pr["headRefName"] ?? "", "baseRefName": pr["baseRefName"] ?? "",
+              "headRepositoryOwner": pr["headRepositoryOwner"] ?? ["login": .string(owner)],
+            ]
+          }
+          data["q\(i)"] = ["pullRequests": ["nodes": .array(Array(found))]]
+        }
       default:
         kind = "unknown"
         errors.append(["message": .string("FakeGitHub has no answer for operation \(operation ?? "(unnamed)")")])
@@ -1224,11 +1256,6 @@ final class FakeGitHub {
         endStreams(where: matches, outcome: outcome, reason: nil)
       }
     }
-  }
-
-  /// Stops the keep-alive comments, so an open stream sends no bytes until an event.
-  func stopKeepAlives() {
-    streamLock.withLock { keepAlives = false }
   }
 
   /// Deletes PR `number`'s subscriptions, as their 24 hours running out does. Their open streams get
@@ -1417,7 +1444,7 @@ final class FakeGitHub {
   private func keepStreamsAlive() {
     streamLock.withLock {
       pruneStreams()
-      if keepAlives { writeStreams(FakeGitHub.chunk(": keep-alive\n\n")) { _ in true } }
+      writeStreams(FakeGitHub.chunk(": keep-alive\n\n")) { _ in true }
     }
   }
 }

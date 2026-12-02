@@ -41,8 +41,6 @@ final class FakeProvider: PRChangeProvider {
 
   func setInterest(_ prs: [PRRef]) { interests.append(prs) }
 
-  func stop() {}
-
   func recheck() { rechecks += 1 }
 
   var status: ProviderStatus { ProviderStatus(availability: availability, counts: counts) }

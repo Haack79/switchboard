@@ -19,15 +19,12 @@ enum Spacing {
   static let small: CGFloat = 8
   static let medium: CGFloat = 12
   static let large: CGFloat = 16
-  static let xLarge: CGFloat = 24
 }
 
 /// The app's corner radii, in points.
 enum Radius {
   /// A field, a code block, or another small inset box.
   static let small: CGFloat = 6
-  /// A card.
-  static let card: CGFloat = 10
 }
 
 /// How large a `pill` badge draws.

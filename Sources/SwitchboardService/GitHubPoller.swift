@@ -76,6 +76,10 @@ final class GitHubPoller {
   var mergeDetails: [String: (head: String, read: Int64, details: MergeDetails)] = [:]
   /// When the last issues poll started, in ms.
   var issuesReadAt: Int64?
+  /// The stack of each session PR, by node id. `Service.summary` reads it off `queue`, so a lock guards it.
+  let stacks = OSAllocatedUnfairLock(initialState: [String: CachedStack]())
+  /// How long a PR's stack lasts before a poll walks it again, in ms.
+  var stackRefreshMs: Int64 = 600_000
 
   /// A PR that the poller read, with its comments from `GitHub.bodyAuthors`.
   struct CachedPR {
@@ -410,6 +414,8 @@ final class GitHubPoller {
     resolveWaits(interest, stats: &stats)
     recordDependencies(sessions, now: now, stats: &stats)
     updatePlans(all: all, now: now, stats: &stats)
+    // The stack is display only, so its reads follow the state updates and never delay them.
+    let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
     recordedDepot = recordedDepot.filter { kept.contains($0.key) }
@@ -424,6 +430,7 @@ final class GitHubPoller {
     if let issuesError { result["issuesError"] = .string(issuesError) }
     if let codeOwnersError { result["codeOwnersError"] = .string(codeOwnersError) }
     if let mergeDetailsError { result["mergeDetailsError"] = .string(mergeDetailsError) }
+    if let stacksError { result["stacksError"] = .string(stacksError) }
     if let problem = trunk.problem { result["trunkError"] = .string(problem) }
     let paused = client.pausedUntil
     if paused > nowMs() { result["pausedUntil"] = .number(Double(paused)) }
@@ -950,5 +957,6 @@ extension Service {
   public func startPollers() {
     github?.start()
     usageReader?.start()
+    selfDriving?.start()
   }
 }

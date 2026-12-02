@@ -33,33 +33,33 @@ struct SwitchboardApp: App {
       CommandGroup(after: .newItem) {
         // A sheet blocks the window's buttons but not the menu bar. Without
         // the check, a menu command opens a second sheet over the first.
-        Button("New Session…") { model.openNewSession() }
+        Button("New Session…") { model.track(.newSession) { model.openNewSession() } }
           .shortcut(.newSession)
           .disabled(model.presentingSheet)
         let newSessionGroup = model.newSessionGroup
         Button(newSessionGroup.map { "New Session in \($0.name)…" } ?? "New Session in Group…") {
-          model.openNewSession(group: newSessionGroup?.id)
+          model.track(.newSessionInGroup) { model.openNewSession(group: newSessionGroup?.id) }
         }
         .shortcut(.newSessionInGroup)
         .disabled(model.presentingSheet || newSessionGroup == nil)
-        Button("New Conversation") { model.openManager(new: true) }
+        Button("New Conversation") { model.track(.newConversation) { model.openManager(new: true) } }
           .shortcut(.newConversation)
           .disabled(model.presentingSheet)
-        Button("Import Sessions…") { model.showingImport = true }
+        Button("Import Sessions…") { model.track(.importSessions) { model.showingImport = true } }
           .shortcut(.importSessions)
           .disabled(model.presentingSheet)
-        Button("New Group") { model.startNewGroup() }
+        Button("New Group") { model.track(.newGroup) { model.startNewGroup() } }
           .shortcut(.newGroup)
           .disabled(model.presentingSheet)
-        Button("New Loop…") { model.loopEditor = .new }
+        Button("New Loop…") { model.track(.newLoop) { model.loopEditor = .new } }
           .disabled(model.presentingSheet)
       }
       CommandGroup(after: .sidebar) {
-        ForEach(MainView.allCases, id: \.self) { view in
-          Button("Show \(view.title)") { model.show(view) }
+        ForEach(model.shownMainViews, id: \.self) { view in
+          Button("Show \(view.title)") { model.track(view.activityCommand) { model.show(view) } }
             .shortcut(view.shortcut)
         }
-        Button("Filter Sessions…") { model.showingFilter.toggle() }
+        Button("Filter Sessions…") { model.track(.filterSessions) { model.showingFilter.toggle() } }
           .shortcut(.filterSessions)
           .disabled(model.presentingSheet)
       }
@@ -71,34 +71,34 @@ struct SwitchboardApp: App {
           Button("Forward") { model.goForward() }
             .shortcut(.forward)
             .disabled(!model.canGoForward)
-          Button("Show Recent Places") { model.showingRecentPlaces.toggle() }
+          Button("Show Recent Places") { model.track(.recentPlaces) { model.showingRecentPlaces.toggle() } }
             .shortcut(.showRecentPlaces)
             .disabled(!model.hasRecentPlaces)
         }
         .disabled(model.presentingSheet)
         Divider()
-        Button("Next Needing You") { model.selectNextNeedingYou() }
+        Button("Next Needing You") { model.track(.nextNeedingYou) { model.selectNextNeedingYou() } }
           .shortcut(.nextNeedingYou)
         Group {
-          Button("Next Session") { model.selectAdjacentSession(by: 1) }
+          Button("Next Session") { model.track(.nextSession) { model.selectAdjacentSession(by: 1) } }
             .shortcut(.nextSession)
-          Button("Previous Session") { model.selectAdjacentSession(by: -1) }
+          Button("Previous Session") { model.track(.previousSession) { model.selectAdjacentSession(by: -1) } }
             .shortcut(.previousSession)
         }
         .disabled(model.presentingSheet)
         Divider()
-        Button("Open Manager") { model.openManager() }
+        Button("Open Manager") { model.track(.openManager) { model.openManager() } }
           .shortcut(.openManager)
           .operatorTranscriptAlternate { model.openOperator() }
         Group {
-          Button("Search Sessions…") { model.showingSearch = true }
+          Button("Search Sessions…") { model.track(.searchSessions) { model.showingSearch = true } }
             .shortcut(.searchSessions)
-          Button("Ask Switchboard…") { model.openQuickAsk() }
+          Button("Ask Switchboard…") { model.track(.askSwitchboard) { model.openQuickAsk() } }
             .shortcut(.quickAsk)
           Divider()
-          Button("Move Focus to List") { model.requestListFocus() }
+          Button("Move Focus to List") { model.track(.focusList) { model.requestListFocus() } }
             .shortcut(.focusList)
-          Button("Move Focus to Terminal") { model.focusTerminal() }
+          Button("Move Focus to Terminal") { model.track(.focusTerminal) { model.focusTerminal() } }
             .shortcut(.focusTerminal)
             .disabled(!model.canFocusTerminal)
         }
@@ -111,29 +111,31 @@ struct SwitchboardApp: App {
       }
       CommandMenu("Session") {
         let acknowledgeTarget = model.acknowledgeTarget
-        Button("Message Claude") { model.revealMessageField() }
+        Button("Message Claude") { model.track(.messageClaude) { model.revealMessageField() } }
           .shortcut(.messageClaude)
           .disabled(model.presentingSheet || model.messageFieldTarget == nil)
         Divider()
         // The items act on `selection`, which the detail pane does not show during a multi-selection.
         Group {
-          Button("Stop Claude") { model.selection.map(model.stop) }
+          Button("Stop Claude") { model.track(.stop) { _ = model.selection.map(model.stop) } }
             .shortcut(.stopClaude)
             .disabled(model.selected?.live != true)
-          Button("Resume Claude") { model.selection.map(model.resume) }
+          Button("Resume Claude") { model.track(.resume) { _ = model.selection.map(model.resume) } }
             .shortcut(.resumeClaude)
             .disabled(model.selected == nil || model.selected?.live == true || model.selected?.runsClaude == false)
           Button(model.selected?.shellClosed == true ? "Open Shell" : "Close Shell") {
-            if let s = model.selected { model.setShellOpen(s.id, s.shellClosed == true) }
+            model.track(.toggleShell) { if let s = model.selected { model.setShellOpen(s.id, s.shellClosed == true) } }
           }
           .disabled(model.selected?.hasTerminals != true)
           Button(model.selected?.markedDone == true ? "Mark Not Done" : "Mark Done") {
-            if let s = model.selected { model.setDone(s.id, !s.markedDone) }
+            model.track(.toggleDone) { if let s = model.selected { model.setDone(s.id, !s.markedDone) } }
           }
           .shortcut(.markDone)
           .disabled(model.selected == nil)
           Button(acknowledgeTarget?.acknowledgeTitle ?? "Acknowledge") {
-            if let s = model.acknowledgeTarget { model.acknowledge(s.id, undo: s.acknowledged == true) }
+            model.track(.acknowledge) {
+              if let s = model.acknowledgeTarget { model.acknowledge(s.id, undo: s.acknowledged == true) }
+            }
           }
           .shortcut(.acknowledge)
           .disabled(acknowledgeTarget?.canAcknowledge != true)
@@ -242,7 +244,7 @@ struct MenuBarContent: View {
     } else {
       ForEach(model.needsUser) { s in
         Button(Self.title(name: model.inboxName(s), line: model.inboxLine(s))) {
-          model.selection = s.id
+          model.reveal(s.id)
           show()
         }
       }

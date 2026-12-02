@@ -29,6 +29,24 @@ public enum Manager {
     return servers.isEmpty ? "switchboard only" : "switchboard, " + servers.joined(separator: ", ")
   }
 
+  /// The servers of a list that a conversation can load, in order, without duplicates, empty names, or
+  /// `switchboard`, which every conversation loads already.
+  public static func serverList(_ names: [String]) -> [String] {
+    var seen = Set<String>()
+    return names.filter { !$0.isEmpty && $0 != "switchboard" && seen.insert($0).inserted }
+  }
+
+  /// The servers that a value of config.json's `manager.mcp` or of the `manager` request's `mcp` names, as
+  /// `serverList` cleans them. It returns nil for `ManagerSettings.allServers`, which means the full setup. It
+  /// throws when the value is neither a list of names nor that word.
+  public static func servers(from value: JSON) throws -> [String]? {
+    if value.string == ManagerSettings.allServers { return nil }
+    guard let names = value.strings else {
+      throw APIError("mcp is a list of MCP server names, or \(ManagerSettings.allServers)")
+    }
+    return serverList(names)
+  }
+
   /// The fixed name of the operator, which no prompt renames.
   public static let operatorName = "Operator"
 

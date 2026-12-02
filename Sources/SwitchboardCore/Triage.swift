@@ -93,10 +93,13 @@ public struct TriageOption: Codable, Equatable, Sendable {
   public var wait: WaitRequest?
   /// The hint in a `reply` option's empty text field.
   public var placeholder: String?
+  /// What sbd's facts say against the option, such as "#12: review required" for an option that merges #12.
+  /// An option with a caution is never the item's main option.
+  public var caution: String?
 
   public init(
     label: String, detail: String? = nil, action: TriageAction = .send, message: String? = nil,
-    recommended: Bool = false, wait: WaitRequest? = nil, placeholder: String? = nil
+    recommended: Bool = false, wait: WaitRequest? = nil, placeholder: String? = nil, caution: String? = nil
   ) {
     self.label = label
     self.detail = detail
@@ -105,6 +108,7 @@ public struct TriageOption: Codable, Equatable, Sendable {
     self.recommended = recommended
     self.wait = wait
     self.placeholder = placeholder
+    self.caution = caution
   }
 
   /// What a click on the option does, in one line, which a button shows
@@ -141,6 +145,7 @@ public struct TriageOption: Codable, Equatable, Sendable {
     recommended = try c.decodeIfPresent(Bool.self, forKey: .recommended) ?? false
     wait = try c.decodeIfPresent(WaitRequest.self, forKey: .wait)
     placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder)
+    caution = try c.decodeIfPresent(String.self, forKey: .caution)
   }
 }
 
@@ -331,9 +336,10 @@ public struct TriageItem: Codable, Equatable, Sendable {
   }
 
   /// The option that the card's main button runs: the recommended one, or
-  /// the only one.
+  /// the only one. An option with a caution is never the main one.
   public var primary: TriageOption? {
-    options.first(where: \.recommended) ?? (options.count == 1 ? options.first : nil)
+    let main = options.first(where: \.recommended) ?? (options.count == 1 ? options.first : nil)
+    return main?.caution == nil ? main : nil
   }
 
   /// The index of the main option. An option written twice is one main option.
@@ -600,6 +606,11 @@ public enum Triage {
   /// The start of the callout title that `addReplyAsk` puts on a rule item.
   static let replyAskPrefix = "The session asked: "
 
+  /// The callout that `addReplyAsk` put on `item`, or nil.
+  static func replyAskCallout(_ item: TriageItem) -> Callout? {
+    item.callouts.first { $0.kind == .decision && $0.title.hasPrefix(replyAskPrefix) }
+  }
+
   /// A reply of at most this many characters, after trimming, shows whole. A Details pane at 1024 pt shows about
   /// that much without scrolling.
   public static let wholeReplyCharacters = 1_200
@@ -619,9 +630,7 @@ public enum Triage {
     case .session: whole = .collapsed
     case .summary, .fallback: whole = .replacesSummary
     case .rule:
-      guard item.callouts.contains(where: { $0.kind == .decision && $0.title.hasPrefix(replyAskPrefix) }) else {
-        return .none
-      }
+      guard replyAskCallout(item) != nil else { return .none }
       whole = .expanded
     }
     guard let first = reply.firstIndex(where: { !$0.isWhitespace }),
@@ -768,8 +777,11 @@ public enum Triage {
 
   /// Yes and No `send` options for an offer that a yes or no answers, or none.
   static func yesNo(_ offer: String) -> [TriageOption] {
-    OfferText.isYesNo(offer) ? ["Yes", "No"].map { TriageOption(label: $0, action: .send, message: $0) } : []
+    OfferText.isYesNo(offer) ? offerAnswers.map { TriageOption(label: $0, action: .send, message: $0) } : []
   }
+
+  /// The messages of the buttons that answer an offer.
+  static let offerAnswers = ["Yes", "No"]
 
   /// The reply's closing section as the summary. An offer's title starts
   /// with its verb, and an offer that a yes or no answers gets Yes and No.

@@ -51,6 +51,7 @@ sb rm <session> --worktree   # also deletes its worktree
 sb rm <session> --worktree --delete-branch  # also deletes its local branch
 sb rm <session> --resolve <id> --resolve <id>  # resolves each open to-do and removes the session
 sb rm --done --worktree       # deletes every Done session that passes the checks, after listing them; skips the rest
+sb auto-remove 7             # sbd deletes each session Done for 7 days, as rm --done --worktree does; off turns it off
 sb rm --keep <session>       # cancels the session's failed delete and keeps the session, as Keep does
 sb cleanup <session>         # removes a merged PR's worktree and local branch; the session stays in Done
 sb merge <session|#N|MR URL> # merges or enqueues a Ready to merge session's pull request, or merges a GitLab merge request from its URL, then resumes the session. A project with a merge train is refused. An MR URL does not merge a GitHub pull request with the same path and number.
@@ -71,6 +72,7 @@ sb repo                      # the repositories that the New Session sheet offer
 sb repo add <path>           # adds the repository that holds the folder; a worktree adds its main checkout
 sb triage                    # what needs you, in the order to go through it
 sb next                      # the first item
+sb audit                     # the sessions whose state, Inbox item, last reply, and Board line disagree
 sb choose <session> 1        # click an option, by number or label
 sb choose <session> 3 --text "Use v2"   # a reply option sends the text
 sb decide <session>          # the item's decisions, with your answers so far
@@ -123,4 +125,4 @@ A headless run obeys the holds, the timeout (30m by default, or the interval whe
 
 In the app, text that `sbd` or Claude wrote links the sessions it names: Manager and chat replies, Inbox cards and their Details, notes, and wait lines. A live session's id shows as the session's name, linked to the session, and a removed session's id shows its name with no link. A Markdown link to a session's URL, such as `[docs-refresh](switchboard://session/sdcs7r)`, shows as its label, and a bare `switchboard://session/…` URL shows as a link. Wait lines parse no other Markdown, but they also draw the `[label](switchboard://session/…)` form as its label, so a pasted Copy Link reads as the session's name. A session wait's line, such as `docs-refresh to reach Done`, links the name to the session that the wait is on. The line keeps the name that the session had when the wait was set. Text inside a button, such as an Inbox row's title or a Board card's line, shows names with no link. A click on a session link selects the session as described above. On macOS 15 and later, resting the pointer on a session link shows a card with the session's name, id, state, and PR. For a link that doesn't resolve, the card shows the written name or id and the reason that the error banner would give. macOS 14 shows no card, and text that names a session by its id has a tooltip with the session's name and id.
 
-Copy Link puts a session's link on the clipboard as plain text, in the form `[name](switchboard://session/<id>)`. It is in the right-click menu of a sidebar row, a Board card, an Inbox item, a conversation, and the session's name in its header, and in the Session menu for the selected session. A newline in the name becomes a space, and a backslash goes before each Markdown character in it, so the label reads as the name where Markdown renders.
+Copy Link puts a session's link on the clipboard as plain text, in the form `[name](switchboard://session/<id>)`. It is in the right-click menu of a sidebar row, a Board card, an Inbox item, and a conversation, and in the Session menu for the selected session. A newline in the name becomes a space, and a backslash goes before each Markdown character in it, so the label reads as the name where Markdown renders.

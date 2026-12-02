@@ -33,6 +33,8 @@ public struct Home: Sendable {
   public var skillLabels: String { "\(path)/skill-labels.json" }
   /// Holds `on` while `sb activity on` is in force.
   public var activityLog: String { "\(path)/activity-log" }
+  /// The secret that sbd hashes message text with for the activity log.
+  public var activityKey: String { "\(path)/activity.key" }
   /// The --mcp-config file that every session gets, which lists the shared MCP servers.
   public var mcpConfig: String { "\(path)/mcp-config.json" }
   /// Where sbd writes each shared MCP server's launcher script.
@@ -94,8 +96,10 @@ public struct Config: Codable, Equatable, Sendable {
   public var codex: String = "codex"
   /// How long a session sits idle after its turn ends before sbd stops claude.
   public var idleStopSeconds: Int = 900
-  /// The most claude processes that may run at once. Further starts queue.
-  public var liveCap = 10
+  /// The most claude processes that may run at once, or nil for no limit. Further starts queue. A missing key means
+  /// 10, and `null` means no limit.
+  public var liveCap: Int? = Config.defaultLiveCap
+  public static let defaultLiveCap = 10
   /// Orgs and repositories whose sessions get a live slot first, highest
   /// first (`LivePriority`).
   public var livePriority: [String] = []
@@ -164,6 +168,9 @@ public struct Config: Codable, Equatable, Sendable {
   /// the session back with nothing stopped.
   public var removalDelaySeconds = 5
   public static let maxRemovalDelaySeconds = 86_400
+  /// How many days a work session stays Done before sbd removes it, or 0 for never. `sb auto-remove` changes it.
+  public var removeDoneAfterDays = 0
+  public static let maxRemoveDoneAfterDays = 365
   /// The context size in tokens at which a Manager conversation's header suggests ending it. 0 turns that hint off.
   public var conversationHintTokens = 120_000
   public static let maxConversationHintTokens = 10_000_000
@@ -200,6 +207,8 @@ public struct Config: Codable, Equatable, Sendable {
   public var recheck = RecheckSettings()
   /// Where the Issues view reads issues from, the team, and the Start presets.
   public var issues = IssueSettings()
+  /// The PostHog self-driving inbox reports that the Self-driving view lists.
+  public var selfDriving = SelfDrivingSettings()
 
   public init() {}
 
@@ -209,12 +218,12 @@ public struct Config: Codable, Equatable, Sendable {
       autoMode, openShell, env
     case testClock, machineLog, hostWaitSeconds, pasteSettleSeconds, stopWaitSeconds, reviewTimeoutSeconds, mcpServers,
       ssh, hosts, repos, repoRoots, branchPrefix, followupsFile,
-      cleanupDeletes, supacode, removalDelaySeconds, conversationHintTokens
+      cleanupDeletes, supacode, removalDelaySeconds, removeDoneAfterDays, conversationHintTokens
     case claudeConfigDirs, codexHomes, github, gitlab, depot, trunk, snapshotEvery, triage, autoContinue, usage, docket,
       slack, planUpdates,
       quickAsk, managerSkills, sessionNames
     case manager
-    case issues, `operator`
+    case issues, `operator`, selfDriving
     case recheck = "recheckSeconds"
     case testTrashOtherVolume
   }
@@ -256,7 +265,7 @@ public struct Config: Codable, Equatable, Sendable {
     codex = try c.decodeIfPresent(String.self, forKey: .codex) ?? d.codex
     idleStopSeconds = try c.decodeIfPresent(Int.self, forKey: .idleStopSeconds) ?? d.idleStopSeconds
     tickSeconds = try c.decodeIfPresent(Double.self, forKey: .tickSeconds) ?? d.tickSeconds
-    liveCap = try c.decodeIfPresent(Int.self, forKey: .liveCap) ?? d.liveCap
+    liveCap = try c.contains(.liveCap) ? c.decodeIfPresent(Int.self, forKey: .liveCap) : d.liveCap
     // A bad entry is skipped. Throwing would make sbd ignore all of config.json.
     let priority = LivePriority.parse(try c.decodeIfPresent(JSON.self, forKey: .livePriority))
     livePriority = priority.entries
@@ -307,6 +316,9 @@ public struct Config: Codable, Equatable, Sendable {
     removalDelaySeconds =
       try Self.decodeBounded(c, .removalDelaySeconds, upTo: Self.maxRemovalDelaySeconds, unit: "seconds")
       ?? d.removalDelaySeconds
+    removeDoneAfterDays =
+      try Self.decodeBounded(c, .removeDoneAfterDays, upTo: Self.maxRemoveDoneAfterDays, unit: "days")
+      ?? d.removeDoneAfterDays
     conversationHintTokens =
       try Self.decodeBounded(c, .conversationHintTokens, upTo: Self.maxConversationHintTokens, unit: "tokens")
       ?? d.conversationHintTokens
@@ -336,6 +348,12 @@ public struct Config: Codable, Equatable, Sendable {
       issues = try c.decodeIfPresent(IssueSettings.self, forKey: .issues) ?? d.issues
     } catch {
       logLine("skipping issues: \(error)")
+    }
+    // A bad field resets the whole section to its defaults, as for `issues`.
+    do {
+      selfDriving = try c.decodeIfPresent(SelfDrivingSettings.self, forKey: .selfDriving) ?? d.selfDriving
+    } catch {
+      logLine("skipping selfDriving: \(error)")
     }
   }
 }

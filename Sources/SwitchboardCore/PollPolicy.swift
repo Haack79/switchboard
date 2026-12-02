@@ -7,11 +7,6 @@ public struct PollRates: Equatable, Sendable {
   public var pendingMs: Int64
   /// The wait otherwise.
   public var idleMs: Int64
-
-  public init(pendingMs: Int64, idleMs: Int64) {
-    self.pendingMs = pendingMs
-    self.idleMs = idleMs
-  }
 }
 
 extension PollRates {
@@ -29,10 +24,6 @@ extension PollRates {
 /// changes that its open waits and queue need.
 public struct PollPolicy: Sendable {
   public var rates: @Sendable (PullRequest?, ChangeSignals) -> PollRates
-
-  public init(rates: @escaping @Sendable (PullRequest?, ChangeSignals) -> PollRates) {
-    self.rates = rates
-  }
 
   /// The same rates for every PR.
   public static func uniform(_ rates: PollRates) -> PollPolicy {

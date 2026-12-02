@@ -1,9 +1,9 @@
 import Foundation
 import SwiftUI
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 private func item(_ options: [TriageOption], multiSelect: Bool = false, ref: String = "") -> TriageItem {
   TriageItem(

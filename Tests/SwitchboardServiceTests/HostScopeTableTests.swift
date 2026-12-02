@@ -73,6 +73,7 @@ enum PlannedScope {
   /// Every op of `handle` and `dispatch` that the plan refuses from a host. `accounts` is here although the plan
   /// names only `account-*`, because it lists this Mac's accounts. The `activity`, `draft`, `issues`, and
   /// `live-next`, and `slash-commands` ops came from main after the plan, and the table denies every op it doesn't name.
+  /// The `selfdriving` ops read a PostHog key from this Mac's Keychain. `selfdriving-run` also starts a cloud task.
   static let refused: [String] = [
     "rm", "cleanup", "rm-done", "send-group", "send-pending", "group-ls", "group-add", "group-rm", "group-move",
     "group-note", "group-describe", "group-link-add", "group-link-rm", "group-account", "group-suggest", "manager",
@@ -93,7 +94,8 @@ enum PlannedScope {
     "account-add",
     "usage", "mcp",
     "hosts",
-    "host-connect", "host-disconnect", "live", "auto-mode", "open-shell", "autocontinue", "snapshots", "poll",
+    "host-connect", "host-disconnect", "live", "auto-mode", "open-shell", "auto-remove", "autocontinue", "snapshots",
+    "poll",
     "sources", "repos",
     "repo-add",
     "clock",
@@ -103,9 +105,11 @@ enum PlannedScope {
     "plan-artifact-apply", "plan-artifact-reject", "plan-artifact-report", "plan-followup", "plan-ls", "plan-get",
     "plan-detach", "plan-auto", "plan-proposals", "plan-reject", "followup-add", "followup-ls", "followup-start",
     "followup-rm", "followup-import", "docket-start", "merge", "review", "ack", "resolved-todos",
-    "dependency-resolved", "activity", "activity-report", "activity-clear", "live-next", "draft-post", "draft-check",
+    "dependency-resolved", "activity", "activity-report", "activity-clear", "activity-record", "live-next",
+    "draft-post", "draft-check",
     "issues", "issues-refresh", "issues-start", "issues-clone", "issues-source-add", "issues-source-rm",
     "issues-settings", "issues-dismiss", "link-open", "wait-check",
+    "selfdriving", "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-settings",
   ]
 
   /// The ops that `handleHostRequest` sends on their own path before the table: `hook` to `handleHostHook`, and

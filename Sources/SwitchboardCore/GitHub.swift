@@ -122,6 +122,20 @@ public enum PRKey: Hashable, Sendable {
   }
 }
 
+/// One read of a stack walk in `repo` (owner/name).
+public enum StackRead: Hashable, Sendable {
+  /// The PRs whose head is `branch`.
+  case up(repo: String, branch: String)
+  /// The PRs whose base is `branch`.
+  case down(repo: String, branch: String)
+
+  public var repo: String {
+    switch self {
+    case .up(let repo, _), .down(let repo, _): repo
+    }
+  }
+}
+
 /// The GraphQL queries and the pure parts of the GitHub poller. Phase 0 test
 /// 6 measured the query: a chunk of 20 PRs costs 1 point and answers in
 /// about 3 s, and 100 PRs in one request pass GitHub's 10 s limit.

@@ -8,12 +8,6 @@ public struct SSEEvent: Equatable, Sendable {
   public var event: String?
   /// The data lines, joined with a line feed.
   public var data: String
-
-  public init(id: String? = nil, event: String? = nil, data: String) {
-    self.id = id
-    self.event = event
-    self.data = data
-  }
 }
 
 /// Parses a `text/event-stream` body that arrives in chunks split anywhere, such as inside a line, between a CR and

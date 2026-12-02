@@ -36,6 +36,16 @@ private func changesRequestedPR(_ logins: [String] = ["alex"]) -> PullRequest {
     checks: "SUCCESS", reviewDecisionRead: true)
 }
 
+/// A PR on which `logins` requested changes and that asks `requests` for a review.
+private func rerequestedPR(_ logins: [String] = ["alex"], requests: [String]? = ["alex"]) -> PullRequest {
+  pr(changesRequestedPR(logins)) { $0.reviewRequests = requests }
+}
+
+/// Approvals by `count` reviewers whose logins differ from every other test login.
+private func approvals(_ count: Int) -> [Review] {
+  (0..<count).map { sampleVerdict("approver\($0)", "APPROVED") }
+}
+
 /// A PR in Trunk's queue in `queue`, as `trunk merge status` reads it when `label` and `text` are set.
 private func trunkPR(_ queue: TrunkQueueState, label: String? = nil, text: String? = nil) -> PullRequest {
   pr(approvedPR(queue: queue)) {
@@ -217,6 +227,27 @@ extension BoardColumnTests {
       #expect(try place(.waiting, pr: pr(approvedPR()) { $0.inMergeQueue = true }).column == .merging)
     }
 
+    /// Trunk adds a submitted PR to its queue only once GitHub's rules pass. A
+    /// submitted PR that still needs a review therefore waits on its reviewers.
+    @Test func trunkSubmittedPRThatAwaitsAReviewIsInReview() throws {
+      let p = try place(.waiting, pr: pr(awaitingReviewPR()) { $0.queue = .submitted })
+
+      #expect(p.column == .inReview)
+      #expect(p.line == "waits on alice")
+    }
+
+    @Test func trunkSubmittedPRWithAChangeRequestIsWaiting() throws {
+      let p = try place(.waiting, pr: pr(changesRequestedPR()) { $0.queue = .submitted })
+
+      #expect(p.column == .waiting)
+      #expect(p.line == "changes requested by alex")
+    }
+
+    /// Without GitHub's review decision, sbd can't tell that a review holds the PR.
+    @Test func trunkSubmittedPRWhoseReviewDecisionIsUnreadIsMerging() throws {
+      #expect(try place(.waiting, pr: samplePR(checks: "SUCCESS", queue: .submitted)).column == .merging)
+    }
+
     @Test(arguments: [TrunkQueueState.merged, .removed, .unknown])
     func prThatTrunkDoesNotHoldIsNotMerging(_ queue: TrunkQueueState) throws {
       #expect(try place(.waiting, pr: approvedPR(queue: queue)).column == .approved)
@@ -394,6 +425,65 @@ extension BoardColumnTests {
     ])
     func prThatGitHubDoesNotAskToReviewOrThatCannotBeReviewedIsWaiting(_ label: String, _ pr: PullRequest) throws {
       #expect(try place(.waiting, pr: pr).column == .waiting)
+    }
+
+    @Test(
+      arguments: idleStates,
+      [
+        ("the requester", rerequestedPR()),
+        ("the requester and a team", rerequestedPR(requests: ["team-managed-warehouse", "alex"])),
+        ("the requester in another case", rerequestedPR(requests: ["Alex"])),
+        ("both requesters", rerequestedPR(["alex", "bob"], requests: ["bob", "alex"])),
+        (
+          "the head requester, beside a request on an older commit",
+          pr(rerequestedPR()) { $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "head0")) }
+        ),
+        ("the requester, with no review decision", pr(rerequestedPR()) { $0.reviewDecision = nil }),
+        ("the requester, with an approving decision", pr(rerequestedPR()) { $0.reviewDecision = .approved }),
+        (
+          "the requester, beside approvals one short of a full page",
+          pr(rerequestedPR()) { $0.verdicts += approvals(GitHub.verdictsRead - 2) }
+        ),
+      ] as [(String, PullRequest)])
+    func changeRequestWhoseRequestersAreAskedAgainIsInReview(_ state: AttentionState, _ c: (String, PullRequest)) throws
+    {
+      #expect(try place(state, pr: c.1).column == .inReview, "\(c.0)")
+    }
+
+    @Test(arguments: [
+      ("nobody asked", rerequestedPR(requests: [])),
+      ("only a team asked", rerequestedPR(requests: ["team-managed-warehouse"])),
+      ("someone else asked", rerequestedPR(requests: ["alice"])),
+      ("one of two requesters asked", rerequestedPR(["alex", "bob"], requests: ["alex"])),
+      (
+        "only the requester on an older commit asked",
+        pr(rerequestedPR(requests: ["bob"])) {
+          $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "head0"))
+        }
+      ),
+      ("the review requests not read", rerequestedPR(requests: nil)),
+      (
+        "a full page of verdicts, which can leave out a requester",
+        pr(rerequestedPR()) { $0.verdicts += approvals(GitHub.verdictsRead - 1) }
+      ),
+      ("asked again, but checks failed", pr(rerequestedPR()) { $0.checks = "FAILURE" }),
+      ("asked again, but conflicts with its base", pr(rerequestedPR()) { $0.mergeable = .conflicting }),
+      ("asked again, but a draft", pr(rerequestedPR()) { $0.draft = true }),
+      (
+        "a decision that requests changes no verdict names",
+        pr(rerequestedPR()) { $0.verdicts = [] }
+      ),
+    ])
+    func changeRequestThatIsNotAskedAgainOrCannotBeReviewedIsWaiting(_ label: String, _ pr: PullRequest) throws {
+      #expect(try place(.waiting, pr: pr).column == .waiting)
+    }
+
+    @Test func workingSessionWithARerequestedPRIsInProgress() throws {
+      #expect(try place(.working, pr: rerequestedPR()).column == .inProgress)
+    }
+
+    @Test func rerequestedLineNamesTheRequester() throws {
+      #expect(try place(.waiting, pr: rerequestedPR()).line == "waits on alex")
     }
 
     /// Kanban decision 6: someone was asked to read it.
@@ -825,6 +915,18 @@ extension BoardColumnTests {
       #expect(note == BoardMove(from: .merging, reason: "left the merge queue", at: 20))
     }
 
+    @Test func trunkSubmittedPRThatLosesItsApprovalNotesTheDismissal() throws {
+      let dismissed = pr(approvedPR(queue: .submitted)) {
+        $0.reviewDecision = .reviewRequired
+        $0.verdicts = []
+        $0.reviewRequests = ["alice"]
+      }
+
+      let note = try back(after: [(10, approvedPR(queue: .submitted)), (20, dismissed)])
+
+      #expect(note == BoardMove(from: .merging, reason: "approval dismissed", at: 20))
+    }
+
     @Test func newHeadCommitThatRestartsChecksIsNewCommits() throws {
       let note = try back(after: [
         (10, approvedPR(headSha: "head1")), (20, approvedPR(headSha: "head2", checks: "PENDING")),
@@ -908,6 +1010,10 @@ extension BoardColumnTests {
         ("Trunk merged it before GitHub shows the merge", [(10, trunkPR(.testing)), (20, trunkPR(.merged))]),
         ("Trunk's state became unreadable", [(10, trunkPR(.testing)), (20, trunkPR(.unknown))]),
         (
+          "Trunk's state became unreadable after a push",
+          [(10, trunkPR(.testing)), (20, pr(trunkPR(.unknown)) { $0.headSha = "head2" })]
+        ),
+        (
           "the poll did not read GitHub's queue",
           [(10, pr(approvedPR()) { $0.inMergeQueue = true }), (20, pr(approvedPR()) { $0.inMergeQueue = nil })]
         ),
@@ -952,6 +1058,17 @@ extension BoardColumnTests {
 
     @Test func noteClearsWhenThePRReachesTheColumnItLeft() throws {
       #expect(try back(after: leftApproved + [(30, approvedPR(headSha: "head2"))]) == nil)
+    }
+
+    /// alex requested changes at t=20. The author asked alex again at t=30.
+    @Test func changeRequestNoteClearsWhenTheAuthorAsksTheRequesterAgain() throws {
+      let events = try prEvents([(10, awaitingReviewPR()), (20, rerequestedPR(requests: [])), (30, rerequestedPR())])
+
+      let placement = place(.waiting, events: events)
+
+      #expect(placement.column == .inReview)
+      #expect(placement.since == 30)
+      #expect(placement.back == nil)
     }
 
     @Test func noteClearsWhenThePRPassesTheColumnItLeft() throws {
@@ -1309,6 +1426,343 @@ extension BoardColumnTests {
     ])
     func aPRColumnStillWins(_ label: String, _ pr: PullRequest, _ column: BoardColumn) throws {
       #expect(try pausedPlace(pauseOf(), pr: pr).column == column, "\(label)")
+    }
+  }
+}
+
+// MARK: Stale change requests
+
+/// An open PR whose checks passed and whose last verdicts are `verdicts`, under GitHub's `decision`.
+private func reviewedPR(
+  _ verdicts: [Review], decision: ReviewDecision? = .changesRequested, requests: [String]? = [],
+  owners: [String]? = nil
+) -> PullRequest {
+  pr(
+    samplePR(
+      reviewDecision: decision, verdicts: verdicts, checks: "SUCCESS", reviewRequests: requests,
+      reviewDecisionRead: true)
+  ) { $0.codeOwnerRequests = owners }
+}
+
+/// A PR shape for the hold parity check. `holders` is who the spec says holds the PR: nil when no
+/// change request holds it, which leaves each of these PRs In review, an empty list when GitHub's decision
+/// requests changes that no verdict names, and otherwise the sorted logins whose request is on the head.
+struct ChangeRequestHoldCase: Sendable, CustomTestStringConvertible {
+  let name: String
+  let pr: PullRequest
+  let holders: [String]?
+
+  var testDescription: String { name }
+}
+
+/// Every commit form a verdict can carry, crossed with bot and person and with each review decision that a
+/// change request can sit under.
+private let changeRequestHoldCases: [ChangeRequestHoldCase] = {
+  let commits: [(String, String?, Bool)] = [
+    ("no commit", nil, true), ("the head commit", samplePRHead, true), ("an older commit", "older", false),
+    ("an empty commit", "", false),
+  ]
+  let decisions: [(String, ReviewDecision?)] = [
+    ("CHANGES_REQUESTED", .changesRequested), ("REVIEW_REQUIRED", .reviewRequired), ("no decision", nil),
+  ]
+  var cases: [ChangeRequestHoldCase] = []
+  for (commitName, commit, onHead) in commits {
+    for bot in [nil, true] as [Bool?] {
+      for (decisionName, decision) in decisions {
+        cases.append(
+          ChangeRequestHoldCase(
+            name: "\(bot == true ? "a bot" : "a person") on \(commitName) under \(decisionName)",
+            pr: reviewedPR(
+              [sampleVerdict("bob", "CHANGES_REQUESTED", on: commit, bot: bot)], decision: decision, requests: ["alice"]
+            ),
+            holders: onHead ? ["bob"] : nil))
+      }
+    }
+  }
+  cases += [
+    ChangeRequestHoldCase(
+      name: "a head request and a stale one",
+      pr: reviewedPR([
+        sampleVerdict("zoe", "CHANGES_REQUESTED", on: "older"),
+        sampleVerdict("alex", "CHANGES_REQUESTED", on: samplePRHead),
+      ]),
+      holders: ["alex"]),
+    ChangeRequestHoldCase(
+      name: "two head requests come out sorted",
+      pr: reviewedPR([
+        sampleVerdict("zoe", "CHANGES_REQUESTED", on: samplePRHead),
+        sampleVerdict("alex", "CHANGES_REQUESTED", on: nil),
+      ]),
+      holders: ["alex", "zoe"]),
+    ChangeRequestHoldCase(
+      name: "two stale requests",
+      pr: reviewedPR([
+        sampleVerdict("zoe", "CHANGES_REQUESTED", on: "older"),
+        sampleVerdict("alex", "CHANGES_REQUESTED", on: "older2"),
+      ]),
+      holders: nil),
+    ChangeRequestHoldCase(
+      name: "a stale request and an approval on the head",
+      pr: reviewedPR([
+        sampleVerdict("bob", "CHANGES_REQUESTED", on: "older"),
+        Review(author: "alice", state: "APPROVED", commit: samplePRHead),
+      ]),
+      holders: nil),
+    ChangeRequestHoldCase(
+      name: "no verdict under CHANGES_REQUESTED", pr: reviewedPR([], decision: .changesRequested), holders: []),
+    ChangeRequestHoldCase(
+      name: "no verdict under REVIEW_REQUIRED", pr: reviewedPR([], decision: .reviewRequired), holders: nil),
+  ]
+  return cases
+}()
+
+extension BoardColumnTests {
+  /// A change request on an older commit than the head does not hold the PR, as `Attention.openPR` decides.
+  @Suite struct StaleChangeRequests {
+    @Test(arguments: idleStates)
+    func aStaleRequestIsInReviewInEveryIdleState(_ state: AttentionState) throws {
+      let p = try place(
+        state, pr: reviewedPR([sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")], requests: ["alice"]))
+
+      #expect(p.column == .inReview, "\(p)")
+    }
+
+    /// A stale request keeps the PR out of Approved, even under GitHub's approval.
+    @Test func aStaleRequestKeepsAnApprovedPROutOfApproved() throws {
+      let withStale = pr(approvedPR()) { $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")) }
+
+      let p = try place(.waiting, pr: withStale)
+
+      #expect(p.column == .inReview && p.line == "waits on @bob" && p.holder == nil, "\(p)")
+    }
+
+    /// A branch that requires no review still waits on a person whose change request is on an older commit.
+    @Test func aStalePersonOnABranchThatRequiresNoReviewIsInReviewWaitingOnThem() throws {
+      let p = try place(
+        .waiting, pr: reviewedPR([sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")], decision: nil, requests: []))
+
+      #expect(p.column == .inReview && p.line == "waits on @bob", "\(p)")
+    }
+
+    /// Nobody can ask a bot to review again, so nothing waits on a review, and the card names no change request.
+    @Test func aStaleBotAloneOnABranchThatRequiresNoReviewIsNotInReview() throws {
+      let p = try place(
+        .waiting,
+        pr: reviewedPR(
+          [sampleVerdict("codex", "CHANGES_REQUESTED", on: "older", bot: true)], decision: nil, requests: []))
+
+      #expect(p.column == .waiting && p.line == nil && p.holder == nil, "\(p)")
+    }
+
+    @Test func aStaleRequestStillLeavesReviewUnsatisfied() {
+      let withStale = pr(approvedPR()) { $0.verdicts.append(sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")) }
+
+      #expect(!withStale.reviewSatisfied)
+    }
+  }
+}
+
+// MARK: Stale requesters as reviewers
+
+extension BoardColumnTests {
+  @Suite struct StaleRequestersAsReviewers {
+    private func inReview(_ pr: PullRequest) throws -> BoardPlacement {
+      let p = try place(.waiting, pr: pr)
+      try #require(p.column == .inReview, "\(p)")
+      return p
+    }
+
+    /// PostHog/posthog#141718 with a person in place of the bot.
+    @Test func aStalePersonComesAfterTheCodeOwnerTeam() throws {
+      let pr = reviewedPR(
+        [sampleVerdict("alice", "CHANGES_REQUESTED", on: "older")], decision: .reviewRequired,
+        requests: ["team-feature-flags"],
+        owners: ["@PostHog/team-feature-flags"])
+
+      let p = try inReview(pr)
+
+      #expect(p.reviewers == ["@PostHog/team-feature-flags", "@alice"])
+      #expect(p.line == "waits on @PostHog/team-feature-flags and @alice")
+    }
+
+    @Test func staleRequestersComeAfterTheCodeOwnersAndTheReviewRequests() throws {
+      let pr = reviewedPR(
+        [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")], decision: .reviewRequired, requests: ["carol"],
+        owners: ["@dave"])
+
+      #expect(try inReview(pr).reviewers == ["@dave", "carol", "@bob"])
+    }
+
+    @Test func twoStaleRequestersComeOutSorted() throws {
+      let pr = reviewedPR(
+        [
+          sampleVerdict("zoe", "CHANGES_REQUESTED", on: "older"),
+          sampleVerdict("alice", "CHANGES_REQUESTED", on: "older"),
+        ], decision: .reviewRequired)
+
+      #expect(try inReview(pr).reviewers == ["@alice", "@zoe"])
+    }
+
+    /// GitHub drops a reviewer from the review requests once they review, so the stale requester may be the
+    /// only name the card has.
+    @Test func aStaleRequesterIsNamedWhenNobodyElseIsAsked() throws {
+      let pr = reviewedPR(
+        [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")], decision: .reviewRequired, requests: [])
+
+      let p = try inReview(pr)
+
+      #expect(p.line == "waits on @bob", "\(p)")
+    }
+
+    /// A re-request adds the reviewer back to the review requests or the code owner requests.
+    @Test(
+      arguments: [
+        ("a review request", ["bob"], nil),
+        ("a review request in another case", ["Bob"], nil),
+        ("a code owner request", [], ["@bob"]),
+        ("both", ["bob"], ["@bob"]),
+      ] as [(String, [String], [String]?)])
+    func aReRequestedStaleRequesterIsNamedOnce(_ label: String, _ requests: [String], _ owners: [String]?) throws {
+      let pr = reviewedPR(
+        [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")], decision: .reviewRequired, requests: requests,
+        owners: owners)
+
+      let found = try inReview(pr).reviewers ?? []
+
+      #expect(found.filter { bare($0).lowercased() == "bob" }.count == 1, "\(label): \(found)")
+    }
+
+    /// Nobody can ask a bot to review again.
+    @Test func aStaleBotIsNotAReviewer() throws {
+      let pr = reviewedPR(
+        [sampleVerdict("posthog-security-review-bot", "CHANGES_REQUESTED", on: "older", bot: true)],
+        decision: .reviewRequired,
+        requests: ["team-feature-flags"], owners: ["@PostHog/team-feature-flags"])
+
+      let p = try inReview(pr)
+
+      #expect(p.reviewers == ["@PostHog/team-feature-flags"])
+      #expect(p.line == "waits on @PostHog/team-feature-flags")
+    }
+
+    @Test func aStaleBotIsLeftOutBesideAStalePerson() throws {
+      let pr = reviewedPR(
+        [
+          sampleVerdict("alice", "CHANGES_REQUESTED", on: "older"),
+          sampleVerdict("chatgpt-codex-connector", "CHANGES_REQUESTED", on: "older", bot: true),
+        ],
+        decision: .reviewRequired)
+
+      #expect(try inReview(pr).reviewers == ["@alice"])
+    }
+
+    @Test func aStaleBotAloneLeavesTheCardWaitingOnAReview() throws {
+      let pr = reviewedPR(
+        [sampleVerdict("chatgpt-codex-connector", "CHANGES_REQUESTED", on: "older", bot: true)],
+        decision: .reviewRequired, requests: [])
+
+      #expect(try inReview(pr).line == "waits on a review")
+    }
+
+    /// A requester whose last verdict is on the head holds the PR in Waiting, so only stale ones are named.
+    @Test func anApproverIsNotAStaleRequester() throws {
+      let pr = reviewedPR(
+        [
+          sampleVerdict("bob", "CHANGES_REQUESTED", on: "older"),
+          Review(author: "alice", state: "APPROVED", commit: "older"),
+        ],
+        decision: .reviewRequired)
+
+      #expect(try inReview(pr).reviewers == ["@bob"])
+    }
+  }
+}
+
+// MARK: Moving back with stale requests
+
+extension BoardColumnTests {
+  @Suite struct MovingBackWithStaleRequests {
+    /// The head stays the same, so the note does not read "new commits".
+    @Test func aChangeRequestNoteNamesOnlyTheHeadRequester() throws {
+      let requested = pr(awaitingReviewPR()) {
+        $0.reviewDecision = .changesRequested
+        $0.verdicts = [
+          sampleVerdict("bob", "CHANGES_REQUESTED", on: "older"),
+          sampleVerdict("alex", "CHANGES_REQUESTED", on: samplePRHead),
+        ]
+      }
+
+      let note = try back(after: [(10, awaitingReviewPR()), (20, requested)])
+
+      #expect(note == BoardMove(from: .inReview, reason: "changes requested by alex", at: 20))
+    }
+
+    /// The stale request does not hold the PR, so the dismissed approval is why it left Approved.
+    @Test func aStaleRequestIsNotTheReasonAnApprovedPRLeft() throws {
+      let dismissed = pr(approvedPR()) {
+        $0.reviewDecision = .reviewRequired
+        $0.verdicts = [sampleVerdict("bob", "CHANGES_REQUESTED", on: "older")]
+        $0.reviewRequests = []
+      }
+
+      let note = try back(after: [(10, approvedPR()), (20, dismissed)])
+
+      #expect(note == BoardMove(from: .approved, reason: "approval dismissed", at: 20))
+    }
+  }
+}
+
+// MARK: Hold parity with Attention.openPR
+
+extension BoardColumnTests {
+  /// `Attention.openPR` asks the user to address a change request exactly when the Board holds the card for
+  /// it, and both name the same requesters. The exception is a PR that asks each head requester to review
+  /// again: the Board puts it In review, and `openPR` still asks. Each path runs for real on the same PR and
+  /// is checked against the case's holders, so the two agree.
+  @Suite struct ChangeRequestHoldParity {
+    private func openPRReason(_ pr: PullRequest) throws -> String? {
+      Attention.openPR(facts([try prEvent(10, pr)]))?.reason
+    }
+
+    @Test(arguments: changeRequestHoldCases)
+    func openPRAsksExactlyWhenTheSpecSaysTheRequestHolds(_ c: ChangeRequestHoldCase) throws {
+      let reason = try openPRReason(c.pr)
+
+      if let names = c.holders, !names.isEmpty {
+        #expect(reason == "address the changes that \(Attention.names(names)) requested on #42")
+      } else if c.holders == [] {
+        #expect(reason == "address the requested changes on #42")
+      } else {
+        #expect(reason?.hasPrefix("address") != true, "\(reason ?? "nil")")
+      }
+    }
+
+    @Test(arguments: changeRequestHoldCases)
+    func theBoardHoldsExactlyWhenTheSpecSaysTheRequestHolds(_ c: ChangeRequestHoldCase) throws {
+      let p = try place(.waiting, pr: c.pr)
+      let held = p.holder == .you ? p.line : nil
+
+      if let names = c.holders, !names.isEmpty {
+        #expect(p.column == .waiting && held == "changes requested by \(Attention.names(names))", "\(p)")
+      } else if c.holders == [] {
+        #expect(p.column == .waiting && held == "changes requested", "\(p)")
+      } else {
+        #expect(p.column == .inReview, "\(p)")
+      }
+    }
+
+    @Test func aPRWhoseRequestersAreAskedAgainIsInReviewWhileOpenPRStillAsks() throws {
+      let pr = rerequestedPR()
+
+      #expect(try place(.waiting, pr: pr).column == .inReview)
+      #expect(try openPRReason(pr)?.hasPrefix("address") == true)
+    }
+
+    /// Guards against a table in which every case lands on the same side.
+    @Test func theCasesCoverEachKindOfHold() {
+      let kinds = Set(changeRequestHoldCases.map { c -> Int in c.holders.map { $0.isEmpty ? 1 : 2 } ?? 0 })
+
+      #expect(kinds == [0, 1, 2])
     }
   }
 }

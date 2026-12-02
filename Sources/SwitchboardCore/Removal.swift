@@ -77,6 +77,56 @@ extension SessionSummary {
   public var isBeingRemoved: Bool { removal?.holdsSession == true }
 }
 
+/// What the `auto-remove` request answers: config.json's `removeDoneAfterDays` and the last sweep since sbd started.
+public struct AutoRemoveStatus: Codable, Equatable, Sendable {
+  /// How many days a work session stays Done before sbd removes it, or 0 for never.
+  public var days: Int
+  public var lastRun: AutoRemoveRun?
+
+  public init(days: Int, lastRun: AutoRemoveRun?) {
+    self.days = days
+    self.lastRun = lastRun
+  }
+
+  /// The ages that the Settings window offers.
+  public static let presets = [1, 3, 7, 14, 30]
+
+  /// Never, the presets, and `days` when it is none of them, in order.
+  public static func choices(including days: Int) -> [Int] {
+    Array(Set([0] + presets + [days])).sorted()
+  }
+
+  /// How the Settings window names an age.
+  public static func label(_ days: Int) -> String { days == 0 ? "Never" : "After \(age(days))" }
+
+  /// The sentence that `sb auto-remove` prints for the setting.
+  public static func sentence(_ days: Int) -> String {
+    guard days > 0 else { return "Done sessions stay until you remove them." }
+    let age = age(days)
+    return "sbd removes each work session that has been Done for \(age), as `sb rm --done --worktree` does."
+  }
+}
+
+extension AutoRemoveStatus {
+  fileprivate static func age(_ days: Int) -> String { days == 1 ? "1 day" : "\(days) days" }
+}
+
+/// One sweep of `removeDoneAfterDays`.
+public struct AutoRemoveRun: Codable, Equatable, Sendable {
+  /// When the sweep started, in ms since the epoch.
+  public var at: Int64
+  /// The sessions that the sweep handed to the removal job.
+  public var queued: [String]
+  /// The sessions past the age that the sweep left, with the reason.
+  public var skipped: [RemovalPlan.Skip]
+
+  public init(at: Int64, queued: [String], skipped: [RemovalPlan.Skip]) {
+    self.at = at
+    self.queued = queued
+    self.skipped = skipped
+  }
+}
+
 /// A session's place in sbd's removal job, stored in the session's JSON.
 /// `worktree`, `branch`, and `remoteBranch` are the `rm` arguments that the
 /// job runs with.
@@ -106,9 +156,13 @@ public struct Removal: Codable, Equatable, Sendable {
   public var released = false
   /// The ids of the session's open to-dos that the removal resolves.
   public var resolve: [String]
+  /// True when the `removeDoneAfterDays` sweep queued the removal. While the folder is still in place, the job drops
+  /// such a removal for a session that is no longer Done or whose turn runs.
+  public var auto = false
 
   public init(
-    requested: Int64, notBefore: Int64, worktree: Bool, branch: Bool, remoteBranch: Bool, resolve: [String]
+    requested: Int64, notBefore: Int64, worktree: Bool, branch: Bool, remoteBranch: Bool, resolve: [String],
+    auto: Bool = false
   ) {
     self.state = .queued
     self.requested = requested
@@ -117,6 +171,7 @@ public struct Removal: Codable, Equatable, Sendable {
     self.branch = branch
     self.remoteBranch = remoteBranch
     self.resolve = resolve
+    self.auto = auto
   }
 
   /// It fills in a missing `released`, `notBefore`, or `resolve`, because a store row that fails to decode stops
@@ -133,6 +188,7 @@ public struct Removal: Codable, Equatable, Sendable {
     trash = try c.decodeIfPresent(String.self, forKey: .trash)
     released = try c.decodeIfPresent(Bool.self, forKey: .released) ?? false
     resolve = try c.decodeIfPresent([String].self, forKey: .resolve) ?? []
+    auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
   }
 
   /// True while the job holds the session: queued or running.
@@ -150,13 +206,6 @@ public struct RemovalNotice: Codable, Equatable, Sendable {
   public var session: String
   public var name: String
   public var message: String
-
-  public init(id: Int64, session: String, name: String, message: String) {
-    self.id = id
-    self.session = session
-    self.name = name
-    self.message = message
-  }
 }
 
 /// What `rm-queue` returns: the sessions it queued, and those it skipped with the reason.

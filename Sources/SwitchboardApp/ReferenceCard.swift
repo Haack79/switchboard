@@ -68,9 +68,9 @@ struct ReferenceCardContent: Equatable {
     case (.issue, .open): Chip(text: "Open issue", tone: .green)
     case (.issue, _): Chip(text: "Closed issue", tone: .purple)
     case (.pr, .open):
-      d.draft ? Chip(text: "Draft pull request", tone: .gray) : Chip(text: "Open pull request", tone: .green)
-    case (.pr, .merged): Chip(text: "Merged pull request", tone: .purple)
-    case (.pr, .closed): Chip(text: "Closed pull request", tone: .red)
+      Chip(text: d.draft ? "Draft pull request" : "Open pull request", tone: .pullRequest(.open, draft: d.draft))
+    case (.pr, .merged): Chip(text: "Merged pull request", tone: .pullRequest(.merged, draft: false))
+    case (.pr, .closed): Chip(text: "Closed pull request", tone: .pullRequest(.closed, draft: false))
     }
   }
 
@@ -215,5 +215,16 @@ struct ReferenceCardID: Hashable, Sendable {
 func ages(opened: String?, updated: String?, now: Int64 = nowMs()) -> [String] {
   [("opened", opened), ("updated", updated)].compactMap { verb, time in
     time.flatMap(Transcript.milliseconds).map { "\(verb) \(ago($0, now: now)) ago" }
+  }
+}
+
+extension ReferenceCardContent.Tone {
+  /// The tone of a PR in `state`, as the reference card's chip and the stack popover's glyph show it.
+  static func pullRequest(_ state: PRState, draft: Bool) -> Self {
+    switch state {
+    case .open: draft ? .gray : .green
+    case .merged: .purple
+    case .closed: .red
+    }
   }
 }

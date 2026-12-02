@@ -1,8 +1,8 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// A work session with `reason` and, when `column` is not nil, a placement in that column.
 private func boardCard(

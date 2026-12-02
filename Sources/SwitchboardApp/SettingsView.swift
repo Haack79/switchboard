@@ -15,6 +15,9 @@ struct SettingsView: View {
       IssueSetupView()
         .tabItem { Label("Issues", systemImage: "smallcircle.filled.circle") }
         .tag(SettingsTab.issues)
+      SelfDrivingSetupView()
+        .tabItem { Label("Self-driving", systemImage: MainView.selfDriving.symbol) }
+        .tag(SettingsTab.selfDriving)
       AdvancedSettings()
         .tabItem { Label("Advanced", systemImage: "gearshape.2") }
         .tag(SettingsTab.advanced)
@@ -28,7 +31,7 @@ struct SettingsView: View {
 struct GeneralSettings: View {
   @EnvironmentObject var model: BoardModel
   /// The number in the cap field. It reaches sbd on Return or when the field loses focus, not on each keystroke.
-  @State private var capDraft = 1
+  @State private var capDraft = Config.defaultLiveCap
   @FocusState private var capFocused: Bool
 
   var body: some View {
@@ -38,23 +41,30 @@ struct GeneralSettings: View {
         Text("sbd isn't running, so these settings can't change.").foregroundStyle(.secondary)
       }
       Section {
-        let cap = Binding(get: { model.liveCap ?? 1 }, set: { model.setLiveCap($0) })
+        let cap = Binding(get: { model.liveLimit?.cap ?? capDraft }, set: { model.setLiveCap($0) })
+        let unlimited = Binding(
+          get: { model.liveLimit == .unlimited },
+          set: { $0 ? model.removeLiveCap() : model.setLiveCap(capDraft) })
+        Toggle("No live cap on this Mac", isOn: unlimited)
+          .disabled(offline || model.liveLimit == nil)
         LabeledContent("Live cap on this Mac") {
           HStack {
             TextField("Live cap", value: $capDraft, format: .number)
               .focused($capFocused)
               .onSubmit { model.setLiveCap(capDraft) }
-              .onChange(of: capFocused) { if !capFocused { model.setLiveCap(capDraft) } }
-              .onChange(of: model.liveCap, initial: true) { capDraft = model.liveCap ?? 1 }
+              .onChange(of: capFocused) { if !capFocused, model.liveLimit?.cap != nil { model.setLiveCap(capDraft) } }
+              .onChange(of: model.liveLimit, initial: true) { if let n = model.liveLimit?.cap { capDraft = n } }
               .labelsHidden()
               .multilineTextAlignment(.trailing)
               .frame(width: 56)
             Stepper("Live cap", value: cap, in: 1...999).labelsHidden()
           }
         }
-        .disabled(offline || model.liveCap == nil)
-        Text("The most claude processes that run at once on this Mac. Starts past the cap wait in a queue.")
-          .font(.caption).foregroundStyle(.secondary)
+        .disabled(offline || model.liveLimit?.cap == nil)
+        Text(
+          "The most claude processes that run at once on this Mac. Starts past the cap wait in a queue. With no cap, every start runs at once."
+        )
+        .font(.caption).foregroundStyle(.secondary)
       }
       Section {
         Toggle(
@@ -75,6 +85,22 @@ struct GeneralSettings: View {
         .disabled(offline || model.openShellByDefault == nil)
         Text("Sessions that already exist keep their shell. Session ▸ Open Shell opens one later.")
           .font(.caption).foregroundStyle(.secondary)
+      }
+      Section {
+        let days = model.autoRemove?.days ?? 0
+        Picker("Remove Done sessions", selection: Binding(get: { days }, set: { model.setAutoRemoveDays($0) })) {
+          ForEach(AutoRemoveStatus.choices(including: days), id: \.self) { Text(AutoRemoveStatus.label($0)).tag($0) }
+        }
+        .disabled(offline || model.autoRemove == nil)
+        Text(
+          "sbd removes a session once it has been Done this long, with its worktree, and with its branch when its PR merged. It skips a session whose worktree has uncommitted or unpushed work, or that has an open to-do."
+        )
+        .font(.caption).foregroundStyle(.secondary)
+        if days > 0, let skipped = model.autoRemove?.lastRun?.skipped, !skipped.isEmpty {
+          Text("Skipped last time: " + skipped.map { "\($0.name) (\($0.reason))" }.joined(separator: "; "))
+            .font(.caption).foregroundStyle(.secondary)
+            .textSelection(.enabled)
+        }
       }
       Section {
         let rows = AccountMenu.rows(accounts: model.sessionAccounts, usage: model.usage)
@@ -114,7 +140,10 @@ struct GeneralSettings: View {
     .onChange(of: offline) { if !offline { model.loadSettings() } }
     .task {
       while !Task.isCancelled {
-        if model.unreachable == nil { model.loadPRSources() }
+        if model.unreachable == nil {
+          model.loadPRSources()
+          model.loadAutoRemove()
+        }
         try? await Task.sleep(for: BoardModel.prSourcesInterval)
       }
     }

@@ -6,6 +6,11 @@ public struct ManagerSettings: Codable, Equatable, Sendable {
   /// resumes a Manager conversation. Claude Code compacts about 33k tokens below the window, so 183000 compacts
   /// near 150k. Claude Code reads a value under 100000 as 100000. With 0, sbd sets nothing and claude uses its own window.
   public var autoCompactWindow = AutoCompact.defaultWindow
+  /// The MCP servers that a new Manager conversation loads beside the switchboard server, by name. nil is the full
+  /// setup, which config.json writes as `"all"`. The operator always starts with the switchboard server alone.
+  public var mcp: [String]? = []
+
+  enum CodingKeys: String, CodingKey { case model, autoCompactWindow, mcp }
 
   public init() {}
 
@@ -14,7 +19,20 @@ public struct ManagerSettings: Codable, Equatable, Sendable {
     let d = ManagerSettings()
     model = SessionModel.configModel(try c.decodeIfPresent(JSON.self, forKey: .model), key: "manager.model") ?? d.model
     autoCompactWindow = try c.decodeIfPresent(Int.self, forKey: .autoCompactWindow) ?? d.autoCompactWindow
+    if let value = try c.decodeIfPresent(JSON.self, forKey: .mcp), value != .null {
+      do { mcp = try Manager.servers(from: value) } catch { logLine("skipping manager.mcp: \(error)") }
+    }
   }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(model, forKey: .model)
+    try c.encode(autoCompactWindow, forKey: .autoCompactWindow)
+    try c.encode(mcp.map { JSON.array($0.map(JSON.string)) } ?? .string(Self.allServers), forKey: .mcp)
+  }
+
+  /// The word that stands for the full setup in config.json's `manager.mcp` and in `sb manager new --mcp`.
+  public static let allServers = "all"
 }
 
 /// Claude Code's auto-compact window, which sbd sets for the kinds of session that config.json gives a window.

@@ -42,6 +42,8 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// without a Stop. The reply then belongs to a turn that the user already
   /// answered.
   public var promptSinceReply = false
+  /// True when a prompt that the user sent arrived after `lastReply` was written. Nil otherwise.
+  public var userPromptSinceReply: Bool?
   public var lastActivity: Int64 = 0
   /// The number of replies that claude finished in the main session. Only a
   /// chat's or a Manager conversation's summary shows it.
@@ -358,6 +360,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       if let t = d["lastActivity"]?.int { lastActivity = Int64(t) }
       lastReply = d["lastReply"]?.string
       promptSinceReply = false
+      userPromptSinceReply = nil
       // A reply means that the user sent a prompt before it.
       if d["hasReplies"]?.bool == true { prompts = max(prompts, 1) }
     case "job":
@@ -379,6 +382,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       if userPrompt { prompts += 1 }
       if !fromSubagent { turnsSinceReset += 1 }
       promptSinceReply = true
+      if userPrompt { userPromptSinceReply = true }
       startTurn(event.t)
       jobsEndedAt = nil
       runningTool = nil
@@ -432,6 +436,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       jobsEndedAt = nil
       lastReply = d["last_assistant_message"]?.string
       promptSinceReply = false
+      userPromptSinceReply = nil
     case "StopFailure", "idle":
       // An API, login, or usage limit error ends the turn without a Stop. So
       // does Escape, which sbd finds out from `claude agents` and records as
@@ -457,6 +462,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       if let reply = d["lastReply"]?.string, reply != lastReply {
         lastReply = reply
         promptSinceReply = false
+        userPromptSinceReply = nil
       }
       if let activity = d["lastActivity"]?.int { lastActivity = Int64(activity) }
     case "SubagentStart":
@@ -607,6 +613,11 @@ public struct Verdict: Equatable, Sendable {
   /// The note of a snooze that ended, which `Attention.shown` adds to an
   /// Inbox verdict until the user acts on the session.
   public var snoozeNote: String?
+  /// True for a verdict of the rules that apply only while no turn runs. The session's next turn replaces it.
+  public var replacedByTurn = false
+  /// True when `Attention.shown` moved an Inbox verdict to Waiting because a queued message will start the
+  /// session's next turn.
+  public var queuedTurn = false
   /// True when a layer of `Attention.shown` moved an Inbox verdict to Waiting because the user set it aside.
   public var setAside: Bool { acknowledged || snoozed }
   /// What the session's card offers for a rule that knows the next step.
@@ -755,7 +766,8 @@ public enum Attention {
     if !facts.turnRunning, let v = loginFailureVerdict(facts) { return v }
     if let v = finishedPR(session, facts, now: now) { return v }
     if facts.turnRunning { return workingVerdict(facts, now: now) }
-    let idle = idleRules(session, facts, now: now, stateOf: stateOf)
+    var idle = idleRules(session, facts, now: now, stateOf: stateOf)
+    idle.replacedByTurn = true
     // A merge wait watches for Ready to merge, which `openPR` gives below the session's own waits, and a `session` wait
     // settles on Stale and on its wanted state, so a routed held wait must hide none of them. It comes before every
     // other idle verdict, the session's own waits included.
@@ -763,8 +775,9 @@ public enum Attention {
       facts.operatorItems.heldWaits.filter { $0.kind == .session && $0.session?.id == session.id }
         .map { $0.state ?? .done })
     if idle.state != .readyToMerge, idle.state != .stale, !watched.contains(idle.state),
-      let held = heldWaitVerdict(facts.operatorItems, now: now)
+      var held = heldWaitVerdict(facts.operatorItems, now: now)
     {
+      held.replacedByTurn = true
       return held
     }
     return idle

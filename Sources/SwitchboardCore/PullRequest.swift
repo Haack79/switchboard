@@ -4,6 +4,16 @@ public enum PRState: String, Codable, Sendable {
   case open = "OPEN"
   case merged = "MERGED"
   case closed = "CLOSED"
+
+  /// The time that a PR in this state ended: `mergedAt` for a merged PR, `closedAt` for a closed one, nil for an open
+  /// one.
+  public func endedAt(mergedAt: String?, closedAt: String?) -> String? {
+    switch self {
+    case .open: nil
+    case .merged: mergedAt
+    case .closed: closedAt
+    }
+  }
 }
 
 public enum Mergeable: String, Codable, Sendable {
@@ -173,6 +183,9 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// When the PR was opened, as GitHub sends it. nil when the poll did not read it, as in events that an older sbd
   /// recorded.
   public var createdAt: String?
+  /// The login that owns the head branch's repo. nil when GitHub gives none, as for a deleted fork, and in events that
+  /// an older sbd recorded.
+  public var headOwner: String?
   /// The number of commits on the PR. nil when the poll did not read it.
   public var commitCount: Int?
   /// The code owner groups that the changed files need. nil when the base
@@ -273,6 +286,19 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// Open and not a draft.
   public var ready: Bool { state == .open && !draft }
 
+  /// Whether the PR is submitted to Trunk while GitHub's rules still ask
+  /// for a review. Trunk adds a submitted PR to its queue only once the base
+  /// branch's rules pass. Such a PR therefore waits on its reviewers and not on Trunk.
+  var trunkWaitsOnReview: Bool { queue == .submitted && needsReview == true }
+
+  /// Whether the PR waits on Trunk: Trunk queued it, or it is submitted and
+  /// a missing review does not keep it out of Trunk's queue.
+  var waitsOnTrunk: Bool { queue?.isHeld == true && !trunkWaitsOnReview }
+
+  /// Whether the next step is a reviewer's and not Trunk's: Trunk shows no
+  /// state for the PR, or it waits on the PR's review.
+  var queueLeavesItToReview: Bool { queue == nil || trunkWaitsOnReview }
+
   /// Whether review lets the PR merge: nobody's last verdict requests
   /// changes, GitHub needs no review, and GitHub approved the PR or no review
   /// request is open. GitHub's approval already counts the required reviews,
@@ -285,11 +311,7 @@ public struct PullRequest: Codable, Equatable, Sendable {
 
   /// When the PR merged or closed, in ms, or nil while it is open or when GitHub gave no time.
   public var endedAt: Int64? {
-    switch state {
-    case .merged: mergedAt.flatMap(Transcript.milliseconds)
-    case .closed: closedAt.flatMap(Transcript.milliseconds)
-    case .open: nil
-    }
+    state.endedAt(mergedAt: mergedAt, closedAt: closedAt).flatMap(Transcript.milliseconds)
   }
 
   /// When the newest approval was submitted.
@@ -299,15 +321,27 @@ public struct PullRequest: Codable, Equatable, Sendable {
 
   public var approvers: [String] { verdicts.filter(\.isApproval).map(\.author).sorted() }
 
-  /// "changes requested by X and Y", or "changes requested" when GitHub's
-  /// decision requests changes that no verdict names. nil when nobody requests changes.
-  var changesRequestedLine: String? {
-    if !changesRequestedBy.isEmpty { return "changes requested by \(Attention.names(changesRequestedBy))" }
-    return reviewDecision == .changesRequested ? "changes requested" : nil
+  /// The change request that holds the PR on its author, as `Attention.openPR`
+  /// counts it: "changes requested by X and Y" for a request on the head
+  /// commit, or "changes requested" when GitHub's decision requests changes
+  /// that no verdict names. nil when only requests on older commits remain,
+  /// because the PR then waits for those reviewers.
+  var changesRequestedLine: String? { changesRequestedText(by: changesRequestedOnHead) }
+
+  /// "changes requested by X and Y" for a non-empty `requesters`, or "changes
+  /// requested" when GitHub's decision requests changes that no verdict names.
+  func changesRequestedText(by requesters: [String]) -> String? {
+    if !requesters.isEmpty { return "changes requested by \(Attention.names(requesters))" }
+    return changesRequestedUnnamed ? "changes requested" : nil
   }
 
-  /// "CI failed", "conflicts with <base>", or the change request, whichever
-  /// comes first. nil when none of them holds the PR.
+  /// Whether GitHub's decision requests changes that no verdict names.
+  var changesRequestedUnnamed: Bool {
+    reviewDecision == .changesRequested && !verdicts.contains(where: \.requestsChanges)
+  }
+
+  /// "CI failed", "conflicts with <base>", or the change request on the head
+  /// commit, whichever comes first. nil when none of them holds the PR.
   var holdLine: String? {
     if ciFailed { return "CI failed" }
     if mergeable == .conflicting { return "conflicts with \(base)" }
@@ -319,9 +353,40 @@ public struct PullRequest: Codable, Equatable, Sendable {
     verdicts.filter(\.requestsChanges).map(\.author).sorted()
   }
 
+  /// Whether the review is on the head commit. A review without a commit
+  /// counts, because the poll read no commit to compare. A push after the
+  /// review moves the head commit, and the PR then waits for the reviewer.
+  func isOnHead(_ review: Review) -> Bool { review.commit == nil || review.commit == headSha }
+
+  /// The reviewers whose last verdict requests changes on the head commit.
+  var changesRequestedOnHead: [String] {
+    verdicts.filter { $0.requestsChanges && isOnHead($0) }.map(\.author).sorted()
+  }
+
+  /// The people whose last verdict requests changes on a commit before the
+  /// head, so the PR waits on them to review again. A bot is left out,
+  /// because nobody can ask a bot to review again.
+  var staleChangeRequesters: [String] {
+    verdicts.filter { $0.requestsChanges && $0.bot != true && !isOnHead($0) }.map(\.author).sorted()
+  }
+
+  /// Whether the PR asks again for a review from each reviewer whose change
+  /// request is on the head commit. GitHub removes a reviewer from
+  /// `reviewRequests` when they submit a review. A requester in the list was
+  /// therefore asked after their newest review. False when no verdict on the
+  /// head commit requests changes or when the poll did not read the review
+  /// requests. False when the poll read a full page of verdicts, because the
+  /// page can leave out a requester who was not asked again.
+  var changeRequestersAskedAgain: Bool {
+    let requested = changesRequestedOnHead
+    guard !requested.isEmpty, verdicts.count < GitHub.verdictsRead, let asked = reviewRequests else { return false }
+    return requested.allSatisfy { r in asked.contains { Wait.sameLogin($0, r) } }
+  }
+
   /// The change requests that the author answered, or nil unless the PR
   /// author replied after each requester's newest review and the PR would be
-  /// In review without the change requests. A bot's change request gives nil.
+  /// In review without its change requests on the head commit. A bot's change
+  /// request gives nil.
   /// A reply is a review by the author, which is what a reply in a review
   /// thread makes. A time that does not parse gives nil.
   public var rereview: Rereview? {
@@ -342,7 +407,7 @@ public struct PullRequest: Codable, Equatable, Sendable {
       return nil
     }
     var answered = self
-    answered.verdicts.removeAll(where: \.requestsChanges)
+    answered.verdicts.removeAll { $0.requestsChanges && isOnHead($0) }
     if answered.reviewDecision == .changesRequested { answered.reviewDecision = .reviewRequired }
     guard BoardColumn.prColumn(answered) == .inReview else { return nil }
     return Rereview(reviewers: requested, repliedAt: repliedAt)
@@ -412,11 +477,6 @@ public struct Rereview: Codable, Equatable, Sendable {
   public var reviewers: [String]
   /// The author's newest reply, in milliseconds since the epoch.
   public var repliedAt: Int64
-
-  public init(reviewers: [String], repliedAt: Int64) {
-    self.reviewers = reviewers
-    self.repliedAt = repliedAt
-  }
 }
 
 /// What `sb ls` and the GUI show of a session's PR. The app asks for every

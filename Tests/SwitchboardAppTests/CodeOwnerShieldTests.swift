@@ -1,8 +1,8 @@
 import SwiftUI
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 private let satisfied = CodeOwnerStatus(
   satisfied: true, groups: [CodeOwnerGroup(owners: ["@PostHog/hogql"], approved: true)])

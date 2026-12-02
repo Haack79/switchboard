@@ -788,6 +788,37 @@ func replyFixture(_ name: String) throws -> String {
     #expect(line.hasPrefix("Pull request: PostHog/charts#18303"))
     #expect(!line.contains("head branch"), "\(line)")
   }
+
+  @Test func theInputGivesThePRsStateAndWhatKeepsItFromMerging() {
+    var s = Self.session(branch: "haacked/x", head: "haacked/x")
+    s.pr?.status = .reviewRequired
+    s.pr?.reviewDecision = .reviewRequired
+    s.pr?.checks = "SUCCESS"
+    s.pr?.mergeable = .conflicting
+    s.pr?.base = "master"
+
+    let lines = TriageSummarizer.input(session: s, reply: "Done.").components(separatedBy: "\n")
+
+    #expect(lines.contains("Pull request state on GitHub: #18303 Review required, checks success"), "\(lines)")
+    #expect(lines.contains("Pull request can't merge yet: review required, conflicts with master"), "\(lines)")
+  }
+
+  @Test func theInputLeavesOutTheBlockersOfAPRThatCanMerge() {
+    var s = Self.session(branch: "haacked/x", head: "haacked/x")
+    s.pr?.status = .approved
+    s.pr?.reviewDecision = .approved
+    s.pr?.mergeable = .mergeable
+
+    let input = TriageSummarizer.input(session: s, reply: "Done.")
+
+    #expect(input.contains("Pull request state on GitHub: #18303 Approved"))
+    #expect(!input.contains("can't merge yet"))
+  }
+
+  @Test func theSystemPromptTrustsThePRLinesOverTheReply() {
+    #expect(TriageSummarizer.system.contains("\"Pull request state on GitHub\""))
+    #expect(TriageSummarizer.system.contains("\"Pull request can't merge yet\""))
+  }
 }
 
 /// A ready PR #42 approved on its head, with one open review thread.

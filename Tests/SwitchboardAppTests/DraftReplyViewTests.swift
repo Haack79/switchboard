@@ -1,8 +1,8 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// The review comment that the test drafts reply to.
 let replyTarget = ResolvedTarget(

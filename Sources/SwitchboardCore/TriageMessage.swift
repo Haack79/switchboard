@@ -9,11 +9,6 @@ public struct TriageDetails: Codable, Equatable, Sendable {
     public var tool: String
     public var text: String
 
-    public init(tool: String, text: String) {
-      self.tool = tool
-      self.text = text
-    }
-
     /// The part of the call that the app draws as Markdown, from `text`. It is
     /// computed, so the JSON that `sb` and the Manager read stays the same.
     /// Only a tool with a Markdown field parses `text`, which can be a large file's contents.
@@ -27,12 +22,6 @@ public struct TriageDetails: Codable, Equatable, Sendable {
     public var line: String
     public var title: String
     public var url: String
-
-    public init(line: String, title: String, url: String) {
-      self.line = line
-      self.title = title
-      self.url = url
-    }
   }
 
   /// Whether the app opens Details at first. It is true for a group message

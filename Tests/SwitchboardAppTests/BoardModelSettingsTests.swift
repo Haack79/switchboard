@@ -6,7 +6,7 @@ import Testing
 
 /// A write that the General tab of the Settings window sends to sbd.
 enum SettingsWrite: String, CaseIterable, CustomTestStringConvertible, Sendable {
-  case cap, autoMode, openShell, account
+  case cap, autoMode, openShell, autoRemove, account
 
   /// The op that carries the write.
   var op: String {
@@ -14,6 +14,7 @@ enum SettingsWrite: String, CaseIterable, CustomTestStringConvertible, Sendable 
     case .cap: "live"
     case .autoMode: "auto-mode"
     case .openShell: "open-shell"
+    case .autoRemove: "auto-remove"
     case .account: "account-use"
     }
   }
@@ -23,6 +24,7 @@ enum SettingsWrite: String, CaseIterable, CustomTestStringConvertible, Sendable 
     case .cap: model.setLiveCap(4)
     case .autoMode: model.setAutoMode(true)
     case .openShell: model.setOpenShell(false)
+    case .autoRemove: model.setAutoRemoveDays(7)
     case .account: model.setDefaultAccount(BoardModelSettingsTests.folder)
     }
   }
@@ -36,7 +38,8 @@ private final class TabBox {
 }
 
 /// The Settings window's model: the General tab reads and writes the live cap, auto mode, the open shell setting,
-/// and the account through sbd, and its refusals stay in the Settings window instead of the main window's banner.
+/// the Done removal age, and the account through sbd, and its refusals stay in the Settings window instead of the
+/// main window's banner.
 @MainActor
 @Suite struct BoardModelSettingsTests {
   nonisolated static let folder = "/Users/me/.claude-work"
@@ -44,12 +47,14 @@ private final class TabBox {
 
   /// What the fake sbd answers.
   struct Sbd: Sendable {
-    /// The cap that `live` answers, with or without a set.
-    var cap = 7
+    /// The cap that `live` answers, with or without a set. Nil answers no cap.
+    var cap: Int? = 7
     /// The setting that `auto-mode` answers, with or without a set.
     var autoMode = false
     /// The setting that `open-shell` answers, with or without a set.
     var openShell = true
+    /// The age that `auto-remove` answers, with or without a set.
+    var autoRemoveDays = 0
     /// The op whose write sbd refuses with `refusal`. A read of that op, which has no arguments, is still answered.
     var refusing: String?
   }
@@ -66,6 +71,9 @@ private final class TabBox {
       case "live": return try JSON(encoding: LiveStatus(cap: sbd.cap, live: [], queued: []))
       case "auto-mode": return ["autoMode": .bool(sbd.autoMode)]
       case "open-shell": return ["openShell": .bool(sbd.openShell)]
+      case "auto-remove":
+        let run = AutoRemoveRun(at: 1, queued: [], skipped: [.init(id: "a", name: "fix-login", reason: "dirty")])
+        return try JSON(encoding: AutoRemoveStatus(days: sbd.autoRemoveDays, lastRun: run))
       case "account-move": return try JSON(encoding: AccountMove(account: Self.folder, moved: ["a"]))
       default: return .null
       }
@@ -73,7 +81,8 @@ private final class TabBox {
     return (model, sent)
   }
 
-  /// Whether the model read `live`, `auto-mode`, and `open-shell` without arguments after it sent the write of `op`.
+  /// Whether the model read `live`, `auto-mode`, `open-shell`, and `auto-remove` without arguments after it sent the
+  /// write of `op`.
   func rereads(_ sent: SentRequests, after op: String) -> Bool {
     let value = sent.value
     guard let write = value.firstIndex(where: { $0.op == op && !$0.args.isEmpty }) else { return false }
@@ -81,6 +90,7 @@ private final class TabBox {
     return later.contains { $0.op == "live" && $0.args.isEmpty }
       && later.contains { $0.op == "auto-mode" && $0.args.isEmpty }
       && later.contains { $0.op == "open-shell" && $0.args.isEmpty }
+      && later.contains { $0.op == "auto-remove" && $0.args.isEmpty }
   }
 
   /// Waits a moment for a request that should not come.
@@ -88,31 +98,68 @@ private final class TabBox {
 
   // MARK: - Reading
 
-  /// A read with a `cap`, `autoMode`, or `openShell` argument would be a set. sbd answers open-shell off, which
-  /// differs from the default, so that value can only come from the read.
-  @Test func loadSettingsReadsTheCapAutoModeAndOpenShell() async {
-    let (model, sent) = model(Sbd(cap: 7, autoMode: false, openShell: false))
+  /// A read with a `cap`, `autoMode`, `openShell`, or `days` argument would be a set. sbd answers open-shell off,
+  /// which differs from the default, so that value can only come from the read.
+  @Test func loadSettingsReadsTheCapAutoModeOpenShellAndAutoRemove() async {
+    let (model, sent) = model(Sbd(cap: 7, autoMode: false, openShell: false, autoRemoveDays: 3))
 
     model.loadSettings()
-    await settle { model.liveCap != nil && model.defaultAutoMode != nil && model.openShellByDefault != nil }
+    await settle {
+      model.liveLimit != nil && model.defaultAutoMode != nil && model.openShellByDefault != nil
+        && model.autoRemove != nil
+    }
 
-    #expect(model.liveCap == 7)
+    #expect(model.liveLimit == .cap(7))
     #expect(model.defaultAutoMode == false)
     #expect(model.openShellByDefault == false)
+    #expect(model.autoRemove?.days == 3)
+    #expect(model.autoRemove?.lastRun?.skipped.map(\.name) == ["fix-login"])
     #expect(sent.value.allSatisfy { $0.args.isEmpty })
   }
 
+  @Test func loadSettingsReadsNoCap() async {
+    let (model, _) = model(Sbd(cap: nil))
+
+    model.loadSettings()
+    await settle { model.liveLimit != nil }
+
+    #expect(model.liveLimit == .unlimited)
+  }
+
   // MARK: - Writing
+
+  @Test func removeLiveCapSendsUnlimitedAndShowsSbdsAnswer() async {
+    let (model, sent) = model(Sbd(cap: nil))
+    model.liveLimit = .cap(3)
+
+    model.removeLiveCap()
+    await sent.wait(for: "live")
+    await settle { model.pendingSettingWrites["live"] == 0 }
+
+    #expect(sent.value.first { $0.op == "live" }?.args == ["unlimited": true])
+    #expect(model.liveLimit == .unlimited)
+  }
+
+  /// sbd answers with the cap it keeps, so a refused removal shows the cap again.
+  @Test func removeLiveCapShowsTheCapThatSbdKeeps() async {
+    let (model, _) = model(Sbd(cap: 7, refusing: "live"))
+    model.liveLimit = .cap(7)
+
+    model.removeLiveCap()
+    await settle { model.settingsError != nil && model.liveLimit == .cap(7) }
+
+    #expect(model.liveLimit == .cap(7))
+  }
 
   /// sbd answers with the cap it keeps. The model shows that, not the number it sent.
   @Test func setLiveCapSendsTheCapAndShowsSbdsAnswer() async {
     let (model, sent) = model(Sbd(cap: 9))
 
     model.setLiveCap(4)
-    await settle { model.liveCap == 9 }
+    await settle { model.liveLimit == .cap(9) }
 
     #expect(sent.value.first { $0.op == "live" }?.args == ["cap": 4])
-    #expect(model.liveCap == 9)
+    #expect(model.liveLimit == .cap(9))
   }
 
   /// sbd answers writes in order. The answer to the first click must not undo the second click while the second is
@@ -127,16 +174,16 @@ private final class TabBox {
       if cap == 5 { release.wait() }
       return try JSON(encoding: LiveStatus(cap: cap, live: [], queued: []))
     }
-    model.liveCap = 3
+    model.liveLimit = .cap(3)
 
     model.setLiveCap(4)
     model.setLiveCap(5)
     await settle { model.pendingSettingWrites["live"] == 1 }
 
-    #expect(model.liveCap == 5)
+    #expect(model.liveLimit == .cap(5))
     release.signal()
     await settle { model.pendingSettingWrites["live"] == 0 }
-    #expect(model.liveCap == 5)
+    #expect(model.liveLimit == .cap(5))
   }
 
   /// sbd's answer wins over the value that the toggle sent.
@@ -161,6 +208,30 @@ private final class TabBox {
 
     #expect(sent.value.first { $0.op == "open-shell" }?.args == ["openShell": false])
     #expect(model.openShellByDefault == true)
+  }
+
+  /// The Settings window reads the last sweep again while it is open, so a sweep that the picker started shows.
+  @Test func loadAutoRemoveReadsTheLastSweepWithoutArguments() async {
+    let (model, sent) = model(Sbd(autoRemoveDays: 7))
+
+    model.loadAutoRemove()
+    await settle { model.autoRemove != nil }
+
+    #expect(model.autoRemove?.days == 7)
+    #expect(model.autoRemove?.lastRun?.skipped.map(\.name) == ["fix-login"])
+    #expect(sent.value.allSatisfy { $0.op == "auto-remove" && $0.args.isEmpty })
+  }
+
+  /// sbd's answer wins over the age that the picker sent.
+  @Test func setAutoRemoveDaysSendsTheAgeAndShowsSbdsAnswer() async {
+    let (model, sent) = model(Sbd(autoRemoveDays: 1))
+
+    model.setAutoRemoveDays(7)
+    await sent.wait(for: "auto-remove")
+    await settle { model.autoRemove?.days == 1 }
+
+    #expect(sent.value.first { $0.op == "auto-remove" }?.args == ["days": 7])
+    #expect(model.autoRemove?.days == 1)
   }
 
   /// The move dialog is attached to the main window, so it would open behind the Settings window.
@@ -191,7 +262,7 @@ private final class TabBox {
 
     write.run(model)
     await settle {
-      model.settingsError != nil && rereads(sent, after: write.op) && model.liveCap == 7
+      model.settingsError != nil && rereads(sent, after: write.op) && model.liveLimit == .cap(7)
         && model.defaultAutoMode == false && model.openShellByDefault == true
     }
     await pause()
@@ -199,7 +270,7 @@ private final class TabBox {
     #expect(model.settingsError?.contains(Self.refusal) == true)
     #expect(model.actionError == nil)
     #expect(rereads(sent, after: write.op))
-    #expect(model.liveCap == 7)
+    #expect(model.liveLimit == .cap(7))
     #expect(model.defaultAutoMode == false)
     #expect(model.openShellByDefault == true)
   }

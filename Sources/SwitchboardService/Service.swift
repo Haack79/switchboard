@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwitchboardCore
 import os
@@ -18,6 +19,8 @@ public final class Service {
   let pasteQueue = DispatchQueue(label: "sbd.paste")
   /// The removal job runs here, one session at a time.
   let removalQueue = DispatchQueue(label: "sbd.removal")
+  /// The sweep of `removeDoneAfterDays` runs `rm`'s checks here, off the state queue.
+  let autoRemovalQueue = DispatchQueue(label: "sbd.auto-remove")
   /// Deletes the trash folders, one at a time.
   let trashQueue = DispatchQueue(label: "sbd.trash", qos: .background)
 
@@ -75,6 +78,9 @@ public final class Service {
     var queuedSince: Int64?
     /// What caused the queued start. It is set and cleared with `queuedSince`.
     var queuedTrigger: LaunchTrigger?
+    /// Whether the last start of claude ran from the live cap's queue. While that start's message waits for its
+    /// paste, the session stays in Waiting.
+    var startedFromQueue = false
     /// When the user opened the stopped session, which starts it ahead of
     /// every queued start. A start of claude clears it.
     var jumpedAt: Int64?
@@ -121,7 +127,6 @@ public final class Service {
 
   /// How long a message counts as in flight without its UserPromptSubmit.
   static let inFlightMs: Int64 = 10_000
-
   /// A message that sbd pasted or launched claude with, which claude has not confirmed.
   struct InFlight: Equatable {
     /// When sbd started the paste or the launch. A paste's callback finds its own message by it.
@@ -129,10 +134,13 @@ public final class Service {
     /// When the message's in-flight window started. SessionStart moves it, because claude reads a launch's prompt
     /// after SessionStart.
     var since: Int64
+    /// False for a built-in command such as `/compact`, which starts no turn.
+    let startsTurn: Bool
 
-    init(_ t: Int64) {
+    init(_ t: Int64, startsTurn: Bool = true) {
       sent = t
       since = t
+      self.startsTurn = startsTurn
     }
   }
 
@@ -334,6 +342,7 @@ public final class Service {
   var remembered: [String: ClaudeSession] = [:]
   var github: GitHubPoller?
   var usageReader: UsageReader?
+  var selfDriving: SelfDrivingPoller?
   /// Why the Trunk poller couldn't read trunk, such as a missing login.
   var trunkProblem: String?
   /// The account that `sb account use` chose, or nil before the first use.
@@ -348,12 +357,23 @@ public final class Service {
   /// True once a SessionStart showed that claude names its project folders in a way `ClaudeFolder.name` doesn't
   /// reproduce. Launches then leave out `autoMemoryDirectory` until sbd restarts.
   var memoryPinOff = false
-  /// The most claude processes that may run at once. `sb live --set` changes it.
-  var liveCap: Int
+  /// The key that hashes message text for the activity log. sbd reads or makes it at the first hash.
+  var activityKey: SymmetricKey?
+  /// True from the start of `load` until its trailing state-queue block runs. Events that `load` records off the
+  /// state queue start no turn summary, because that block starts the summaries itself.
+  var loading = false
+  /// The most claude processes that may run at once on this Mac, or nil for no limit. `sb live --set` and
+  /// `sb live --unlimited` change it.
+  var liveCap: Int?
   /// Whether new sessions start in auto mode. `sb auto-mode` changes it.
   var defaultAutoMode: Bool
   /// Whether new work sessions open their shell pane. `sb open-shell` changes it.
   var openShellByDefault: Bool
+  /// How many days a work session stays Done before sbd removes it, or 0 for never. `sb auto-remove` changes it.
+  var removeDoneAfterDays: Int
+  /// When this sbd started, in ms since the epoch.
+  let startedAt = nowMs()
+  var autoRemoval = AutoRemoval()
   /// The `operator` settings that the tick last read, with config.json's modification time then.
   var cachedOperatorSettings: (modified: Date?, settings: OperatorSettings)?
   /// The model of a Manager conversation or a group chat without its own. `sb manager model` changes it.
@@ -418,6 +438,7 @@ public final class Service {
     self.liveCap = config.liveCap
     self.defaultAutoMode = config.autoMode
     self.openShellByDefault = config.openShell
+    self.removeDoneAfterDays = config.removeDoneAfterDays
     self.managerModel = config.manager.model
     self.issueSettings = config.issues
     let links = Service.makeHostLinks(config: config, home: home)
@@ -434,6 +455,7 @@ public final class Service {
   /// paste may have reached claude. Its last step queues the pastes of each
   /// running claude's queued messages on the state queue.
   public func load() throws {
+    loading = true
     loadChosenAccount()
     for refusal in Account.survey(claudeConfigDirs: config.claudeConfigDirs, codexHomes: config.codexHomes).refusals {
       logLine("not listing an account: \(refusal)")
@@ -450,7 +472,7 @@ public final class Service {
       var e = Entry(session: session)
       e.facts = replay.facts
       e.pending = replay.pending.map { QueuedMessage(text: $0) }
-      e.inFlight = replay.facts.promptOnItsWaySince.map(InFlight.init)
+      e.inFlight = replay.facts.promptOnItsWaySince.map { InFlight($0) }
       e.events = replay.events
       entries[session.id] = e
       if !replay.uncertain.isEmpty { uncertain[session.id] = replay.uncertain }
@@ -475,18 +497,21 @@ public final class Service {
     migrateReadState()
     try? refreshManagerGuide()
     try? refreshChatGuides()
-    // A summary that was running when sbd stopped never finished.
-    for (id, e) in entries {
-      afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
-    }
     try startMCPServers()
     github = GitHubPoller(
       service: self, settings: config.github, depot: config.depot, trunk: config.trunk, gitlab: config.gitlab)
     let reader = UsageReader(service: self, settings: config.usage)
     usageReader = reader
     quota = reader
+    selfDriving = SelfDrivingPoller(settings: config.selfDriving)
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
+      loading = false
+      // A summary that was running when sbd stopped never finished. `summarizeTurn` builds the summary on the state
+      // queue, so it starts after load's own changes.
+      for (id, e) in entries {
+        afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
+      }
       for id in entries.keys {
         if case .running = claudeState(id) { deliverPending(id, after: 0) }
       }
@@ -672,6 +697,9 @@ public final class Service {
       return .success(try JSON(encoding: planFollowup(request.args)))
     case "issues-refresh", "issues-start", "issues-clone":
       return .success(try issueWorkRequest(request.op, request.args))
+    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run":
+      // They wait on PostHog, so they run off the state queue.
+      return .success(try selfDrivingWorkRequest(request.op, request.args))
     case "poll":
       if request.args["stats"]?.bool == true { return .success(github?.usageReport() ?? [:]) }
       // A poll waits on GitHub, so it runs off the state queue.
@@ -893,6 +921,8 @@ public final class Service {
       return try autoModeRequest(args)
     case "open-shell":
       return try openShellRequest(args)
+    case "auto-remove":
+      return try autoRemoveRequest(args)
     case "rename":
       let id = try lookup(args)
       guard let name = args["name"]?.string, !name.isEmpty else { throw APIError("rename needs a name") }
@@ -953,6 +983,8 @@ public final class Service {
       return try activityClear()
     case "headless-usage":
       return try headlessUsage(args)
+    case "activity-record":
+      return try activityRecord(args)
     case "live":
       return try liveRequest(args)
     case "live-next":
@@ -971,6 +1003,8 @@ public final class Service {
       return try planRequest(op, args)
     case "issues", "issues-source-add", "issues-source-rm", "issues-settings", "issues-dismiss":
       return try issuesRequest(op, args)
+    case "selfdriving", "selfdriving-settings":
+      return try selfDrivingRequest(op, args)
     case "plan-proposals", "plan-reject":
       return try planProposalRequest(op, args)
     case "plan-artifact-reject", "plan-artifact-report":
@@ -1142,6 +1176,7 @@ public final class Service {
   /// Runs after each verdict sbd computes for a session: after an event, on
   /// each tick, and once at startup.
   func afterTrack(_ id: String, _ verdict: Verdict) {
+    recordDoneSince(id, verdict)
     startSummaries(id, verdict)
     resolveDraftTargets(id, verdict)
     clearHighlightOnDone(id, verdict)
@@ -1626,6 +1661,7 @@ public final class Service {
     // through the host's wrapper. This Mac's trust file and groups do not apply.
     let local = try requireStartable(id).host == nil
     entries[id]?.jumpedAt = nil
+    entries[id]?.startedFromQueue = false
     if local {
       moveToGroupAccount(id)
       trustOwnFolder(id)
@@ -1683,7 +1719,8 @@ public final class Service {
     entries[id]?.unreportedSince = nil
     // A claude that exits before SessionStart records no exit event. So only the next start can clear its armed bypass.
     entries[id]?.skillBypass = nil
-    entries[id]?.inFlight = prompt?.isEmpty == false ? InFlight(nowMs()) : nil
+    entries[id]?.inFlight =
+      prompt.flatMap { $0.isEmpty ? nil : InFlight(nowMs(), startsTurn: !SlashCommand.isBuiltIn(prompt: $0)) }
     record(
       id, resume ? "resumed" : "started",
       [
@@ -1780,6 +1817,7 @@ public final class Service {
       if author == .you, id == operatorID() { extra["reports"] = .array(list) }
     }
     let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+    if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
     if let session = entries[id]?.session, let pause = session.pause {
@@ -1977,7 +2015,7 @@ public final class Service {
     let name = paneName(id, .claude)
     let parts = Attachments.split(text, folder: home.attachmentsFolder(id))
     let pastedAt = nowMs()
-    entries[id]?.inFlight = InFlight(pastedAt)
+    entries[id]?.inFlight = InFlight(pastedAt, startsTurn: !SlashCommand.isBuiltIn(prompt: text))
     let site = try? site(of: id)
     let terminals = try? site?.terminals()
     pasteQueue.async { [self] in
@@ -2944,6 +2982,8 @@ public final class Service {
           // sbd records `exited` for a claude that dies before its SessionStart while its launch prompt is pending.
           // Without the event, the session reads Working until `launchPromptWindowMs` passes.
           if live || entries[id]?.facts.launchPromptPending(now: now) == true { record(id, "exited") }
+          // Once claude is gone, a queued start's message waits for the next launch. The hold ends here.
+          entries[id]?.startedFromQueue = false
           // A message sent while claude exited waits in `pending` for a launch.
           // A claude that dies before its SessionStart isn't launched again,
           // unless a resume came while it ran. These launches come at most
@@ -2988,6 +3028,7 @@ public final class Service {
       pruneActivityIfDue(now: now)
       compactSnapshots()
       pruneHostEvents(now: now)
+      sweepDoneIfDue(now: now)
     }
     endIdleTurns()
     closeGoneDialogs()
@@ -3063,14 +3104,28 @@ public final class Service {
     out.kind = s.kind
     out.chat = s.chat
     if s.kind.isConversation { out.activity = ChatActivity(facts) }
+    if let pr = facts.pr, var stack = github?.stack(of: pr.id) {
+      for i in stack.entries.indices {
+        let entry = stack.entries[i]
+        let owner = prOwner(besides: id, onHost: s.host) {
+          $0.number == entry.number && Dependencies.sameRepo($0.repo, entry.repo)
+        }
+        stack.entries[i].session = owner
+        if let newer = i == stack.current ? pr : owner.flatMap({ entries[$0]?.facts.pr }) {
+          stack.entries[i].refresh(from: newer)
+        }
+      }
+      out.stack = stack
+    }
     let shown = Triage.itemAndDecisions(facts, verdict, kind: s.kind)
     out.triage = shown.item
+    out.decisions = shown.decisions
     if out.triage != nil {
       let details = Triage.details(for: out)
       out.triage?.details = details
       if let callout = Triage.branchCallout(for: out) { out.triage?.callouts.append(callout) }
+      checkPRs(&out, of: id, host: s.host, for: origin)
     }
-    out.decisions = shown.decisions
     if shown.decisionsSent { out.decisionsSent = true }
     out.decisionsDelivery = facts.decisionsDelivery
     out.followup = s.followup
@@ -3101,11 +3156,16 @@ public final class Service {
     out.snoozedUntil = facts.snooze.flatMap { $0.isActive(at: now) ? $0.until : nil }
     out.snoozeNote = verdict.snoozeNote
     out.permissionMode = facts.permissionMode
+    if facts.userPromptSinceReply == true { out.replyAnswered = true }
+    if facts.jobs > 0 { out.backgroundJobs = facts.jobs }
+    if facts.subagentsRunning(now: now) { out.subagents = facts.subagents.count }
     out.pr?.mergeMethod = facts.mergeMethod
     if verdict.state == .readyToMerge, let since = facts.readyToMergeSince { out.since = since }
     if e.queuedSince != nil {
-      out.reason = queuedReason(onHost: e.session.host)
+      out.reason = queuedReason(id, onHost: e.session.host)
       out.queued = true
+    } else if verdict.queuedTurn {
+      out.reason = "starting with its queued message"
     }
     if let host = s.host {
       out.host = host
@@ -3194,6 +3254,12 @@ public final class Service {
       hooks[event] = [["matcher": "", "hooks": [handler]]]
     }
     return ["hooks": .object(hooks)]
+  }
+
+  /// A refresh request's `maxAgeSeconds` in ms, 0 when it names none. A client can send any whole number. The
+  /// clamp keeps the multiplication from overflowing, which would trap.
+  static func maxAgeMs(_ args: JSON) -> Int64 {
+    max(0, min(Int64(args["maxAgeSeconds"]?.int ?? 0), Int64.max / 1000)) * 1000
   }
 }
 

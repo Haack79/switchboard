@@ -107,6 +107,7 @@ struct ContentView: View {
         case .main(.board): BoardView()
         case .main(.issues): IssuesView()
         case .main(.loops): LoopsView()
+        case .main(.selfDriving): SelfDrivingView()
         }
       }
       // The delete dialog is on the split view. Two dialogs on one view can hide each other.
@@ -118,7 +119,8 @@ struct ContentView: View {
       } message: { offer in
         Text(model.sessionNames.replacingIDs(in: offer.message))
       }
-      .mainToolbar(showsImport: model.shownSession == nil, showsViewPicker: !column.isSession)
+      .mainToolbar(showsImport: model.shownSession == nil)
+      .detailToolbarBackground()
     }
     .removingToolbarTitle()
     // The rule reads only whether the window is narrower than `collapseBelow`. Wider widths need no update.
@@ -727,8 +729,11 @@ struct BoardView: View {
                     }
                   }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
-                .background(.background)
+                // The pinned header hides the cards that scroll under it. Its fill also covers the Board's padding
+                // beside it. The Board draws no background of its own. The window's color shows around the header.
+                .background { Color(nsColor: .windowBackgroundColor).padding(.horizontal, -Self.boardPadding) }
                 .onGeometryChange(for: CGRect.self) {
                   $0.frame(in: .named(Self.contentSpace))
                 } action: {

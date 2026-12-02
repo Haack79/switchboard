@@ -37,20 +37,23 @@ import SwitchboardCore
 /// joined by " | ". `width <points>` sets the window's content width and keeps its height. It
 /// stops AppKit from saving the window's frame until `width restore` puts the frame from before the first `width`
 /// back. It reports `width <content width>`, and `width restore` reports `restored`. `anchors <prefix>
-/// [<container>]` scrolls each click anchor whose name starts with the prefix into view, in every window, and
+/// [<container>]` scrolls each click anchor whose name starts with the prefix into view, in every visible window, and
 /// reports `none` or the sorted names joined by commas, each followed by `:in` when the anchor lies inside its
 /// window's content and inside the container anchor's frame, else `:out`. `click-anchor <name>` clicks the view
 /// with that click anchor, as `click-delete-selected` does. It looks in the main window first, then in the app's other
-/// windows, such as a popover's. `fill <placeholder>|<text>` types the text into the field with that placeholder,
-/// in any of the app's windows. `submit <placeholder>|<text>` types the text the same way and then presses Return in
-/// the field. `menu-shortcuts` checks every menu item that has a key against `AppShortcut` and reports `none`, or each
-/// mismatch joined by "; ": `unlisted <title> <keys>` for an item that no entry names, `wrong <title> <keys> want
-/// <keys>`, or `missing <entry>` for a menu entry that no item carries. `question [sheet]` posts a ? press to the main
-/// window, or to its sheet, through the app's event queue, so the press passes through the app's key monitors as a
-/// typed ? does. `overlay` reports `hidden`, or `shown` and the overlay's areas joined by commas. `toolbar` reports the
-/// window toolbar's titled items in order, each followed by `:in` when the toolbar shows it or `:out` when its
-/// overflow menu holds it, joined by commas. `frame <anchor>` reports the width and height of the view with that click
-/// anchor in the main window, as `<width>x<height>`, or `none`.
+/// visible windows, such as a popover's. `press-anchor <name>` clicks the same way through the anchor's window, and
+/// makes the hit view's class take a first click. `fill <placeholder>|<text>` types the text into the field with that
+/// placeholder, in the main window or another visible window. `submit <placeholder>|<text>` types the text the same way
+/// and then presses Return in the field. `menu-shortcuts` checks every menu item that has a key against `AppShortcut`
+/// and reports `none`, or each mismatch joined by "; ": `unlisted <title> <keys>` for an item that no entry names,
+/// `wrong <title> <keys> want <keys>`, or `missing <entry>` for a menu entry that no item carries. `question [sheet]`
+/// posts a ? press to the main window, or to its sheet, through the app's event queue, so the press passes through the
+/// app's key monitors as a typed ? does. `overlay` reports `hidden`, or `shown` and the overlay's areas joined by
+/// commas. `toolbar` reports the window toolbar's titled items in order, each followed by `:in` when the toolbar shows
+/// it or `:out` when its overflow menu holds it, joined by commas. `frame <anchor>` reports the width and height of the
+/// view with that click anchor in the main window, as `<width>x<height>`, or `none`. `stack` reports `none` when the
+/// selected session's PR has no stack, else the stack chip's text and the popover's PR numbers, top first, as in
+/// `2 of 4 | 104,103,102,101`.
 @MainActor
 enum ShellSelfTest {
   /// The shortcuts that `nav-keys` sends, in order. Search Sessions is last, because it opens a sheet. New
@@ -65,6 +68,7 @@ enum ShellSelfTest {
   private static var dragControl: NSView?
   /// The window's frame and autosave name from before the first `width`.
   private static var savedFrame: (frame: NSRect, name: NSWindow.FrameAutosaveName)?
+  private static var savedSidebar: (width: CGFloat, name: NSSplitView.AutosaveName?)?
 
   static func start(_ model: BoardModel) {
     guard let folder else { return }
@@ -136,7 +140,7 @@ enum ShellSelfTest {
       guard let window else { return "no window" }
       return navKeys.map { menuItem(running: $0.binding, in: window) }.joined(separator: "; ")
     case "menu-shortcuts":
-      let found = menuShortcutMismatches()
+      let found = menuShortcutMismatches(model)
       return found.isEmpty ? "none" : found.joined(separator: "; ")
     case "question":
       let target = rest == "sheet" ? window?.attachedSheet : window
@@ -226,6 +230,8 @@ enum ShellSelfTest {
       return anchors(prefix: prefix, container: args.count > 1 ? args[1] : nil)
     case "click-anchor":
       return click(anchor: rest, throughWindow: false)
+    case "press-anchor":
+      return click(anchor: rest, throughWindow: true, firstMouse: true)
     case "fill", "submit":
       let parts = rest.split(separator: "|", maxSplits: 1).map(String.init)
       guard parts.count == 2 else { return "\(words[0]) needs <placeholder>|<text>" }
@@ -238,9 +244,22 @@ enum ShellSelfTest {
       let visible = Set((toolbar.visibleItems ?? []).map(ObjectIdentifier.init))
       return toolbarReport(
         toolbar.items.map { (title: title(of: $0), visible: visible.contains(ObjectIdentifier($0))) })
+    case "stack":
+      guard let id = model.selection, let stack = model.summary(id)?.stack else { return "none" }
+      return StackChip.text(for: stack) + " | " + stack.entries.reversed().map { "\($0.number)" }.joined(separator: ",")
+    case "toolbar-segments":
+      guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
+      else { return "none" }
+      return (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }.joined(separator: ",")
     case "frame":
-      guard let root = window?.contentView, let anchor = ClickAnchorView.find(rest, in: root) else { return "none" }
+      guard let anchor = windowAnchor(rest) else { return "none" }
       return size(anchor.bounds)
+    case "rect":
+      guard let anchor = windowAnchor(rest) else { return "none" }
+      let rect = anchor.convert(anchor.bounds, to: nil)
+      return [rect.minX, rect.minY, rect.maxX, rect.maxY].map { "\(Int($0.rounded()))" }.joined(separator: " ")
+    case "sidebar":
+      return setSidebarWidth(rest)
     default:
       return "unknown command"
     }
@@ -256,8 +275,10 @@ enum ShellSelfTest {
     (.command, .command), (.option, .option), (.shift, .shift), (.control, .control),
   ]
 
-  private static func menuShortcutMismatches() -> [String] {
-    let entries = AppShortcut.available.filter { $0.kind == .menu || $0.kind == .menuAlternate }
+  private static func menuShortcutMismatches(_ model: BoardModel) -> [String] {
+    let entries = AppShortcut.available(showing: model.shownMainViews).filter {
+      $0.kind == .menu || $0.kind == .menuAlternate
+    }
     var found: [String] = []
     var carried: Set<AppShortcut> = []
     let menus = (NSApp.mainMenu?.items ?? []).compactMap { $0.submenu.map { refreshedMenu($0.title) ?? $0 } }
@@ -361,7 +382,9 @@ enum ShellSelfTest {
   /// middle, and reports the type of the view that the window hits there. Without `throughWindow`, the mouse-down
   /// goes to that view. A window that is not key drops a first click on a button, and a hidden launch never makes
   /// its window key. A sidebar row needs the window, because the window's handling of the mouse-down selects the row.
-  private static func click(anchor name: String, throughWindow: Bool) -> String {
+  /// With `firstMouse`, the hit view's class takes a first click. On macOS 26 a bordered Button in a scroll view or a
+  /// sheet is not an AppKit button, so a mouse-down sent to the hit view does nothing. The click needs the window.
+  private static func click(anchor name: String, throughWindow: Bool, firstMouse: Bool = false) -> String {
     guard let main = window?.contentView else { return "no window" }
     guard
       let anchor = roots.lazy.compactMap({ ClickAnchorView.find(name, in: $0) }).first
@@ -381,6 +404,7 @@ enum ShellSelfTest {
     if let row = enclosingRow(of: anchor), !hit.isDescendant(of: row) {
       return "\(type(of: hit)) covers \(name)"
     }
+    if firstMouse { acceptFirstMouse(hit) }
     guard TerminalSelfTest.click(at: point, in: window, on: throughWindow ? nil : hit) else {
       return "no event"
     }
@@ -402,6 +426,35 @@ enum ShellSelfTest {
     return "submitted"
   }
 
+  /// Moves the sidebar's edge to `arg` points from the window's leading edge, or only reads it when `arg` is empty.
+  /// `restore` puts back the width from before the first move. The split view saves no width in between, so a killed
+  /// app keeps the user's width.
+  private static func setSidebarWidth(_ arg: String) -> String {
+    func outerSplit(_ view: NSView) -> NSSplitView? {
+      (view as? NSSplitView) ?? view.subviews.lazy.compactMap(outerSplit).first
+    }
+    guard let content = window?.contentView, let split = outerSplit(content), let sidebar = split.arrangedSubviews.first
+    else { return "no split view" }
+    if arg == "restore" {
+      guard let saved = savedSidebar else { return "restored" }
+      split.setPosition(saved.width, ofDividerAt: 0)
+      content.layoutSubtreeIfNeeded()
+      split.autosaveName = saved.name
+      savedSidebar = nil
+      return "restored"
+    }
+    if !arg.isEmpty {
+      guard let width = Double(arg), width > 0 else { return "no width" }
+      if savedSidebar == nil {
+        savedSidebar = (sidebar.frame.width, split.autosaveName)
+        split.autosaveName = nil
+      }
+      split.setPosition(width, ofDividerAt: 0)
+      content.layoutSubtreeIfNeeded()
+    }
+    return "sidebar \(Int(sidebar.frame.width.rounded()))"
+  }
+
   private static func setWidth(_ arg: String) -> String {
     guard let window else { return "no window" }
     if arg == "restore" {
@@ -412,7 +465,9 @@ enum ShellSelfTest {
       savedFrame = nil
       return "restored"
     }
-    guard let width = Double(arg), width > 0 else { return "no width" }
+    guard let width = arg == "min" ? Double(ContentView.windowMinWidth) : Double(arg), width > 0 else {
+      return "no width"
+    }
     if savedFrame == nil {
       savedFrame = (window.frame, window.frameAutosaveName)
       // AppKit saves the main window's frame on every change. A killed app would keep the test's width.
@@ -453,10 +508,22 @@ enum ShellSelfTest {
     }.joined(separator: ",")
   }
 
-  /// SwiftUI leaves some items' labels empty, and then only the hosted view's accessibility label names the item. A
-  /// spacer has only a palette label, so it reports no title.
+  /// SwiftUI leaves some items' labels empty, and then only the hosted view's accessibility label or a click anchor
+  /// inside the hosted view names the item. A spacer has only a palette label, so it reports no title.
   private static func title(of item: NSToolbarItem) -> String? {
-    [item.label, item.view?.accessibilityLabel() ?? ""].first { !$0.isEmpty }
+    if !item.label.isEmpty { return item.label }
+    if let label = item.view?.accessibilityLabel(), !label.isEmpty { return label }
+    return item.view.flatMap { ClickAnchorView.all(prefix: "", in: $0).first?.name }
+  }
+
+  private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
+    (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(segmentedControl(in:)).first
+  }
+
+  /// The theme frame holds the toolbar's views as well as the content view.
+  private static func windowAnchor(_ name: String) -> ClickAnchorView? {
+    guard let root = window?.contentView else { return nil }
+    return ClickAnchorView.find(name, in: root.superview ?? root)
   }
 
   private static func size(_ rect: NSRect) -> String { "\(Int(rect.width))x\(Int(rect.height))" }
@@ -567,10 +634,12 @@ enum ShellSelfTest {
 
   private static var window: NSWindow? { TerminalSelfTest.window }
 
-  /// The content views of the app's windows, the main window's first. A popover draws in a window of its own.
+  /// The content views of the main window and the app's other visible windows, the main window's first. A popover
+  /// draws in a window of its own. A closed popover's window stays in `NSApp.windows` with its content, ordered out.
   private static var roots: [NSView] {
     let main = window?.contentView
-    return [main].compactMap { $0 } + NSApp.windows.compactMap(\.contentView).filter { $0 !== main }
+    let others = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).filter { $0 !== main }
+    return [main].compactMap { $0 } + others
   }
 
   private static func panes() -> [TerminalView] { TerminalSelfTest.panes() }

@@ -116,12 +116,6 @@ public enum OperatorJudge {
       public var workflow: String
       public var name: String
       public var lines: [String]
-
-      public init(workflow: String, name: String, lines: [String]) {
-        self.workflow = workflow
-        self.name = name
-        self.lines = lines
-      }
     }
 
     /// What the reader answered.

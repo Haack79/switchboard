@@ -1,0 +1,20 @@
+[
+  {
+    "id": "0a1b2c3d-0000-4000-8000-0000000000b1",
+    "title": "fix: Bare array report",
+    "summary_lead": "A list reply without a results key.",
+    "priority": "P2",
+    "tags": [
+      "feature-flags"
+    ],
+    "repo_slug": "PostHog/posthog",
+    "is_suggested_reviewer": true,
+    "created_at": "2026-11-29T00:00:00Z",
+    "_posthogUrl": "https://us.posthog.com/project/2/inbox/reports/0a1b2c3d-0000-4000-8000-0000000000b1"
+  },
+  {
+    "id": "0a1b2c3d-0000-4000-8000-0000000000b2",
+    "title": "Second bare report",
+    "created_at": "2026-11-28T00:00:00Z"
+  }
+]

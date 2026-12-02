@@ -19,12 +19,6 @@ public struct TerminalBlock: Equatable, Sendable {
   /// Visible rows, 0 being the top of the screen.
   public var rows: ClosedRange<Int>
   public var copyText: String
-
-  public init(kind: SourceBlock.Kind, rows: ClosedRange<Int>, copyText: String) {
-    self.kind = kind
-    self.rows = rows
-    self.copyText = copyText
-  }
 }
 
 /// The quotes and code blocks of a session's recent assistant messages, with the keys that matching compares.

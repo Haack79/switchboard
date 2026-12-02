@@ -107,11 +107,6 @@ public enum MarkdownBlock: Equatable, Sendable {
   public struct Footnote: Equatable, Sendable {
     public var number: Int
     public var blocks: [MarkdownBlock]
-
-    public init(number: Int, blocks: [MarkdownBlock]) {
-      self.number = number
-      self.blocks = blocks
-    }
   }
 
   /// The kinds of GitHub alert. An alert is a quote whose first line is `[!NOTE]`,

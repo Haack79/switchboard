@@ -1,24 +1,40 @@
 import Foundation
 import SwitchboardCore
 
+/// This Mac's live cap as Settings ▸ General shows it.
+enum LiveLimit: Equatable {
+  case cap(Int)
+  case unlimited
+
+  init(_ status: LiveStatus) { self = status.cap.map(LiveLimit.cap) ?? .unlimited }
+
+  /// The cap, or nil without one.
+  var cap: Int? {
+    if case .cap(let n) = self { return n }
+    return nil
+  }
+}
+
 /// A tab of the Settings window.
 enum SettingsTab: String, CaseIterable {
-  case general, issues, advanced
+  case general, issues, selfDriving, advanced
 }
 
 extension BoardModel {
-  /// Reads this Mac's live cap and the auto mode and shell settings from sbd for Settings ▸ General. The reads change nothing,
-  /// so they skip the refresh that `perform` runs after each request.
+  /// Reads this Mac's live cap and the auto mode, shell, and Done removal settings from sbd for Settings ▸ General. The
+  /// reads change nothing, so they skip the refresh that `perform` runs after each request.
   func loadSettings() {
     let send = send
     worker.async {
       let live = try? send("live", [:])
       let autoMode = try? send("auto-mode", [:])
       let openShell = try? send("open-shell", [:])
+      let autoRemove = try? send("auto-remove", [:])
       Task { @MainActor in
         if self.pendingSettingWrites["live", default: 0] == 0 { live.map(self.applyLive) }
         if self.pendingSettingWrites["auto-mode", default: 0] == 0 { autoMode.map(self.applyAutoMode) }
         if self.pendingSettingWrites["open-shell", default: 0] == 0 { openShell.map(self.applyOpenShell) }
+        if self.pendingSettingWrites["auto-remove", default: 0] == 0 { autoRemove.map(self.applyAutoRemove) }
       }
     }
   }
@@ -50,9 +66,16 @@ extension BoardModel {
 
   /// Sets this Mac's live cap.
   func setLiveCap(_ cap: Int) {
-    guard cap != liveCap else { return }
-    liveCap = cap
+    guard liveLimit != .cap(cap) else { return }
+    liveLimit = .cap(cap)
     changeSetting("live", ["cap": .number(Double(cap))], apply: applyLive)
+  }
+
+  /// Removes this Mac's live cap.
+  func removeLiveCap() {
+    guard liveLimit != .unlimited else { return }
+    liveLimit = .unlimited
+    changeSetting("live", ["unlimited": true], apply: applyLive)
   }
 
   /// Sets whether new sessions start in auto mode.
@@ -65,6 +88,24 @@ extension BoardModel {
   func setOpenShell(_ on: Bool) {
     openShellByDefault = on
     changeSetting("open-shell", ["openShell": .bool(on)], apply: applyOpenShell)
+  }
+
+  /// Reads the Done removal age and sbd's last sweep, which the Settings window shows while it is open. A sweep starts
+  /// on a tick after a set, so the answer to the set carries the sweep before it.
+  func loadAutoRemove() {
+    let send = send
+    worker.async {
+      let reply = try? send("auto-remove", [:])
+      Task { @MainActor in
+        if self.pendingSettingWrites["auto-remove", default: 0] == 0 { reply.map(self.applyAutoRemove) }
+      }
+    }
+  }
+
+  /// Sets how many days a session stays Done before sbd removes it. 0 turns the removal off.
+  func setAutoRemoveDays(_ days: Int) {
+    autoRemove?.days = days
+    changeSetting("auto-remove", ["days": .number(Double(days))], apply: applyAutoRemove)
   }
 
   /// Makes new sessions run under the account. Unlike the toolbar's account menu, it never offers to move
@@ -102,7 +143,7 @@ extension BoardModel {
   }
 
   private func applyLive(_ reply: JSON) {
-    if let cap = try? JSONCoding.convert(reply, to: LiveStatus.self).cap { liveCap = cap }
+    if let status = try? JSONCoding.convert(reply, to: LiveStatus.self) { liveLimit = LiveLimit(status) }
   }
 
   private func applyAutoMode(_ reply: JSON) {
@@ -111,5 +152,9 @@ extension BoardModel {
 
   private func applyOpenShell(_ reply: JSON) {
     if let on = reply["openShell"]?.bool { openShellByDefault = on }
+  }
+
+  private func applyAutoRemove(_ reply: JSON) {
+    if let status = try? JSONCoding.convert(reply, to: AutoRemoveStatus.self) { autoRemove = status }
   }
 }

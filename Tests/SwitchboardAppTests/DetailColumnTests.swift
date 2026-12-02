@@ -88,6 +88,7 @@ enum DetailColumnShape: String, CaseIterable, Sendable, CustomTestStringConverti
     case .docket:
       model = appliedModel(Self.plain + [docketSession("d1")])
     }
+    model.apply(selfDrivingList: selfDrivingListFixture())
     model.mainView = view
 
     switch self {
@@ -175,29 +176,17 @@ enum DetailColumnShape: String, CaseIterable, Sendable, CustomTestStringConverti
   }
 }
 
-/// `DetailColumn.isListDetail` holds only for the Inbox, the Issues view, and the Loops view.
+/// `DetailColumn.isListDetail` holds only for the Inbox, the Issues view, the Loops view, and the Self-driving view.
 @MainActor
 @Suite struct DetailColumnListDetail {
   @Test(arguments: MainView.allCases)
   func holdsForTheMainViewsWithAList(_ view: MainView) {
-    #expect(DetailColumn.main(view).isListDetail == [.inbox, .issues, .loops].contains(view))
+    #expect(DetailColumn.main(view).isListDetail == [.inbox, .issues, .loops, .selfDriving].contains(view))
   }
 
   @Test func neverHoldsForASessionOrTheMultiSelectionPane() {
     #expect(!DetailColumn.multiSelection.isListDetail)
     #expect(!DetailColumn.session(needsItem("a")).isListDetail)
-  }
-}
-
-/// `isSession` holds only when the detail column itself shows a session view, not a docket, a followup, or a main view.
-@MainActor
-@Suite struct DetailColumnIsSession {
-  @Test(arguments: DetailColumnShape.allCases, MainView.allCases)
-  func holdsOnlyForASessionView(_ shape: DetailColumnShape, _ view: MainView) throws {
-    let model = try shape.model(view)
-
-    let expected = if case .session = shape.expected(view) { true } else { false }
-    #expect(model.detailColumn.isSession == expected)
   }
 }
 

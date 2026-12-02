@@ -75,9 +75,11 @@ let usage = """
                                   the others: the one named by id or name, else the
                                   most recent, starting one the first time. With
                                   text, send it a message
-    manager new [--name N] [<text>]
+    manager new [--name N] [--mcp <server>,…|all|none] [<text>]
                                   start a conversation. Without --name, its first
-                                  prompt names it
+                                  prompt names it. --mcp picks the MCP servers it
+                                  loads besides switchboard, in place of
+                                  manager.mcp in config.json
     manager ls                    list the conversations, newest activity first
     manager <conv> --log          the conversation's last messages
     manager <conv> --read         mark the conversation's replies read
@@ -99,7 +101,8 @@ let usage = """
     manager mcp <conv> [add <server>… | rm <server>… | --all | --none]
                                   show or change the MCP servers that the
                                   conversation loads besides switchboard. A new
-                                  conversation loads none. --all loads the full
+                                  conversation loads manager.mcp from config.json,
+                                  none by default. --all loads the full
                                   setup, which a claude.ai connector needs. A change
                                   restarts its claude, after the turn when one runs
     manager model [<name>]        show or set the model of each Manager conversation
@@ -411,6 +414,9 @@ let usage = """
                                   continue, in the order to go through them, each
                                   with a title, a summary, and options
     next                          the first of them
+    audit                         the sessions whose state, Inbox item, last
+                                  reply, and Board line disagree, one line per
+                                  finding
     choose <session> <option> [--text T]
                                   click an option, by number or label: run its action,
                                   such as send its message or merge. A reply option
@@ -576,6 +582,18 @@ let usage = """
                                   the cached issues first, else GitHub. #N needs
                                   --repo
 
+  Self-driving, PostHog's self-driving inbox reports for your teams:
+    self-driving                  list the cached reports by priority, then age
+    self-driving show <id>        read one report from PostHog: its state and
+                                  summary
+    self-driving refresh          read the list from PostHog now
+    self-driving settings [--enable] [--project N] [--reviewer UUID]...
+                         [--tag T]...
+                                  show or set the project, the teams whose
+                                  reports it lists, and the tags of the flags
+                                  filter. The key lives in the login Keychain
+                                  as switchboard-posthog
+
   Follow-ups, sessions that haven't started:
     followup add <text> [--title T] [--repo owner/name] [--branch B] [--on WHEN]
                  [--after owner/name#N] [--link URL] [--parent S] [--account A]
@@ -627,21 +645,29 @@ let usage = """
                                   auto mode. Sessions that exist keep theirs
     open-shell [on|off]           show or set whether new sessions open a shell
                                   beside Claude. Sessions that exist keep theirs
+    auto-remove [off|DAYS]        show or set how many days a work session
+                                  stays Done before sbd removes it, as rm
+                                  --done --worktree does, and the last sweep's
+                                  skips. Off by default
     autocontinue [on|off|status]  send "Claude can continue" sessions their
                                   next step on their own, or show what holds
                                   each one back. Off by default
-    activity [on|off|status]      record how long each resume takes, in a local
-                                  log that sbd keeps \(ActivityLog.retentionMs / Attention.dayMs) days. Off by default
+    activity [on|off|status]      record resume times, the places and commands you
+                                  use in the app, terminal waits, and a hash of
+                                  each message you send, in a local log that sbd
+                                  keeps \(ActivityLog.retentionMs / Attention.dayMs) days. Off by default
     activity report [--since 3d]  summarize the activity log
     activity clear                delete the activity log
-    live [--set N | --next <session>]
+    live [--set N | --unlimited | --next <session>]
                                   list the sessions whose claude runs and the
                                   starts that queue behind the cap, for this Mac
                                   and for each remote host, whose own cap is its
                                   liveCap key, else the top-level liveCap, with
                                   each one's livePriority entry and why each
                                   start waits. --set changes this Mac's cap and
-                                  saves it in config.json. --next starts a
+                                  saves it in config.json. --unlimited removes
+                                  this Mac's cap and saves liveCap: null in
+                                  config.json. --next starts a
                                   stopped session now, stopping the
                                   lowest-priority idle session when the cap is
                                   full, and leaves a running one as it is
@@ -704,6 +730,7 @@ struct Args {
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
       "--reason", "--message", "--drop", "--end", "--template-file", "--rubric-file", "--input", "--agent", "--run",
+      "--mcp", "--project", "--reviewer", "--tag",
     ]).union(waitFlags.keys)
     var rest = argv
     while let arg = rest.popFirst() {
@@ -853,6 +880,7 @@ func printSession(_ s: SessionSummary) {
       "  depends: \(d.label(from: s.pr?.repo ?? d.repo)) \(d.state?.rawValue.lowercased() ?? "unknown")\(deploy)\(session)"
     )
   }
+  if let stack = s.stack { print("  stack:   \(stack.line())") }
   for p in s.plans ?? [] { printPlan(p, indent: "  ") }
   for a in (s.artifacts ?? []).newestFirst { print("  artifact: \(a.title)  \(a.url)  (\(a.caption()))".printable) }
   for l in (s.links ?? []).reversed() { print(linkLine(l)) }
@@ -1314,6 +1342,8 @@ case "triage":
   triage(a)
 case "next":
   next(a)
+case "audit":
+  audit(a)
 case "choose":
   choose(a)
 case "decide":
@@ -1344,6 +1374,8 @@ case "auto-mode":
   autoMode(a)
 case "open-shell":
   openShell(a)
+case "auto-remove":
+  autoRemove(a)
 case "activity":
   activity(a)
 case "live":
@@ -1360,6 +1392,8 @@ case "followup", "followups":
   followup(a)
 case "issues":
   issues(a)
+case "self-driving":
+  selfDriving(a)
 case "ref":
   refCommand(a)
 case "sources":

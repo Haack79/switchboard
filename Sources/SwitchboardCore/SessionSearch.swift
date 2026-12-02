@@ -56,11 +56,6 @@ public enum SessionSearch {
   public struct Hit: Equatable, Sendable {
     public var field: Field
     public var text: String
-
-    public init(field: Field, text: String) {
-      self.field = field
-      self.text = text
-    }
   }
 
   /// A conversation's messages, folded once when they are read, so that `rank` folds none of them per keystroke.

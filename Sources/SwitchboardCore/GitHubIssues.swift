@@ -26,12 +26,6 @@ public struct IssuePage: Equatable, Sendable {
   public var next: String?
   /// Why GitHub answered nothing for the source, such as a repository that is missing or unreadable.
   public var error: String?
-
-  public init(issues: [InboxIssue], next: String? = nil, error: String? = nil) {
-    self.issues = issues
-    self.next = next
-    self.error = error
-  }
 }
 
 extension GitHub {

@@ -175,11 +175,6 @@ public enum PlanUpdates {
   public struct Answer: Codable, Equatable, Sendable {
     public var row: String
     public var status: String
-
-    public init(row: String, status: String) {
-      self.row = row
-      self.status = status
-    }
   }
 
   /// Reads the output of `claude -p --output-format json`.
