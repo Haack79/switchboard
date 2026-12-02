@@ -31,6 +31,24 @@ import Testing
     #expect(nativeAnswer, "native: \(String(describing: native.command(of: sh.pid)))")
   }
 
+  @Test func ancestorsListsTheParentsNearestFirstAndKeepsCommandsAfterAnExit() throws {
+    let folder = try makeShortTempFolder()
+    defer { try? FileManager.default.removeItem(atPath: folder) }
+    try "/bin/sleep 120\n".write(toFile: "\(folder)/claude", atomically: true, encoding: .utf8)
+    let sh = try Child("/bin/sh", ["\(folder)/claude"])
+    var sleep: Int?
+    try waitForPs("the script's sleep below \(sh.pid)") { ps in
+      sleep = ps.children(of: sh.pid).first { ps.command(of: $0.pid) == "/bin/sleep 120" }?.pid
+      return sleep != nil
+    }
+
+    let table = ProcessTable.ancestors(of: try #require(sleep))
+    sh.stop()
+
+    #expect(Array(table.all.prefix(3).map(\.pid)) == [sleep, sh.pid, Int(getpid())])
+    #expect(table.command(of: sh.pid) == "/bin/sh \(folder)/claude")
+  }
+
   @Test func anArgvZeroThatDiffersFromTheProgramMatchesPs() throws {
     let bash = try Child("/bin/bash", ["-c", "exec -a renamed-sleep /bin/sleep 120"])
     defer { bash.stop() }

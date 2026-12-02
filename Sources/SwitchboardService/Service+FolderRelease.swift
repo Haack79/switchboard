@@ -22,6 +22,9 @@ public enum Caller: Sendable {
   /// A client on sbd's socket, with the pid that the kernel recorded at connect, or nil when sbd couldn't read it.
   case client(pid: Int?)
 
+  /// The client's pid, or nil for `.inProcess` or a pid that sbd couldn't read.
+  var pid: Int? { if case .client(let pid) = self { pid } else { nil } }
+
   /// The client's pid and each of its parents, read live, or nil for `.inProcess`. A client
   /// whose pid sbd can't read throws, because sbd then can't show that the client runs
   /// outside the session that `command` would stop.

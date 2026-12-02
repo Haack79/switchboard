@@ -66,12 +66,30 @@ public struct ProcessTable: Sendable {
   /// The rows sorted as `ps` sorts them: by terminal device, then pid. A process without a terminal has device -1,
   /// so it comes first. `ps` never lists pid 0, the kernel.
   private init(listing procs: [kinfo_proc]) {
-    let listed = procs.lazy.filter { $0.kp_proc.p_pid != 0 }.map { kp in
-      ProcessRow(
-        pid: Int(kp.kp_proc.p_pid), ppid: Int(kp.kp_eproc.e_ppid), pgid: Int(kp.kp_eproc.e_pgid),
-        startTime: Self.startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB, tty: kp.kp_eproc.e_tdev)
-    }
+    let listed = procs.lazy.filter { $0.kp_proc.p_pid != 0 }.map(Self.row)
     self.init(nativeRows: listed.sorted { ($0.tty ?? 0, $0.pid) < ($1.tty ?? 0, $1.pid) })
+  }
+
+  /// The process and each of its parents up to launchd, nearest first, with one `sysctl` call per process. It reads
+  /// every command at once, so the table keeps them after the processes exit.
+  public static func ancestors(of pid: Int) -> ProcessTable {
+    var rows: [ProcessRow] = []
+    var next = pid
+    while Processes.isValidPid(next), !rows.contains(where: { $0.pid == next }),
+      let kp = Processes.info(of: pid_t(next))
+    {
+      rows.append(row(kp))
+      next = Int(kp.kp_eproc.e_ppid)
+    }
+    var table = ProcessTable(nativeRows: rows)
+    table.commands = Dictionary(uniqueKeysWithValues: rows.map { ($0.pid, table.command(of: $0.pid) ?? "") })
+    return table
+  }
+
+  private static func row(_ kp: kinfo_proc) -> ProcessRow {
+    ProcessRow(
+      pid: Int(kp.kp_proc.p_pid), ppid: Int(kp.kp_eproc.e_ppid), pgid: Int(kp.kp_eproc.e_pgid),
+      startTime: startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB, tty: kp.kp_eproc.e_tdev)
   }
 
   /// The rows of `ps` output whose columns are pid, ppid, pgid, and the command. A line without three numbers
