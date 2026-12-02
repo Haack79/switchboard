@@ -386,8 +386,8 @@ final class BoardModel: ObservableObject {
   var loadingReports: Set<String> = []
   /// Each report's Run in PostHog, by report id. A report with no entry has not run since the app started.
   @Published var reportRuns: [String: ReportRunState] = [:]
-  /// The report of each Run that is on its way or started, by report id. The detail pane keeps showing it after the
-  /// list refresh that follows the run drops it, until the user focuses another report.
+  /// The report of each Run that is on its way, started, or failed, by report id. The detail pane keeps showing it
+  /// after a list refresh drops it, until the user focuses another report.
   var startedReports: [String: InboxReport] = [:]
   /// The issues whose Start is on its way to sbd.
   @Published var startingIssues: Set<String> = []

@@ -267,6 +267,32 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     #expect(model.currentReport?.id == first.id)
   }
 
+  /// A run that fails after a list refresh dropped its report keeps the report and the failure in the detail pane.
+  /// A refusal and an answer that isn't a run both fail the run.
+  @Test(arguments: [
+    "PostHog answered HTTP 502: bad gateway",
+    "sbd's answer to the run isn't a run, so the run may have started. Check the report in PostHog",
+  ])
+  func aFailedRunKeepsTheDroppedReportCurrentUntilAnotherIsFocused(_ reason: String) async throws {
+    let sbd = FakeSelfDrivingSbd(holdsRun: true)
+    if reason.hasPrefix("PostHog") { sbd.refuse("selfdriving-run", reason) }
+    defer { sbd.runGate?.signal() }
+    let model = try await runnable(sbd)
+
+    model.runReport(first)
+    await sbd.sent.wait(for: "selfdriving-run")
+    model.apply(selfDrivingList: selfDrivingListFixture([second]))
+    sbd.runGate?.signal()
+    await settle { model.reportRuns[first.id] == .failed(reason) }
+
+    #expect(model.currentReport?.id == first.id)
+    #expect(model.reportRuns[first.id] == .failed(reason))
+    model.reportFocus = second.id
+    model.reportFocus = first.id
+    #expect(model.startedReports[first.id] == nil)
+    #expect(model.currentReport?.id == second.id)
+  }
+
   @Test func focusingAnotherReportDropsTheKeptCopy() async throws {
     let (model, _) = try await ranAndDropped()
 

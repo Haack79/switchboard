@@ -25,8 +25,8 @@ extension BoardModel {
   /// The shown P0 and P1 reports, which the list header counts in red.
   var urgentReportCount: Int { shownReports.filter { $0.priority == "P0" || $0.priority == "P1" }.count }
 
-  /// The focused report while the list shows it, else the first row. A report whose Run started stays current while
-  /// it keeps the focus, even after the list refresh that follows the run drops it.
+  /// The focused report while the list shows it, else the first row. A report whose Run started or failed stays
+  /// current while it keeps the focus, even after a list refresh drops it.
   var currentReport: InboxReport? {
     if let id = reportFocus {
       if let report = shownReports.first(where: { $0.id == id }) { return report }
@@ -128,11 +128,11 @@ extension BoardModel {
       failed: { self.failRun(id, "\($0)") })
   }
 
-  /// A failed run's report has no kept copy, so the detail pane follows the list again. A run that timed out may have
-  /// made a task, so the report's detail is read again, and Run stays hidden until that read says unclaimed.
+  /// The report of a failed run stays in `startedReports`, so the detail pane shows the failure until the user focuses
+  /// another report. A run that timed out may have made a task, so the report's detail is read again, and Run stays hidden
+  /// until that read says unclaimed.
   private func failRun(_ id: String, _ reason: String) {
     reportRuns[id] = .failed(reason)
-    startedReports[id] = nil
     reportDetails[id] = nil
     reloadReport(id)
   }

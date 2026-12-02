@@ -12,6 +12,9 @@ final class SelfDrivingPoller: @unchecked Sendable {
   private var polledAt: Int64?
   private var reading = false
   private var error: SelfDrivingError?
+  /// Counts the settings changes that change which reports the list holds. A read that started under an earlier
+  /// count drops its result.
+  private var generation = 0
   /// The lowercased ids of the reports whose run is in flight.
   private var runs: Set<String> = []
   private var timer: DispatchSourceTimer?
@@ -31,9 +34,21 @@ final class SelfDrivingPoller: @unchecked Sendable {
     timer = t
   }
 
-  /// Replaces the settings that `selfdriving-settings` saved.
+  /// Replaces the settings that `selfdriving-settings` saved. A change to anything but `tags` and `pollSeconds` can
+  /// change which reports the list holds, so it drops the last read's reports, time, and error. The app filters by
+  /// `tags`, and only the timer reads `pollSeconds`.
   func update(_ settings: SelfDrivingSettings) {
-    lock.withLock { self.settings = settings }
+    lock.withLock {
+      var old = self.settings
+      old.tags = settings.tags
+      old.pollSeconds = settings.pollSeconds
+      self.settings = settings
+      guard old != settings else { return }
+      reports = []
+      polledAt = nil
+      error = nil
+      generation += 1
+    }
   }
 
   func list() -> SelfDrivingList {
@@ -101,9 +116,10 @@ final class SelfDrivingPoller: @unchecked Sendable {
     return s
   }
 
-  /// Reads the list on `queue`. A failed read keeps the last reports and sets `error`.
+  /// Reads the list on `queue`. A failed read keeps the last reports and sets `error`. A read that ends after
+  /// `update` changed which reports the list holds leaves the cache as it is.
   private func read() {
-    let s = lock.withLock { settings }
+    let (s, started) = lock.withLock { (settings, generation) }
     guard s.shown else { return }
     lock.withLock { reading = true }
     do {
@@ -111,16 +127,17 @@ final class SelfDrivingPoller: @unchecked Sendable {
       let fresh = try InboxReport.list(
         from: try client.list(reviewers: s.reviewers), appURL: s.appURL, projectId: s.projectId)
       lock.withLock {
+        reading = false
+        guard generation == started else { return }
         reports = SelfDriving.sorted(fresh)
         polledAt = nowMs()
         error = nil
-        reading = false
       }
     } catch {
       let failure = SelfDrivingError(wrapping: error)
       lock.withLock {
-        self.error = failure
         reading = false
+        if generation == started { self.error = failure }
       }
       logLine("self-driving: the list read failed (\(failure.code.rawValue)): \(failure.message)")
     }

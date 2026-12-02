@@ -16,6 +16,9 @@ private let sortedFixtureIds = [
   "0a1b2c3d-0000-4000-8000-000000000004", "0a1b2c3d-0000-4000-8000-000000000005",
 ]
 
+/// PostHog's answer to a key that can't read the project.
+private let noAccessBody = #"{"detail":"You do not have permission to perform this action."}"#
+
 private let missingScopeText =
   #"Tool "inbox-reports-list" exists, but this MCP connection is missing the required scope(s): inbox:read. Create a personal API key with these scopes and connect again."#
 
@@ -290,6 +293,85 @@ private final class BackgroundRun: Sendable {
     #expect(r.stderr.contains("team-flags"))
   }
 
+  /// A setting that can change which reports PostHog lists.
+  enum ListChange: String, CaseIterable, Sendable {
+    case project, reviewers, disabled, url, appURL
+  }
+
+  /// The last list belongs to the old settings, so a change that can change which reports PostHog lists drops its
+  /// reports, read time, and error. PostHog refuses the read under the new settings.
+  @Test(arguments: ListChange.allCases)
+  func aChangeToWhichReportsPostHogListsDropsTheLastList(_ change: ListChange) throws {
+    let s = try SelfDrivingSetup()
+    _ = try s.refresh()
+    s.fake.fail(status: 403, body: noAccessBody)
+    let before = try s.refresh()
+    try #require(before.reports.map(\.id) == sortedFixtureIds)
+    try #require(before.error != nil)
+    var args: [String: JSON] = ["tags": ["replay"]]
+    switch change {
+    case .project: args = ["projectId": 7]
+    case .reviewers: args = ["reviewers": [.string(otherReviewer)]]
+    case .disabled: args = ["enabled": false]
+    case .url, .appURL:
+      var section = try s.section()
+      section[change.rawValue] = .string(change == .url ? "\(s.fake.url)/other" : "https://eu.posthog.com")
+      try s.sbd.set("selfDriving", to: .object(section))
+    }
+
+    let saved = try s.sbd.client.call("selfdriving-settings", args, as: SelfDrivingList.self)
+    if saved.shown { try s.sbd.waitFor("the read under the new settings") { try s.list().error != nil } }
+    let list = try s.list()
+
+    #expect(saved.reports.isEmpty)
+    #expect(saved.polledAt == nil)
+    #expect(list.reports.isEmpty)
+    #expect(list.polledAt == nil)
+    let error: SelfDrivingError.Code? = saved.shown ? .refused : nil
+    #expect(list.error?.code == error)
+  }
+
+  /// The app filters by tags, and only the timer reads `pollSeconds`, so a change to them keeps the last list.
+  @Test(arguments: ["tags", "pollSeconds"])
+  func aChangeToTagsOrPollSecondsKeepsTheLastList(_ key: String) throws {
+    let s = try SelfDrivingSetup()
+    _ = try s.refresh()
+    s.fake.fail(status: 403, body: noAccessBody)
+    var args: [String: JSON] = ["tags": ["replay"]]
+    if key == "pollSeconds" {
+      var section = try s.section()
+      section["pollSeconds"] = 3600
+      try s.sbd.set("selfDriving", to: .object(section))
+      args = ["enabled": true]
+    }
+
+    let saved = try s.sbd.client.call("selfdriving-settings", args, as: SelfDrivingList.self)
+
+    #expect(saved.reports.map(\.id) == sortedFixtureIds)
+    #expect(saved.polledAt != nil)
+  }
+
+  /// A read that started under the old settings ends after the change. Its reports are the old project's, so the list
+  /// drops them.
+  @Test func aReadThatStartedBeforeAChangeLeavesNothingInTheList() throws {
+    let s = try SelfDrivingSetup()
+    s.fake.hold(FakePostHog.listTool)
+    defer { s.fake.release() }
+    _ = try s.sbd.client.call("selfdriving-settings", ["tags": ["replay"]])
+    try s.sbd.waitFor("the held list read") { s.fake.calls(of: FakePostHog.listTool).count == 1 }
+    s.fake.fail(tool: FakePostHog.listTool, status: 403, body: noAccessBody)
+    _ = try s.sbd.client.call("selfdriving-settings", ["projectId": 7])
+
+    s.fake.release()
+    try s.sbd.waitFor("the read under project 7") { try s.list().error != nil }
+
+    let list = try s.list()
+    #expect(list.projectId == 7)
+    #expect(list.reports.isEmpty)
+    #expect(list.error?.code == .refused)
+    #expect(s.fake.calls(of: FakePostHog.listTool).count == 2)
+  }
+
   // MARK: Errors
 
   @Test func aMissingKeychainItemIsNoKeyAndSendsNothing() throws {
@@ -457,8 +539,8 @@ private final class BackgroundRun: Sendable {
   /// A refused call that waited for the first would also end in an error, so the test times the refusal.
   @Test func twoConcurrentRunsOfOneIdSendOneRunCall() throws {
     let s = try SelfDrivingSetup()
-    s.fake.holdRuns()
-    defer { s.fake.releaseRuns() }
+    s.fake.hold(FakePostHog.runTool)
+    defer { s.fake.release() }
     let first = BackgroundRun(s.sbd, reportId)
     try s.sbd.waitFor("the first run call") { s.fake.runCalls.count == 1 }
     let start = Date()
@@ -468,7 +550,7 @@ private final class BackgroundRun: Sendable {
     }
 
     #expect(Date().timeIntervalSince(start) < 5 * Instance.timeoutScale)
-    s.fake.releaseRuns()
+    s.fake.release()
     let outcome = try #require(first.wait(30))
     #expect(outcome.hasPrefix("ok"), "\(outcome)")
     Thread.sleep(forTimeInterval: 1)
@@ -477,8 +559,8 @@ private final class BackgroundRun: Sendable {
 
   @Test func aRefreshDuringARunAnswersAndSendsNoRunCall() throws {
     let s = try SelfDrivingSetup()
-    s.fake.holdRuns()
-    defer { s.fake.releaseRuns() }
+    s.fake.hold(FakePostHog.runTool)
+    defer { s.fake.release() }
     let first = BackgroundRun(s.sbd, reportId)
     try s.sbd.waitFor("the run call") { s.fake.runCalls.count == 1 }
 
@@ -487,7 +569,7 @@ private final class BackgroundRun: Sendable {
 
     #expect(list.reports.map(\.id) == sortedFixtureIds)
     #expect(s.fake.runCalls.count == 1)
-    s.fake.releaseRuns()
+    s.fake.release()
     #expect(try #require(first.wait(30)).hasPrefix("ok"))
     Thread.sleep(forTimeInterval: 1)
     #expect(s.fake.runCalls.count == 1)
@@ -495,14 +577,14 @@ private final class BackgroundRun: Sendable {
 
   @Test func aRunOfAnotherIdWhileOneIsInFlightIsSent() throws {
     let s = try SelfDrivingSetup()
-    s.fake.holdRuns()
-    defer { s.fake.releaseRuns() }
+    s.fake.hold(FakePostHog.runTool)
+    defer { s.fake.release() }
     let first = BackgroundRun(s.sbd, reportId)
     try s.sbd.waitFor("the first run call") { s.fake.runCalls.count == 1 }
     let second = BackgroundRun(s.sbd, "0a1b2c3d-0000-4000-8000-000000000002")
     try s.sbd.waitFor("the second run call") { s.fake.runCalls.count == 2 }
 
-    s.fake.releaseRuns()
+    s.fake.release()
 
     #expect(try #require(first.wait(30)).hasPrefix("ok"))
     #expect(try #require(second.wait(30)).hasPrefix("ok"))

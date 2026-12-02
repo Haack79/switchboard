@@ -65,9 +65,9 @@ final class FakePostHog: @unchecked Sendable {
   private var failure: Reply?
   private var toolFailures: [String: Reply] = [:]
   private var toolErrors: [String: String] = [:]
-  private var holdingRuns = false
-  private var heldRuns = 0
-  private let runGate = DispatchSemaphore(value: 0)
+  private var holding: Set<String> = []
+  private var held = 0
+  private let gate = DispatchSemaphore(value: 0)
   private var droppingRuns = false
   private var sse = false
 
@@ -115,7 +115,7 @@ final class FakePostHog: @unchecked Sendable {
 
   deinit {
     close(fd)
-    releaseRuns()
+    release()
   }
 
   /// The URL for config.json's `selfDriving.url`.
@@ -168,16 +168,17 @@ final class FakePostHog: @unchecked Sendable {
     }
   }
 
-  /// Records each later run call and answers it only after `releaseRuns`.
-  func holdRuns() { lock.withLock { holdingRuns = true } }
+  /// Records each later tools/call of the inner tool and answers it only after `release`.
+  func hold(_ tool: String) { lock.withLock { _ = holding.insert(tool) } }
 
-  func releaseRuns() {
-    let held = lock.withLock { () -> Int in
-      holdingRuns = false
-      defer { heldRuns = 0 }
-      return heldRuns
+  /// Answers every held call, and holds no later call.
+  func release() {
+    let count = lock.withLock { () -> Int in
+      holding = []
+      defer { held = 0 }
+      return held
     }
-    for _ in 0..<held { runGate.signal() }
+    for _ in 0..<count { gate.signal() }
   }
 
   /// Records each later run call and closes its connection without an answer.
@@ -225,8 +226,8 @@ final class FakePostHog: @unchecked Sendable {
         default: output = "{}"
         }
         let result: JSON = ["content": [["type": "text", "text": .string(output)]]]
-        let hold = tool == FakePostHog.runTool && holdingRuns
-        if hold { heldRuns += 1 }
+        let hold = holding.contains(tool)
+        if hold { held += 1 }
         return (Reply(status: 200, body: message(id, result: result)), hold, false)
       default:
         return (Reply(status: 400, body: #"{"error":"unexpected request"}"#), false, false)
@@ -235,7 +236,7 @@ final class FakePostHog: @unchecked Sendable {
     request.answeredSession = sessionHeader
     lock.withLock { log.append(request) }
     if drop { return }
-    if hold { runGate.wait() }
+    if hold { gate.wait() }
     guard let answer else { return }
     let body = answer.body.replacingOccurrences(
       of: FakePostHog.echoAuthorization, with: request.authorization ?? "")
