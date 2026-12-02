@@ -829,27 +829,22 @@ private final class Inbox {
     #expect(try inbox.buckets()["acme/ledger#4312"] == IssueBucket.workedOn.rawValue)
   }
 
-  @Test func startWithAnUnknownPresetIsRefusedAndStartsNothing() throws {
+  @Test(arguments: [
+    Named("startWithAnUnknownPresetIsRefusedAndStartsNothing", ("acme/ledger#4312", "nope", "nope")),
+    Named(
+      "startInARepoWithNoCheckoutReportsTheMissingCheckout",
+      ("acme/ledger-web#4400", "go", "\(Followup.missingCheckout) acme/ledger-web")),
+  ])
+  func aStartThatCannotRunIsRefusedAndStartsNothing(_ c: Named<(String, String, String)>) throws {
+    let (issue, preset, refusal) = c.value
     let inbox = try Inbox()
     try inbox.seed(fourBuckets)
     let before = try inbox.sbd.client.sessions().count
 
-    let r = try inbox.sbd.run("issues", "start", "acme/ledger#4312", "--preset", "nope")
+    let r = try inbox.sbd.run("issues", "start", issue, "--preset", preset)
 
     #expect(r.status != 0)
-    #expect(r.stderr.contains("nope"))
-    #expect(try inbox.sbd.client.sessions().count == before)
-  }
-
-  @Test func startInARepoWithNoCheckoutReportsTheMissingCheckout() throws {
-    let inbox = try Inbox()
-    try inbox.seed(fourBuckets)
-    let before = try inbox.sbd.client.sessions().count
-
-    let r = try inbox.sbd.run("issues", "start", "acme/ledger-web#4400", "--preset", "go")
-
-    #expect(r.status != 0)
-    #expect(r.stderr.contains("\(Followup.missingCheckout) acme/ledger-web"))
+    #expect(r.stderr.contains(refusal))
     #expect(try inbox.sbd.client.sessions().count == before)
   }
 

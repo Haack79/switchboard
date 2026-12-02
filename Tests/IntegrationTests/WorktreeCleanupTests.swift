@@ -56,11 +56,7 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     let repo = try Repos.create("\(sbd.home.path)/posthog", origin: "https://github.com/PostHog/posthog.git")
     let s = try sbd.worktreeSession(repo, branch: branch)
     try sbd.commit(s.cwd, "a.txt")
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(122953) {
-      $0["state"] = .string(state)
-      $0["headRefOid"] = .string(tip)
-    }
+    try mergeAtTip(github, sbd, s.cwd, state: state)
     try sbd.poll(all: true)
     return (sbd, repo, s)
   }
@@ -704,11 +700,7 @@ private func tmuxHas(_ t: Terminals, _ target: String) throws -> Bool {
     let github = try FakeGitHub()
     let sbd = try Instance.withGitHub(github)
     let s = try sbd.session(in: "PostHog/posthog", branch: branch)
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(122953) {
-      $0["state"] = "MERGED"
-      $0["headRefOid"] = .string(tip)
-    }
+    try mergeAtTip(github, sbd, s.cwd)
     try sbd.poll(all: true)
 
     try expectRefusal(sbd, s.cwd, s, ["didn't make"])

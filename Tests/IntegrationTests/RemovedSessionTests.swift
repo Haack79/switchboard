@@ -143,24 +143,16 @@ extension Instance {
     #expect(try sbd.listRemoved().isEmpty)
   }
 
-  @Test func anRmThatTheStoreRefusesRecordsNoRemoval() throws {
+  @Test(arguments: [
+    Named("anRmThatTheStoreRefusesRecordsNoRemoval", ("DELETE", "sessions")),
+    // A store that can't record the removal refuses the whole deletion, so no session is deleted without its name.
+    Named("anRmWhoseRemovalTheStoreCannotRecordKeepsTheSession", ("INSERT", "removed_sessions")),
+  ])
+  func anRmThatTheStoreRefusesKeepsTheSessionAndRecordsNoRemoval(_ c: Named<(String, String)>) throws {
+    let (statement, table) = c.value
     let sbd = try Instance()
     let s = try sbd.new(name: Self.name)
-    try sbd.block("DELETE", on: "sessions")
-
-    let r = try sbd.run("rm", s.id)
-
-    #expect(r.status != 0)
-    #expect(r.stderr.contains("store is read-only"), Comment(rawValue: r.stderr))
-    #expect(try sbd.client.sessions().map(\.id) == [s.id])
-    #expect(try sbd.listRemoved().isEmpty)
-  }
-
-  /// A store that can't record the removal refuses the whole deletion, so no session is deleted without its name.
-  @Test func anRmWhoseRemovalTheStoreCannotRecordKeepsTheSession() throws {
-    let sbd = try Instance()
-    let s = try sbd.new(name: Self.name)
-    try sbd.block("INSERT", on: "removed_sessions")
+    try sbd.block(statement, on: table)
 
     let r = try sbd.run("rm", s.id)
 

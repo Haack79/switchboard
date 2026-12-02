@@ -563,12 +563,7 @@ private final class FolderHold {
   /// The trash check fails, and the move back finds a folder at `cwd`, so the worktree's folder stays in the trash.
   /// The prompt must not clear the removal, because the purge would then delete the folder. sbd logs why it kept it.
   @Test func aPromptToASessionWhoseFolderIsInTheTrashKeepsTheRemoval() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, _, a) = try sessionInTheTrash()
     let trash = sbd.trashFolder(a.id)
     try "late".write(toFile: "\(trash)/notes.txt", atomically: true, encoding: .utf8)
     try FileManager.default.createDirectory(atPath: a.cwd, withIntermediateDirectories: false)

@@ -218,11 +218,7 @@ extension Instance {
     let repo = try Repos.create("\(sbd.home.path)/posthog", origin: "https://github.com/PostHog/posthog.git")
     let s = try sbd.worktreeSession(repo, branch: "haacked/cdp-dlq-breaker-counts-lookups")
     try sbd.commit(s.cwd, "a.txt")
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(122953) {
-      $0["state"] = "MERGED"
-      $0["headRefOid"] = .string(tip)
-    }
+    try mergeAtTip(github, sbd, s.cwd)
     try sbd.poll(all: true)
     return (sbd, repo, s)
   }

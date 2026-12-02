@@ -313,24 +313,16 @@ extension Instance {
     #expect(try sbd.clearsOnDone(s.id).count == 1)
   }
 
-  /// The guard reads the evaluated state, not the snoozed shown state.
-  @Test func aSnoozedSessionThatReachesDoneLosesItsHighlight() throws {
+  @Test(arguments: [
+    // The guard reads the evaluated state, not the snoozed shown state.
+    Named("aSnoozedSessionThatReachesDoneLosesItsHighlight", "snooze"),
+    Named("anAcknowledgedSessionThatReachesDoneLosesItsHighlight", "ack"),
+  ])
+  func aSessionSetAsideThenDoneLosesItsHighlight(_ c: Named<String>) throws {
     let sbd = try Instance()
     let s = try needsYouSession(sbd)
     try sbd.sb("highlight", s.id)
-    try sbd.sb("snooze", s.id)
-
-    try sbd.sb("done", s.id)
-
-    #expect(try sbd.highlightField(s.id) == nil)
-    #expect(try sbd.clearsOnDone(s.id).count == 1)
-  }
-
-  @Test func anAcknowledgedSessionThatReachesDoneLosesItsHighlight() throws {
-    let sbd = try Instance()
-    let s = try needsYouSession(sbd)
-    try sbd.sb("highlight", s.id)
-    try sbd.sb("ack", s.id)
+    try sbd.sb(c.value, s.id)
 
     try sbd.sb("done", s.id)
 

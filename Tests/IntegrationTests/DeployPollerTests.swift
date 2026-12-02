@@ -234,11 +234,7 @@ func deployResponse(_ name: String) throws -> String {
 
   /// sbd checks a named service again only after 2 minutes. An `sb poll` in between doesn't read it.
   @Test func aNamedServiceIsCheckedAgainAfterTwoMinutes() throws {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    let (github, sbd, _) = try featureFlagsDeployWait()
     #expect(try sbd.poll()["resolved"]?.int == 0)
 
     github.route(DeployPollerTests.jobsPath, try flagsJobs())
@@ -253,11 +249,7 @@ func deployResponse(_ name: String) throws -> String {
   /// The last read of the state file can't show what happened after a newer
   /// wait was set, so that wait's service is read again at once.
   @Test func aWaitSetSinceTheLastReadOfItsServiceIsCheckedAtOnce() throws {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    let (github, sbd, s) = try featureFlagsDeployWait()
     #expect(try sbd.poll()["resolved"]?.int == 0)
     try sbd.advanceClock(1_000)
 
@@ -303,11 +295,7 @@ func deployResponse(_ name: String) throws -> String {
   /// A merged PR can't change a named service's deploy wait, so after the
   /// read that follows the wait, the PR polls at the idle rate.
   @Test func aNamedServicesWaitDoesntReadItsMergedPRAtThePendingRate() throws {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    let (github, sbd, _) = try featureFlagsDeployWait()
     #expect(try sbd.poll()["resolved"]?.int == 0)
     let reads = github.requests.filter { $0.kind == "status" }.count
 
@@ -366,11 +354,7 @@ func deployResponse(_ name: String) throws -> String {
   }
 
   @Test func a304ReusesTheStateFile() throws {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    let (github, sbd, s) = try featureFlagsDeployWait()
     #expect(try sbd.poll()["resolved"]?.int == 0)
 
     github.route(DeployPollerTests.jobsPath, try flagsJobs())
@@ -384,11 +368,7 @@ func deployResponse(_ name: String) throws -> String {
   }
 
   @Test func theCompareIsntRepeatedForTheSameCommits() throws {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    let (github, sbd, _) = try featureFlagsDeployWait()
 
     try sbd.poll()
     try sbd.advanceClock(DeployPollerTests.deployMs)
@@ -400,11 +380,7 @@ func deployResponse(_ name: String) throws -> String {
   /// The charts commit and its run don't change once found. The jobs do,
   /// until the environment finishes.
   @Test func theChartsCommitAndRunAreReadOnceAndTheJobsEachPass() throws {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    let (github, sbd, _) = try featureFlagsDeployWait()
 
     try sbd.poll()
     try sbd.advanceClock(DeployPollerTests.deployMs)
@@ -480,11 +456,7 @@ func deployResponse(_ name: String) throws -> String {
   }
 
   @Test func thePollCountsRESTRequests() throws {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    let (github, sbd, _) = try featureFlagsDeployWait()
     let before = (graphQL: github.requests.count, rest: github.restRequestsWithoutEvents.count)
 
     let result = try sbd.poll()

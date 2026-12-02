@@ -207,3 +207,68 @@ func write(_ text: String, to path: String) throws {
     atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
   try text.write(toFile: path, atomically: true, encoding: .utf8)
 }
+
+/// Gives PR 122953 the state, with the folder's tip as its head commit.
+func mergeAtTip(_ github: FakeGitHub, _ sbd: Instance, _ cwd: String, state: String = "MERGED") throws {
+  let tip = try sbd.git(cwd, "rev-parse", "HEAD")
+  github.change(122953) {
+    $0["state"] = .string(state)
+    $0["headRefOid"] = .string(tip)
+  }
+}
+
+/// A worktree session on haacked/a whose removal holds at the trash check, after its folder moved to the trash.
+func sessionInTheTrash(sourceLocation: SourceLocation = #_sourceLocation) throws -> (Instance, String, SessionSummary) {
+  let sbd = try Instance()
+  let repo = try sbd.repoWithOrigin()
+  let a = try sbd.worktreeSession(repo, branch: "haacked/a")
+  sbd.hold(holdTrashCheck)
+  #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id], sourceLocation: sourceLocation)
+  try sbd.waitForFolderInTrash(a)
+  return (sbd, repo, a)
+}
+
+/// Two Done worktree sessions, haacked/held and haacked/clean.
+func heldAndCleanDone() throws -> (Instance, SessionSummary, SessionSummary) {
+  let sbd = try Instance()
+  let repo = try sbd.repoWithOrigin()
+  let held = try sbd.worktreeSession(repo, branch: "haacked/held")
+  let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
+  try sbd.markSessionDone(held.id)
+  try sbd.markSessionDone(clean.id)
+  return (sbd, held, clean)
+}
+
+/// A box worktree on the merged branch whose repo pushes to haacked/elsewhere. Its transcript names
+/// PostHog/posthog#122953, which merged at the worktree's tip, and sbd has read that PR. It gives the box's origin.
+func mergedPRThatOnlyTheTranscriptNames(
+  _ github: FakeGitHub, sourceLocation: SourceLocation = #_sourceLocation
+) throws -> (Instance, Instance.BoxSession, String) {
+  let sbd = try Instance.remoteForRemoval(host: Instance.listsPostHog, config: Instance.gitHubConfig(github))
+  let (repo, origin) = try sbd.makeBoxRepoWithOrigin(url: "https://github.com/haacked/elsewhere.git")
+  // A transcript's PR counts only in a repo that a remote names.
+  try sbd.git(repo, "remote", "add", "mirror", "https://github.com/PostHog/posthog.git")
+  let s = try sbd.startBoxWorktree(branch: Instance.mergedBranch)
+  try sbd.commit(s.cwd, "a.txt")
+  try mergeAtTip(github, sbd, s.cwd)
+  let transcript = try #require(sbd.boxTranscripts(s.claudeSessionId).first, sourceLocation: sourceLocation)
+  let handle = try #require(FileHandle(forWritingAtPath: transcript), sourceLocation: sourceLocation)
+  handle.seekToEndOfFile()
+  handle.write(Data((#"{"type":"pr-link","prNumber":122953,"prRepository":"PostHog/posthog"}"# + "\n").utf8))
+  try handle.close()
+  try sbd.poll(all: true)
+  try sbd.waitFor(s.id, "the PR that the box's transcript names") { $0.pr?.number == 122953 }
+  return (sbd, s, origin)
+}
+
+extension DeployPollerTests {
+  /// A merged session with a feature-flags deploy wait, while the prod-eu sync job runs.
+  func featureFlagsDeployWait() throws -> (FakeGitHub, Instance, SessionSummary) {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    let s = try mergedSession(github, sbd)
+    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
+    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    return (github, sbd, s)
+  }
+}
