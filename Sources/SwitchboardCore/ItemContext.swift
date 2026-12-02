@@ -146,7 +146,7 @@ extension Transcript {
     var more = false
     var newestMore = false
     var scanned = 0
-    let complete = eachLineFromEnd(path, on: machine) { data in
+    let complete = eachLineFromEnd(path, on: machine) { data, _ in
       scanned += data.count
       if !found, anchor != .unanchored, newest.count >= steps, scanned > searchBytes {
         newestMore = true

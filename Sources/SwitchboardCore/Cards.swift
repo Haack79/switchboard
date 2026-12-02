@@ -63,24 +63,18 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
 
   init(_ event: Event) {
     let call = Attention.call(event.data["tool_name"]?.string ?? "", event.data, event.t)
-    id = event.id
-    session = event.session
-    kind = call.tool == "AskUserQuestion" ? .question : .permission
-    tool = call.tool
+    self.init(
+      decision: event, kind: call.tool == "AskUserQuestion" ? .question : .permission, tool: call.tool,
+      summary: call.summary)
     input = call.input ?? [:]
     questions = kind == .question ? Question.parse(input) : []
-    summary = call.summary
-    since = call.since
-    deferred = false
-    hookClosed = false
-    send = nil
     permissionMode = event.data["permission_mode"]?.string
     cwd = event.data["cwd"]?.string
     permissionSuggestions = event.data["permission_suggestions"].flatMap { $0 == .null ? nil : $0 }
   }
 
-  /// The card that an sbd event opens for a request that waits for the user's decision. It has none of a permission
-  /// prompt's fields, and the caller sets the request.
+  /// The card that an event opens for a request that waits for the user's decision. It has no input, questions, or
+  /// request. A caller that needs them sets them.
   init(decision event: Event, kind: Kind, tool: String, summary: String) {
     id = event.id
     session = event.session
@@ -328,17 +322,8 @@ extension Card {
   /// the prompt that the launch carried, which Exit keeps for the next start.
   init(trustDialog event: Event) {
     let folder = event.data["folder"]?.string ?? ""
-    id = event.id
-    session = event.session
-    kind = .trust
-    tool = "trust"
-    summary = folder
+    self.init(decision: event, kind: .trust, tool: "trust", summary: folder)
     input = event.data["prompt"]?.string.map { ["prompt": .string($0)] } ?? [:]
-    questions = []
-    since = event.t
-    deferred = false
-    hookClosed = false
-    send = nil
     cwd = folder
   }
 }
@@ -401,19 +386,14 @@ extension SessionFacts {
       cardGone = nil
     case "send_pending":
       if let card = Card(groupMessage: event) { cards.append(card) }
-    case "send_decided":
-      guard let card, cards[card].kind == .send else { return }
-      cards.remove(at: card)
-    case "mcp_decided":
-      guard let card, cards[card].kind == .mcp else { return }
+    case "send_decided", "mcp_decided", "script_decided":
+      let kinds: [String: Card.Kind] = ["send_decided": .send, "mcp_decided": .mcp, "script_decided": .script]
+      guard let card, cards[card].kind == kinds[event.kind] else { return }
       cards.remove(at: card)
     case "mcp_request":
       if let card = Card(mcpRequest: event) { cards.append(card) }
     case "script_proposed":
       if let card = Card(scriptProposal: event) { cards.append(card) }
-    case "script_decided":
-      guard let card, cards[card].kind == .script else { return }
-      cards.remove(at: card)
     case "trust_closed":
       exitedAtTrust = true
       promptOnItsWaySince = nil

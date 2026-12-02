@@ -301,7 +301,7 @@ public enum Transcript {
   /// Reads the transcript from the end, because transcripts reach 24 MB.
   public static func tail(_ path: String, on machine: any Machine) -> TranscriptTail {
     var tail = TranscriptTail()
-    eachLineFromEnd(path, on: machine) { fold($0, into: &tail) }
+    eachLineFromEnd(path, on: machine) { line, _ in fold(line, into: &tail) }
     return tail
   }
 
@@ -369,15 +369,8 @@ public enum Transcript {
   /// true. Each read is twice the size of the one before, up to 4 MB, so a
   /// long line costs few reads. With `end`, it reads only the bytes before `end`.
   /// It returns false when a read of the machine failed before `body` returned
-  /// true or the walk reached the start of the file.
-  @discardableResult
-  static func eachLineFromEnd(
-    _ path: String, before end: UInt64? = nil, on machine: any Machine, _ body: (Data) -> Bool
-  ) -> Bool {
-    eachLineFromEnd(path, before: end, on: machine) { line, _ in body(line) }
-  }
-
-  /// As `eachLineFromEnd` above, but `body` also gets the byte offset in the file where the line starts.
+  /// true or the walk reached the start of the file. `body` also gets the byte offset in the file where the line
+  /// starts.
   @discardableResult
   static func eachLineFromEnd(
     _ path: String, before end: UInt64? = nil, on machine: any Machine, _ body: (Data, UInt64) -> Bool
@@ -422,7 +415,7 @@ public enum Transcript {
   /// is none. Claude Code writes a synthetic assistant line for an API error, which no call produced.
   public static func contextTokens(_ path: String, on machine: any Machine) -> Int? {
     var tokens: Int?
-    eachLineFromEnd(path, on: machine) { data in
+    eachLineFromEnd(path, on: machine) { data, _ in
       guard let line = TranscriptLine(data) else { return false }
       if line.type == "system", line.subtype == "compact_boundary" { return true }
       guard line.type == "assistant", line.isMainConversation, line.model != "<synthetic>",

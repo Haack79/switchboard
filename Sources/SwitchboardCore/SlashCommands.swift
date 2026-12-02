@@ -130,7 +130,7 @@ public enum SkillListing {
     var partial = last.first != newline
     var end = size
     var found: [JSON] = []
-    let complete = Transcript.eachLineFromEnd(path, before: size, on: machine) { line in
+    let complete = Transcript.eachLineFromEnd(path, before: size, on: machine) { line, _ in
       if partial {
         partial = false
         end = size - UInt64(line.count)
