@@ -25,7 +25,8 @@ public struct SessionRemoval: Equatable, Sendable {
 }
 
 /// sbd's SQLite database: the sessions and their event log. Each session is a
-/// JSON row, so a new field needs no table migration.
+/// JSON row, so a new field needs no table migration. Opening a database moves
+/// the rows of the old `groups` table into `projects`.
 public final class Store {
   private var db: OpaquePointer?
 
@@ -33,19 +34,22 @@ public final class Store {
     guard sqlite3_open(path, &db) == SQLITE_OK else {
       throw APIError("can't open \(path): \(String(cString: sqlite3_errmsg(db)))")
     }
-    for sql in Store.schema { try exec(sql) }
+    for sql in Store.pragmas { try exec(sql) }
+    try migrateGroupsTable()
+    for sql in Store.tables { try exec(sql) }
   }
 
-  private static let schema = [
-    "PRAGMA journal_mode = WAL",
-    "PRAGMA busy_timeout = 2000",
+  // The busy timeout comes first, so that a second connection waits for the lock that the WAL switch needs.
+  private static let pragmas = ["PRAGMA busy_timeout = 2000", "PRAGMA journal_mode = WAL"]
+
+  private static let tables = [
     "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, t INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS events_session ON events (session, id)",
     "CREATE TABLE IF NOT EXISTS followup_imports (line TEXT PRIMARY KEY)",
     "CREATE TABLE IF NOT EXISTS claude_sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS snapshots (session TEXT PRIMARY KEY, json TEXT NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS slack_threads (key TEXT PRIMARY KEY, json TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS declined_suggestions (id TEXT PRIMARY KEY)",
@@ -64,6 +68,38 @@ public final class Store {
   ]
 
   deinit { sqlite3_close(db) }
+
+  /// Moves into `projects` the rows that builds from before the rename wrote to `groups`, and removes
+  /// `groups`. When both tables hold an id with different json, the `projects` row stays. `groups` is dropped
+  /// only when `projects` then holds each of its rows unchanged. Otherwise it is renamed to
+  /// `groups_backup_<ms>`. A failure rolls the whole move back and throws.
+  private func migrateGroupsTable() throws {
+    // The check before the transaction spares every later open a write lock.
+    guard try groupTables().contains("groups") else { return }
+    try transaction {
+      // A second Store may have moved the rows while this one waited for the lock.
+      let tables = try groupTables()
+      guard tables.contains("groups") else { return }
+      guard tables.contains("projects") else { return try exec("ALTER TABLE groups RENAME TO projects") }
+      try exec("INSERT OR IGNORE INTO projects (id, json) SELECT id, json FROM groups")
+      // INSERT OR IGNORE also skips a row that breaks a NOT NULL constraint. The query compares every groups row.
+      let missing = try query(
+        "SELECT g.id FROM groups g LEFT JOIN projects p ON p.id = g.id WHERE p.id IS NULL OR g.json IS NOT p.json ORDER BY g.id",
+        []
+      ) { $0.text(0) }
+      if missing.isEmpty { return try exec("DROP TABLE groups") }
+      let backup = "groups_backup_\(nowMs())"
+      try exec("ALTER TABLE groups RENAME TO \(backup)")
+      logLine("projects lacks the groups rows of \(missing.joined(separator: ", ")) as they were; \(backup) keeps them")
+    }
+  }
+
+  private func groupTables() throws -> Set<String> {
+    Set(
+      try query("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('groups', 'projects')", []) {
+        $0.text(0)
+      })
+  }
 
   public func save(_ session: Session) throws {
     try run("INSERT OR REPLACE INTO sessions (id, json) VALUES (?, ?)", [session.id, try JSONCoding.encode(session)])
@@ -197,15 +233,15 @@ public final class Store {
   }
 
   public func save(group: SessionGroup) throws {
-    try run("INSERT OR REPLACE INTO groups (id, json) VALUES (?, ?)", [group.id, try JSONCoding.encode(group)])
+    try run("INSERT OR REPLACE INTO projects (id, json) VALUES (?, ?)", [group.id, try JSONCoding.encode(group)])
   }
 
   public func delete(group id: String) throws {
-    try run("DELETE FROM groups WHERE id = ?", [id])
+    try run("DELETE FROM projects WHERE id = ?", [id])
   }
 
   public func groups() throws -> [SessionGroup] {
-    try jsonRows("SELECT json FROM groups ORDER BY id")
+    try jsonRows("SELECT json FROM projects ORDER BY id")
   }
 
   public func save(plan: PlanDocument) throws {
