@@ -1654,7 +1654,7 @@ check_accountmove() {
   mv "$home/config.json.tmp" "$home/config.json"
   start_sbd
   wait_for 30 sb ls >/dev/null 2>&1 || fail "sbd did not answer after it restarted with two accounts"
-  sb account use alpha >/dev/null
+  sb account use alpha --new-only >/dev/null
   new_session account-stays
   stayer=$session
   new_session account-idle
