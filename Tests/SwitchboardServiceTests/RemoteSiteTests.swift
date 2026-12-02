@@ -679,6 +679,30 @@ private func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: So
     }
   }
 
+  @Test(.timeLimit(.minutes(1)))
+  func setupCopiesTheConnectionsClaudeTokenToAFileOnlyItsOwnerReads() throws {
+    try withSite(environment: { _ in "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01 test' " }) { b in
+      try b.ready()
+
+      let path = "\(b.boxHome)/.sb/claude-token"
+      #expect(try String(contentsOfFile: path, encoding: .utf8) == "sk-ant-oat01 test")
+      let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
+      #expect(mode == 0o600)
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func setupRemovesTheLastConnectionsClaudeTokenWhenThisConnectionHasNone() throws {
+    try withSite(environment: { _ in "unset CLAUDE_CODE_OAUTH_TOKEN; " }) { b in
+      try FileManager.default.createDirectory(atPath: "\(b.boxHome)/.sb", withIntermediateDirectories: true)
+      try Data("old\n".utf8).write(to: URL(fileURLWithPath: "\(b.boxHome)/.sb/claude-token"))
+
+      try b.ready()
+
+      #expect(kindOfFile(at: "\(b.boxHome)/.sb/claude-token") == nil)
+    }
+  }
+
   /// A link at one of the box's folders would lead setup's writes, and its chmod, into the folder that it leads to.
   @Test(.timeLimit(.minutes(1)), arguments: [".sb", ".sb/bin", ".sb/sessions"])
   func aLinkAtOneOfTheBoxesFoldersFailsSetupAndChangesNothingWhereItLeads(linked: String) throws {
@@ -2968,5 +2992,47 @@ private func session(_ id: String, host: String?) -> Session {
 
       #expect(!ran)
     }
+  }
+}
+
+/// The lines that start a remote session's `claude.sh`, sourced by each shell that a box may run.
+@Suite struct LauncherPreambleTests {
+  /// Sources the preamble in `shell` with SB_HOME at a new folder that holds `copied` as `claude-token`, and
+  /// returns what the shell then prints for CLAUDE_CODE_OAUTH_TOKEN and PATH.
+  private func sourced(in shell: String, token: String?, copied: String?) throws -> (token: String?, path: String) {
+    let dir = try makeShortTempFolder()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    if let copied { try Data(copied.utf8).write(to: URL(fileURLWithPath: "\(dir)/claude-token")) }
+    try RemoteSite.launcherPreamble.write(toFile: "\(dir)/claude.sh", atomically: true, encoding: .utf8)
+    var env = ["SB_HOME": dir, "PATH": "/usr/bin:/bin", "HOME": dir]
+    env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    let r = try runCommand(
+      shell, ["-c", #". "$SB_HOME/claude.sh"; printf '%s\n%s\n' "${CLAUDE_CODE_OAUTH_TOKEN-<unset>}" "$PATH""#],
+      env: env, timeout: 10)
+    #expect(r.status == 0, "\(r.stderr)")
+    let lines = r.stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    try #require(lines.count >= 2, "\(lines)")
+    return (lines[0] == "<unset>" ? nil : lines[0], lines[1])
+  }
+
+  private static let shells = ["/bin/sh", "/bin/bash", "/bin/zsh"]
+
+  @Test(arguments: shells)
+  func itExportsTheTokenThatSetupCopied(shell: String) throws {
+    let result = try sourced(in: shell, token: nil, copied: "sk-ant-oat01-copied")
+
+    #expect(result.token == "sk-ant-oat01-copied")
+    #expect(result.path.hasPrefix("/tmp/sbt.") && result.path.hasSuffix("/bin:/usr/bin:/bin"), "\(result.path)")
+  }
+
+  @Test(arguments: shells)
+  func aTokenThatThePaneAlreadyHasWins(shell: String) throws {
+    #expect(
+      try sourced(in: shell, token: "sk-ant-oat01-own", copied: "sk-ant-oat01-copied").token == "sk-ant-oat01-own")
+  }
+
+  @Test(arguments: shells)
+  func withoutACopiedTokenItSetsNone(shell: String) throws {
+    #expect(try sourced(in: shell, token: nil, copied: nil).token == nil)
   }
 }

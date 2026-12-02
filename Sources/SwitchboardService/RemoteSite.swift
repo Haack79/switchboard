@@ -327,8 +327,9 @@ final class RemoteSite: SessionSite, @unchecked Sendable {
     return true
   }
 
-  /// Prints the facts, then creates the box's folders, writes tmux.conf, and points agent.sock at the
-  /// connection's agent. `$1` is the host's `tmux` key or empty, `$2` is the text of tmux.conf, and `$3` is the
+  /// Prints the facts, then creates the box's folders, writes tmux.conf, points agent.sock at the connection's
+  /// agent, and copies the connection's CLAUDE_CODE_OAUTH_TOKEN to `claude-token`, or removes that file when the
+  /// connection has none. `$1` is the host's `tmux` key or empty, `$2` is the text of tmux.conf, and `$3` is the
   /// host's `shell` key or empty. The shell that it prints is `$3` when that is an absolute path to an executable
   /// file, empty when it is not, and $SHELL when `$3` is empty. It creates nothing under a home that
   /// `BoxFacts.parse` refuses. It exits 1, and changes nothing, when `.sb`, `.sb/bin`, or `.sb/sessions` is a
@@ -381,6 +382,23 @@ final class RemoteSite: SessionSite, @unchecked Sendable {
     elif [ -L "$sb/agent.sock" ]; then
       rm -f "$sb/agent.sock"
     fi
+    t=$sb/claude-token
+    if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+      rm -f "$t.new" && printf %s "$CLAUDE_CODE_OAUTH_TOKEN" >"$t.new" && mv "$t.new" "$t" || exit 1
+    else
+      rm -f "$t" || exit 1
+    fi
+    """#
+
+  /// The lines that start a remote session's `claude.sh`. `$SB_HOME/bin` goes first on PATH, so claude and its
+  /// tools run the host's `sb` wrapper. A Coder box gives its Claude login,
+  /// CLAUDE_CODE_OAUTH_TOKEN, only to ssh sessions. The box's tmux server gets no variable from the connection, so
+  /// setup copies the token to `claude-token`. A token that the pane's login shell sets wins. Each line runs in sh, bash, zsh,
+  /// and fish 3.4 or later, because the pane's shell sources the file.
+  static let launcherPreamble = #"""
+    export PATH="$SB_HOME/bin:$PATH"
+    [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -r "$SB_HOME/claude-token" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$SB_HOME/claude-token")"
+
     """#
 
   /// Writes the shim, the hook settings, and the `sb` wrapper when their text differs, then removes a socket file
