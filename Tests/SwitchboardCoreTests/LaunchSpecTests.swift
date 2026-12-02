@@ -219,7 +219,7 @@ private func launchSpec(
     #expect(launchSpec(baseEnv: edgy, window: window).env == edgy)
   }
 
-  /// The follow-up's launch-fix check refuses a fix name that the launch's own env sets, so the env names every variable the pane gets.
+  /// The env names every variable that the pane gets.
   @Test func theEnvHoldsEveryBaseVariableAndTheWindow() {
     let account = base.merging(["CLAUDE_CONFIG_DIR": "/Users/u/.claude-work"]) { $1 }
 

@@ -1637,3 +1637,15 @@ extension Instance {
 func insideRefusal(_ command: String, _ s: SessionSummary) -> String {
   "`\(command)` runs inside \(s.name) (\(s.id)), so it would stop itself. Run it from a terminal outside the session."
 }
+
+/// A line of the main conversation. `role` is user or assistant.
+func transcriptLine(_ role: String, _ text: String, at ms: Int64) -> JSON {
+  let content: JSON = role == "assistant" ? [["type": "text", "text": .string(text)]] : .string(text)
+  let time = ISO8601DateFormatter()
+  time.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  return [
+    "type": .string(role), "isSidechain": false,
+    "timestamp": .string(time.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))),
+    "message": ["role": .string(role), "content": content],
+  ]
+}

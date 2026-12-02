@@ -77,8 +77,9 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     return (sbd, s)
   }
 
-  /// Sets config.json's `env` and restarts sbd, which reads the config when it starts.
-  func restart(_ sbd: Instance, env: [String: String]) throws {
+  /// Sets config.json's `env` and, unless nil, `claudeArgs`, then restarts sbd, which reads the config when it starts.
+  func restart(_ sbd: Instance, env: [String: String], claudeArgs: [String]? = nil) throws {
+    if let claudeArgs { try sbd.set("claudeArgs", to: .array(claudeArgs.map(JSON.string))) }
     try sbd.restart(setting: "env", to: .object(env.mapValues(JSON.string)))
   }
 
@@ -176,18 +177,9 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     let sbd = try Instance(accounts: ["A"], config: ["env": .object([codeMode: "1"]), "claudeArgs": ["--verbose"]])
     let id = UUID().uuidString.lowercased()
     try sbd.writeAgents("A", [OperatorResetTests().agentRow(sbd, id, name: "unprompted")])
+    let now = nowMs()
     try sbd.writeTranscript(
-      "A", id,
-      [
-        [
-          "type": "user", "isSidechain": false, "timestamp": "2026-12-01T00:00:00.000Z",
-          "message": ["role": "user", "content": "Begin."],
-        ],
-        [
-          "type": "assistant", "isSidechain": false, "timestamp": "2026-12-01T00:00:01.000Z",
-          "message": ["role": "assistant", "content": [["type": "text", "text": "Begun."]]],
-        ],
-      ])
+      "A", id, [transcriptLine("user", "Begin.", at: now - 1_000), transcriptLine("assistant", "Begun.", at: now)])
     let s = try #require(try sbd.client.importSessions([id]).imported.first)
     #expect(try snapshot(sbd, s.id) == nil)
 
@@ -257,18 +249,15 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     try #require(try snapshot(sbd, s.id) == settings(env: [codeMode: "1"], claudeArgs: ["--verbose"]))
     let transcript = try #require(Transcript.find(s.claudeSessionId, account: sbd.inheritedAccount!, cwd: s.cwd))
     try FileManager.default.removeItem(atPath: transcript)
-    try sbd.restart(setting: "env", to: .object([:]))
-    try sbd.restart(setting: "claudeArgs", to: ["--debug"])
+    try restart(sbd, env: [:], claudeArgs: ["--debug"])
 
     try sbd.sb("send", s.id, "run envdump")
 
     #expect(try claudeEnv(sbd, s.id)[codeMode] == nil)
     #expect(try snapshot(sbd, s.id) == settings(env: [:], claudeArgs: ["--debug"]))
-    let args = try sbd.launchArguments(s.id)
-    #expect(args.contains("--debug"), "\(args)")
-    #expect(!args.contains("--verbose"), "\(args)")
-    let launch = sbd.stubArgs().last { $0.contains(s.claudeSessionId) }
-    #expect(launch?.hasPrefix("--session-id \(s.claudeSessionId) ") == true, "\(sbd.stubArgs())")
+    let launch = try #require(sbd.stubArgs().last { $0.contains(s.claudeSessionId) })
+    #expect(launch.hasPrefix("--session-id \(s.claudeSessionId) "), "\(launch)")
+    #expect(launch.contains("--debug") && !launch.contains("--verbose"), "\(launch)")
   }
 
   /// A key that config.env still has takes its current value, as a tunable such as SB_BUILD_SLOTS must, and a key
