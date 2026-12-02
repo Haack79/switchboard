@@ -348,6 +348,10 @@ public final class Service {
   var activityOn = false
   /// When sbd last deleted activity rows past their retention.
   var activityPruned: Int64 = 0
+  /// When the last audit ran, or nil before the first tick.
+  var audited: Int64?
+  /// The session id and check of each finding that the last audit found.
+  var auditLogged: Set<String> = []
   /// True once a SessionStart showed that claude names its project folders in a way `ClaudeFolder.name` doesn't
   /// reproduce. Launches then leave out `autoMemoryDirectory` until sbd restarts.
   var memoryPinOff = false
@@ -3083,6 +3087,7 @@ public final class Service {
       compactSnapshots()
       pruneHostEvents(now: now)
       sweepDoneIfDue(now: now)
+      auditIfDue(now: now)
     }
     endIdleTurns()
     closeGoneDialogs()
@@ -3136,7 +3141,14 @@ public final class Service {
       openPrompt: facts.openPermission != nil || facts.openQuestion != nil, pr: facts.pr.map(PRSummary.init),
       markedDone: s.done)
     out.url = SessionLink.url(for: id).absoluteString
-    if let pr = facts.pr { out.pr?.source = github?.hub.source(of: PRRef(repo: pr.repo, number: pr.number)) }
+    if let pr = facts.pr, let github {
+      out.pr?.source = github.hub.source(of: PRRef(repo: pr.repo, number: pr.number))
+      // The poller has no read of a PR until its first poll after a restart, so the PR's last `pr` event stands in.
+      // A `pr` event is not always a GitHub read, because a Depot change records one too.
+      let read = github.polledAt.withLock { $0[pr.id] }
+      out.pr?.lateRead = config.github.lateRead(
+        of: pr, readAt: read?.at ?? facts.prRead ?? 0, needed: read?.needed ?? false, now: now)
+    }
     out.divergence = github?.divergence(of: id, pr: facts.pr)
     // `prNumbers` keeps no repo, so a host could read the number of an earlier PR in a repo that it may not read.
     // `shownFacts` keeps every number, because `seedParentMarks` reads them to skip PRs that a parent already heard about.

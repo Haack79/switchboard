@@ -537,6 +537,11 @@ public struct PRSummary: Codable, Equatable, Sendable {
   public var source: String?
   /// The source as `sb get` and the session header print it after the PR's line, or "" without one.
   public var sourceSuffix: String { source.map { " (\($0))" } ?? "" }
+  /// When sbd last read the PR from GitHub, set only when that read is older than three poll intervals.
+  public var lateRead: Int64?
+
+  /// "read 12m ago" when the PR has a late read, as Details shows it beside the PR's line.
+  public func lateReadText(now: Int64 = nowMs()) -> String? { lateRead.map { "read \(ago($0, now: now)) ago" } }
 
   public init(_ pr: PullRequest) {
     number = pr.number

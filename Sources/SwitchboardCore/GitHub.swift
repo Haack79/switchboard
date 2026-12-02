@@ -28,6 +28,15 @@ public struct GitHubSettings: Codable, Equatable, Sendable {
   public var idleMs: Int64 { Int64(idlePollSeconds * 1000) - slackMs }
   public var deployMs: Int64 { Int64(deployPollSeconds * 1000) - slackMs }
 
+  /// `readAt` when it is more than three of the intervals that `pr` polls at before `now`, or else nil. `needed` says
+  /// that a wait or Trunk's queue needs the PR read at the pending rate. A PR that isn't open, and every PR while the
+  /// timer is off, has no late read, because no poll is due for it.
+  public func lateRead(of pr: PullRequest, readAt: Int64, needed: Bool, now: Int64) -> Int64? {
+    guard pollSeconds > 0, pr.state == .open else { return nil }
+    let seconds = pr.pollsAtPendingRate(needed: needed) ? pollSeconds : idlePollSeconds
+    return now - readAt > Int64(seconds * 3000) ? readAt : nil
+  }
+
   public init() {}
 
   public init(from decoder: Decoder) throws {

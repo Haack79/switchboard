@@ -71,6 +71,17 @@ final class GitHubPoller {
   var issuesReadAt: Int64?
   /// The stack of each session PR, by node id. `Service.summary` reads it off `queue`, so a lock guards it.
   let stacks = OSAllocatedUnfairLock(initialState: [String: CachedStack]())
+  /// Each PR's last read from GitHub, by node id, as of the end of the last poll. `Service.summary` reads it off
+  /// `queue`.
+  let polledAt = OSAllocatedUnfairLock(initialState: [String: PolledPR]())
+
+  /// When the poller last read a PR from GitHub, in ms, and whether a wait or Trunk's queue needed it read at the
+  /// pending rate.
+  struct PolledPR: Sendable {
+    var at: Int64
+    var needed: Bool
+  }
+
   /// Each session's `Tracked.divergence` count, which the summaries read off the poller's queue.
   let divergences = OSAllocatedUnfairLock(initialState: [String: CountedDivergence]())
 
@@ -458,6 +469,13 @@ final class GitHubPoller {
     let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
+    // The needs come after `resolveWaits`, so a wait that this poll resolved no longer counts.
+    let (waited, queued) = (waitedOn(interest), queuedPRs())
+    let published = Dictionary(
+      uniqueKeysWithValues: prs.map { id, read in
+        (id, PolledPR(at: read.polled, needed: !waited.needs(of: id, queued: queued).isEmpty))
+      })
+    polledAt.withLock { $0 = published }
     recordedDepot = recordedDepot.filter { kept.contains($0.key) }
     pruneCodeOwners()
     pruneMergeDetails()
