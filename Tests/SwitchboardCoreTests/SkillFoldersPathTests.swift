@@ -3,10 +3,6 @@ import Testing
 
 @testable import SwitchboardCore
 
-private func write(_ text: String, to path: String) throws {
-  try write(Data(text.utf8), to: path)
-}
-
 private func skillFile(_ name: String) -> String {
   "---\nname: \(name)\ndescription: The \(name) skill.\n---\nSay hi.\n"
 }

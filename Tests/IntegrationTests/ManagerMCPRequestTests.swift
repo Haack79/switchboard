@@ -39,11 +39,6 @@ import Testing
     try decode([Card].self, sbd.sb("cards", c.id, "--json"))
   }
 
-  /// The text of each message that reached the session.
-  func sent(_ sbd: Instance, _ id: String) throws -> [String] {
-    try sbd.events(id, kind: "sent").compactMap { $0.data["text"]?.string }
-  }
-
   /// Who decides: `sb allow` or `sb deny` in a terminal, or the app's `answer` request.
   enum Decider: CaseIterable { case cli, app }
 

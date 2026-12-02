@@ -256,29 +256,35 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
       Named(
         "theAskedTeamOwningAWaitingGroupIsYourTeam",
         (
-          ["@PostHog/team-flags"], ["@PostHog/team-flags"],
-          "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
+          owners: ["@PostHog/team-flags"], reviewers: ["@PostHog/team-flags"],
+          expected:
+            "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
         )),
       Named(
         "theAskedLoginOwningAWaitingGroupIsYourApproval",
         (
-          ["@alice"], ["alice"],
-          "@alice could you review #1234? It caches flag reads per request. It needs your code-owner approval. \(url1234)"
+          owners: ["@alice"], reviewers: ["alice"],
+          expected:
+            "@alice could you review #1234? It caches flag reads per request. It needs your code-owner approval. \(url1234)"
         )),
       Named(
         "twoAskedOwnersOfOneWaitingGroupAreOneOfYou",
         (
-          ["@alice", "@bob"], ["alice", "bob"],
-          "@alice and @bob, could one of you review #1234? It caches flag reads per request. It needs a code-owner approval from one of you. \(url1234)"
+          owners: ["@alice", "@bob"], reviewers: ["alice", "bob"],
+          expected:
+            "@alice and @bob, could one of you review #1234? It caches flag reads per request. It needs a code-owner approval from one of you. \(url1234)"
         )),
       Named(
         "aBareSlugThatResolvesToTheOwningTeamMatches",
         (
-          ["@PostHog/team-flags"], ["team-flags"],
-          "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
+          owners: ["@PostHog/team-flags"], reviewers: ["team-flags"],
+          expected:
+            "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
         )),
     ])
-    func theAskedOwnersOfAWaitingGroupGetTheSentence(_ ask: Named<([String], [String], String)>) {
+    func theAskedOwnersOfAWaitingGroupGetTheSentence(
+      _ ask: Named<(owners: [String], reviewers: [String], expected: String)>
+    ) {
       let (owners, reviewers, expected) = ask.value
       let pr = nudgePR(gist: flagsGist, codeOwners: teamOwners(owners))
 

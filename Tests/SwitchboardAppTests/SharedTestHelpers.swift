@@ -80,13 +80,6 @@ func segment(
 
 func referents(_ segments: [InlineText.Segment]) -> [Referent] { segments.compactMap(\.reference?.referent) }
 
-func caption(_ schedule: Schedule, _ session: SessionSummary = freeSession) -> ScheduleCaption {
-  ScheduleCaption(schedule, session: session, now: scheduleNow)
-}
-
-@MainActor
-func theme(_ mode: Mode) -> TerminalTheme { TerminalTheme(appearance: mode.appearance) }
-
 /// Counts the requests that `model` sends. Each request answers `.null`.
 @MainActor
 func countingSends(_ model: BoardModel) -> Counter {
@@ -96,14 +89,6 @@ func countingSends(_ model: BoardModel) -> Counter {
     return .null
   }
   return sent
-}
-
-/// A `send` that records every request, queues every target of `rm-queue`, and answers anything else with `.null`.
-func queuingSend(_ sent: SentRequests) -> @Sendable (String, [String: JSON]) throws -> JSON {
-  { op, args in
-    sent.append(op, args)
-    return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-  }
 }
 
 /// Runs the Delete All Done check and gives the plan that the confirmation shows. It records an issue at the
@@ -118,19 +103,6 @@ func checkedDonePlan(_ model: BoardModel, sourceLocation: SourceLocation = #_sou
     return nil
   }
   return shown
-}
-
-/// Expects that the selected session's entry became the Board, with the count of entries kept and the forward
-/// entries still there.
-@MainActor
-func expectTheSelectionsEntryBecameTheBoard(
-  _ model: BoardModel, entries before: Int, sourceLocation: SourceLocation = #_sourceLocation
-) {
-  #expect(model.selection == nil, sourceLocation: sourceLocation)
-  #expect(model.history.entries.count == before, sourceLocation: sourceLocation)
-  #expect(model.history.current == NavLocation(place: .board, terminal: false), sourceLocation: sourceLocation)
-  #expect(model.canGoForward, sourceLocation: sourceLocation)
-  #expect(model.history.current == model.location, sourceLocation: sourceLocation)
 }
 
 /// A window that stays alive when it closes, with a small anchor view near its top left corner.

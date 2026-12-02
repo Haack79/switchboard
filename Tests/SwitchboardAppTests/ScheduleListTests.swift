@@ -67,6 +67,10 @@ enum SessionShape: CaseIterable, CustomTestStringConvertible {
   var testDescription: String { "\(self)" }
 }
 
+private func caption(_ schedule: Schedule, _ session: SessionSummary = freeSession) -> ScheduleCaption {
+  ScheduleCaption(schedule, session: session, now: scheduleNow)
+}
+
 @Suite struct ScheduleListTests {
   @Suite struct Timing {
     @Test func anActiveScheduleShowsItsIntervalAndHowSoonItRuns() {
@@ -530,10 +534,6 @@ private func run(_ outcome: Schedule.Run.Outcome, minutesAgo: Int64, error: Stri
 extension ScheduleListTests {
   /// A loop row names what runs and where, as `sb schedule ls` does.
   @Suite struct Runner {
-    func caption(_ schedule: Schedule) -> ScheduleCaption {
-      ScheduleCaption(schedule, session: freeSession, now: scheduleNow)
-    }
-
     @Test func aLoopThatRunsInTheSessionShowsItsPrompt() {
       #expect(caption(scheduleFixture("r1")).what == "Run the Waiting audit")
     }

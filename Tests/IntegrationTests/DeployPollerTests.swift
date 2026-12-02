@@ -41,6 +41,16 @@ func deployResponse(_ name: String) throws -> String {
     return s
   }
 
+  /// A merged session with a feature-flags deploy wait, while the prod-eu sync job runs.
+  private func featureFlagsDeployWait() throws -> (FakeGitHub, Instance, SessionSummary) {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    let s = try mergedSession(github, sbd)
+    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
+    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
+    return (github, sbd, s)
+  }
+
   /// The jobs of a feature-flags deploy run in which every environment
   /// synced, with the jobs whose names start with a key of `changes` given
   /// that status and conclusion.

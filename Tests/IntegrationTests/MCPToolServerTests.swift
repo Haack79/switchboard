@@ -66,8 +66,6 @@ extension MCPToolServerSuite {
   typealias Naming = MCPToolServerTests.Naming
   typealias Outsider = MCPToolServerTests.Outsider
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   func groupList(_ sbd: Instance) throws -> GroupList { try decode(GroupList.self, sbd.sb("group", "ls", "--json")) }
 
   /// Arguments of a spawn on a new branch named `name` in a new repo.

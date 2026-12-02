@@ -62,7 +62,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func droppingTheLinkRecordsOneLinkDownForALiveRemoteSession() throws {
     let sbd = try Instance.remote()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
 
     try drop(sbd, s, after: mark)
     let failures = try #require(try sbd.hosts().first { $0.name == "mini" }?.failures)
@@ -84,7 +84,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let sbd = try Instance.remote()
     let s = try idle(sbd)
     let before = try sbd.get(s.id)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
 
     try drop(sbd, s, after: mark)
 
@@ -107,7 +107,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let sbd = try Instance.remote()
     let s = try sbd.startOnHost(prompt: "slow 120")
     try sbd.waitFor(s.id, "the turn") { $0.state == .working }
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
 
     try drop(sbd, s, after: mark)
     try sbd.advanceClock(Attention.staleAfterMs + 60_000)
@@ -125,7 +125,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     try sbd.sb("stop", stopped.id)
     try sbd.waitFor(stopped.id, "claude to stop on the box") { $0.claudePid == nil }
     let live = try idle(sbd)
-    let mark = try lastEvent(sbd, live.id)
+    let mark = try sbd.lastEventId(live.id)
 
     try drop(sbd, live, after: mark)
     try tick(sbd)
@@ -142,7 +142,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let sbd = try Instance.remote()
     let s = try idle(sbd)
     let before = try sbd.get(s.id)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
 
     try sbd.advanceClock(Attention.staleAfterMs + 60_000)
@@ -179,7 +179,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func eventsSentWhileTheLinkIsDownAreRecordedInIdOrderOnceWithTheBoxesTimesAndLinkUpFollows() throws {
     let sbd = try Instance.remote()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let spooledBefore = sbd.boxSpoolLines().count
 
@@ -232,7 +232,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func afterTheReconnectTheSessionReadsRunningAndFollowsTheNormalRulesAgain() throws {
     let sbd = try Instance.remote()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
 
     try reconnect(sbd, s, after: mark)
@@ -248,7 +248,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func afterTheReconcileTheSpoolHoldsNoLineThatSbdRecorded() throws {
     let sbd = try Instance.remote()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let markers = (0..<3).map { "cut-\($0)-\(UUID().uuidString)" }
     for marker in markers { try sbd.spoolProbe(marker, session: s.id) }
@@ -325,12 +325,12 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func aSecondDropAndReconnectRecordsNoEventAgain() throws {
     let sbd = try Instance.remote()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let marker = "twice-\(UUID().uuidString)"
     try sbd.spoolProbe(marker, session: s.id)
     try reconnect(sbd, s, after: mark)
-    let again = try lastEvent(sbd, s.id)
+    let again = try sbd.lastEventId(s.id)
 
     try drop(sbd, s, after: again)
     try reconnect(sbd, s, after: again)
@@ -347,7 +347,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func aLineAppendedDuringTheReconcileIsStillInTheSpoolAfterTheCut() throws {
     let sbd = try Instance.remoteWithGates()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let (early, during) = ("before-cut-\(UUID().uuidString)", "during-cut-\(UUID().uuidString)")
     try sbd.spoolProbe(early, session: s.id)
@@ -367,7 +367,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     #expect(Spool.parse(sbd.boxSpoolData).firstUnreadable == nil)
 
     // The next reconcile records the line when the forward had not carried it, and never twice.
-    let again = try lastEvent(sbd, s.id)
+    let again = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: again)
     try reconnect(sbd, s, after: again)
     _ = try sbd.settledEvents()
@@ -381,7 +381,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let sbd = try Instance.remote()
     let local = try sbd.new()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let (forged, behind) = ("forged-\(UUID().uuidString)", "behind-\(UUID().uuidString)")
     func spoolLine(session: String, payload: JSON) -> String {
@@ -418,7 +418,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     #expect(try sbd.events(local.id) == localBefore)
 
     // The line is still there at the next reconcile, which records nothing twice.
-    let again = try lastEvent(sbd, s.id)
+    let again = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: again)
     try reconnect(sbd, s, after: again)
     _ = try sbd.settledEvents()
@@ -435,7 +435,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   func aReconcileCutShortByASecondDropRecordsNoLinkUpAndTheNextReconnectFinishesIt(step: Instance.BoxGate) throws {
     let sbd = try Instance.remoteWithGates()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     // A turn that claude was interrupted in sends no Stop, so `claude agents` has a turn to answer for.
     let spooledBefore = sbd.boxSpoolLines().count
@@ -493,7 +493,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let sbd = try Instance.remote(boxBin: true)
     try sbd.installBoxPsGate()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let marker = "panes-\(UUID().uuidString)"
     try sbd.spoolProbe(marker, session: s.id)
@@ -533,7 +533,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func aHookThatArrivesWhileTheReconcileRunsIsRecordedBehindTheSpooledEventsAndOnce() throws {
     let sbd = try Instance.remoteWithGates()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let (early, live) = ("spooled-\(UUID().uuidString)", "live-\(UUID().uuidString)")
     try sbd.spoolProbe(early, session: s.id)
@@ -565,7 +565,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func aTurnThatWasInterruptedWhileTheLinkWasDownEndsFromClaudeAgentsOnTheBox() throws {
     let sbd = try Instance.remoteWithGates()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let spooledBefore = sbd.boxSpoolLines().count
     try sbd.typeOnBox(s.id, "interrupt go")
@@ -592,7 +592,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     // The box's claude wrapper sets SB_HOME, where the stub's `claude agents` finds its rows.
     let sbd = try Instance.remoteWithGates()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let spooledBefore = sbd.boxSpoolLines().count
     try sbd.typeOnBox(s.id, "finish while down")
@@ -637,7 +637,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   func aTurnThatClaudeAgentsDidNotReportIdleDoesNotEndThroughTheTranscriptTail(shape: String) throws {
     let sbd = try Instance.remoteWithGates()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let spooledBefore = sbd.boxSpoolLines().count
     try sbd.typeOnBox(s.id, "interrupt go")
@@ -744,7 +744,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     try sbd.waitFor("the live hook") { try sbd.probes(marker).count == 1 }
 
     try prune(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     try reconnect(sbd, s, after: mark)
     _ = try sbd.settledEvents()
@@ -758,7 +758,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func aLineThatARefusedCutLeftInTheSpoolIsNotRecordedAgainAfterAPrune() throws {
     let sbd = try Instance.remoteWithGates(config: Self.dayIdleStop)
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let (spooled, ahead) = ("spooled-\(UUID().uuidString)", "ahead-\(UUID().uuidString)")
     try appendSpoolLine(sbd, id: twoDaysOld(), session: s.id, marker: spooled)
@@ -775,7 +775,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     try #require(try sbd.probes(spooled).count == 1)
 
     try prune(sbd)
-    let again = try lastEvent(sbd, s.id)
+    let again = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: again)
     try reconnect(sbd, s, after: again)
     _ = try sbd.settledEvents()
@@ -789,7 +789,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let sbd = try Instance.remote()
     let s = try idle(sbd)
     let before = try sbd.get(s.id)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
 
     try reconnect(sbd, s, after: mark)
@@ -810,7 +810,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func aPermissionPromptThatOpenedWhileTheLinkWasDownShowsAsACardAndIsAnsweredByTyping() throws {
     let sbd = try Instance.remote()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let spooledBefore = sbd.boxSpoolLines().count
     try sbd.typeOnBox(s.id, "perm touch x")
@@ -844,7 +844,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let sbd = try Instance.remote()
     let s = try idle(sbd)
     let before = try sbd.get(s.id)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let marker = "restart-\(UUID().uuidString)"
     try sbd.spoolProbe(marker, session: s.id)
@@ -880,7 +880,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func sbdKilledDuringTheSpoolCutRecordsNoEventAgainAfterItRestarts() throws {
     let sbd = try Instance.remoteWithGates()
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let marker = "killed-\(UUID().uuidString)"
     try sbd.spoolProbe(marker, session: s.id)
@@ -908,7 +908,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func sendWhileTheLinkIsDownReturnsQueuedAndTheMessageIsDeliveredAfterTheReconnect() throws {
     let sbd = try Instance.remote(config: Instance.attemptHostWait)
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
 
     let printed = try sbd.sb("send", s.id, "after the link is back")
@@ -939,7 +939,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   @Test func aMessageQueuedWhileTheLinkIsDownIsDeliveredAfterSbdRestartsAndTheLinkReconnects() throws {
     let sbd = try Instance.remote(config: Instance.attemptHostWait)
     let s = try idle(sbd)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
     try drop(sbd, s, after: mark)
     let printed = try sbd.sb("send", s.id, "kept across the restart")
 
@@ -989,7 +989,7 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let s = try idle(sbd)
     let eventsBefore = try sbd.events(local.id)
     let before = try sbd.get(local.id)
-    let mark = try lastEvent(sbd, s.id)
+    let mark = try sbd.lastEventId(s.id)
 
     try drop(sbd, s, after: mark)
     try tick(sbd)

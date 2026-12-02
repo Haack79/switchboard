@@ -545,13 +545,18 @@ extension ScheduleTests {
   @Suite struct ScheduleHoldTests {
     @Test(
       arguments: [
-        Named("aSessionWithNoHoldIsFree", (false, false, false, nil)),
-        Named("aSessionMarkedDoneHolds", (true, false, false, "the session is marked done")),
-        Named("aPausedSessionHolds", (false, true, false, "the session is paused")),
-        Named("aSessionBeingRemovedHolds", (false, false, true, "the session is being removed")),
-        Named("aSessionMarkedDoneAndPausedGivesTheDoneReason", (true, true, false, "the session is marked done")),
-      ] as [Named<(Bool, Bool, Bool, String?)>])
-    func holdNamesTheReason(_ session: Named<(Bool, Bool, Bool, String?)>) {
+        Named("aSessionWithNoHoldIsFree", (done: false, paused: false, removing: false, reason: nil)),
+        Named(
+          "aSessionMarkedDoneHolds", (done: true, paused: false, removing: false, reason: "the session is marked done")),
+        Named("aPausedSessionHolds", (done: false, paused: true, removing: false, reason: "the session is paused")),
+        Named(
+          "aSessionBeingRemovedHolds",
+          (done: false, paused: false, removing: true, reason: "the session is being removed")),
+        Named(
+          "aSessionMarkedDoneAndPausedGivesTheDoneReason",
+          (done: true, paused: true, removing: false, reason: "the session is marked done")),
+      ] as [Named<(done: Bool, paused: Bool, removing: Bool, reason: String?)>])
+    func holdNamesTheReason(_ session: Named<(done: Bool, paused: Bool, removing: Bool, reason: String?)>) {
       let (done, paused, removing, reason) = session.value
       #expect(Schedule.hold(done: done, paused: paused, removing: removing) == reason)
     }

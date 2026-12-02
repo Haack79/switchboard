@@ -35,6 +35,19 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
   try #require(model.canGoForward)
 }
 
+/// Expects that the selected session's entry became the Board, with the count of entries kept and the forward
+/// entries still there.
+@MainActor
+private func expectTheSelectionsEntryBecameTheBoard(
+  _ model: BoardModel, entries before: Int, sourceLocation: SourceLocation = #_sourceLocation
+) {
+  #expect(model.selection == nil, sourceLocation: sourceLocation)
+  #expect(model.history.entries.count == before, sourceLocation: sourceLocation)
+  #expect(model.history.current == at(.board), sourceLocation: sourceLocation)
+  #expect(model.canGoForward, sourceLocation: sourceLocation)
+  #expect(model.history.current == model.location, sourceLocation: sourceLocation)
+}
+
 @MainActor
 @Suite struct BoardModelHistoryTests {
   // MARK: Each user navigation adds one entry
@@ -452,7 +465,7 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
     let done = needsItem("d", state: .done)
     let model = appliedModel(sessions(["b", "c"]) + [done])
     let sent = SentRequests()
-    model.send = queuingSend(sent)
+    model.send = recordingSend(sent)
     try selectBetween(model, "c", "d", "b")
     let before = model.history.entries.count
 
@@ -478,7 +491,7 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
   @Test func deleteAllDoneThatRemovesTheSelectedSessionReplacesItsEntry() async throws {
     let model = appliedModel(sessions(["b", "c"]) + [needsItem("d", state: .done)])
     let sent = SentRequests()
-    model.send = queuingSend(sent)
+    model.send = recordingSend(sent)
     try selectBetween(model, "c", "d", "b")
     let before = model.history.entries.count
     let plan = RemovalPlan(remove: [removalItem("d")], skip: [])

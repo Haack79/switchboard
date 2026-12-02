@@ -201,7 +201,7 @@ private final class FolderHold {
     let r = try sbd.scriptResult("queue")
 
     #expect(r.status == 0, Comment(rawValue: r.stderr))
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     let result = try #require(response["result"], Comment(rawValue: response.text))
     #expect(queued(result).isEmpty, Comment(rawValue: result.text))
     let reason = try #require(skipped(result, a.id)?["reason"]?.string, Comment(rawValue: result.text))

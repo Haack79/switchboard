@@ -50,12 +50,6 @@ private func keyed(_ commands: [SlashCommand]?) -> [String: SlashCommand]? {
   commands.map { Dictionary($0.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first }) }
 }
 
-private func write(_ text: String, to path: String) throws {
-  try FileManager.default.createDirectory(
-    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-  try text.write(toFile: path, atomically: true, encoding: .utf8)
-}
-
 private func append(_ text: String, to path: String) throws {
   let handle = try #require(FileHandle(forWritingAtPath: path))
   defer { try? handle.close() }

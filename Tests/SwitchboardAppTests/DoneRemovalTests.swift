@@ -115,11 +115,15 @@ func queuedEveryTarget(_ args: [String: JSON]) throws -> JSON {
   try JSON(encoding: RemovalQueued(queued: args["targets"]?.array?.compactMap(\.string) ?? [], skipped: []))
 }
 
-/// A `send` that records every request, queues every target of `rm-queue`, and answers anything else with `plan`.
-func recordingSend(_ sent: SentRequests, plan: RemovalPlan) -> @Sendable (String, [String: JSON]) throws -> JSON {
+/// A `send` that records every request and queues every target of `rm-queue`. It answers any other op with `plan`,
+/// or with `.null` when `plan` is nil.
+func recordingSend(
+  _ sent: SentRequests, plan: RemovalPlan? = nil
+) -> @Sendable (String, [String: JSON]) throws -> JSON {
   { op, args in
     sent.append(op, args)
-    return op == "rm-queue" ? try queuedEveryTarget(args) : try JSON(encoding: plan)
+    guard op != "rm-queue" else { return try queuedEveryTarget(args) }
+    return try plan.map { try JSON(encoding: $0) } ?? .null
   }
 }
 
@@ -136,7 +140,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
 
   func confirmingModel(_ sent: SentRequests) -> BoardModel {
     let model = appliedModel(["a", "b", "c", "d"].map { needsItem($0, state: .done) })
-    model.send = queuingSend(sent)
+    model.send = recordingSend(sent)
     model.doneRemoval = .confirming(Self.plan, scope: .done)
     return model
   }
@@ -232,7 +236,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([needsItem("e", state: .done), done])
-    model.send = queuingSend(sent)
+    model.send = recordingSend(sent)
 
     model.deleteSession(done)
     await settle { !sent.queues.isEmpty }
@@ -247,7 +251,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([done])
-    model.send = queuingSend(sent)
+    model.send = recordingSend(sent)
 
     model.deleteSession(done)
     await settle { !sent.queues.isEmpty }
@@ -260,7 +264,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([done])
-    model.send = queuingSend(sent)
+    model.send = recordingSend(sent)
 
     model.deleteSession(done, resolve: ["t1", "t2"])
     await settle { !sent.queues.isEmpty }
@@ -273,7 +277,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([done])
-    model.send = queuingSend(sent)
+    model.send = recordingSend(sent)
 
     model.perform("before", [:])
     model.deleteSession(done)

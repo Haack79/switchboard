@@ -218,7 +218,7 @@ extension Instance {
     let repo = try Repos.create("\(sbd.home.path)/posthog", origin: "https://github.com/PostHog/posthog.git")
     let s = try sbd.worktreeSession(repo, branch: "haacked/cdp-dlq-breaker-counts-lookups")
     try sbd.commit(s.cwd, "a.txt")
-    try mergeAtTip(github, sbd, s.cwd)
+    try setPRAtTip(github, sbd, s.cwd)
     try sbd.poll(all: true)
     return (sbd, repo, s)
   }

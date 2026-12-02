@@ -214,11 +214,11 @@ private func chatSummary(
 
   @Test(
     arguments: [
-      Named("aReadOfOneAfterThreeRepliesLeavesTwoUnread", (1, 1, 2)),
-      Named("aReadAboveTheReplyCountClampsToTheReplies", (9, 3, 0)),
-      Named("aReadWithoutACountMarksEveryReplyRead", (nil, 3, 0)),
-    ] as [Named<(Int?, Int, Int)>])
-  func aReadAfterThreeRepliesSetsTheReadCount(_ read: Named<(Int?, Int, Int)>) {
+      Named("aReadOfOneAfterThreeRepliesLeavesTwoUnread", (count: 1, repliesRead: 1, unread: 2)),
+      Named("aReadAboveTheReplyCountClampsToTheReplies", (count: 9, repliesRead: 3, unread: 0)),
+      Named("aReadWithoutACountMarksEveryReplyRead", (count: nil, repliesRead: 3, unread: 0)),
+    ] as [Named<(count: Int?, repliesRead: Int, unread: Int)>])
+  func aReadAfterThreeRepliesSetsTheReadCount(_ read: Named<(count: Int?, repliesRead: Int, unread: Int)>) {
     let (count, repliesRead, unread) = read.value
     let f = facts([chatRead(1, 0)] + turns(3, start: 10) + [chatRead(9000, count)])
 

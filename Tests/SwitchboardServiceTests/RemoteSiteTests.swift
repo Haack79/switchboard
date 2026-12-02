@@ -505,7 +505,6 @@ private func withSite(
   try body(bench)
 }
 
-/// Whether the error is `HostUnread` for mini.
 /// Puts a link to `target` at `path`, after it moves what is at `path` to `keeping`. It creates `target` and the
 /// folder that holds `path` when they are missing.
 func replaceWithLink(_ path: String, to target: String, keeping: String) throws {
@@ -519,6 +518,22 @@ func replaceWithLink(_ path: String, to target: String, keeping: String) throws 
 /// The paths inside the folder, sorted.
 func paths(inside folder: String) throws -> [String] {
   try FileManager.default.subpathsOfDirectory(atPath: folder).sorted()
+}
+
+/// Leaves the host's next answer out in the way that `shape` names: "a dropped link", "a connection whose setup has
+/// not run", or "script-status <status>".
+private func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: SourceLocation = #_sourceLocation) throws
+{
+  switch shape {
+  case "a dropped link":
+    let master = try #require(b.bench.masters().last, sourceLocation: sourceLocation)
+    b.bench.drop(master)
+    try b.bench.waitFor(.unreachable)
+  case "a connection whose setup has not run":
+    try b.reconnect()
+  default:
+    try b.set("script-status", String(shape.split(separator: " ")[1]))
+  }
 }
 
 // MARK: Setup

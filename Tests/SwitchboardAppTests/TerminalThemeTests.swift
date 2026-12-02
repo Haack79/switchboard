@@ -5,6 +5,9 @@ import Testing
 @testable import SwitchboardApp
 
 @MainActor
+private func theme(_ mode: Mode) -> TerminalTheme { TerminalTheme(appearance: mode.appearance) }
+
+@MainActor
 @Suite struct TerminalThemeColors {
   func background(_ mode: Mode) -> RGB { RGB(theme(mode).background) }
   func foreground(_ mode: Mode) -> RGB { RGB(theme(mode).foreground) }

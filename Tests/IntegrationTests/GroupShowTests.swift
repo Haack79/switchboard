@@ -28,7 +28,7 @@ import Testing
       GroupSummary.self,
       sbd.sb("group", "add", "--json", "Flags", a.id, "--description", "Ship the cache.", "--note", "Ask Ana first."))
     try sbd.sb("group", "link", "add", "Flags", Self.rfc, "--title", "RFC")
-    _ = try add(sbd, "Billing")
+    _ = try addGroup(sbd, "Billing")
 
     let shown = try show(sbd, "Flags")
 
@@ -37,8 +37,8 @@ import Testing
 
   @Test func showFindsTheGroupByItsIdAndByAPrefixOfIt() throws {
     let sbd = try Instance()
-    let g = try add(sbd, "Flags")
-    _ = try add(sbd, "Billing")
+    let g = try addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Billing")
 
     #expect(try show(sbd, g.id).id == g.id)
     #expect(try show(sbd, String(g.id.prefix(4))).id == g.id)
@@ -49,8 +49,8 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    _ = try add(sbd, "Billing", b.id)
-    let g = try add(sbd, "Flags", a.id)
+    _ = try addGroup(sbd, "Billing", b.id)
+    let g = try addGroup(sbd, "Flags", a.id)
     let env = insideClaude ? inside(a.id) : ["SB_SESSION_ID": a.id]
 
     let shown = try show(sbd, env: env)
@@ -62,8 +62,8 @@ import Testing
   @Test func aNamedGroupWinsOverTheGroupOfTheSession() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags", a.id)
-    let billing = try add(sbd, "Billing")
+    _ = try addGroup(sbd, "Flags", a.id)
+    let billing = try addGroup(sbd, "Billing")
 
     let shown = try show(sbd, "Billing", env: ["SB_SESSION_ID": a.id])
 
@@ -74,8 +74,8 @@ import Testing
   @Test func aRawRequestWithOnlyASessionAnswersItsGroup() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Billing")
-    let g = try add(sbd, "Flags", a.id)
+    _ = try addGroup(sbd, "Billing")
+    let g = try addGroup(sbd, "Flags", a.id)
 
     let shown = try sbd.client.call("group-show", ["session": .string(a.id)], as: GroupSummary.self)
 
@@ -86,7 +86,7 @@ import Testing
 
   @Test func showWithoutAGroupOrASessionFails() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let r = try sbd.run(["group", "show", "--json"])
 
@@ -96,7 +96,7 @@ import Testing
 
   @Test func aRawRequestWithNeitherAGroupNorASessionFails() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     #expect(failure(sbd, "group-show", [:]) != "no error")
   }
@@ -104,7 +104,7 @@ import Testing
   @Test(arguments: [true, false]) func showWithoutAGroupForASessionInNoGroupFails(insideClaude: Bool) throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let env = insideClaude ? inside(a.id) : ["SB_SESSION_ID": a.id]
 
     let r = try sbd.run(["group", "show", "--json"], env: env)
@@ -115,7 +115,7 @@ import Testing
 
   @Test func showWithoutAGroupForAnUnknownSessionFails() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let r = try sbd.run(["group", "show", "--json"], env: ["SB_SESSION_ID": "nope-nope"])
 
@@ -124,7 +124,7 @@ import Testing
 
   @Test func showOfAGroupItCantFindFails() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let r = try sbd.run(["group", "show", "--json", "Nowhere"])
 
@@ -159,7 +159,7 @@ import Testing
 
   @Test func showPrintsEveryLinkWithItsTitleAndURL() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let doc = "https://example.com/docs/cache-design"
     try sbd.sb("group", "link", "add", "Flags", Self.rfc, "--title", "Flag evaluations RFC")
     try sbd.sb("group", "link", "add", "Flags", doc, "--title", "Cache design")
@@ -173,7 +173,7 @@ import Testing
   /// `sb group ls` cuts a note to one line of 200 characters. `show` prints it whole.
   @Test func showPrintsEveryNoteInFull() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let long = (1...40).map { "word\($0)" }.joined(separator: " ") + " the end."
     try #require(long.count > 200)
     try sbd.sb("group", "note", "Flags", long)
@@ -188,7 +188,7 @@ import Testing
   /// `show` keeps a note's line breaks, indents each later line, and names who wrote each note.
   @Test func showIndentsANotesLaterLinesAndNamesItsAuthor() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     try sbd.sb("group", "note", "Flags", "First line.\nSecond line.")
     try sbd.sb(["group", "note", "Flags", "Ask Ana first."], env: inside(try sbd.new(name: "writer").id))
 
@@ -202,7 +202,7 @@ import Testing
   @Test func showPrintsTheArtifactsOfTheGroupsSessions() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags", a.id)
+    _ = try addGroup(sbd, "Flags", a.id)
     try sbd.postArtifactHook(a.id)
 
     let text = try sbd.sb("group", "show", "Flags")
@@ -213,7 +213,7 @@ import Testing
 
   @Test func showPrintsThePlansOfTheGroup() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     try sbd.writePlan(sbd.planFile, "# Flag evaluations\n\n| Session | State |\n| --- | --- |\n| 1 | Not started |\n")
     let plan = try sbd.attachPlan(sbd.planFile, group: "Flags")
 
@@ -225,7 +225,7 @@ import Testing
   @Test func showPrintsOnlyTheOneGroup() throws {
     let sbd = try Instance()
     _ = try decode(GroupSummary.self, sbd.sb("group", "add", "--json", "Billing", "--note", "Retry payments."))
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let text = try sbd.sb("group", "show", "Flags")
 

@@ -31,7 +31,7 @@ extension Instance {
     let (_, origin) = try sbd.makeBoxRepoWithOrigin()
     let s = try sbd.startBoxWorktree(branch: Instance.mergedBranch)
     try sbd.commit(s.cwd, "a.txt")
-    try mergeAtTip(github, sbd, s.cwd, state: state)
+    try setPRAtTip(github, sbd, s.cwd, state: state)
     try sbd.poll(all: true)
     try sbd.waitFor(s.id, "the PR's state") { $0.pr?.number == 122953 && $0.pr?.state.rawValue == state }
     return (sbd, s, origin)

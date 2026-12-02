@@ -74,21 +74,6 @@ func addLsof(_ b: SiteBench) throws {
   chmod(path, 0o755)
 }
 
-/// Leaves the host's next answer out in the way that `shape` names: "a dropped link", "a connection whose setup has
-/// not run", or "script-status <status>".
-func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: SourceLocation = #_sourceLocation) throws {
-  switch shape {
-  case "a dropped link":
-    let master = try #require(b.bench.masters().last, sourceLocation: sourceLocation)
-    b.bench.drop(master)
-    try b.bench.waitFor(.unreachable)
-  case "a connection whose setup has not run":
-    try b.reconnect()
-  default:
-    try b.set("script-status", String(shape.split(separator: " ")[1]))
-  }
-}
-
 /// A `/bin/sh -c` process in `folder`, whose git reads no global or system config and commits as `t`.
 func gitShell(_ script: String, in folder: String) -> Process {
   let p = Process()

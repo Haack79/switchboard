@@ -102,10 +102,6 @@ func addGroup(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> 
   try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
 }
 
-func add(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> GroupSummary {
-  try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
-}
-
 /// Opens the group's chat, and creates it the first time.
 func chat(_ sbd: Instance, _ group: String) throws -> SessionSummary {
   try decode(SessionSummary.self, sbd.sb("chat", group, "--json"))
@@ -153,8 +149,6 @@ func tick(_ sbd: Instance) throws {
 func kinds(_ sbd: Instance, _ id: String, after: Int64 = 0) throws -> [String] {
   try sbd.events(id).filter { $0.id > after }.map(\.kind)
 }
-
-func lastEvent(_ sbd: Instance, _ id: String) throws -> Int64 { try sbd.events(id).last?.id ?? 0 }
 
 func configText(_ sbd: Instance) throws -> String {
   try String(contentsOfFile: sbd.home.config, encoding: .utf8)
@@ -208,10 +202,12 @@ func write(_ text: String, to path: String) throws {
   try text.write(toFile: path, atomically: true, encoding: .utf8)
 }
 
-/// Gives PR 122953 the state, with the folder's tip as its head commit.
-func mergeAtTip(_ github: FakeGitHub, _ sbd: Instance, _ cwd: String, state: String = "MERGED") throws {
+/// Gives the PR the state, with the folder's tip as its head commit.
+func setPRAtTip(
+  _ github: FakeGitHub, _ sbd: Instance, _ cwd: String, number: Int = 122953, state: String = "MERGED"
+) throws {
   let tip = try sbd.git(cwd, "rev-parse", "HEAD")
-  github.change(122953) {
+  github.change(number) {
     $0["state"] = .string(state)
     $0["headRefOid"] = .string(tip)
   }
@@ -228,17 +224,6 @@ func sessionInTheTrash(sourceLocation: SourceLocation = #_sourceLocation) throws
   return (sbd, repo, a)
 }
 
-/// Two Done worktree sessions, haacked/held and haacked/clean.
-func heldAndCleanDone() throws -> (Instance, SessionSummary, SessionSummary) {
-  let sbd = try Instance()
-  let repo = try sbd.repoWithOrigin()
-  let held = try sbd.worktreeSession(repo, branch: "haacked/held")
-  let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
-  try sbd.markSessionDone(held.id)
-  try sbd.markSessionDone(clean.id)
-  return (sbd, held, clean)
-}
-
 /// A box worktree on the merged branch whose repo pushes to haacked/elsewhere. Its transcript names
 /// PostHog/posthog#122953, which merged at the worktree's tip, and sbd has read that PR. It gives the box's origin.
 func mergedPRThatOnlyTheTranscriptNames(
@@ -250,7 +235,7 @@ func mergedPRThatOnlyTheTranscriptNames(
   try sbd.git(repo, "remote", "add", "mirror", "https://github.com/PostHog/posthog.git")
   let s = try sbd.startBoxWorktree(branch: Instance.mergedBranch)
   try sbd.commit(s.cwd, "a.txt")
-  try mergeAtTip(github, sbd, s.cwd)
+  try setPRAtTip(github, sbd, s.cwd)
   let transcript = try #require(sbd.boxTranscripts(s.claudeSessionId).first, sourceLocation: sourceLocation)
   let handle = try #require(FileHandle(forWritingAtPath: transcript), sourceLocation: sourceLocation)
   handle.seekToEndOfFile()
@@ -259,16 +244,4 @@ func mergedPRThatOnlyTheTranscriptNames(
   try sbd.poll(all: true)
   try sbd.waitFor(s.id, "the PR that the box's transcript names") { $0.pr?.number == 122953 }
   return (sbd, s, origin)
-}
-
-extension DeployPollerTests {
-  /// A merged session with a feature-flags deploy wait, while the prod-eu sync job runs.
-  func featureFlagsDeployWait() throws -> (FakeGitHub, Instance, SessionSummary) {
-    let github = try FakeGitHub()
-    let sbd = try Instance.withGitHub(github)
-    let s = try mergedSession(github, sbd)
-    try serveFeatureFlags(github, jobs: try flagsJobs([DeployPollerTests.prodEUSync: ("in_progress", nil)]))
-    try sbd.sb("wait", s.id, "--kind", "deploy", "--service", "feature-flags")
-    return (github, sbd, s)
-  }
 }

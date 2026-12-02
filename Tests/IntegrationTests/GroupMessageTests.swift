@@ -18,7 +18,7 @@ import Testing
     if let prompt { try sbd.waitFor(sender.id, "the first reply") { $0.lastReply == "Done: \(prompt)" } }
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    return Setup(sbd: sbd, sender: sender, a: a, b: b, group: try add(sbd, "Flags", a.id, b.id))
+    return Setup(sbd: sbd, sender: sender, a: a, b: b, group: try addGroup(sbd, "Flags", a.id, b.id))
   }
 
   /// Runs `sb send --group Flags` inside the sender's Claude and returns what it printed as JSON.

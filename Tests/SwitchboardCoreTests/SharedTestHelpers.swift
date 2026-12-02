@@ -97,6 +97,12 @@ func write(_ data: Data, to path: String) throws {
   try data.write(to: URL(fileURLWithPath: path))
 }
 
+func write(_ text: String, to path: String) throws {
+  try FileManager.default.createDirectory(
+    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+  try text.write(toFile: path, atomically: true, encoding: .utf8)
+}
+
 func withStore(_ body: (Store) throws -> Void) throws {
   let dir = try tempFolder()
   defer { try? FileManager.default.removeItem(atPath: dir) }

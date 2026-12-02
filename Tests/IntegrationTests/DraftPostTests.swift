@@ -880,7 +880,7 @@ extension Instance {
     try sbd.typeInShell(terminals, "sh \"$SB_HOME/inside-post.sh\"")
     let r = try sbd.scriptResult("inside-post")
 
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     #expect(response["ok"]?.bool == false, "\(response)")
     let error = response["error"]?.string ?? ""
     #expect(error.contains("`sb draft post` runs inside \(s.id)"), "\(response)")
@@ -909,7 +909,7 @@ extension Instance {
     try sbd.sb("send", other.id, "run inside-post")
     let r = try sbd.scriptResult("inside-post")
 
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     #expect(response["ok"]?.bool == false, "\(response)")
     let error = response["error"]?.string ?? ""
     #expect(error.contains("`sb draft post` runs inside \(other.id)"), "\(response)")
@@ -943,7 +943,7 @@ extension Instance {
     try #require(opened.status == 0, "\(opened.stderr)")
     let r = try sbd.scriptResult("opened-post")
 
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     #expect(response["ok"]?.bool == false, "\(response)")
     let error = response["error"]?.string ?? ""
     #expect(error.contains("`sb draft post` runs in sbd's tmux server"), "\(response)")

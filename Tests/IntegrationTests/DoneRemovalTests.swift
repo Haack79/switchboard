@@ -138,6 +138,17 @@ private func sorted(_ plan: RemovalPlan) -> RemovalPlan {
 /// A field that the preview sends as null, or leaves out as Swift's encoder does for nil.
 private func isNull(_ value: JSON?) -> Bool { value == nil || value == .null }
 
+/// Two Done worktree sessions, haacked/held and haacked/clean.
+private func heldAndCleanDone() throws -> (Instance, SessionSummary, SessionSummary) {
+  let sbd = try Instance()
+  let repo = try sbd.repoWithOrigin()
+  let held = try sbd.worktreeSession(repo, branch: "haacked/held")
+  let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
+  try sbd.markSessionDone(held.id)
+  try sbd.markSessionDone(clean.id)
+  return (sbd, held, clean)
+}
+
 @Suite(.blocking(timeLimit: .seconds(120))) struct DoneRemovalTests {
   // MARK: Removal
 
@@ -619,7 +630,7 @@ private func isNull(_ value: JSON?) -> Bool { value == nil || value == .null }
     let r = try sbd.scriptResult("plan")
 
     #expect(r.status == 0, Comment(rawValue: r.stderr))
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     let plan = try #require(response["result"], Comment(rawValue: response.text))
     #expect(planned(plan).isEmpty)
     let reason = try #require(skip(plan["skip"], a.id)?["reason"]?.string, Comment(rawValue: plan.text))
@@ -1071,7 +1082,7 @@ private func isNull(_ value: JSON?) -> Bool { value == nil || value == .null }
     let r = try sbd.scriptResult("confirmed")
 
     #expect(r.status == 0, Comment(rawValue: r.stderr))
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     let result = try #require(response["result"], Comment(rawValue: response.text))
     #expect(removed(result).isEmpty)
     let reason = try #require(skip(result["skipped"], a.id)?["reason"]?.string, Comment(rawValue: result.text))
