@@ -18,12 +18,15 @@ enum Keychain {
   /// The exit status of `security find-generic-password` when no item matches.
   private static let itemNotFound: Int32 = 44
 
-  /// Runs `<security> find-generic-password -s <service> -w`, which prints the item's password. `timedOut` is true
-  /// when the run outlasted its 10 s limit, which can cut stdout short whatever the status.
-  static func genericPassword(service: String, security: String = "/usr/bin/security") -> (read: Read, timedOut: Bool) {
+  /// Runs `<security> find-generic-password -s <service> [-a <account>] -w`, which prints the item's password.
+  /// `timedOut` is true when the run outlasted its 10 s limit, which can cut stdout short whatever the status.
+  static func genericPassword(service: String, account: String? = nil, security: String = "/usr/bin/security") -> (
+    read: Read, timedOut: Bool
+  ) {
     let r: CommandResult
     do {
-      r = try runCommand(security, ["find-generic-password", "-s", service, "-w"], timeout: 10)
+      let accountArgs = account.map { ["-a", $0] } ?? []
+      r = try runCommand(security, ["find-generic-password", "-s", service] + accountArgs + ["-w"], timeout: 10)
     } catch {
       return (.cannotRun(error), false)
     }
