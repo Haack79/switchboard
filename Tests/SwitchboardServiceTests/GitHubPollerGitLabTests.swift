@@ -764,6 +764,24 @@ import os
     #expect(header == "Bearer from-host")
   }
 
+  @Test func aNamedHostWithAPortGetsTheEnvironmentTokenOnThatPortOnly() throws {
+    let h = try PollerHarness(
+      glabBody: "echo no >&2\nexit 1\n",
+      env: ["GITLAB_HOST": "https://gitlab.example.com:8443", "GITLAB_TOKEN": "from-host"])
+    let seen = OSAllocatorPagesProbe()
+    h.poller.gitlabClient.transport = { req in
+      seen.record(
+        "\(req.url?.host ?? ""):\(req.url?.port ?? 0) \(req.value(forHTTPHeaderField: "Authorization") ?? "none")")
+      return (200, [:], Data(#"{"iid":4,"state":"opened","sha":"abc"}"#.utf8))
+    }
+
+    _ = h.poller.readGitLab(["https://gitlab.example.com:8443/acme/widgets/-/merge_requests/4"], now: 1)
+    _ = h.poller.readGitLab(["https://gitlab.example.com:9443/acme/widgets/-/merge_requests/5"], now: 1)
+
+    #expect(seen.queries.contains("gitlab.example.com:8443 Bearer from-host"))
+    #expect(!seen.queries.contains { $0.contains(":9443") })
+  }
+
   @Test func twoMergeRequestsAreReadTogether() throws {
     let h = try signedIn()
     let other = "https://gitlab.com/acme/widgets/-/merge_requests/5"

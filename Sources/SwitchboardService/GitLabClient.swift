@@ -228,7 +228,7 @@ final class GitLabClient {
 
   private func token(in env: [String: String], host: String) -> String? {
     let named = env["GITLAB_HOST"] ?? env["GITLAB_URI"] ?? env["GL_HOST"]
-    let applies = named.map { GitLab.hostName($0) == host } ?? (host == "gitlab.com")
+    let applies = named.map { GitLab.hostKey($0) == host } ?? (host == "gitlab.com")
     guard applies else { return nil }
     for key in Self.tokenVariables {
       let token = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

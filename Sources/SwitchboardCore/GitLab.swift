@@ -66,6 +66,18 @@ public enum GitLab {
     return host
   }
 
+  /// The host of a host entry as a merge request page names it: the hostname, plus the port unless it is 443.
+  public static func hostKey(_ text: String) -> String {
+    var host = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if host.contains("://"), let parsed = URL(string: host), let name = parsed.host {
+      host = parsed.port.map { "\(name):\($0)" } ?? name
+    } else {
+      host = host.split(separator: "/").first.map(String.init) ?? host
+    }
+    host = host.lowercased()
+    return host.hasSuffix(":443") ? String(host.dropLast(4)) : host
+  }
+
   /// Whether `host` is a GitLab host. github.com never is, even when
   /// `extraHosts` names it.
   public static func isHost(_ host: String, extraHosts: Set<String> = []) -> Bool {
@@ -87,7 +99,7 @@ public enum GitLab {
     guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
       let host = url.host?.lowercased(), !host.isEmpty
     else { return nil }
-    let hostAndPort = url.port.map { "\(host):\($0)" } ?? host
+    let hostAndPort = url.port.flatMap { $0 == 443 ? nil : $0 }.map { "\(host):\($0)" } ?? host
     let parts = url.path.split(separator: "/").map(String.init)
     guard let marker = parts.firstIndex(of: "-"), marker + 2 < parts.count, parts[marker + 1] == "merge_requests",
       let number = Int(parts[marker + 2]), number > 0, String(number) == parts[marker + 2]

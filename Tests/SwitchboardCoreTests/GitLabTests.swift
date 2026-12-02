@@ -97,6 +97,16 @@ private let gitlabMergeStatuses: [(String, Mergeable)] = [
     #expect(GitLab.page(host: "gitlab.example.com:8443", project: "acme/widgets", number: 4) == url)
   }
 
+  @Test(arguments: ["https://gitlab.example.com:8443", "gitlab.example.com:8443", "GitLab.Example.com:8443/"])
+  func aHostEntryWithAPortMatchesAPageOnThatPort(_ entry: String) {
+    #expect(GitLab.hostKey(entry) == "gitlab.example.com:8443")
+  }
+
+  @Test func theDefaultHTTPSPortIsNotPartOfAHost() {
+    #expect(GitLab.hostKey("https://gitlab.example.com:443") == "gitlab.example.com")
+    #expect(GitLab.ref("https://gitlab.example.com:443/acme/widgets/-/merge_requests/4")?.host == "gitlab.example.com")
+  }
+
   @Test func aPageMayEndInDiffs() {
     let ref = GitLab.ref("https://GitLab.Example.com/acme/widgets/-/merge_requests/3/diffs?q=1")
     #expect(ref == GitLab.Ref(host: "gitlab.example.com", project: "acme/widgets", number: 3))
