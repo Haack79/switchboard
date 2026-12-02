@@ -336,6 +336,7 @@ public final class Service {
   var github: GitHubPoller?
   var usageReader: UsageReader?
   var selfDriving: SelfDrivingPoller?
+  var argoCD: ArgoCDAuth?
   /// Why the Trunk poller couldn't read trunk, such as a missing login.
   var trunkProblem: String?
   /// The account that `sb account use` chose, or nil before the first use.
@@ -495,6 +496,7 @@ public final class Service {
     usageReader = reader
     quota = reader
     selfDriving = SelfDrivingPoller(settings: config.selfDriving)
+    argoCD = ArgoCDAuth(settings: config.argocd)
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
       loading = false
@@ -713,6 +715,9 @@ public final class Service {
     case "selfdriving-refresh", "selfdriving-report", "selfdriving-run":
       // They wait on PostHog, so they run off the state queue.
       return .success(try selfDrivingWorkRequest(request.op, request.args))
+    case "argocd-login-start", "argocd-login-wait", "argocd-status":
+      // They wait on ArgoCD, the IdP, or the browser, so they run off the state queue.
+      return .success(try argoCDRequest(request.op, request.args))
     case "poll":
       if request.args["stats"]?.bool == true { return .success(github?.usageReport() ?? [:]) }
       // A poll waits on GitHub, so it runs off the state queue.
@@ -1729,10 +1734,9 @@ public final class Service {
       claudeArgs: local ? session.launchSettings.args(current: config.claudeArgs) : [],
       permissionMode: mode, appendedPrompt: appendedPrompt, prompt: prompt, baseEnv: try newPaneEnv(id),
       autoCompactWindow: window)
-    // On a host, `$SB_HOME/bin` goes first on PATH, so claude and its tools run the host's `sb` wrapper.
-    let path = local ? "" : #"export PATH="$SB_HOME/bin:$PATH""# + "\n"
     try writeLauncher(
-      path + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
+      (local ? "" : RemoteSite.launcherPreamble)
+        + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
         + ([claudeCommand(for: session)] + spec.args).map(shellQuote).joined(separator: " ") + "\n",
       for: id, at: site)
     let command =
@@ -3145,6 +3149,7 @@ public final class Service {
       out.pr?.lateRead = config.github.lateRead(
         of: pr, readAt: read?.at ?? facts.prRead ?? 0, needed: read?.needed ?? false, now: now)
     }
+    out.divergence = github?.divergence(of: id, pr: facts.pr)
     // `prNumbers` keeps no repo, so a host could read the number of an earlier PR in a repo that it may not read.
     // `shownFacts` keeps every number, because `seedParentMarks` reads them to skip PRs that a parent already heard about.
     if origin == .mac {

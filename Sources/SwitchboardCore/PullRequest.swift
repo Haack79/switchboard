@@ -146,6 +146,9 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// trunk had no login when sbd asked it about this PR, so `queue` comes
   /// from the comments.
   public var trunkLoginNeeded: Bool?
+  /// Whether the user who runs sbd cancelled the PR in Trunk's queue, as Trunk's removal text names the person who
+  /// cancelled it. nil when `queue` is not `.removed`, the text names nobody, or sbd does not know the user's name.
+  public var queueCancelledByUser: Bool?
   /// The logins or team slugs whose review GitHub still asks for. A reviewer
   /// leaves the list when they submit a review. nil means the poll did not
   /// read the field, as in events that an older sbd recorded. An empty list
@@ -192,6 +195,9 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// commit. It reads them while the PR is at a merge decision or while a
   /// review nudge can quote them.
   public var mergeDetails: MergeDetails?
+  /// The head commit's checks that did not pass. The poller sets them, like `mergeDetails`, from a read at the
+  /// current head commit and rollup state, and reads them only while the rollup failed.
+  public var failedChecks: Box<FailedChecks>?
 
   public init(
     id: String, number: Int, url: String, repo: String, title: String = "", state: PRState = .open,
@@ -269,8 +275,10 @@ public struct PullRequest: Codable, Equatable, Sendable {
     }
   }
 
-  /// Whether the head commit's checks ended in failure or error.
-  public var checksFailed: Bool { ChecksRollup(checks) == .failed }
+  /// Whether the head commit's checks ended in failure or error for a reason besides cancelled runs.
+  public var checksFailed: Bool { ChecksRollup.failed(checks, failedChecks?.value) }
+  /// Whether the rollup failed only because check runs were cancelled.
+  public var checksCancelled: Bool { ChecksRollup(checks) == .failed && !checksFailed }
   public var checksPassed: Bool { ChecksRollup(checks) == .passed }
 
   /// Whether the PR is open, not a draft, and approved.
@@ -313,6 +321,13 @@ public struct PullRequest: Codable, Equatable, Sendable {
   }
 
   public var approvers: [String] { verdicts.filter(\.isApproval).map(\.author).sorted() }
+
+  /// Whether the PR has approvals and every one is on a commit before the head, as after a push that followed the
+  /// last approval. An approval without a commit counts as on the head, as `isOnHead` counts it.
+  public var approvedOnlyBeforeHead: Bool {
+    let approvals = verdicts.filter(\.isApproval)
+    return !approvals.isEmpty && !approvals.contains(where: isOnHead)
+  }
 
   /// The change request that holds the PR on its author, as `Attention.openPR`
   /// counts it: "changes requested by X and Y" for a request on the head
@@ -454,6 +469,11 @@ public enum ChecksRollup: Equatable, Sendable {
     }
     self = states.contains(.failed) ? .failed : states.contains(.running) ? .running : .passed
   }
+
+  /// Whether the rollup `checks` failed for a reason besides cancelled runs, as `read` shows them.
+  static func failed(_ checks: String?, _ read: FailedChecks?) -> Bool {
+    ChecksRollup(checks) == .failed && read?.onlyCancelled != true
+  }
 }
 
 /// The change requests that a PR's author answered.
@@ -480,6 +500,8 @@ public struct PRSummary: Codable, Equatable, Sendable {
   /// The PR's own branch. nil in a summary from before sbd recorded it.
   public var head: String?
   public var checks: String?
+  /// The head commit's checks that did not pass, when sbd read them.
+  public var failedChecks: FailedChecks?
   public var mergeable: Mergeable?
   public var queue: TrunkQueueState?
   /// The Depot run of the head commit.
@@ -531,6 +553,7 @@ public struct PRSummary: Codable, Equatable, Sendable {
     base = pr.base
     head = pr.head.isEmpty ? nil : pr.head
     checks = pr.checks
+    failedChecks = pr.failedChecks?.value
     mergeable = pr.mergeable
     queue = pr.queue
     depot = pr.headDepot

@@ -131,6 +131,9 @@ enum HostScope {
     ] {
       refused[op] = actsHere
     }
+    for op in ["argocd-login-start", "argocd-login-wait", "argocd-status"] {
+      refused[op] = "the ArgoCD login runs on the Mac, in its browser"
+    }
     return refused
   }()
 

@@ -37,8 +37,12 @@ struct SessionHeader: View {
         .truncationMode(.tail)
         .help(session.reason)
         .textSelection(.enabled)
-      HStack(spacing: 8) {
-        ForEach(SessionHeaderLine.links(for: session), id: \.kind) { link($0) }
+      HStack(spacing: 6) {
+        ForEach(Array(SessionHeaderLine.links(for: session).enumerated()), id: \.element.kind) { i, item in
+          // The commit counts belong to the branch before them, so no dot divides the two.
+          if i > 0 && item.kind != .commits { Text("·").foregroundStyle(.tertiary).accessibilityHidden(true) }
+          link(item)
+        }
       }
       .secondaryCaption()
       CleanupNote(session: session).textSelection(.enabled)
@@ -50,7 +54,8 @@ struct SessionHeader: View {
     .clickAnchor("session-header")
   }
 
-  /// The branch or folder truncates first, then the PR's line. The repo and the issue never truncate.
+  /// The branch or folder truncates first, then the PR's line. The repo, the issue, and the commit counts never
+  /// truncate.
   @ViewBuilder private func link(_ item: SessionHeaderLine.Item) -> some View {
     switch item.kind {
     case .repo:
@@ -60,19 +65,20 @@ struct SessionHeader: View {
         if let url = item.url { Link(item.text, destination: url).lineLimit(1).help(item.help) }
         if let stack = session.stack { StackChip(stack: stack).fixedSize() }
         if let owners = session.pr?.codeOwners { CodeOwnerShield(status: owners).fixedSize() }
-        if let count = session.pr?.commitCount {
-          Text("\(count) \(count == 1 ? "commit" : "commits")").fixedSize().textSelection(.enabled)
-        }
       }
       .layoutPriority(1)
     case .issue:
       IssueBadge(session: session).fixedSize()
     case .branch, .folder:
-      Text(item.text)
-        .lineLimit(1)
-        .truncationMode(.middle)
-        .help(item.help)
-        .textSelection(.enabled)
+      HStack(spacing: 3) {
+        if item.kind == .branch {
+          Image(systemName: "arrow.triangle.branch").imageScale(.small).accessibilityHidden(true)
+        }
+        Text(item.text).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+      }
+      .help(item.help)
+    case .commits:
+      Text(item.text).monospacedDigit().lineLimit(1).fixedSize().help(item.help).textSelection(.enabled)
     }
   }
 }
@@ -80,7 +86,7 @@ struct SessionHeader: View {
 /// What the header shows beside the name and on its line of links.
 enum SessionHeaderLine {
   struct Item: Equatable {
-    enum Kind: Hashable { case repo, pr, issue, branch, folder }
+    enum Kind: Hashable { case repo, pr, issue, branch, folder, commits }
     var kind: Kind
     var text: String
     var help: String
@@ -93,8 +99,9 @@ enum SessionHeaderLine {
     return s.permissionMode.map { "\(run) · \(PermissionMode.title($0)) mode" } ?? run
   }
 
-  /// The repo, the PR, the issue, and the branch, in that order. The folder shows in place of a missing branch, and
-  /// names itself in the branch's help otherwise. A PR whose url is not https has no link, so it is left out.
+  /// The repo, the PR, the issue, the branch, and the branch's commit counts, in that order. The folder shows in place
+  /// of a missing branch, and names itself in the branch's help otherwise. A PR whose url is not https has no link, so
+  /// it is left out.
   static func links(for s: SessionSummary) -> [Item] {
     var items: [Item] = []
     if let repo = RepoLabels.label(for: s) {
@@ -119,9 +126,31 @@ enum SessionHeaderLine {
     }
     if let branch = s.branch {
       items.append(Item(kind: .branch, text: branch, help: "Folder: \(s.cwd)"))
+      if let commits = commits(for: s) { items.append(commits) }
     } else {
       items.append(Item(kind: .folder, text: s.cwd, help: "The session's folder"))
     }
     return items
   }
+
+  /// The commits ahead of the base as "↑1" and behind it as "↓3", leaving out a count of 0. Nil when both are 0.
+  /// Without a count from the folder, an open PR's commit count stands for the commits ahead. A finished PR's count
+  /// says nothing about the branch, which may have moved on.
+  static func commits(for s: SessionSummary) -> Item? {
+    let ahead = s.divergence?.ahead ?? (s.pr?.state == .open ? s.pr?.commitCount : nil) ?? 0
+    let behind = s.divergence?.behind ?? 0
+    let text = [ahead > 0 ? "↑\(ahead)" : nil, behind > 0 ? "↓\(behind)" : nil].compactMap { $0 }
+    guard !text.isEmpty else { return nil }
+    let item = { (help: String) in Item(kind: .commits, text: text.joined(separator: " "), help: help) }
+    guard let d = s.divergence else { return item("\(commitCount(ahead)) on the PR") }
+    let counts =
+      switch (ahead > 0, behind > 0) {
+      case (true, true): "\(commitCount(ahead)) ahead of \(d.base) and \(behind) behind it"
+      case (true, false): "\(commitCount(ahead)) ahead of \(d.base)"
+      default: "\(commitCount(behind)) behind \(d.base)"
+      }
+    return item(counts + ", as of the folder's last fetch")
+  }
+
+  private static func commitCount(_ n: Int) -> String { "\(n) \(n == 1 ? "commit" : "commits")" }
 }
