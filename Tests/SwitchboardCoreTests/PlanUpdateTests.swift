@@ -6,8 +6,6 @@ import Testing
 private let start = "<!-- sb:status -->"
 private let end = "<!-- /sb:status -->"
 
-private func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
-
 private let breakerLink = "[posthog#122953](\(url("PostHog/posthog", 122953)))"
 private let breakerRow = "| 1 | Breaker counts | In review (\(breakerLink)) |"
 private let doneStatus = "Done (\(breakerLink))"
@@ -66,13 +64,6 @@ private func failure(_ body: () throws -> Void) -> String {
   } catch {
     return String(describing: error)
   }
-}
-
-/// A one-row work table under `header`.
-private func table(_ header: String, _ row: String) -> String {
-  let columns = header.split(separator: "|", omittingEmptySubsequences: true).count
-  let separator = "|" + String(repeating: " --- |", count: columns)
-  return "\(header)\n\(separator)\n\(row)\n"
 }
 
 /// The ways a document can store the same lines: a GitHub issue edited on

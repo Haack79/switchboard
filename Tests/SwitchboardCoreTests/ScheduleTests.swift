@@ -16,16 +16,6 @@ private func make(every: String? = "30m", prompt: String? = "check the queue", b
   try ScheduleRequest(every: every, prompt: prompt, by: by).makeSchedule(id: "rk3x9p", now: time)
 }
 
-/// The message of the error that the body throws, or "no error".
-private func message(_ body: () throws -> Any) -> String {
-  do {
-    _ = try body()
-    return "no error"
-  } catch {
-    return "\(error)"
-  }
-}
-
 private func sessionWithSchedules() throws -> Session {
   var s = Session(id: "s1", name: "manager", cwd: "/tmp/a", claudeSessionId: "u1", created: 5)
   var active = try make(every: "30m", prompt: "/audit-waiting")
@@ -553,24 +543,22 @@ extension ScheduleTests {
   /// `fireDueSchedules` skips a session exactly when `hold` returns a reason,
   /// and the Loops status shows the same reason as `held`.
   @Suite struct ScheduleHoldTests {
-    @Test func aSessionWithNoHoldIsFree() {
-      #expect(Schedule.hold(done: false, paused: false, removing: false) == nil)
-    }
-
-    @Test func aSessionMarkedDoneHolds() {
-      #expect(Schedule.hold(done: true, paused: false, removing: false) == "the session is marked done")
-    }
-
-    @Test func aPausedSessionHolds() {
-      #expect(Schedule.hold(done: false, paused: true, removing: false) == "the session is paused")
-    }
-
-    @Test func aSessionBeingRemovedHolds() {
-      #expect(Schedule.hold(done: false, paused: false, removing: true) == "the session is being removed")
-    }
-
-    @Test func aSessionMarkedDoneAndPausedGivesTheDoneReason() {
-      #expect(Schedule.hold(done: true, paused: true, removing: false) == "the session is marked done")
+    @Test(
+      arguments: [
+        Named("aSessionWithNoHoldIsFree", (done: false, paused: false, removing: false, reason: nil)),
+        Named(
+          "aSessionMarkedDoneHolds", (done: true, paused: false, removing: false, reason: "the session is marked done")),
+        Named("aPausedSessionHolds", (done: false, paused: true, removing: false, reason: "the session is paused")),
+        Named(
+          "aSessionBeingRemovedHolds",
+          (done: false, paused: false, removing: true, reason: "the session is being removed")),
+        Named(
+          "aSessionMarkedDoneAndPausedGivesTheDoneReason",
+          (done: true, paused: true, removing: false, reason: "the session is marked done")),
+      ] as [Named<(done: Bool, paused: Bool, removing: Bool, reason: String?)>])
+    func holdNamesTheReason(_ session: Named<(done: Bool, paused: Bool, removing: Bool, reason: String?)>) {
+      let (done, paused, removing, reason) = session.value
+      #expect(Schedule.hold(done: done, paused: paused, removing: removing) == reason)
     }
 
     /// Every combination of the three facts, so the reason order is pinned

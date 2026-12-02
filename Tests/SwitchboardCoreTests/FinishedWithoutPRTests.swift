@@ -48,8 +48,6 @@ enum NoPRExclusion: String, CaseIterable, Sendable, CustomTestStringConvertible 
   case runningSubagent
   case manager, chat
 
-  var testDescription: String { rawValue }
-
   static let question = "Which branch should I use?"
   static let offer = "Want me to push?"
 

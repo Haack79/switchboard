@@ -654,10 +654,6 @@ private func storedGroupsJSON(_ sbd: Instance) throws -> String {
     try sbd.sessionArtifacts(id)?.compactMap { $0["url"]?.string } ?? []
   }
 
-  private func kinds(_ sbd: Instance, _ id: String, after mark: Int64) throws -> [String] {
-    try sbd.events(id).filter { $0.id > mark }.map(\.kind)
-  }
-
   @Test func aPublishThroughTheBoxesShimWithTheLinkUpShowsInSbGet() throws {
     let sbd = try Instance.remote()
     let s = try sbd.startOnHost()

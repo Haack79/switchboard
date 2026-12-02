@@ -8,8 +8,6 @@ import Testing
 @Suite(.blocking(timeLimit: .seconds(120))) struct ManagerModelTests {
   let conversationHelpers = ManagerConversationsTests()
 
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   /// Runs `sb manager --json` and waits for the conversation's claude.
   func liveManager(_ sbd: Instance) throws -> SessionSummary {
     let m = try decode(sbd.sb("manager", "--json"))

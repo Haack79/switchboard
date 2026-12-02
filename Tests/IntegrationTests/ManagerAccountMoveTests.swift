@@ -11,20 +11,6 @@ import Testing
   let accountTests = AccountTests()
   let operatorTests = OperatorTests()
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  /// A sbd with accounts A and B and A active, so new sessions record A.
-  func instance() throws -> Instance {
-    let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset)
-    try sbd.sb("account", "use", "A")
-    return sbd
-  }
-
-  /// The last run of the stub claude for this session.
-  func lastLaunch(_ sbd: Instance, _ s: SessionSummary) -> Instance.StubCall? {
-    sbd.stubCalls().last { $0.args.contains(s.claudeSessionId) }
-  }
-
   /// Stops the session's claude and waits until sbd reports it stopped.
   func stop(_ sbd: Instance, _ s: SessionSummary) throws {
     try sbd.stopClaude(s.id)
@@ -40,7 +26,7 @@ import Testing
 
   @Test func aStoppedManagerConversationMovesAndKeepsItsAccount() throws {
     let sbd = try instance()
-    let c = try conversations.idleConversation(sbd, name: "c1")
+    let c = try idleConversation(sbd, name: "c1")
     #expect(c.account == sbd.account("A"))
     try stop(sbd, c)
     let old = try #require(accountTests.transcript(sbd, "A", c))
@@ -73,8 +59,8 @@ import Testing
   /// other conversation and the operator keep their account and their claude.
   @Test func theOperatorAndEachConversationKeepTheirOwnAccounts() throws {
     let sbd = try instance()
-    let c1 = try conversations.idleConversation(sbd, name: "c1")
-    let c2 = try conversations.idleConversation(sbd, name: "c2")
+    let c1 = try idleConversation(sbd, name: "c1")
+    let c2 = try idleConversation(sbd, name: "c2")
     let op = try operatorTests.idleOperator(sbd)
     for s in [c1, c2, op] { #expect(try sbd.get(s.id).account == sbd.account("A"), "\(s.name)") }
     _ = try runningPid(sbd, c1)
@@ -115,9 +101,9 @@ import Testing
   /// records an `mcp-missing` event that names the same servers.
   @Test func theDryRunNamesTheListedServersTheTargetLacks() throws {
     let sbd = try instance()
-    let listed = try conversations.idleConversation(sbd, name: "c1")
-    let full = try conversations.idleConversation(sbd, name: "c2")
-    let none = try conversations.idleConversation(sbd, name: "c3")
+    let listed = try idleConversation(sbd, name: "c1")
+    let full = try idleConversation(sbd, name: "c2")
+    let none = try idleConversation(sbd, name: "c3")
     try conversations.addUserServers(
       sbd.account("A"),
       ["notes": ManagerConversationsTests.userServer, "grafana": ManagerConversationsTests.userServer])
@@ -156,7 +142,7 @@ import Testing
   /// A result with no dropped server leaves the field out of the JSON.
   @Test func aMoveThatDropsNoServerHasNoMCPDroppedField() throws {
     let sbd = try instance()
-    let c = try conversations.idleConversation(sbd, name: "c1")
+    let c = try idleConversation(sbd, name: "c1")
     try #require(try sbd.get(c.id).mcp == [])
 
     let text = try sbd.sb("account", "move", "--json", "B", "--dry-run", "--stop", "--session", c.id)
@@ -174,7 +160,7 @@ import Testing
     let sbd = try instance()
     _ = try decode(GroupSummary.self, sbd.sb("group", "add", "--json", "Flags"))
     _ = try decode(GroupSummary.self, sbd.sb("group", "account", "--json", "Flags", "B"))
-    let chat = try ChatTests().chat(sbd, "Flags")
+    let chat = try chat(sbd, "Flags")
     #expect(chat.account == sbd.account("B"))
     let pid = try runningPid(sbd, chat)
 
@@ -204,7 +190,7 @@ import Testing
     let s: SessionSummary
     switch kind {
     case .work: s = try sbd.idleSession(name: "w1")
-    case .manager: s = try conversations.idleConversation(sbd, name: "c1")
+    case .manager: s = try idleConversation(sbd, name: "c1")
     }
     let pid = try runningPid(sbd, s)
     let launches = conversations.launches(sbd, s).count

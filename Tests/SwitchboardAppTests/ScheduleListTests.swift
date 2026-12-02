@@ -67,6 +67,10 @@ enum SessionShape: CaseIterable, CustomTestStringConvertible {
   var testDescription: String { "\(self)" }
 }
 
+private func caption(_ schedule: Schedule, _ session: SessionSummary = freeSession) -> ScheduleCaption {
+  ScheduleCaption(schedule, session: session, now: scheduleNow)
+}
+
 @Suite struct ScheduleListTests {
   @Suite struct Timing {
     @Test func anActiveScheduleShowsItsIntervalAndHowSoonItRuns() {
@@ -256,10 +260,6 @@ enum SessionShape: CaseIterable, CustomTestStringConvertible {
   /// The status of a schedule comes from the session facts that sbd's tick reads, so the row says held exactly
   /// when the tick skips the session.
   @Suite struct Status {
-    func caption(_ schedule: Schedule, _ session: SessionSummary = freeSession) -> ScheduleCaption {
-      ScheduleCaption(schedule, session: session, now: scheduleNow)
-    }
-
     @Test(arguments: [ScheduleListTests.due, ScheduleListTests.overdue], SessionShape.allCases)
     func aDueScheduleGetsTheStatusOfItsSessionsHold(_ schedule: Schedule, _ shape: SessionShape) {
       #expect(caption(schedule, shape.session).status == ScheduleStatus(schedule, hold: shape.hold, now: scheduleNow))
@@ -374,10 +374,6 @@ enum SessionShape: CaseIterable, CustomTestStringConvertible {
   /// Run Now is disabled exactly when sbd's `run-schedule` refuses: for a paused schedule, and for any schedule
   /// of a session that sbd's tick holds, due or not.
   @Suite struct RunNowButton {
-    func caption(_ schedule: Schedule, _ session: SessionSummary = freeSession) -> ScheduleCaption {
-      ScheduleCaption(schedule, session: session, now: scheduleNow)
-    }
-
     @Test(arguments: [
       ScheduleListTests.active, ScheduleListTests.due, ScheduleListTests.overdue, ScheduleListTests.failed,
     ])
@@ -538,10 +534,6 @@ private func run(_ outcome: Schedule.Run.Outcome, minutesAgo: Int64, error: Stri
 extension ScheduleListTests {
   /// A loop row names what runs and where, as `sb schedule ls` does.
   @Suite struct Runner {
-    func caption(_ schedule: Schedule) -> ScheduleCaption {
-      ScheduleCaption(schedule, session: freeSession, now: scheduleNow)
-    }
-
     @Test func aLoopThatRunsInTheSessionShowsItsPrompt() {
       #expect(caption(scheduleFixture("r1")).what == "Run the Waiting audit")
     }

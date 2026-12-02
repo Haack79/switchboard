@@ -28,8 +28,6 @@ enum SettingsWrite: String, CaseIterable, CustomTestStringConvertible, Sendable 
     case .account: model.setDefaultAccount(BoardModelSettingsTests.folder)
     }
   }
-
-  var testDescription: String { rawValue }
 }
 
 @MainActor
@@ -92,9 +90,6 @@ private final class TabBox {
       && later.contains { $0.op == "open-shell" && $0.args.isEmpty }
       && later.contains { $0.op == "auto-remove" && $0.args.isEmpty }
   }
-
-  /// Waits a moment for a request that should not come.
-  func pause() async { try? await Task.sleep(nanoseconds: 200_000_000) }
 
   // MARK: - Reading
 

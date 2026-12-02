@@ -47,12 +47,6 @@ private func owned(_ groups: [[String]]?, requests: [String]?) -> PullRequest {
   return pr
 }
 
-private func withDetails(_ pr: PullRequest, _ details: MergeDetails?) -> PullRequest {
-  var pr = pr
-  pr.mergeDetails = details
-  return pr
-}
-
 private func reviewDetail(_ author: String, on commit: String, commitsSince: Int?) -> MergeDetails.ReviewDetail {
   MergeDetails.ReviewDetail(
     author: author, bot: nil, state: "APPROVED", commit: commit, commitsSince: commitsSince, body: "Looks good.",

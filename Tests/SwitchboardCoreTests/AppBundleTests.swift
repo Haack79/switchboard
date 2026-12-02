@@ -59,13 +59,19 @@ private func resolved(_ url: URL?) -> String? { url?.standardizedFileURL.resolvi
 @Suite struct AppBundleTests {
   // MARK: Bundles that hold sb
 
-  @Test func theInstalledAppHoldsItsSb() throws {
+  @Test(arguments: [
+    Named("theInstalledAppHoldsItsSb", "Applications/Switchboard.app"),
+    // `bin/bundle` writes a full Info.plist into each worktree's build folder, so its sb opens its own app.
+    Named("aWorktreeBuildAppHoldsItsSb", "worktree/build/Switchboard.app"),
+    Named("theBundleNameDoesNotMatter", "Applications/Switchboard Beta.app"),
+  ])
+  func anAppHoldsItsSb(_ bundle: Named<String>) throws {
     let folder = try Folder()
-    let sb = try folder.bundle("Applications/Switchboard.app")
+    let sb = try folder.bundle(bundle.value)
 
     let app = AppBundle.containing(executable: sb)
 
-    #expect(resolved(app) == resolved(folder.url("Applications/Switchboard.app")))
+    #expect(resolved(app) == resolved(folder.url(bundle.value)))
   }
 
   /// `~/.local/bin/sb` is a symlink into the installed app.
@@ -79,25 +85,6 @@ private func resolved(_ url: URL?) -> String? { url?.standardizedFileURL.resolvi
     let app = AppBundle.containing(executable: link)
 
     #expect(resolved(app) == resolved(folder.url("Applications/Switchboard.app")))
-  }
-
-  /// `bin/bundle` writes a full Info.plist into each worktree's build folder, so its sb opens its own app.
-  @Test func aWorktreeBuildAppHoldsItsSb() throws {
-    let folder = try Folder()
-    let sb = try folder.bundle("worktree/build/Switchboard.app")
-
-    let app = AppBundle.containing(executable: sb)
-
-    #expect(resolved(app) == resolved(folder.url("worktree/build/Switchboard.app")))
-  }
-
-  @Test func theBundleNameDoesNotMatter() throws {
-    let folder = try Folder()
-    let sb = try folder.bundle("Applications/Switchboard Beta.app")
-
-    let app = AppBundle.containing(executable: sb)
-
-    #expect(resolved(app) == resolved(folder.url("Applications/Switchboard Beta.app")))
   }
 
   @Test func theExecutableNameDoesNotMatter() throws {

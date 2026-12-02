@@ -31,8 +31,6 @@ import Testing
     try decode(JSON.self, sbd.sb("manager", "mcp", c.id, "--json"))[ManagerConversationsTests.serversKey]
   }
 
-  func requested(_ sbd: Instance, _ id: String) throws -> [Event] { try sbd.events(id, kind: "mcp_request") }
-
   /// Calls the tool with the names and the reason.
   func request(_ mcp: MCPClient, _ names: [String], reason: String = Self.reason) throws -> ToolResult {
     try mcp.call(Self.tool, ["names": .array(names.map(JSON.string)), "reason": .string(reason)])
@@ -42,7 +40,7 @@ import Testing
 
   @Test func aNewConversationsServerListsTheRequestTool() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.newConversation(sbd)
+    let c = try newConversation(sbd)
     let mcp = try conversationServer(sbd, c)
 
     let names = try mcp.toolNames()
@@ -53,7 +51,7 @@ import Testing
 
   @Test func aServerWhoseCallerIsAConversationListsTheRequestTool() throws {
     let sbd = try Instance()
-    let c = try conv.newConversation(sbd)
+    let c = try newConversation(sbd)
     let mcp = try MCPClient(sbd, env: inside(c.id))
 
     #expect(try mcp.toolNames().contains(Self.tool))
@@ -61,7 +59,7 @@ import Testing
 
   @Test func theToolsSchemaTakesNamesAllAndARequiredReason() throws {
     let sbd = try Instance()
-    let c = try conv.newConversation(sbd)
+    let c = try newConversation(sbd)
     let mcp = try MCPClient(sbd, env: inside(c.id))
 
     let tool = try #require(try mcp.tools().first { $0["name"]?.string == Self.tool })
@@ -76,7 +74,7 @@ import Testing
 
   @Test func theToolsDescriptionSaysItChangesNothingAndAConnectorNeedsAll() throws {
     let sbd = try Instance()
-    let c = try conv.newConversation(sbd)
+    let c = try newConversation(sbd)
     let mcp = try MCPClient(sbd, env: inside(c.id))
 
     let tool = try #require(try mcp.tools().first { $0["name"]?.string == Self.tool })
@@ -91,7 +89,7 @@ import Testing
 
   @Test func aRequestThroughTheConversationsServerOpensAPendingCard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
 
     let result = try request(mcp, ["grafana"])
@@ -109,7 +107,7 @@ import Testing
 
   @Test func theResultCarriesTheFixedInstruction() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
 
     let result = try request(mcp, ["grafana"])
@@ -122,7 +120,7 @@ import Testing
 
   @Test func aRequestChangesNoServerAndLaunchesNothing() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
     let before = conv.launches(sbd, c).count
 
@@ -136,7 +134,7 @@ import Testing
 
   @Test func sbAllowAfterTheToolsRequestRelaunchesWithTheServer() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
     let status = try request(mcp, ["grafana"]).decode(MCPServerRequestStatus.self)
     let before = conv.launches(sbd, c).count
@@ -151,8 +149,8 @@ import Testing
 
   @Test func sbDenyAfterTheToolsRequestLeavesTheListEmpty() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    _ = try conv.idleConversation(sbd, name: "first")
-    let c = try conv.idleConversation(sbd, name: "second")
+    _ = try idleConversation(sbd, name: "first")
+    let c = try idleConversation(sbd, name: "second")
     let mcp = try conversationServer(sbd, c)
     let status = try request(mcp, ["grafana"]).decode(MCPServerRequestStatus.self)
 
@@ -165,7 +163,7 @@ import Testing
 
   @Test func anUnknownNameReturnsAnErrorWithTheNamesThatExistAndOpensNoCard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
 
     let result = try request(mcp, ["nosuch"])
@@ -178,7 +176,7 @@ import Testing
 
   @Test func allTrueOpensACardWhoseServersAreNull() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
 
     let result = try mcp.call(Self.tool, ["all": true, "reason": .string(Self.reason)])
@@ -196,7 +194,7 @@ import Testing
   /// Claude often sends `all: false` next to the names it wants.
   @Test func namesWithAllFalseOpenACard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
 
     let result = try mcp.call(Self.tool, ["names": ["grafana"], "all": false, "reason": .string(Self.reason)])
@@ -223,7 +221,7 @@ import Testing
 
   @Test(arguments: BadCall.allCases) func aCallWithBadArgumentsReturnsAnErrorAndOpensNoCard(_ bad: BadCall) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let mcp = try conversationServer(sbd, c)
 
     let result = try mcp.call(Self.tool, bad.args)
@@ -236,8 +234,8 @@ import Testing
   /// The tool opens the card on the calling conversation, whatever the arguments name.
   @Test func aSessionArgumentDoesNotAimTheRequestAtAnotherConversation() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let other = try conv.idleConversation(sbd, name: "other")
-    let c = try conv.idleConversation(sbd, name: "caller")
+    let other = try idleConversation(sbd, name: "other")
+    let c = try idleConversation(sbd, name: "caller")
     let mcp = try conversationServer(sbd, c)
 
     let result = try mcp.call(
@@ -281,7 +279,7 @@ import Testing
       return (try MCPClient(server: try launchServer(sbd, chat)), chat.id)
     case .scopedWithAConversation:
       let g = try addGroup(sbd, "Billing")
-      let c = try conv.newConversation(sbd, name: "scoped caller")
+      let c = try newConversation(sbd, name: "scoped caller")
       return (try MCPClient(sbd, group: g.id, env: inside(c.id)), c.id)
     }
   }
@@ -300,7 +298,7 @@ import Testing
   @Test(arguments: NotAConversation.refused)
   func aCallFromAServerWithoutAConversationReturnsAnErrorAndOpensNoCard(_ shape: NotAConversation) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let bystander = try conv.newConversation(sbd, name: "bystander")
+    let bystander = try newConversation(sbd, name: "bystander")
     let (mcp, caller) = try server(sbd, shape)
 
     let result = try request(mcp, ["grafana"])

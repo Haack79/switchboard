@@ -32,12 +32,6 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
     for _ in 0..<3 { try sbd.advanceClock(11_000) }
   }
 
-  private func kinds(_ sbd: Instance, _ id: String, after: Int64 = 0) throws -> [String] {
-    try sbd.events(id).filter { $0.id > after }.map(\.kind)
-  }
-
-  private func lastEvent(_ sbd: Instance, _ id: String) throws -> Int64 { try sbd.events(id).last?.id ?? 0 }
-
   private func macCalls(_ sbd: Instance, for s: Running) throws -> [Instance.MachineCall] {
     try sbd.macCalls(id: s.id, cwd: s.cwd, claudeSessionId: s.claudeSessionId, pid: s.pid)
   }
@@ -47,7 +41,7 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
   @Test func aLinkThatDroppedBeforeATickLeavesNoExitAndNoRelaunch() throws {
     let sbd = try Instance.remote()
     let s = try start(sbd)
-    let before = try lastEvent(sbd, s.id)
+    let before = try sbd.lastEventId(s.id)
 
     try sbd.dropLinkAndRefuse(refusal)
     try tick(sbd)
@@ -79,7 +73,7 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
     let sbd = try Instance.remote(boxBin: true)
     try sbd.installBoxPsGate()
     let s = try start(sbd)
-    let before = try lastEvent(sbd, s.id)
+    let before = try sbd.lastEventId(s.id)
 
     sbd.hold("ps-gate")
     try? FileManager.default.removeItem(atPath: sbd.gate("ps-waiting"))
@@ -101,7 +95,7 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
   @Test func theSessionReadsAsRunningAgainAfterTheLinkReconnects() throws {
     let sbd = try Instance.remote()
     let s = try start(sbd)
-    let before = try lastEvent(sbd, s.id)
+    let before = try sbd.lastEventId(s.id)
     try sbd.dropLinkAndRefuse(refusal)
     try tick(sbd)
 
@@ -118,7 +112,7 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
   @Test func aLinkThatReconnectsOnItsOwnLeavesNoExitAndNoRelaunch() throws {
     let sbd = try Instance.remote()
     let s = try start(sbd)
-    let before = try lastEvent(sbd, s.id)
+    let before = try sbd.lastEventId(s.id)
 
     let first = try sbd.dropLink("mini")
     try sbd.waitFor("a new master") { try sbd.sshStubPid(Instance.boxDestination).map { $0 != first } ?? false }
@@ -139,7 +133,7 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
     try sbd.connectHost()
     let s = try start(sbd)
     try sbd.dropLinkAndRefuse(refusal)
-    let before = try lastEvent(sbd, s.id)
+    let before = try sbd.lastEventId(s.id)
 
     let r = try sbd.run("stop", s.id)
 

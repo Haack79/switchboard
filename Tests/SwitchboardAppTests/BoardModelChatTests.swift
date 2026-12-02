@@ -99,11 +99,7 @@ import Testing
 
   @Test func openChatSelectsAChatThatExistsWithoutAskingSbd() {
     let model = appliedModel([chatItem("c", group: "g1"), needsItem("a")])
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
 
     model.openChat("g1")
 
@@ -268,11 +264,7 @@ func groupConversation(
       groupConversation("old", lastActivity: 20), groupConversation("new", lastActivity: 30),
       groupConversation("finished", lastActivity: 40, done: true), needsItem("a"),
     ])
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
 
     model.openChat("g1")
 

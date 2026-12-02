@@ -19,10 +19,6 @@ private let posthog = "PostHog/posthog"
 private let dependentBranch = "haacked/mcp-experiment-condition-ids"
 private let refusedRef = #"can't read "nonsense" as an issue. Use 123, #123, owner/name#123, or an issue URL."#
 
-private func body(_ github: FakeGitHub, _ text: String) {
-  github.change(122896) { $0["body"] = .string(text) }
-}
-
 private let bodyIssues = [
   SessionIssue(repo: posthog, number: 174, via: .body, url: "https://github.com/PostHog/posthog/issues/174"),
   SessionIssue(repo: "PostHog/charts", number: 9, via: .body, url: "https://github.com/PostHog/charts/issues/9"),

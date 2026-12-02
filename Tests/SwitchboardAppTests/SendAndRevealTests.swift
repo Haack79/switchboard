@@ -173,11 +173,7 @@ import Testing
 
   @Test func submitOfAnEmptyDraftDoesNotRunThen() async {
     let model = offlineModel()
-    let requests = Counter()
-    model.send = { _, _ in
-      requests.increment()
-      return .null
-    }
+    let requests = countingSends(model)
     let draft = MessageField.Draft()
     let ran = Counter()
 

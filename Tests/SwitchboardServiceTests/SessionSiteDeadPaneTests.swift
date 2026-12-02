@@ -4,8 +4,6 @@ import Testing
 @testable import SwitchboardCore
 @testable import SwitchboardService
 
-private func isUnread(_ error: any Error) -> Bool { (error as? HostUnread)?.hostName == "mini" }
-
 /// A host's tmux that prints `screen` for `capture-pane` and `exit` for the dead pane's `display-message`. It appends
 /// the arguments of each call to `args` in the folder that `body` gets. While that folder holds a file named `hang`,
 /// a capture, a display, and a `clear-history` run until their timeout ends them.

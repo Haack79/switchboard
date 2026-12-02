@@ -13,16 +13,18 @@ import Testing
     #expect(LinkScan.urls(in: text) == [])
   }
 
-  @Test func oneLinkMidSentenceIsFound() {
-    #expect(LinkScan.urls(in: "Please review \(Self.a) before lunch") == [Self.a])
-  }
-
-  @Test func aLinkAtTheEndOfTheTextIsFound() {
-    #expect(LinkScan.urls(in: "Please review \(Self.a)") == [Self.a])
-  }
-
-  @Test func aLinkThatIsTheWholeTextIsFound() {
-    #expect(LinkScan.urls(in: Self.a) == [Self.a])
+  @Test(arguments: [
+    Named("oneLinkMidSentenceIsFound", "Please review \(LinkScanTests.a) before lunch"),
+    Named("aLinkAtTheEndOfTheTextIsFound", "Please review \(LinkScanTests.a)"),
+    Named("aLinkThatIsTheWholeTextIsFound", LinkScanTests.a),
+    Named("aLinkInParenthesesLeavesTheClosingParenthesisOut", "(see \(LinkScanTests.a))"),
+    Named("aBoldLinkLeavesTheAsterisksOut", "**\(LinkScanTests.a)**"),
+    Named("aSlackLinkWithALabelLeavesTheLabelOut", "<\(LinkScanTests.a)|the thread>"),
+    Named("aSlackLinkWithoutALabelLeavesTheBracketsOut", "<\(LinkScanTests.a)>"),
+    Named("aMarkdownLinkGivesItsURL", "[the plan](\(LinkScanTests.a))"),
+  ])
+  func theOneLinkInTheTextIsFound(_ text: Named<String>) {
+    #expect(LinkScan.urls(in: text.value) == [Self.a])
   }
 
   @Test(arguments: ["\n", "\r\n", "\t", " ", "\u{0}", "\u{7F}", "\u{1B}"])
@@ -38,14 +40,6 @@ import Testing
   @Test(arguments: ["<", ">", "\"", "'", "`", "|", "(", ")", "[", "]", "{", "}", "\\", "^"])
   func eachTerminatorEndsALink(_ terminator: String) {
     #expect(LinkScan.urls(in: "\(Self.a)\(terminator)rest") == [Self.a])
-  }
-
-  @Test func aLinkInParenthesesLeavesTheClosingParenthesisOut() {
-    #expect(LinkScan.urls(in: "(see \(Self.a))") == [Self.a])
-  }
-
-  @Test func aBoldLinkLeavesTheAsterisksOut() {
-    #expect(LinkScan.urls(in: "**\(Self.a)**") == [Self.a])
   }
 
   @Test(arguments: ["*", "**", "_", "__", "~", "~~"])
@@ -67,18 +61,6 @@ import Testing
   @Test(arguments: ["Look at \(grafanaUnderscore)", "[dashboard](\(grafanaUnderscore))", "*\(grafanaUnderscore)*"])
   func aTrailingUnderscoreWithoutAnOpeningOneStays(_ text: String) {
     #expect(LinkScan.urls(in: text) == [grafanaUnderscore])
-  }
-
-  @Test func aSlackLinkWithALabelLeavesTheLabelOut() {
-    #expect(LinkScan.urls(in: "<\(Self.a)|the thread>") == [Self.a])
-  }
-
-  @Test func aSlackLinkWithoutALabelLeavesTheBracketsOut() {
-    #expect(LinkScan.urls(in: "<\(Self.a)>") == [Self.a])
-  }
-
-  @Test func aMarkdownLinkGivesItsURL() {
-    #expect(LinkScan.urls(in: "[the plan](\(Self.a))") == [Self.a])
   }
 
   @Test func twoLinksJoinedByACommaAreTwoLinks() {

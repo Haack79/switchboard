@@ -30,12 +30,6 @@ private func segments(plain: String) -> [InlineText.Segment] {
   InlineText.segments(MarkdownText(stringLiteral: plain), names: names, repo: nil, links: true).0
 }
 
-private func segment(reading text: String, _ segments: [InlineText.Segment]) throws -> InlineText.Segment {
-  try #require(segments.first { String($0.text.characters) == text }, "segments: \(segments.map(\.text))")
-}
-
-private func referents(_ segments: [InlineText.Segment]) -> [Referent] { segments.compactMap(\.reference?.referent) }
-
 private func characters(_ segments: [InlineText.Segment]) -> String { String(InlineText.joined(segments).characters) }
 
 private func allLinks(_ segments: [InlineText.Segment]) -> Set<URL?> {

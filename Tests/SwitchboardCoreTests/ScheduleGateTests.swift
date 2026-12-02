@@ -48,16 +48,6 @@ private func run(_ t: Int64 = now, skipped: Int = 0) -> Schedule.Run {
   Schedule.Run(t: t, outcome: .pasted, skipped: skipped, error: nil)
 }
 
-/// The message of the error that the body throws, or "no error".
-private func message(_ body: () throws -> Any) -> String {
-  do {
-    _ = try body()
-    return "no error"
-  } catch {
-    return "\(error)"
-  }
-}
-
 private func check(_ result: Schedule.Gate.Check.Result = .gated, t: Int64 = now - 2 * minute) -> Schedule.Gate.Check {
   Schedule.Gate.Check(
     t: t, result: result, active: 3, target: 5, started: ["s9", "s10"],

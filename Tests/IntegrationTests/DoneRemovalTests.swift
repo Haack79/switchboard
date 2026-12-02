@@ -138,8 +138,15 @@ private func sorted(_ plan: RemovalPlan) -> RemovalPlan {
 /// A field that the preview sends as null, or leaves out as Swift's encoder does for nil.
 private func isNull(_ value: JSON?) -> Bool { value == nil || value == .null }
 
-private func parse(_ r: CommandResult) throws -> JSON {
-  try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+/// Two Done worktree sessions, haacked/held and haacked/clean.
+private func heldAndCleanDone() throws -> (Instance, SessionSummary, SessionSummary) {
+  let sbd = try Instance()
+  let repo = try sbd.repoWithOrigin()
+  let held = try sbd.worktreeSession(repo, branch: "haacked/held")
+  let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
+  try sbd.markSessionDone(held.id)
+  try sbd.markSessionDone(clean.id)
+  return (sbd, held, clean)
 }
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct DoneRemovalTests {
@@ -623,7 +630,7 @@ private func parse(_ r: CommandResult) throws -> JSON {
     let r = try sbd.scriptResult("plan")
 
     #expect(r.status == 0, Comment(rawValue: r.stderr))
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     let plan = try #require(response["result"], Comment(rawValue: response.text))
     #expect(planned(plan).isEmpty)
     let reason = try #require(skip(plan["skip"], a.id)?["reason"]?.string, Comment(rawValue: plan.text))
@@ -977,12 +984,7 @@ private func parse(_ r: CommandResult) throws -> JSON {
   /// Without --worktree, rm skips its worktree checks. The to-do check must still run.
   @Test(arguments: [true, false])
   func previewSkipsASessionWithAnOpenToDoAndNamesTheToDo(worktree: Bool) throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let held = try sbd.worktreeSession(repo, branch: "haacked/held")
-    let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
-    try sbd.markSessionDone(held.id)
-    try sbd.markSessionDone(clean.id)
+    let (sbd, held, clean) = try heldAndCleanDone()
     let todo = try sbd.addTodo(held.id, "tell Alex in #flags that the fix shipped")
 
     let plan = try sbd.planDoneRemoval(worktree: worktree)
@@ -997,12 +999,7 @@ private func parse(_ r: CommandResult) throws -> JSON {
 
   @Test(arguments: [true, false])
   func confirmedRemovalSkipsATargetWhoseToDoWasAddedAfterThePreview(worktree: Bool) throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let held = try sbd.worktreeSession(repo, branch: "haacked/held")
-    let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
-    try sbd.markSessionDone(held.id)
-    try sbd.markSessionDone(clean.id)
+    let (sbd, held, clean) = try heldAndCleanDone()
     #expect(planned(try sbd.planDoneRemoval(worktree: worktree)) == [held.id, clean.id])
     let todo = try sbd.addTodo(held.id, "tell Alex in #flags that the fix shipped")
 
@@ -1085,7 +1082,7 @@ private func parse(_ r: CommandResult) throws -> JSON {
     let r = try sbd.scriptResult("confirmed")
 
     #expect(r.status == 0, Comment(rawValue: r.stderr))
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     let result = try #require(response["result"], Comment(rawValue: response.text))
     #expect(removed(result).isEmpty)
     let reason = try #require(skip(result["skipped"], a.id)?["reason"]?.string, Comment(rawValue: result.text))
@@ -1370,12 +1367,7 @@ private func parse(_ r: CommandResult) throws -> JSON {
   /// The plan names no to-do for the command to resolve, so a Done session with an open to-do is skipped and its
   /// to-do stays open.
   @Test func skipsADoneSessionWithAnOpenToDoAndLeavesTheToDoOpen() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let held = try sbd.worktreeSession(repo, branch: "haacked/held")
-    let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
-    try sbd.markSessionDone(held.id)
-    try sbd.markSessionDone(clean.id)
+    let (sbd, held, clean) = try heldAndCleanDone()
     let todo = try sbd.addTodo(held.id, "tell Alex in #flags that the fix shipped")
 
     let r = try sbd.rmDone("--worktree", "--yes", "--json")
@@ -1393,12 +1385,7 @@ private func parse(_ r: CommandResult) throws -> JSON {
   /// The to-do arrives after the command queued the session, so the job's own to-do check keeps the session, and
   /// the command reports that failure as skipped.
   @Test func aToDoAddedWhileTheJobHoldsTheSessionKeepsItAndIsReportedAsSkipped() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let held = try sbd.worktreeSession(repo, branch: "haacked/held")
-    let clean = try sbd.worktreeSession(repo, branch: "haacked/clean")
-    try sbd.markSessionDone(held.id)
-    try sbd.markSessionDone(clean.id)
+    let (sbd, held, clean) = try heldAndCleanDone()
     sbd.hold(holdRemoval)
     defer { try? sbd.release(holdRemoval) }
 

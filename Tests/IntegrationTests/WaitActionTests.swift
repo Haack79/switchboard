@@ -60,11 +60,6 @@ import Testing
     try sbd.client.sessions().allSatisfy { $0.waits.isEmpty }
   }
 
-  /// The session that `sb --json` printed.
-  func parse(_ r: CommandResult) throws -> JSON {
-    try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
-  }
-
   /// The last wait of a session as JSON, which is the wait that the command set, because sbd appends it.
   func lastWait(_ session: JSON) throws -> JSON {
     try #require(session["waits"]?.array?.last, Comment(rawValue: session.text))

@@ -666,7 +666,6 @@ extension JudgeFallbackTests {
 
   enum ApprovalPath: String, CaseIterable, CustomTestStringConvertible {
     case judge, `operator`
-    var testDescription: String { rawValue }
   }
 
   /// The judge's `merge` and `sb operator approve` reach `gh pr merge` with the same approval, the head

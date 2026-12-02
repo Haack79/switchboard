@@ -24,46 +24,19 @@ private func config(livePriority json: String) throws -> Config {
 @Suite struct LivePriorityTests {
   // MARK: Rank
 
-  @Test func anExactRepositoryEntryRanksItsRepository() {
-    let priority = LivePriority(entries: ["PostHog/posthog"])
-
-    #expect(priority.rank(of: "PostHog/posthog") == 1)
-  }
-
-  @Test func anOrgEntryRanksEachRepositoryOfTheOrg() {
-    let priority = LivePriority(entries: ["PostHog"])
-
-    #expect(priority.rank(of: "PostHog/other") == 1)
-  }
-
-  @Test func aRepositoryThatNoEntryMatchesIsUnranked() {
-    let priority = LivePriority(entries: ["PostHog", "haacked/switchboard"])
-
-    #expect(priority.rank(of: "acme/x") == 0)
-  }
-
-  @Test func aRepositoryEntryDoesNotRankOtherRepositoriesOfItsOrg() {
-    let priority = LivePriority(entries: ["PostHog/posthog"])
-
-    #expect(priority.rank(of: "PostHog/other") == 0)
-  }
-
-  @Test func anOrgEntryDoesNotRankARepositoryWhoseNameMatchesIt() {
-    let priority = LivePriority(entries: ["posthog"])
-
-    #expect(priority.rank(of: "haacked/posthog") == 0)
-  }
-
-  @Test func aNilRepositoryIsUnranked() {
-    let priority = LivePriority(entries: ["PostHog", "PostHog/posthog"])
-
-    #expect(priority.rank(of: nil) == 0)
-  }
-
-  @Test func anEmptyListRanksNothing() {
-    let priority = LivePriority(entries: [])
-
-    #expect(priority.rank(of: "PostHog/posthog") == 0)
+  @Test(
+    arguments: [
+      Named("anExactRepositoryEntryRanksItsRepository", (["PostHog/posthog"], "PostHog/posthog", 1)),
+      Named("anOrgEntryRanksEachRepositoryOfTheOrg", (["PostHog"], "PostHog/other", 1)),
+      Named("aRepositoryThatNoEntryMatchesIsUnranked", (["PostHog", "haacked/switchboard"], "acme/x", 0)),
+      Named("aRepositoryEntryDoesNotRankOtherRepositoriesOfItsOrg", (["PostHog/posthog"], "PostHog/other", 0)),
+      Named("anOrgEntryDoesNotRankARepositoryWhoseNameMatchesIt", (["posthog"], "haacked/posthog", 0)),
+      Named("aNilRepositoryIsUnranked", (["PostHog", "PostHog/posthog"], nil, 0)),
+      Named("anEmptyListRanksNothing", ([], "PostHog/posthog", 0)),
+    ] as [Named<([String], String?, Int)>])
+  func rankOfOneRepository(_ priority: Named<([String], String?, Int)>) {
+    let (entries, repository, rank) = priority.value
+    #expect(LivePriority(entries: entries).rank(of: repository) == rank)
   }
 
   @Test func earlierEntriesRankHigher() {
@@ -114,28 +87,18 @@ private func config(livePriority json: String) throws -> Config {
 
   // MARK: Entry
 
-  @Test func theEntryOfARepositoryIsTheExactEntryAsWritten() {
-    let priority = LivePriority(entries: ["PostHog", "PostHog/posthog"])
-
-    #expect(priority.entry(of: "posthog/posthog") == "PostHog/posthog")
-  }
-
-  @Test func theEntryOfARepositoryWithoutAnExactEntryIsItsOrgEntry() {
-    let priority = LivePriority(entries: ["PostHog"])
-
-    #expect(priority.entry(of: "PostHog/other") == "PostHog")
-  }
-
-  @Test func anUnrankedRepositoryHasNoEntry() {
-    let priority = LivePriority(entries: ["PostHog"])
-
-    #expect(priority.entry(of: "acme/x") == nil)
-  }
-
-  @Test func aNilRepositoryHasNoEntry() {
-    let priority = LivePriority(entries: ["PostHog"])
-
-    #expect(priority.entry(of: nil) == nil)
+  @Test(
+    arguments: [
+      Named(
+        "theEntryOfARepositoryIsTheExactEntryAsWritten",
+        (["PostHog", "PostHog/posthog"], "posthog/posthog", "PostHog/posthog")),
+      Named("theEntryOfARepositoryWithoutAnExactEntryIsItsOrgEntry", (["PostHog"], "PostHog/other", "PostHog")),
+      Named("anUnrankedRepositoryHasNoEntry", (["PostHog"], "acme/x", nil)),
+      Named("aNilRepositoryHasNoEntry", (["PostHog"], nil, nil)),
+    ] as [Named<([String], String?, String?)>])
+  func entryOfOneRepository(_ priority: Named<([String], String?, String?)>) {
+    let (entries, repository, entry) = priority.value
+    #expect(LivePriority(entries: entries).entry(of: repository) == entry)
   }
 
   // MARK: Config

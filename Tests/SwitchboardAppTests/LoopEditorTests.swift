@@ -3,12 +3,6 @@ import Testing
 
 @testable import SwitchboardApp
 
-private func named(_ s: SessionSummary, _ name: String) -> SessionSummary {
-  var s = s
-  s.name = name
-  return s
-}
-
 private func operatorNamed(_ id: String, _ name: String = Manager.operatorName) -> SessionSummary {
   var s = named(needsItem(id, manager: true, state: .working), name)
   s.kind = .operator

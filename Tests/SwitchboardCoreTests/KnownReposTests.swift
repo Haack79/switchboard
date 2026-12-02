@@ -133,23 +133,16 @@ import Testing
     #expect(picked == Self.beta)
   }
 
-  /// An unstarted follow-up has an empty cwd and no checkout.
-  @Test func preferredIgnoresASessionWithoutACheckout() {
+  @Test(
+    arguments: [
+      // An unstarted follow-up has an empty cwd and no checkout.
+      Named("preferredIgnoresASessionWithoutACheckout", nil),
+      Named("preferredIgnoresACheckoutThatIsNotKnown", "/dev/gamma"),
+    ] as [Named<String?>])
+  func preferredIgnoresACheckoutThatNamesNoKnownRepo(_ checkout: Named<String?>) {
     let sessions = [
-      session("s1", checkout: nil),
-      session("s2", checkout: nil),
-      session("s3", checkout: Self.beta.path),
-    ]
-
-    let picked = KnownRepos.preferred([Self.alpha, Self.beta], group: "g1", sessions: sessions)
-
-    #expect(picked == Self.beta)
-  }
-
-  @Test func preferredIgnoresACheckoutThatIsNotKnown() {
-    let sessions = [
-      session("s1", checkout: "/dev/gamma"),
-      session("s2", checkout: "/dev/gamma"),
+      session("s1", checkout: checkout.value),
+      session("s2", checkout: checkout.value),
       session("s3", checkout: Self.beta.path),
     ]
 

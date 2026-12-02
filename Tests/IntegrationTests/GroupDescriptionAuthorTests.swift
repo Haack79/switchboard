@@ -10,8 +10,6 @@ import Testing
 
   static let claudeMarker = "(written by Claude)"
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   func add(_ sbd: Instance, _ name: String, description: String? = nil, env: [String: String] = [:]) throws
     -> GroupSummary
   {
@@ -32,7 +30,7 @@ import Testing
   }
 
   /// The environment of a command that Claude runs inside a new session.
-  func claude(_ sbd: Instance) throws -> [String: String] { shared.inside(try sbd.new(name: "alpha").id) }
+  func claude(_ sbd: Instance) throws -> [String: String] { inside(try sbd.new(name: "alpha").id) }
 
   // MARK: add
 
@@ -249,7 +247,7 @@ import Testing
 
   @Test func aMergeThatTakesTheAbsorbedDescriptionTakesItsAuthor() throws {
     let l = try shared.linkedGroups()
-    _ = try describe(l.sbd, "Docs", "Write the docs.", env: shared.inside(l.lead.id))
+    _ = try describe(l.sbd, "Docs", "Write the docs.", env: inside(l.lead.id))
 
     _ = try shared.accept(l.sbd, shared.mergeId(l.flags, l.docs))
 
@@ -261,7 +259,7 @@ import Testing
   @Test func aMergeNotesAClaudeDescriptionAsByClaudeAndKeepsTheSurvivorsAuthor() throws {
     let l = try shared.linkedGroups()
     _ = try describe(l.sbd, "Flags", "Ship the cache.")
-    _ = try describe(l.sbd, "Docs", "Write the docs.", env: shared.inside(l.lead.id))
+    _ = try describe(l.sbd, "Docs", "Write the docs.", env: inside(l.lead.id))
 
     _ = try shared.accept(l.sbd, shared.mergeId(l.flags, l.docs))
 
@@ -273,7 +271,7 @@ import Testing
 
   @Test func aMergeNotesAUserDescriptionAsByYou() throws {
     let l = try shared.linkedGroups()
-    _ = try describe(l.sbd, "Flags", "Ship the cache.", env: shared.inside(l.lead.id))
+    _ = try describe(l.sbd, "Flags", "Ship the cache.", env: inside(l.lead.id))
     _ = try describe(l.sbd, "Docs", "Write the docs.")
 
     _ = try shared.accept(l.sbd, shared.mergeId(l.flags, l.docs))

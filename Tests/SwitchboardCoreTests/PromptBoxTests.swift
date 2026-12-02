@@ -94,27 +94,21 @@ private func link(_ text: String, bel: Bool) -> String {
     #expect(!ClaudeScreen.promptIsEmpty(try redrawnBox(["❯\(nbsp)\(dim)Try one\(esc)[0m", "  second line"])))
   }
 
-  @Test func typedTextBeforeADimSuggestionIsNotEmpty() throws {
-    #expect(!ClaudeScreen.promptIsEmpty(try redrawnBox("❯\(nbsp)half\(dim) a thought\(esc)[0m")))
-  }
-
-  /// The guard does not read a grey color as untyped text, only SGR 2.
-  @Test func greyTextWithoutDimIsNotEmpty() throws {
-    #expect(!ClaudeScreen.promptIsEmpty(try redrawnBox("❯\(nbsp)\(esc)[38;5;246mcommit this\(esc)[39m")))
-  }
-
-  @Test func typedTextAfterAGreyMarkerIsNotEmpty() throws {
-    #expect(!ClaudeScreen.promptIsEmpty(try redrawnBox("\(esc)[38;5;246m❯\(nbsp)half a thought")))
+  @Test(arguments: [
+    Named("typedTextBeforeADimSuggestionIsNotEmpty", "❯\(nbsp)half\(dim) a thought\(esc)[0m"),
+    // The guard does not read a grey color as untyped text, only SGR 2.
+    Named("greyTextWithoutDimIsNotEmpty", "❯\(nbsp)\(esc)[38;5;246mcommit this\(esc)[39m"),
+    Named("typedTextAfterAGreyMarkerIsNotEmpty", "\(esc)[38;5;246m❯\(nbsp)half a thought"),
+    // CSI 2 K erases a line. Its parameter is not SGR 2.
+    Named("aNonSGRSequenceWithA2ParameterDoesNotDim", "❯\(nbsp)\(esc)[2Khalf a thought"),
+  ])
+  func typedTextIsNotEmpty(_ line: Named<String>) throws {
+    #expect(!ClaudeScreen.promptIsEmpty(try redrawnBox(line.value)))
   }
 
   @Test(arguments: [true, false])
   func aLinkAroundTypedTextIsNotEmpty(_ bel: Bool) throws {
     #expect(!ClaudeScreen.promptIsEmpty(try redrawnBox("❯\(nbsp)\(link("half a thought", bel: bel))")))
-  }
-
-  /// CSI 2 K erases a line. Its parameter is not SGR 2.
-  @Test func aNonSGRSequenceWithA2ParameterDoesNotDim() throws {
-    #expect(!ClaudeScreen.promptIsEmpty(try redrawnBox("❯\(nbsp)\(esc)[2Khalf a thought")))
   }
 
   @Test func aDraftLineOfRuleCharactersIsNotEmpty() throws {

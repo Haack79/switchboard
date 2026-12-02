@@ -251,7 +251,7 @@ import Testing
 
 /// A machine whose files and command output exist only in memory, so a read
 /// that reaches this Mac's disk finds nothing.
-private struct MemoryMachine: Machine {
+private struct MemoryMachine: InertMachine {
   var files: [String: Data] = [:]
   var stdout = ""
 
@@ -270,7 +270,6 @@ private struct MemoryMachine: Machine {
   func size(_ path: String) -> UInt64? { files[path].map { UInt64($0.count) } }
   func exists(_ path: String) -> Bool { files[path] != nil }
   func isFolder(_ path: String) -> Bool { files.keys.contains { $0.hasPrefix(path + "/") } }
-  func modified(_ path: String) -> Date? { nil }
 
   func list(_ folder: String) -> [String] {
     Array(
@@ -279,9 +278,6 @@ private struct MemoryMachine: Machine {
           $0.dropFirst(folder.count + 1).split(separator: "/").first.map(String.init)
         }))
   }
-
-  func createFolder(_ path: String) throws {}
-  func signal(_ pid: Int, _ signal: Int32) {}
 }
 
 @Suite struct MachineReadTests {

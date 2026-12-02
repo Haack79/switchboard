@@ -29,10 +29,6 @@ import Testing
     return ["codex-work", folder, folder + "/", GroupAccountTests().tildeForm(folder)]
   }
 
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   /// A session under `account` that answered one prompt and then stopped.
   func stoppedSession(_ sbd: Instance, on account: String, prompt: String = "hello", name: String = "first") throws
     -> SessionSummary

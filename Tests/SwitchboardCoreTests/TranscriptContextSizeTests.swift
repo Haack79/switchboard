@@ -99,14 +99,8 @@ private let zeroUsage: JSON = [
 // MARK: - Reading
 
 /// A machine that holds only the files it was given.
-private struct TranscriptMachine: Machine {
+private struct TranscriptMachine: InertMachine {
   var files: [String: Data] = [:]
-
-  func run(
-    _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
-  ) throws -> CommandResult {
-    CommandResult(status: 0, stdout: "", stderr: "")
-  }
 
   func read(_ path: String, from offset: UInt64, count: Int?) -> Data? {
     guard let data = files[path] else { return nil }
@@ -116,11 +110,6 @@ private struct TranscriptMachine: Machine {
 
   func size(_ path: String) -> UInt64? { files[path].map { UInt64($0.count) } }
   func exists(_ path: String) -> Bool { files[path] != nil }
-  func isFolder(_ path: String) -> Bool { false }
-  func modified(_ path: String) -> Date? { nil }
-  func list(_ folder: String) -> [String] { [] }
-  func createFolder(_ path: String) throws {}
-  func signal(_ pid: Int, _ signal: Int32) {}
 }
 
 private func file(raw lines: [String], newlineAtEnd: Bool = true) -> Data {
@@ -136,8 +125,6 @@ private func contextTokens(_ lines: [JSON]) -> Int? { contextTokens(raw: lines.m
 /// Transcripts that give a value, nil after a compaction, a value past a synthetic line, and nil without a reply.
 enum ContextParityShape: String, CaseIterable, CustomTestStringConvertible {
   case reply, compacted, pastSynthetic, noReply
-
-  var testDescription: String { rawValue }
 
   var lines: [JSON] {
     switch self {

@@ -18,13 +18,6 @@ import Testing
     appliedModel(sessions, followups: followups)
   }
 
-  /// The sidebar as "state: id, >child" lines.
-  func shown(_ model: BoardModel) -> [String] {
-    model.sidebarGroups.map { group in
-      "\(group.state): " + group.rows.map { String(repeating: ">", count: $0.depth) + $0.id }.joined(separator: ",")
-    }
-  }
-
   @Test func aManagerChildIsTopLevel() {
     let model = model([summary("m", manager: true), summary("a", parent: "m"), summary("b", parent: "m")])
     #expect(shown(model) == ["working: a,b"])

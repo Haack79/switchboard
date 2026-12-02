@@ -27,13 +27,6 @@ private func mergedWork(_ state: AttentionState = .done) -> SessionSummary {
   return s
 }
 
-private func ofKind(_ kind: SessionKind, live: Bool = true) -> SessionSummary {
-  var s = needsItem("s1")
-  s.kind = kind
-  s.live = live
-  return s
-}
-
 private func expectedDelete(_ s: SessionSummary) -> SessionMenuAction {
   .delete("Delete \(BoardModel.deletePlan(s).summary)…")
 }

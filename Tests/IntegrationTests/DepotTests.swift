@@ -59,15 +59,6 @@ extension Instance {
     try depot.useRecordedRuns(for: DepotTests.posthog, DepotTests.number)
   }
 
-  func session(_ sbd: Instance) throws -> SessionSummary {
-    try sbd.session(in: DepotTests.posthog, branch: DepotTests.branch)
-  }
-
-  func resumed(_ sbd: Instance, _ s: SessionSummary, with message: String) throws {
-    try sbd.waitFor(s.id, "the resumed turn") { $0.lastReply == "Done: Switchboard: \(message)" }
-    #expect(try sbd.get(s.id).waits.isEmpty)
-  }
-
   @Test func sessionsOpenPRShowsItsDepotRun() throws {
     let github = try FakeGitHub()
     let depot = try FakeDepot()

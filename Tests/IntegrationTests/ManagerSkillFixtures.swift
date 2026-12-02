@@ -6,8 +6,6 @@ import Testing
 protocol ManagerSkillSuite {}
 
 extension ManagerSkillSuite {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// A sbd with one account A, which new sessions use, so a test can write A's skills before any session starts.
   func instance(config extra: [String: JSON] = [:], idleStopSeconds: Int = 600) throws -> Instance {
     let sbd = try Instance(idleStopSeconds: idleStopSeconds, accounts: ["A"], inheriting: .unset, config: extra)
@@ -95,15 +93,6 @@ extension ManagerSkillSuite {
 
   func cachedWorkLabels(_ sbd: Instance) throws -> Int {
     try cachedLabels(sbd).values.filter { $0["label"]?.string == "work" }.count
-  }
-
-  /// Checks the condition every 0.2 s for the seconds, and fails at the first check that is false.
-  func stays(_ what: String, for seconds: Double = 2, _ condition: () throws -> Bool) throws {
-    let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-      try #require(try condition(), "\(what)")
-      usleep(200_000)
-    }
   }
 
   // MARK: The gate

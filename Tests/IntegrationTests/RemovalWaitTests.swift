@@ -28,10 +28,6 @@ extension Instance {
   fileprivate func cleanupCount(_ id: String) throws -> Int { try events(id).filter { $0.kind == "cleanup" }.count }
 }
 
-private func paneExists(_ t: Terminals, _ target: String) throws -> Bool {
-  try runCommand(t.tmux, ["-S", t.socket, "has-session", "-t", "=\(target)"]).status == 0
-}
-
 /// Whether the text names the pid as a whole number.
 private func names(_ text: String, _ pid: pid_t) -> Bool {
   text.contains(try! Regex("\\b\(pid)\\b"))
@@ -41,13 +37,6 @@ private func names(_ text: String, _ pid: pid_t) -> Bool {
 /// at the pid and its parenthesis, and the reason follows the command and the use.
 private func namesInReason(_ text: String, _ pid: pid_t, _ word: String) -> Bool {
   text.contains(try! Regex("\\b\(pid) \\(.*\\b\(word)\\b"))
-}
-
-/// Whether the process has exec'd sleep. Each process that a test starts opens its files and changes its folder
-/// before that exec.
-private func runsSleep(_ pid: pid_t) -> Bool {
-  guard let r = try? runCommand("/bin/ps", ["-o", "comm=", "-p", String(pid)]) else { return false }
-  return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("sleep")
 }
 
 /// Copies /bin/sleep to the path, and creates the path's folder first. macOS kills a copy of a system program that
@@ -112,11 +101,7 @@ private final class Strays {
     let repo = try Repos.create("\(sbd.home.path)/posthog", origin: "https://github.com/PostHog/posthog.git")
     let s = try sbd.worktreeSession(repo, branch: mergedBranch)
     try sbd.commit(s.cwd, "a.txt")
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(122953) {
-      $0["state"] = "MERGED"
-      $0["headRefOid"] = .string(tip)
-    }
+    try setPRAtTip(github, sbd, s.cwd)
     try sbd.poll(all: true)
     return (sbd, repo, s)
   }

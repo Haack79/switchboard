@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwitchboardCore
 
-private func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
-
 private let breakerRow = "| 1 | Breaker counts | In review ([posthog#122953](\(url("PostHog/posthog", 122953)))) |"
 private let docsRow = "| 2 | Docs | Not started |"
 private let runbookRow = "| 3 | Runbook | In review ([charts#18303](\(url("PostHog/charts", 18303)))) |"

@@ -51,11 +51,7 @@ private func wokenItem(_ id: String) -> SessionSummary {
 
   @Test func ignoresAnUnsnoozeWhileASnoozeOfTheSameSessionRuns() {
     let model = offlineModel()
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
     model.snooze("a", until: snoozeEnd)
     model.unsnooze("a")
     #expect(model.snoozing == ["a"])
@@ -65,11 +61,7 @@ private func wokenItem(_ id: String) -> SessionSummary {
 
   @Test func ignoresASecondSnoozeWhileTheFirstRuns() {
     let model = offlineModel()
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
     model.snooze("a", until: snoozeEnd)
     model.snooze("a", until: snoozeEnd.addingTimeInterval(3600))
     #expect(model.snoozing == ["a"])
@@ -79,11 +71,7 @@ private func wokenItem(_ id: String) -> SessionSummary {
 
   @Test func snoozingOneSessionLeavesAnotherFree() {
     let model = offlineModel()
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
     model.snooze("a", until: snoozeEnd)
     model.unsnooze("b")
     #expect(model.snoozing == ["a", "b"])
@@ -110,14 +98,6 @@ private func wokenItem(_ id: String) -> SessionSummary {
     for _ in 0..<100 where !model.snoozing.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
 
     #expect(model.snoozing.isEmpty)
-  }
-
-  private func inboxModel(focus: String) -> BoardModel {
-    let model = appliedModel([needsItem("a"), needsItem("b"), needsItem("c")])
-    model.send = { _, _ in .null }
-    model.show(.inbox)
-    model.inboxFocus = focus
-    return model
   }
 
   @Test func theOpenSnoozePickerCountsAsASheet() throws {

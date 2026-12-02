@@ -25,13 +25,6 @@ private func work(
 
 @MainActor
 @Suite struct BoardModelSidebarQuery {
-  /// The sidebar as "state: id, >child" lines.
-  func shown(_ model: BoardModel) -> [String] {
-    model.sidebarGroups.map { group in
-      "\(group.state): " + group.rows.map { String(repeating: ">", count: $0.depth) + $0.id }.joined(separator: ",")
-    }
-  }
-
   func model(_ sessions: [SessionSummary], query: String) -> BoardModel {
     let model = appliedModel(sessions)
     model.sidebarQuery = query

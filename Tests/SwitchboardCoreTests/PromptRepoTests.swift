@@ -12,10 +12,18 @@ import Testing
   static let posthog = KnownRepo(path: "/Users/me/dev/posthog/posthog", name: "PostHog/posthog")
   static let repos = [switchboard, posthog]
 
-  @Test func anOwnerNameAtTheStartOfASentenceNamesTheRepo() {
-    let repo = PromptRepo.named(in: "/go In haacked/switchboard, fix the cache bug.", repos: Self.repos)
-
-    #expect(repo == Self.switchboard)
+  @Test(arguments: [
+    Named(
+      "anOwnerNameAtTheStartOfASentenceNamesTheRepo",
+      ("/go In haacked/switchboard, fix the cache bug.", PromptRepoTests.switchboard)),
+    Named("theOwnerNameMatchesInAnyCase", ("/go Fix the flag cache in posthog/PostHog.", PromptRepoTests.posthog)),
+    Named(
+      "theOwnerNameMatchesOnAnyLineOfThePrompt",
+      ("/go Fix the cache bug.\nThe repo is haacked/switchboard.", PromptRepoTests.switchboard)),
+  ])
+  func thePromptNamesTheRepo(_ prompt: Named<(String, KnownRepo)>) {
+    let (text, repo) = prompt.value
+    #expect(PromptRepo.named(in: text, repos: Self.repos) == repo)
   }
 
   @Test(arguments: [
@@ -34,19 +42,16 @@ import Testing
     #expect(PromptRepo.named(in: prompt, repos: Self.repos) == Self.switchboard)
   }
 
-  @Test func theOwnerNameMatchesInAnyCase() {
-    let repo = PromptRepo.named(in: "/go Fix the flag cache in posthog/PostHog.", repos: Self.repos)
-
-    #expect(repo == Self.posthog)
-  }
-
-  @Test func theOwnerNameMatchesOnAnyLineOfThePrompt() {
-    let repo = PromptRepo.named(in: "/go Fix the cache bug.\nThe repo is haacked/switchboard.", repos: Self.repos)
-
-    #expect(repo == Self.switchboard)
-  }
-
   // MARK: Paths
+
+  @Test(arguments: [
+    Named(
+      "anAbsolutePathInsideAKnownRepoNamesIt", "/go Read /Users/me/dev/haacked/switchboard/docs/bug.md and fix it."),
+    Named("aBacktickedPathNamesTheRepo", "/go Fix `/Users/me/dev/haacked/switchboard/Sources/x.swift`."),
+  ])
+  func aPathInsideAKnownRepoNamesIt(_ prompt: Named<String>) {
+    #expect(PromptRepo.named(in: prompt.value, repos: Self.repos) == Self.switchboard)
+  }
 
   @Test func aTildePathInsideAKnownRepoNamesIt() {
     let x = KnownRepo(path: "~/dev/x".expandingTilde, name: "acme/x")
@@ -56,22 +61,9 @@ import Testing
     #expect(repo == x)
   }
 
-  @Test func anAbsolutePathInsideAKnownRepoNamesIt() {
-    let repo = PromptRepo.named(
-      in: "/go Read /Users/me/dev/haacked/switchboard/docs/bug.md and fix it.", repos: Self.repos)
-
-    #expect(repo == Self.switchboard)
-  }
-
   @Test(arguments: ["/Users/me/dev/haacked/switchboard", "/Users/me/dev/haacked/switchboard/"])
   func theRepoPathItselfNamesIt(_ path: String) {
     #expect(PromptRepo.named(in: "/go Fix the bug in \(path)", repos: Self.repos) == Self.switchboard)
-  }
-
-  @Test func aBacktickedPathNamesTheRepo() {
-    let repo = PromptRepo.named(in: "/go Fix `/Users/me/dev/haacked/switchboard/Sources/x.swift`.", repos: Self.repos)
-
-    #expect(repo == Self.switchboard)
   }
 
   /// A path is inside a repository only at a folder boundary, so a sibling folder whose name starts with the

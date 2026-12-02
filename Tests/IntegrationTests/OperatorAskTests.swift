@@ -11,20 +11,17 @@ import Testing
 @Suite(.blocking(timeLimit: .seconds(120))) struct OperatorAskTests {
   let reportHelpers = OperatorReportTests()
   let operatorHelpers = OperatorTests()
-  let conversationHelpers = ManagerConversationsTests()
   let handoff = OperatorHandoffTests()
 
   static let question = OperatorReportTests.question
   static let askReason = "Operator: \(question)"
-
-  func inside(_ id: String) -> [String: String] { conversationHelpers.inside(id) }
 
   func idleOperator(_ sbd: Instance, _ text: String = "hello") throws -> SessionSummary {
     try operatorHelpers.idleOperator(sbd, text)
   }
 
   func conversation(_ sbd: Instance, _ name: String) throws -> SessionSummary {
-    try conversationHelpers.idleConversation(sbd, name: name, "hello")
+    try idleConversation(sbd, name: name, "hello")
   }
 
   /// Records a needs-you report inside the Operator, as its Claude would, and returns the `report` event.
@@ -297,10 +294,9 @@ import Testing
 
   @Test func aReportAboutAGroupChatLandsOnItAndPassesInInbox() throws {
     let sbd = try Instance()
-    let chats = ChatTests()
     let kid = try sbd.new(name: "kid")
-    _ = try chats.addGroup(sbd, "Flags", kid.id)
-    let chat = try chats.replied(sbd, "Flags", "hello")
+    _ = try addGroup(sbd, "Flags", kid.id)
+    let chat = try replied(sbd, "Flags", "hello")
     let op = try idleOperator(sbd)
 
     try ask(sbd, op, about: chat.id)
@@ -670,7 +666,7 @@ import Testing
       "the handed-off wait message", fetch: { try sbd.sbdMessages(op.id).last }, until: { _ in true })
     try sbd.waitFor(op.id, "the operator's turn", timeout: 30) { $0.lastReply?.hasPrefix("Done: Switchboard:") == true }
     try touch(sbd, newer)
-    try #require(try conversationHelpers.conversations(sbd).first?.id == newer.id)
+    try #require(try conversations(sbd).first?.id == newer.id)
 
     let report = try ask(sbd, op)
 
@@ -691,7 +687,7 @@ import Testing
     try sbd.advanceClock(ScheduleFireTests.pastDue)
     try sbd.waitFor(op.id, "the scheduled turn", timeout: 30) { $0.lastReply == "Done: check the queue" }
     try touch(sbd, newer)
-    try #require(try conversationHelpers.conversations(sbd).first?.id == newer.id)
+    try #require(try conversations(sbd).first?.id == newer.id)
 
     let report = try ask(sbd, op)
 
@@ -733,7 +729,7 @@ import Testing
     let op = try idleOperator(sbd)
     let report = try ask(sbd, op)
 
-    let c = try conversationHelpers.newConversation(sbd, name: "Queue work")
+    let c = try newConversation(sbd, name: "Queue work")
 
     #expect(try holders(sbd, report) == [c.id])
     #expect(try sbd.get(op.id).state != .needsYou)
@@ -1044,7 +1040,7 @@ import Testing
     try ask(sbd, op, about: kid.id)
     try sbd.waitFor(kid.id, "the ask on the child") { $0.state == .needsYou }
     try digests.prompt(sbd, parent, "first")
-    let heard = digests.contexts(sbd, parent)
+    let heard = contexts(sbd, parent)
     try #require(heard.last?.contains("- kid (\(kid.id)): needs you") == true, "\(heard)")
 
     sbd.stopSbd()
@@ -1052,7 +1048,7 @@ import Testing
     try #require(try sbd.get(kid.id).reason == Self.askReason)
     try digests.prompt(sbd, parent, "second")
 
-    #expect(digests.contexts(sbd, parent).count == heard.count)
+    #expect(contexts(sbd, parent).count == heard.count)
     #expect(try sbd.sbdMessages(parent.id).isEmpty)
   }
 

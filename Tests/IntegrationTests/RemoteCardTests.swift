@@ -25,11 +25,6 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
     return s
   }
 
-  /// Runs several ticks, so that every rule of the tick has seen the session.
-  private func tick(_ sbd: Instance) throws {
-    for _ in 0..<3 { try sbd.advanceClock(1_000) }
-  }
-
   // MARK: Through the held hook
 
   @Test func aPermissionPromptOnTheBoxOpensACard() throws {

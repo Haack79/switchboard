@@ -11,9 +11,6 @@ import Testing
 
   static let reason = "Read the deploy dashboards to find the error spike."
 
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
   /// Sends `manager-mcp-request` as a conversation's switchboard server sends it.
   func request(_ sbd: Instance, _ args: [String: JSON]) throws -> MCPServerRequestStatus {
     try sbd.client.call("manager-mcp-request", args, as: MCPServerRequestStatus.self)
@@ -34,17 +31,12 @@ import Testing
 
   /// The `servers` of `sb manager mcp <conv> --json`: an array, or null for the full setup.
   func servers(_ sbd: Instance, _ c: SessionSummary) throws -> JSON? {
-    try conv.decode(JSON.self, sbd.sb("manager", "mcp", c.id, "--json"))[ManagerConversationsTests.serversKey]
+    try decode(JSON.self, sbd.sb("manager", "mcp", c.id, "--json"))[ManagerConversationsTests.serversKey]
   }
 
   /// The open cards of the conversation, as `sb cards <conv> --json` lists them.
   func cards(_ sbd: Instance, _ c: SessionSummary) throws -> [Card] {
-    try conv.decode([Card].self, sbd.sb("cards", c.id, "--json"))
-  }
-
-  /// The text of each message that reached the session.
-  func sent(_ sbd: Instance, _ id: String) throws -> [String] {
-    try sbd.events(id, kind: "sent").compactMap { $0.data["text"]?.string }
+    try decode([Card].self, sbd.sb("cards", c.id, "--json"))
   }
 
   /// Who decides: `sb allow` or `sb deny` in a terminal, or the app's `answer` request.
@@ -81,13 +73,11 @@ import Testing
 
   func decided(_ sbd: Instance, _ c: SessionSummary) throws -> [Event] { try sbd.events(c.id, kind: "mcp_decided") }
 
-  func requested(_ sbd: Instance, _ id: String) throws -> [Event] { try sbd.events(id, kind: "mcp_request") }
-
   // MARK: Opening the card
 
   @Test func aRequestAnswersPendingWithTheCardAndTheRequest() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let status = try ask(sbd, c, ["grafana"])
 
@@ -100,7 +90,7 @@ import Testing
 
   @Test func aRequestOpensOneMCPCardOnTheConversation() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let status = try ask(sbd, c, ["grafana"])
 
@@ -113,7 +103,7 @@ import Testing
 
   @Test func aRequestChangesNoServerAndLaunchesNothing() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try conv.requireSwitchboardOnly(sbd, c.id)
     let before = conv.launches(sbd, c).count
 
@@ -127,7 +117,7 @@ import Testing
 
   @Test func aRequestRecordsAnMCPRequestEventWhoseIdIsTheCard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let status = try ask(sbd, c, ["grafana"])
 
@@ -139,7 +129,7 @@ import Testing
 
   @Test func anAllRequestRecordsAnExplicitNullAndAnswersNilServers() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let status = try askAll(sbd, c)
 
@@ -152,7 +142,7 @@ import Testing
 
   @Test func theConversationNeedsYouWithTheCardsReason() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     _ = try ask(sbd, c, ["grafana"])
 
@@ -163,7 +153,7 @@ import Testing
 
   @Test func theConversationIsInTheInboxWithTheRequestsTitle() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     _ = try ask(sbd, c, ["grafana"])
 
@@ -175,7 +165,7 @@ import Testing
 
   @Test func sbCardsPrintsTheRequestTheReasonEscapedAndWhatAllowDoes() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"], reason: "Read the \u{1B}[2K dashboards.")
 
     let text = try sbd.sb("cards", c.id)
@@ -203,9 +193,9 @@ import Testing
       try sbd.waitFor(s.id, "the work session's reply") { $0.lastReply == "Done: hello" }
       return (s.id, s.id)
     case .chat:
-      _ = try conv.decode(GroupSummary.self, sbd.sb("group", "add", "--json", "Flags"))
+      _ = try decode(GroupSummary.self, sbd.sb("group", "add", "--json", "Flags"))
       let id = try #require(
-        try conv.decode(JSON.self, sbd.sb("chat", "Flags", "--send", "hello", "--json"))["id"]?.string)
+        try decode(JSON.self, sbd.sb("chat", "Flags", "--send", "hello", "--json"))["id"]?.string)
       try sbd.waitFor(id, "the chat's reply") { $0.lastReply == "Done: hello" }
       return (id, id)
     case .operatorById:
@@ -219,7 +209,7 @@ import Testing
 
   @Test(arguments: Asker.allCases) func aRequestThatNamesNoManagerConversationIsRefused(_ who: Asker) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let (ref, id) = try asker(sbd, who)
     var args: [String: JSON] = ["servers": ["grafana"], "reason": .string(Self.reason)]
     if let ref { args["session"] = .string(ref) }
@@ -269,7 +259,7 @@ import Testing
 
   @Test(arguments: BadArgs.allCases) func aRequestWithBadArgumentsIsRefusedAndOpensNoCard(_ bad: BadArgs) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let error = failure(sbd, "manager-mcp-request", bad.args.merging(["session": .string(c.id)]) { $1 })
 
@@ -281,7 +271,7 @@ import Testing
   /// Claude often sends `all: false` next to the names it wants.
   @Test func serversWithAllFalseOpenACard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let status = try request(
       sbd, ["session": .string(c.id), "servers": ["grafana"], "all": false, "reason": .string(Self.reason)])
@@ -292,7 +282,7 @@ import Testing
 
   @Test func aLongReasonWithANewlineIsStoredAsOneLineOfAtMost200Characters() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let long = String(repeating: "a", count: 250) + "\n" + String(repeating: "b", count: 249)
     try #require(long.count == 500)
 
@@ -308,7 +298,7 @@ import Testing
 
   @Test func theReasonIsTrimmed() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let status = try ask(sbd, c, ["grafana"], reason: "  \n Read the dashboards.  \n")
 
@@ -319,7 +309,7 @@ import Testing
 
   @Test func anUnknownNameIsRefusedWithEveryServerAndTheConnectorHint() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try conv.addUserServers(try conv.accountFolder(sbd, c), ["notes": ManagerConversationsTests.userServer])
 
     let error = failure(
@@ -335,7 +325,7 @@ import Testing
   /// A name that `sb manager mcp add` refuses gives the same text from the request, with one more sentence.
   @Test func theUnknownNameTextMatchesSbManagerMCPAdd() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let cli = try sbd.run(["manager", "mcp", c.id, "add", "nosuch"])
     try #require(cli.status != 0)
     let cliText = cli.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -349,7 +339,7 @@ import Testing
 
   @Test func switchboardIsRefusedEvenWhenAConfigListsIt() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try conv.addUserServers(try conv.accountFolder(sbd, c), ["switchboard": ManagerConversationsTests.userServer])
 
     let error = failure(
@@ -362,7 +352,7 @@ import Testing
 
   @Test func oneUnknownNameAmongKnownOnesOpensNoCard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let error = failure(
       sbd, "manager-mcp-request",
@@ -375,7 +365,7 @@ import Testing
 
   @Test func aUserScopeServerCanBeRequested() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try conv.addUserServers(try conv.accountFolder(sbd, c), ["notes": ManagerConversationsTests.userServer])
 
     let status = try ask(sbd, c, ["notes"])
@@ -385,7 +375,7 @@ import Testing
 
   @Test func repeatedNamesCollapseToOneAndKeepTheirOrder() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let status = try ask(sbd, c, ["posthog-db", "grafana", "posthog-db", "grafana"])
 
@@ -400,7 +390,7 @@ import Testing
 
   @Test(arguments: Asked.allCases) func aConversationOnTheFullSetupIsRefused(_ asked: Asked) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try conv.changeServers(sbd, c, "--all")
     var args: [String: JSON] = ["session": .string(c.id), "reason": .string(Self.reason)]
     switch asked {
@@ -417,7 +407,7 @@ import Testing
 
   @Test func aRequestForOnlyLoadedServersIsRefused() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try conv.changeServers(sbd, c, "add", "grafana")
 
     let error = failure(
@@ -429,7 +419,7 @@ import Testing
 
   @Test func aLoadedServerIsDroppedFromTheRequest() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try conv.changeServers(sbd, c, "add", "grafana")
 
     let status = try ask(sbd, c, ["grafana", "posthog-db"])
@@ -443,7 +433,7 @@ import Testing
 
   @Test(arguments: Asked.allCases) func aSecondRequestWhileOneIsOpenIsRefusedAndNamesTheCard(_ second: Asked) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let first = try ask(sbd, c, ["grafana"])
     var args: [String: JSON] = ["session": .string(c.id), "reason": .string(Self.reason)]
     switch second {
@@ -463,7 +453,7 @@ import Testing
 
   @Test func aNewRequestOpensOnceTheFirstIsDenied() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let first = try ask(sbd, c, ["grafana"])
     try decide(sbd, .cli, c, first.card, allow: false)
 
@@ -475,8 +465,8 @@ import Testing
 
   @Test func anOpenRequestOnOneConversationLeavesAnotherFreeToAsk() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let a = try conv.idleConversation(sbd, name: "a")
-    let b = try conv.idleConversation(sbd, name: "b")
+    let a = try idleConversation(sbd, name: "a")
+    let b = try idleConversation(sbd, name: "b")
     _ = try ask(sbd, a, ["grafana"])
 
     let other = try ask(sbd, b, ["grafana"])
@@ -489,7 +479,7 @@ import Testing
   @Test(arguments: Decider.allCases) func allowRelaunchesWithTheServerAndResumes(_ how: Decider) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
     _ = try sbd.waitForRunning("grafana")
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     let args = try allowAndRelaunch(sbd, c, status.card, by: how)
@@ -502,7 +492,7 @@ import Testing
 
   @Test(arguments: Decider.allCases) func allowClosesTheCardAndRecordsAllowed(_ how: Decider) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     try decide(sbd, how, c, status.card, allow: true)
@@ -517,7 +507,7 @@ import Testing
 
   @Test func allowRecordsTheSameMCPEventAsSbManagerMCP() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     try decide(sbd, .cli, c, status.card, allow: true)
@@ -527,7 +517,7 @@ import Testing
 
   @Test func theAppsAllowAnswersTheStatusWithAllowed() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     let answer = try sbd.client.call(
@@ -542,7 +532,7 @@ import Testing
 
   @Test func sbAllowPrintsTheDecisionAndTheConversationsServers() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     let text = try sbd.sb("allow", c.id, "--card", String(status.card))
@@ -553,10 +543,10 @@ import Testing
 
   @Test func sbAllowJSONPrintsTheStatus() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
-    let printed = try conv.decode(
+    let printed = try decode(
       MCPServerRequestStatus.self, sbd.sb("allow", c.id, "--card", String(status.card), "--json"))
 
     #expect(printed.card == status.card)
@@ -565,7 +555,7 @@ import Testing
 
   @Test func allowOfAnAllRequestLaunchesWithTheFullSetup() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try askAll(sbd, c)
 
     let args = try allowAndRelaunch(sbd, c, status.card)
@@ -579,7 +569,7 @@ import Testing
   /// Decision 11: nothing is pasted or sent to the conversation on Allow or Deny.
   @Test(arguments: [true, false]) func aDecisionSendsTheConversationNothing(allow: Bool) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let before = try sent(sbd, c.id)
     let status = try ask(sbd, c, ["grafana"])
 
@@ -595,7 +585,7 @@ import Testing
 
   @Test func allowDuringARunningTurnRelaunchesOnlyAfterTheTurnEnds() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try sbd.sb("send", c.id, "slow 4")
     try sbd.waitFor(c.id, "the slow turn") { $0.state == .working }
     // Claude calls the tool during its turn.
@@ -613,7 +603,7 @@ import Testing
 
   @Test func theCardSurvivesTheNextTurn() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     try sbd.sb("send", c.id, "Carry on.")
@@ -625,7 +615,7 @@ import Testing
 
   @Test func theCardSurvivesSbStopAndAllowAppliesAtTheNextLaunch() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     try sbd.stopClaude(c.id)
     try #require(try cards(sbd, c).map(\.id) == [status.card])
@@ -642,7 +632,7 @@ import Testing
   /// Decision 15: the idle stop ignores the card, and Allow applies at the next launch.
   @Test func theCardSurvivesTheIdleStopAndAllowAppliesAtTheNextLaunch() throws {
     let sbd = try Instance(idleStopSeconds: 2, config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     try sbd.waitFor(c.id, "the idle stop", timeout: 15) { !$0.live }
@@ -657,7 +647,7 @@ import Testing
 
   @Test func theCardSurvivesARestartOfSbdAndAllowStillApplies() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     sbd.stopSbd()
@@ -671,7 +661,7 @@ import Testing
 
   @Test(arguments: [true, false], [true, false]) func aSecondDecisionIsRefused(first: Bool, second: Bool) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     try decide(sbd, .cli, c, status.card, allow: first)
 
@@ -688,7 +678,7 @@ import Testing
 
   @Test func allowAfterTheUserSwitchedToTheFullSetupClosesTheCardWithoutARelaunch() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     try conv.changeServers(sbd, c, "--all")
     let before = conv.launches(sbd, c).count
@@ -703,7 +693,7 @@ import Testing
 
   @Test func allowAfterTheUserAddedTheServerClosesTheCardWithoutARelaunch() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     try conv.changeServers(sbd, c, "add", "grafana")
     let before = conv.launches(sbd, c).count
@@ -718,7 +708,7 @@ import Testing
 
   @Test func allowAfterTheUserAddedOneOfTwoServersAddsTheOther() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana", "posthog-db"])
     try conv.changeServers(sbd, c, "add", "grafana")
 
@@ -730,7 +720,7 @@ import Testing
 
   @Test func allowOfAnAllRequestAfterTheUserAddedAServerAppliesTheFullSetup() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try askAll(sbd, c)
     try conv.changeServers(sbd, c, "add", "grafana")
 
@@ -743,7 +733,7 @@ import Testing
   /// Decision 9: a refused Allow records nothing and leaves the card open, so the user can still deny it.
   @Test func allowOfAServerRemovedFromConfigIsRefusedAndLeavesTheCard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let folder = try conv.accountFolder(sbd, c)
     try conv.addUserServers(folder, ["notes": ManagerConversationsTests.userServer])
     let status = try ask(sbd, c, ["notes"])
@@ -801,8 +791,8 @@ import Testing
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
     _ = try sbd.waitForRunning("grafana")
     _ = try sbd.waitForRunning("posthog-db")
-    let byCard = try conv.idleConversation(sbd, name: "by card")
-    let byCLI = try conv.idleConversation(sbd, name: "by cli")
+    let byCard = try idleConversation(sbd, name: "by card")
+    let byCLI = try idleConversation(sbd, name: "by cli")
     if shape == .userServer {
       try conv.addUserServers(try conv.accountFolder(sbd, byCard), ["notes": ManagerConversationsTests.userServer])
     }
@@ -837,7 +827,7 @@ import Testing
 
   @Test(arguments: Decider.allCases) func denyClosesTheCardAndRecordsDenied(_ how: Decider) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     try decide(sbd, how, c, status.card, allow: false)
@@ -852,7 +842,7 @@ import Testing
 
   @Test(arguments: Decider.allCases) func denyLeavesTheServersAndClaudeAlone(_ how: Decider) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     let script = try conv.scriptArgs(sbd, c.id)
     let before = conv.launches(sbd, c).count
@@ -869,7 +859,7 @@ import Testing
 
   @Test func denyOfAnAllRequestLeavesTheSwitchboardServerOnly() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try askAll(sbd, c)
 
     try decide(sbd, .cli, c, status.card, allow: false)
@@ -880,7 +870,7 @@ import Testing
 
   @Test func aDenyMessageIsIgnored() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let before = try sent(sbd, c.id)
     let status = try ask(sbd, c, ["grafana"])
 
@@ -894,7 +884,7 @@ import Testing
 
   @Test func theAppsDenyAnswersTheStatusWithDenied() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     let answer = try sbd.client.call(
@@ -907,7 +897,7 @@ import Testing
 
   @Test func sbDenyPrintsTheDecisionAndTheConversationsServers() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     let text = try sbd.sb("deny", c.id, "--card", String(status.card))
@@ -920,7 +910,7 @@ import Testing
 
   @Test func anAnswerWithAnswersIsRefusedAndLeavesTheCard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     let error = failure(
@@ -934,7 +924,7 @@ import Testing
 
   @Test func sbAnswerIsRefusedAndLeavesTheCard() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
 
     let r = try sbd.run(["answer", c.id, "--card", String(status.card), "Allow"])
@@ -946,7 +936,7 @@ import Testing
 
   @Test(arguments: AllowExtra.allCases) func allowWithAnExtraIsRefusedAndLeavesTheCard(_ extra: AllowExtra) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     let before = conv.launches(sbd, c).count
 
@@ -960,7 +950,7 @@ import Testing
 
   @Test func chooseAllowOutsideClaudeAppliesTheRequest() throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     _ = try ask(sbd, c, ["grafana"])
     let before = conv.launches(sbd, c).count
 
@@ -987,7 +977,7 @@ import Testing
   @Test(arguments: [true, false], InsideAs.allCases)
   func aDecisionInsideClaudeIsRefusedAndLeavesTheCard(allow: Bool, _ who: InsideAs) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     let environment = try env(sbd, c, who)
     let before = conv.launches(sbd, c).count
@@ -1003,7 +993,7 @@ import Testing
 
   @Test(arguments: InsideAs.allCases) func chooseAllowInsideClaudeIsRefusedAndLeavesTheCard(_ who: InsideAs) throws {
     let sbd = try Instance(config: ManagerConversationsTests.sharedServers)
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let status = try ask(sbd, c, ["grafana"])
     let environment = try env(sbd, c, who)
 

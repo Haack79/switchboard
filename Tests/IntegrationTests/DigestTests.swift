@@ -8,8 +8,6 @@ import Testing
 @Suite(.blocking(timeLimit: .seconds(120))) struct DigestTests {
   enum Parent: CaseIterable { case work, manager, chat }
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// A work session, a Manager, or a group chat whose first turn has ended.
   func parent(_ sbd: Instance, _ kind: Parent) throws -> SessionSummary {
     let opened: SessionSummary
@@ -49,11 +47,6 @@ import Testing
       try sbd.sb("send", kid.id, text)
       try sbd.waitFor(kid.id, "the reply to \(text)") { $0.lastReply == "Done: \(text)" && $0.state == .needsYou }
     }
-  }
-
-  /// The additionalContext of each UserPromptSubmit answer that the parent's claude got, oldest first.
-  func contexts(_ sbd: Instance, _ s: SessionSummary) -> [String] {
-    sbd.hookOutputs(s.claudeSessionId).compactMap { $0["hookSpecificOutput"]?["additionalContext"]?.string }
   }
 
   @Test(arguments: Parent.allCases) func aChildThatNeedsYouSendsTheParentNothing(_ kind: Parent) throws {
@@ -296,7 +289,7 @@ extension DigestTests {
     let sbd = try Instance()
     let p =
       holder == .theOperator
-      ? try OperatorTests().idleOperator(sbd) : try ManagerConversationsTests().idleConversation(sbd)
+      ? try OperatorTests().idleOperator(sbd) : try idleConversation(sbd)
     let kid = try child(sbd, of: p, name: "kid", prompt: "one")
     let kidParent = try sbd.get(kid.id).parent
     try #require(kidParent == p.id, "the kid's parent is \(String(describing: kidParent))")

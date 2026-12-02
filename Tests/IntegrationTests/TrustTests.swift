@@ -23,8 +23,6 @@ private func canonicalJSON(_ value: Any) throws -> String {
 /// Every test runs its sessions under the named accounts A and B, so sbd
 /// never writes the user's ~/.claude.json.
 @Suite(.blocking(timeLimit: .seconds(120))) struct TrustTests {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// A `.claude.json` with a login, numbers that the repo's `JSON` would
   /// change, non-ASCII text, and another project.
   static func seed(_ account: String) -> String {
@@ -77,8 +75,6 @@ private func canonicalJSON(_ value: Any) throws -> String {
   func addGroup(_ sbd: Instance, _ name: String = "Flags") throws -> GroupSummary {
     try decode(GroupSummary.self, sbd.sb("group", "add", "--json", name))
   }
-
-  func chatFolder(_ sbd: Instance, _ group: GroupSummary) -> String { "\(sbd.home.path)/chats/\(group.id)" }
 
   /// Sends a turn to the group's chat and returns sbd's JSON reply.
   func sendToChat(_ sbd: Instance, _ group: GroupSummary, _ text: String) throws -> JSON {

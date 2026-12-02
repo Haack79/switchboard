@@ -23,11 +23,6 @@ private func ended(_ pid: pid_t) -> Bool {
   return state.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("Z")
 }
 
-/// The line's fields, with each run of spaces as one separator.
-private func fields(_ line: Substring) -> [String] {
-  line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-}
-
 /// The object without `since`, which holds the time of the run.
 private func withoutSince(_ value: JSON) -> JSON {
   var object = value.object ?? [:]

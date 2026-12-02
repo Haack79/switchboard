@@ -3,16 +3,7 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct GroupTests {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
   func list(_ sbd: Instance) throws -> GroupList { try decode(GroupList.self, sbd.sb("group", "ls", "--json")) }
-
-  func add(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> GroupSummary {
-    try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
-  }
 
   func suggestions(_ sbd: Instance) throws -> [GroupSuggestion] {
     try decode([GroupSuggestion].self, sbd.sb("group", "suggest", "--json"))
@@ -50,11 +41,6 @@ import Testing
     try sbd.client.call("new", ["path": .string(repo), "branch": .string(branch)], as: SessionSummary.self)
   }
 
-  /// The text of each message that reached the session.
-  func sent(_ sbd: Instance, _ id: String) throws -> [String] {
-    try sbd.events(id).filter { $0.kind == "sent" }.compactMap { $0.data["text"]?.string }
-  }
-
   /// Runs sb on a pseudo-terminal that `script` opens, and types `answer`
   /// and Return. The answer waits 0.5 s, because script sends an end of file
   /// to the terminal at once when its own input is already closed.
@@ -90,7 +76,7 @@ import Testing
     let sbd = try Instance()
     let s = try sbd.new(name: "alpha")
 
-    let g = try add(sbd, "Flags")
+    let g = try addGroup(sbd, "Flags")
 
     #expect(g.sessions.isEmpty)
     #expect(try sbd.get(s.id).group == nil)
@@ -98,7 +84,7 @@ import Testing
 
   @Test func addRefusesANameThatAnotherGroupHas() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let again = try sbd.run(["group", "add", "--json", "Flags"])
 
@@ -111,8 +97,8 @@ import Testing
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
     let u = try sbd.new(name: "loose")
-    let zeta = try add(sbd, "Zeta", a.id)
-    let alpha = try add(sbd, "Alpha", b.id)
+    let zeta = try addGroup(sbd, "Zeta", a.id)
+    let alpha = try addGroup(sbd, "Alpha", b.id)
 
     let groups = try list(sbd)
 
@@ -125,7 +111,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    _ = try add(sbd, "Flags", a.id)
+    _ = try addGroup(sbd, "Flags", a.id)
     _ = try sbd.sb("group", "note", "Flags", "Ship by Friday")
 
     let before = try list(sbd)
@@ -139,7 +125,7 @@ import Testing
 
   @Test func noteKeepsWordsThatLookLikeFlags() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     _ = try sbd.sb("group", "note", "Flags", "deploy", "--to", "staging", "first")
 
@@ -164,7 +150,7 @@ import Testing
 
   @Test func noteAddsANoteToAGroupFoundByName() throws {
     let sbd = try Instance()
-    let g = try add(sbd, "Flags")
+    let g = try addGroup(sbd, "Flags")
 
     let noted = try decode(GroupSummary.self, sbd.sb("group", "note", "--json", "Flags", "Ask Ana first."))
 
@@ -177,7 +163,7 @@ import Testing
   @Test func aNoteThatClaudeAddsIsByClaude() throws {
     let sbd = try Instance()
     let s = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let noted = try decode(
       GroupSummary.self, sbd.sb(["group", "note", "--json", "Flags", "From Claude."], env: inside(s.id)))
@@ -188,7 +174,7 @@ import Testing
   /// `group rm` drops the group's notes. A group therefore never holds a to-do.
   @Test func groupNoteRefusesAToDo() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let message = failure(sbd, "group-note", ["group": "Flags", "text": "tell Alex", "kind": "todo"])
 
@@ -214,7 +200,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    let g = try add(sbd, "Flags")
+    let g = try addGroup(sbd, "Flags")
 
     let byName = try decode([SessionSummary].self, sbd.sb("group", "move", "--json", a.id, "--to", "Flags"))
     let byPrefix = try decode(
@@ -230,7 +216,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    let g = try add(sbd, "Flags", a.id, b.id)
+    let g = try addGroup(sbd, "Flags", a.id, b.id)
 
     let moved = try decode([SessionSummary].self, sbd.sb("group", "move", "--json", a.id, "--ungrouped"))
 
@@ -256,7 +242,7 @@ import Testing
   @Test(arguments: ManagerName.allCases) func moveRefusesTheManagerHoweverItIsNamed(_ how: ManagerName) throws {
     let sbd = try Instance()
     let m = try decode(SessionSummary.self, sbd.sb("manager", "--json"))
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let moved = try sbd.run(["group", "move", "--json", name(m, how), "--to", "Flags"])
 
@@ -277,7 +263,7 @@ import Testing
   @Test func moveRefusesAGroupItCantFind() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let moved = try sbd.run(["group", "move", "--json", a.id, "--to", "Nowhere"])
 
@@ -288,8 +274,8 @@ import Testing
   @Test func moveRefusesAnIdPrefixThatTwoGroupsShare() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    let one = try add(sbd, "Flags one")
-    let two = try add(sbd, "Flags two")
+    let one = try addGroup(sbd, "Flags one")
+    let two = try addGroup(sbd, "Flags two")
     // Every group id starts with g, so the shared prefix is never empty.
     let shared = one.id.commonPrefix(with: two.id)
 
@@ -302,7 +288,7 @@ import Testing
   /// `sb new --group` names a group that does not exist, so it fails and starts no session.
   @Test func sbNewWithAnUnknownGroupFailsAndCreatesNothing() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let before = Set(try sbd.client.sessions().map(\.id))
 
     let r = try sbd.run(["new", "--json", "--group", "Nope", sbd.work])
@@ -318,7 +304,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    let g = try add(sbd, "Flags", a.id, b.id)
+    let g = try addGroup(sbd, "Flags", a.id, b.id)
 
     let removed = try decode(JSON.self, sbd.sb("group", "rm", "--json", "Flags"))
 
@@ -336,8 +322,8 @@ import Testing
     let parent = try sbd.new(name: "parent")
     let byHand1 = try branched(sbd, repo, "haacked/billing-retry-one")
     let byHand2 = try branched(sbd, repo, "haacked/billing-retry-two")
-    _ = try add(sbd, "Billing", byHand1.id, byHand2.id)
-    _ = try add(sbd, "Flags", parent.id)
+    _ = try addGroup(sbd, "Billing", byHand1.id, byHand2.id)
+    _ = try addGroup(sbd, "Flags", parent.id)
     let kids = try ["haacked/flag-evaluations-cache", "haacked/flag-evaluations-perf"].map { branch in
       try decode(
         SessionSummary.self, sbd.sb(["new", "--json", "--branch", branch, repo], env: inside(parent.id)))
@@ -388,7 +374,7 @@ import Testing
     let sbd = try Instance()
     let repo = try sbd.makeRepo()
     let member = try branched(sbd, repo, "haacked/flag-evaluations-cache")
-    let g = try add(sbd, "Flags", member.id)
+    let g = try addGroup(sbd, "Flags", member.id)
     let c = try branched(sbd, repo, "haacked/flag-evaluations-perf")
 
     let found = try suggestions(sbd)
@@ -409,7 +395,7 @@ import Testing
   @Test func suggestOffersToJoinAGroupWhoseNameMatchesTheBranch() throws {
     let sbd = try Instance()
     let repo = try sbd.makeRepo()
-    let g = try add(sbd, "Flag evaluations")
+    let g = try addGroup(sbd, "Flag evaluations")
     let c = try branched(sbd, repo, "haacked/flag-evaluations-perf")
 
     let join = try #require(try suggestions(sbd).first)
@@ -493,7 +479,7 @@ import Testing
     let sbd = try Instance()
     let repo = try sbd.makeRepo()
     let member = try branched(sbd, repo, "haacked/flag-evaluations-cache")
-    let g = try add(sbd, "Cache", member.id)
+    let g = try addGroup(sbd, "Cache", member.id)
     let c = try branched(sbd, repo, "haacked/flag-evaluations-perf")
 
     try sbd.sb("done", member.id)
@@ -612,8 +598,8 @@ import Testing
     let repo = try sbd.makeRepo()
     let flagsMember = try branched(sbd, repo, "haacked/flag-evaluations-cache")
     let cacheMember = try branched(sbd, repo, "haacked/cache-tuning-one")
-    let flags = try add(sbd, "Flags", flagsMember.id)
-    let cache = try add(sbd, "Cache", cacheMember.id)
+    let flags = try addGroup(sbd, "Flags", flagsMember.id)
+    let cache = try addGroup(sbd, "Cache", cacheMember.id)
     _ = try branched(sbd, repo, "haacked/flag-evaluations-perf")
     _ = try branched(sbd, repo, "haacked/cache-tuning-two")
     let toFlags = "prefix:flag-evaluations:\(flags.id)"
@@ -633,8 +619,8 @@ import Testing
   @Test func aRestartPrunesTheDeclinedIdsThatNoSuggestionCanHaveAgain() throws {
     let sbd = try Instance()
     let s = try sbd.new(name: "alpha")
-    let flags = try add(sbd, "Flags", s.id)
-    let cache = try add(sbd, "Cache")
+    let flags = try addGroup(sbd, "Flags", s.id)
+    let cache = try addGroup(sbd, "Cache")
     let kept =
       Self.planRowDeclines + [
         "merge:" + [flags.id, cache.id].sorted().joined(separator: ":"), "dependency:\(s.id):\(flags.id)",
@@ -657,7 +643,7 @@ import Testing
   @Test func newInsideAGroupedSessionJoinsTheParentsGroup() throws {
     let sbd = try Instance()
     let parent = try sbd.new(name: "parent")
-    let g = try add(sbd, "Flags", parent.id)
+    let g = try addGroup(sbd, "Flags", parent.id)
 
     let kid = try decode(
       SessionSummary.self, sbd.sb(["new", "--json", "--name", "kid", sbd.work], env: inside(parent.id)))
@@ -670,7 +656,7 @@ import Testing
   @Test func newInsideAnUngroupedSessionStaysUngrouped() throws {
     let sbd = try Instance()
     let parent = try sbd.new(name: "parent")
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let kid = try decode(
       SessionSummary.self, sbd.sb(["new", "--json", "--name", "kid", sbd.work], env: inside(parent.id)))
@@ -682,7 +668,7 @@ import Testing
   @Test func newTypedInTheShellPaneOfAGroupedSessionStaysUngrouped() throws {
     let sbd = try Instance()
     let parent = try sbd.new(name: "parent")
-    _ = try add(sbd, "Flags", parent.id)
+    _ = try addGroup(sbd, "Flags", parent.id)
 
     let typed = try decode(
       SessionSummary.self,
@@ -695,7 +681,7 @@ import Testing
   @Test func followupAddInsideAGroupedSessionJoinsTheParentsGroup() throws {
     let sbd = try Instance()
     let parent = try sbd.new(name: "parent")
-    let g = try add(sbd, "Flags", parent.id)
+    let g = try addGroup(sbd, "Flags", parent.id)
 
     let f = try decode(
       SessionSummary.self,
@@ -709,7 +695,7 @@ import Testing
   @Test func followupAddInsideAnUngroupedSessionStaysUngrouped() throws {
     let sbd = try Instance()
     let parent = try sbd.new(name: "parent")
-    _ = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let f = try decode(
       SessionSummary.self,
@@ -726,7 +712,7 @@ import Testing
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
     let outside = try sbd.new(name: "outside")
-    _ = try add(sbd, "Flags", a.id, b.id)
+    _ = try addGroup(sbd, "Flags", a.id, b.id)
 
     let result = try decode(
       GroupSend.self, sbd.sb("send", "--json", "--group", "Flags", "--yes", "Rebase on main."))
@@ -746,7 +732,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    _ = try add(sbd, "Flags", a.id, b.id)
+    _ = try addGroup(sbd, "Flags", a.id, b.id)
 
     let r = try sbd.run(["send", "--group", "Flags", "Rebase on main."])
 
@@ -762,7 +748,7 @@ import Testing
     let sbd = try Instance()
     let sender = try sbd.new(name: "sender")
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags", a.id)
+    _ = try addGroup(sbd, "Flags", a.id)
 
     let r = try sbd.run(
       ["send", "--group", "Flags"] + (yes ? ["--yes"] : []) + ["Rebase on main."], env: inside(sender.id))
@@ -777,7 +763,7 @@ import Testing
     let sbd = try Instance()
     let sender = try sbd.new(name: "sender")
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags", a.id)
+    _ = try addGroup(sbd, "Flags", a.id)
 
     let r = try onTerminal(
       sbd, ["send", "--group", "Flags", "Rebase on main."], answer: "y", env: inside(sender.id))
@@ -792,7 +778,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    _ = try add(sbd, "Flags", a.id, b.id)
+    _ = try addGroup(sbd, "Flags", a.id, b.id)
 
     let r = try onTerminal(sbd, ["send", "--group", "Flags", "Rebase on main."], answer: "y")
 
@@ -807,7 +793,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    _ = try add(sbd, "Flags", a.id, b.id)
+    _ = try addGroup(sbd, "Flags", a.id, b.id)
 
     let r = try onTerminal(sbd, ["send", "--group", "Flags", "Rebase on main."], answer: "n")
 
@@ -821,7 +807,7 @@ import Testing
     let sbd = try Instance(idleStopSeconds: 1)
     let s = try sbd.new(prompt: "pick")
     try sbd.waitFor(s.id, "the deferred card") { $0.cards.first?.deferred == true }
-    _ = try add(sbd, "Flags", s.id)
+    _ = try addGroup(sbd, "Flags", s.id)
 
     _ = try sbd.sb("send", "--json", "--group", "Flags", "--yes", "Rebase on main.")
 
@@ -838,7 +824,7 @@ import Testing
     try sbd.sb("stop", b.id)
     try sbd.waitFor(b.id, "claude to stop") { !$0.live }
     try FileManager.default.removeItem(atPath: b.cwd)
-    _ = try add(sbd, "Flags", a.id, b.id)
+    _ = try addGroup(sbd, "Flags", a.id, b.id)
 
     let result = try decode(
       GroupSend.self, sbd.sb("send", "--json", "--group", "Flags", "--yes", "Rebase on main."))
@@ -855,7 +841,7 @@ import Testing
     let sbd = try Instance()
     let sender = try sbd.new(name: "sender")
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags", sender.id, a.id)
+    _ = try addGroup(sbd, "Flags", sender.id, a.id)
     let f = try decode(
       SessionSummary.self,
       sbd.sb(["followup", "add", "--json", "--repo", "acme/widgets", "Fix the cache."], env: inside(sender.id)))
@@ -880,7 +866,7 @@ import Testing
     let sbd = try Instance(config: docket.config)
     let sender = try sbd.new(name: "sender")
     let a = try sbd.new(name: "alpha")
-    let flags = try add(sbd, "Flags", sender.id, a.id)
+    let flags = try addGroup(sbd, "Flags", sender.id, a.id)
     let d = try decode(SessionSummary.self, sbd.sb(["docket", "--json", "o/r#1"], env: inside(sender.id)))
     #expect(d.parent == sender.id)
     #expect(d.group == flags.id)
@@ -897,7 +883,7 @@ import Testing
     let sbd = try Instance()
     let repo = try sbd.makeRepo()
     let parent = try sbd.new(name: "parent")
-    _ = try add(sbd, "Flags", parent.id)
+    _ = try addGroup(sbd, "Flags", parent.id)
     let f = try decode(
       SessionSummary.self,
       sbd.sb(["followup", "add", "--json", "Fix the cache."], env: inside(parent.id)))
@@ -914,7 +900,7 @@ import Testing
   @Test func sendGroupRequestWithoutConfirmedReturnsTheTargetsAndSendsNothing() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    let g = try add(sbd, "Flags", a.id)
+    let g = try addGroup(sbd, "Flags", a.id)
 
     let result = try sbd.client.call(
       "send-group", ["group": .string(g.id), "text": "Rebase on main.", "confirmed": .bool(false), "by": "you"],
@@ -930,7 +916,7 @@ import Testing
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    let g = try add(sbd, "Flags", a.id)
+    let g = try addGroup(sbd, "Flags", a.id)
     _ = try sbd.sb("group", "move", b.id, "--to", "Flags")
 
     for targets in [[a.id], []] {
@@ -955,8 +941,8 @@ import Testing
   @Test func anEmptyGroupSurvivesARestartOfSbd() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Billing", a.id)
-    let empty = try add(sbd, "Flags")
+    _ = try addGroup(sbd, "Billing", a.id)
+    let empty = try addGroup(sbd, "Flags")
 
     sbd.stopSbd()
     try sbd.startSbd()
@@ -969,7 +955,7 @@ import Testing
   @Test func anEmptyGroupStaysListedAfterSuggestAndAccept() throws {
     let sbd = try Instance()
     let repo = try sbd.makeRepo()
-    let empty = try add(sbd, "Billing")
+    let empty = try addGroup(sbd, "Billing")
     _ = try branched(sbd, repo, "haacked/flag-evaluations-cache")
     _ = try branched(sbd, repo, "haacked/flag-evaluations-perf")
 
@@ -991,7 +977,7 @@ import Testing
   @Test func rmLeavesALiveMemberRunningAndMarksOnlyTheChatDone() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
-    _ = try add(sbd, "Flags", a.id)
+    _ = try addGroup(sbd, "Flags", a.id)
     let c = try decode(SessionSummary.self, sbd.sb("chat", "Flags", "--json"))
     let before = try sbd.waitFor(a.id, "claude's pid") { $0.claudePid != nil && $0.live }
     let pid = try #require(before.claudePid)

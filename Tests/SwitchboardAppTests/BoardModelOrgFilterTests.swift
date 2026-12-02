@@ -318,10 +318,6 @@ let everyFilterShape = [
 
   // MARK: Group lanes
 
-  func group(_ id: String, _ sessions: [String]) -> GroupSummary {
-    GroupSummary(SessionGroup(id: id, name: id, created: 0), sessions: sessions)
-  }
-
   @Test func shownGroupsDropAGroupWhoseMembersAreAllHiddenAndKeepAnEmptyGroup() {
     let model = model(posthogOnly)
     model.groups = [

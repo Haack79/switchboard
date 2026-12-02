@@ -34,12 +34,6 @@ private func logSize(_ folder: String) -> Int {
   ((try? FileManager.default.attributesOfItem(atPath: logPath(folder)))?[.size] as? NSNumber)?.intValue ?? 0
 }
 
-/// The pid that a script wrote to the file, or nil when it wrote none.
-private func writtenPid(_ file: String) -> pid_t? {
-  guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return nil }
-  return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
-}
-
 /// Whether a process with the pid still exists. A grandchild that the run ends is a zombie until launchd reaps it,
 /// so a check right after the run can still find it.
 private func exists(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
@@ -53,8 +47,6 @@ private func gone(_ pid: pid_t) -> Bool {
   }
   return !exists(pid)
 }
-
-private func since(_ start: Date) -> Double { Date().timeIntervalSince(start) }
 
 /// The process runner behind headless and script schedules. It starts the child in a new POSIX session, so a
 /// timeout or a cancel can end every process that the run started.

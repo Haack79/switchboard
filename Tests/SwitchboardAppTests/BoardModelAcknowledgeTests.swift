@@ -22,11 +22,7 @@ import Testing
 
   @Test func ignoresASecondAcknowledgeWhileTheFirstRuns() {
     let model = offlineModel()
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
     model.acknowledge("a")
     model.acknowledge("a", undo: true)
     #expect(model.acknowledging == ["a"])
@@ -36,11 +32,7 @@ import Testing
 
   @Test func acknowledgingOneSessionLeavesAnotherFree() {
     let model = offlineModel()
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
     model.acknowledge("a")
     model.acknowledge("b")
     #expect(model.acknowledging == ["a", "b"])
@@ -67,14 +59,6 @@ import Testing
     for _ in 0..<100 where !model.acknowledging.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
 
     #expect(model.acknowledging.isEmpty)
-  }
-
-  func inboxModel(focus: String) -> BoardModel {
-    let model = appliedModel([needsItem("a"), needsItem("b"), needsItem("c")])
-    model.send = { _, _ in .null }
-    model.show(.inbox)
-    model.inboxFocus = focus
-    return model
   }
 
   @Test func acknowledgingTheCurrentItemFocusesTheNextOne() {

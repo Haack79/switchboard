@@ -6,8 +6,6 @@ import Testing
 /// reading found no login. Only that reading refuses: any other failed read,
 /// or no reading at all, lets the account through.
 @Suite(.blocking(timeLimit: .seconds(120))) struct SignedOutAccountTests {
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   func active(_ sbd: Instance) throws -> [String] {
     try JSONCoding.decode([AccountInfo].self, from: try sbd.sb("account", "--json")).filter(\.active).map(\.folder)
   }

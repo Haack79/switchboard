@@ -16,8 +16,6 @@ import Testing
     }
   }
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// A live session of the kind, with both panes running. A conversation starts with its shell closed, so this
   /// opens it.
   func session(_ sbd: Instance, _ kind: Kind) throws -> SessionSummary {

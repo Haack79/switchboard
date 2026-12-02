@@ -63,8 +63,6 @@ private func outsidePids() throws -> (Int, Int) {
   return (free[0], free[1])
 }
 
-private func live(_ pid: Int) -> PaneRow { PaneRow(pid: pid, dead: false, clients: 0) }
-
 /// A `Service` in a temporary home with two work sessions. s1 has a ready
 /// draft. Each pane runs a pid outside the test's ancestry. The service never
 /// loads, so it starts no tmux server and no claude. config.json points gh at

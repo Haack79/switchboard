@@ -20,12 +20,6 @@ private func toolReason(_ skill: String) -> String {
     + "another way, such as by reading its SKILL.md."
 }
 
-private func write(_ text: String, to path: String) throws {
-  try FileManager.default.createDirectory(
-    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-  try text.write(toFile: path, atomically: true, encoding: .utf8)
-}
-
 /// A Manager conversation's or the operator's prompt that starts with a work skill's command is blocked in the
 /// UserPromptSubmit hook, and a Skill tool call of one is denied in the PreToolUse hook. The stub skips the turn of
 /// a blocked prompt, as Claude Code does: no transcript line, no reply, and no Stop.
@@ -128,11 +122,6 @@ private func write(_ text: String, to path: String) throws {
     let given = contexts(sbd, c).dropFirst(before)
     let line = "- kid (\(kid.id)): needs you"
     #expect(given.contains { $0.contains(line) }, "\(Array(given))")
-  }
-
-  /// The additionalContext of each hook answer that the conversation's claude got, oldest first.
-  func contexts(_ sbd: Instance, _ s: SessionSummary) -> [String] {
-    sbd.hookOutputs(s.claudeSessionId).compactMap { $0["hookSpecificOutput"]?["additionalContext"]?.string }
   }
 
   /// No Stop follows a block, so the end of the turn is what delivers a message that waited behind it. sbd also

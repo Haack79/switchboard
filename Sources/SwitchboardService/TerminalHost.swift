@@ -187,6 +187,11 @@ final class TerminalHost {
     return line[line.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  /// The pid of the pane's program, or nil when the pane is missing.
+  func panePid(_ name: String) -> Int? {
+    display(name, "#{pane_pid}").flatMap { Int($0) }
+  }
+
   /// Whether the pane's program exited, or nil when the pane is missing.
   func isDead(_ name: String) -> Bool? {
     display(name, "#{pane_dead}").map { $0 == "1" }

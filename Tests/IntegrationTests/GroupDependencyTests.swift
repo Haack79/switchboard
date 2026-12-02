@@ -58,11 +58,11 @@ extension GroupTests {
   func linkedGroups() throws -> Linked {
     let (github, sbd) = try stackedInstance()
     let lead = try sbd.new(name: "lead")
-    let docs = try add(sbd, "Docs", lead.id)
+    let docs = try addGroup(sbd, "Docs", lead.id)
     let top = try sbd.session(in: posthog, branch: dependentBranch, folder: "top", parent: lead.id)
     try #require(top.group == docs.id)
     let base = try sbd.session(in: posthog, branch: baseBranch, folder: "base")
-    let flags = try add(sbd, "Flags", base.id)
+    let flags = try addGroup(sbd, "Flags", base.id)
     try sbd.sb("group", "move", lead.id, "--to", "Flags")
     try sbd.pollTwice()
     return Linked(github: github, sbd: sbd, flags: flags, docs: docs, base: base, top: top, lead: lead)
@@ -196,7 +196,7 @@ extension GroupTests {
     defer { withExtendedLifetime(github) {} }
     let base = try sbd.session(in: posthog, branch: baseBranch, folder: "base")
     let top = try sbd.session(in: posthog, branch: dependentBranch, folder: "top")
-    let flags = try add(sbd, "Flags", base.id)
+    let flags = try addGroup(sbd, "Flags", base.id)
     try sbd.pollTwice()
     let id = "dependency:\(top.id):\(flags.id)"
     try #require(try suggestions(sbd).contains { $0.id == id })
@@ -219,7 +219,7 @@ extension GroupTests {
     let base = try sbd.session(in: posthog, branch: baseBranch, folder: "base")
     let top = try sbd.session(in: posthog, branch: dependentBranch, folder: "top")
     let other = try sbd.new(name: "other")
-    let flags = try add(sbd, "Flags", base.id)
+    let flags = try addGroup(sbd, "Flags", base.id)
     try sbd.pollTwice()
     let id = "dependency:\(top.id):\(flags.id)"
     try #require(try suggestions(sbd).contains { $0.id == id })
@@ -267,7 +267,7 @@ extension GroupTests {
     defer { withExtendedLifetime(github) {} }
     let base = try sbd.session(in: posthog, branch: baseBranch, folder: "base")
     let top = try sbd.session(in: posthog, branch: dependentBranch, folder: "top")
-    let flags = try add(sbd, "Flags", base.id)
+    let flags = try addGroup(sbd, "Flags", base.id)
     try sbd.pollTwice()
     try #require(try suggestions(sbd).map(\.id) == ["dependency:\(top.id):\(flags.id)"])
 
@@ -281,7 +281,7 @@ extension GroupTests {
     defer { withExtendedLifetime(github) {} }
     let base = try sbd.session(in: posthog, branch: baseBranch, folder: "base")
     let top = try sbd.session(in: posthog, branch: dependentBranch, folder: "top")
-    let flags = try add(sbd, "Flags", top.id)
+    let flags = try addGroup(sbd, "Flags", top.id)
     try sbd.pollTwice()
     try #require(try suggestions(sbd).map(\.id) == ["dependency:\(base.id):\(flags.id)"])
 
@@ -302,12 +302,12 @@ extension GroupTests {
     defer { withExtendedLifetime(github) {} }
     // Docs holds lead, placed by hand, and its child top.
     let lead = try sbd.new(name: "lead")
-    let docs = try add(sbd, "Docs", lead.id)
+    let docs = try addGroup(sbd, "Docs", lead.id)
     let top = try sbd.session(in: posthog, branch: dependentBranch, folder: "top", parent: lead.id)
     // Flags holds two sessions placed by hand, so it survives.
     let base = try sbd.session(in: posthog, branch: baseBranch, folder: "base")
     let other = try sbd.new(name: "other")
-    let flags = try add(sbd, "Flags", base.id, other.id)
+    let flags = try addGroup(sbd, "Flags", base.id, other.id)
     try sbd.sb("group", "note", "Docs", "Ship by Friday")
     try sbd.pollTwice()
     let merge = try #require(try suggestions(sbd).first { $0.merge != nil })
@@ -339,7 +339,7 @@ extension GroupTests {
     let base = try sbd.session(in: posthog, branch: baseBranch, folder: "base")
     let top = try sbd.session(in: posthog, branch: dependentBranch, folder: "top")
     let (grouped, loose) = end == .base ? (base, top) : (top, base)
-    let flags = try add(sbd, "Flags", grouped.id)
+    let flags = try addGroup(sbd, "Flags", grouped.id)
     try sbd.pollTwice()
 
     let join = try #require(try suggestions(sbd).first { $0.sessions.contains(loose.id) })

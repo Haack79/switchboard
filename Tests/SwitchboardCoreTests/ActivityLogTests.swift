@@ -28,12 +28,6 @@ import Testing
 }
 
 @Suite struct ActivityStoreTests {
-  func withStore(_ body: (Store) throws -> Void) throws {
-    let dir = try tempFolder()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    try body(try Store(path: "\(dir)/sb.db"))
-  }
-
   @Test func appendAssignsIncreasingIds() throws {
     try withStore { store in
       let first = try store.append(activity: ActivityEvent(t: 1, kind: "a"))

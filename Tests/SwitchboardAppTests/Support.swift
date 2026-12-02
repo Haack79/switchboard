@@ -370,7 +370,6 @@ enum Mode: String, CaseIterable, CustomTestStringConvertible {
 
   var appearance: NSAppearance { NSAppearance(named: self == .light ? .aqua : .darkAqua)! }
   var other: Mode { self == .light ? .dark : .light }
-  var testDescription: String { rawValue }
 }
 
 struct RGB: Equatable {
@@ -440,8 +439,6 @@ func reportFixture(
 /// Why sbd's settings hide the Self-driving view.
 enum SelfDrivingHiddenBy: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case disabled, noReviewers, noProject
-
-  var testDescription: String { rawValue }
 }
 
 /// The `selfdriving` answer for `reports`, which it sorts as sbd does. It shows the view unless `hiddenBy` names a

@@ -87,9 +87,6 @@ private func model(_ sbd: FakeSbd) -> BoardModel {
   return model
 }
 
-/// Waits long enough for a request that a bug would send to reach the fake sbd.
-private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
-
 @MainActor
 @Suite struct BoardModelReferenceTests {
   @Test func aLoadSendsRefDetailsNamingTheReference() async throws {
@@ -229,7 +226,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
 
     model.loadReference(ref)
     await settle { model.references.details[ref.key] != .loading }
-    await idle()
+    await pause()
 
     #expect(sbd.calls.count == 1)
   }
@@ -244,7 +241,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     await settle { sbd.calls.count == 1 }
 
     model.loadReference(ref)
-    await idle()
+    await pause()
 
     #expect(sbd.calls.count == 1)
   }
@@ -307,7 +304,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     await settle { sbd.calls.count == 1 }
 
     model.loadReference(try #require(GitHubRef(parsing: "https://github.com/O/R/issues/7")))
-    await idle()
+    await pause()
 
     #expect(sbd.calls.count == 1)
   }
@@ -321,7 +318,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     for r in refs { model.loadReference(r) }
     await settle { sbd.calls.count == refs.count }
     await settle { !model.references.details.values.contains(.loading) }
-    await idle()
+    await pause()
 
     #expect(model.references.details.count <= 500)
   }
@@ -353,7 +350,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
 
     let window = host(model, ref)
     await settle { model.references.details[ref.key].map { $0 != .loading } == true }
-    await idle()
+    await pause()
 
     #expect(sbd.calls.count == 1)
     withExtendedLifetime(window) {}
@@ -368,7 +365,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     try #require(sbd.calls.count == 1)
 
     model.apply(.success([needsItem("a"), needsItem("b")]), followups: nil)
-    await idle()
+    await pause()
 
     #expect(sbd.calls.count == 1)
     withExtendedLifetime(window) {}
@@ -398,12 +395,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     // The card's own task may ask again after the first answer.
     sbd.reply(.answer(try json(prReply)), .answer(try json(prReply)))
     let model = model(sbd)
-    let window = NSWindow(
-      contentRect: NSRect(x: 200, y: 200, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
-      defer: false)
-    window.isReleasedWhenClosed = false
-    let anchor = NSView(frame: NSRect(x: 20, y: 250, width: 40, height: 14))
-    window.contentView?.addSubview(anchor)
+    let (window, anchor) = anchoredWindow()
     let presenter = HoverCardPanel<ReferenceCardID>(clickable: true) { id in
       switch id.referent {
       case .github(let ref): AnyView(ReferenceCardView(model: model, ref: ref))
@@ -435,12 +427,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     let sbd = FakeSbd()
     sbd.reply(.answer(try json(prReply)), .answer(try json(prReply)))
     let model = model(sbd)
-    let window = NSWindow(
-      contentRect: NSRect(x: 200, y: 200, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
-      defer: false)
-    window.isReleasedWhenClosed = false
-    let anchor = NSView(frame: NSRect(x: 20, y: 250, width: 40, height: 14))
-    window.contentView?.addSubview(anchor)
+    let (window, anchor) = anchoredWindow()
 
     model.referenceCard?.pin(ReferenceCardID(referent: .github(ref)), below: HoverAnchor(view: anchor))
     model.hoverCard?.pin("A", below: HoverAnchor(view: anchor))

@@ -119,8 +119,6 @@ extension Instance {
 
   // MARK: Helpers
 
-  func row(_ text: String) throws -> ScheduleRow { try JSONCoding.decode(ScheduleRow.self, from: text) }
-
   /// The arguments of `sb schedule <session> --every <every> [--timeout] --headless [--account] [--model] <prompt>`.
   func headlessArgs(
     _ session: String, _ prompt: String, every: String = "30m", timeout: String? = nil, account: String? = nil,

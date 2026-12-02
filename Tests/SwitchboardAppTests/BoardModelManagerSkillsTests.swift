@@ -60,9 +60,6 @@ import Testing
   /// The texts of the `send` requests, in the order they were sent.
   func texts(_ sent: SentRequests) -> [String] { sends(sent).compactMap { $0["text"]?.string } }
 
-  /// Waits long enough for a send that the model would start after the `slash-commands` answer.
-  func pause() async { try? await Task.sleep(nanoseconds: 200_000_000) }
-
   /// Submits the draft to the session and waits until the model offers a choice for it.
   func submitUntilOffer(_ model: BoardModel, _ session: String, _ draft: MessageField.Draft) async {
     model.submitChecked(session: session, draft: draft)

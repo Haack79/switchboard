@@ -235,8 +235,6 @@ final class SlotQueue {
 enum DeadHeld: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case unset, empty, missingFile, unlockedTicket, nonTicketFile, directory
 
-  var testDescription: String { rawValue }
-
   /// The value, after making any file it names. nil leaves the variable unset.
   func value(in queue: SlotQueue) throws -> String? {
     switch self {

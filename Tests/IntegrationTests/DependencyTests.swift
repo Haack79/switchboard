@@ -39,10 +39,6 @@ private func stack(_ github: FakeGitHub, on base: String = baseBranch) {
   }
 }
 
-private func body(_ github: FakeGitHub, _ text: String) {
-  github.change(122896) { $0["body"] = .string(text) }
-}
-
 /// A repository whose deploys no deploy comment shows. Its #20992 is recorded.
 private let docs = "PostHog/posthog.com"
 private let docsLabel = "PostHog/posthog.com#20992"

@@ -53,16 +53,6 @@ private func hasSessionMatch(_ pieces: [Piece]) -> Bool {
   }
 }
 
-private func paragraph(_ markdown: String) throws -> MarkdownText {
-  let blocks = MarkdownBlock.parse(markdown)
-  try #require(blocks.count == 1, "\(markdown) parses to \(blocks)")
-  guard case .paragraph(let text) = blocks[0] else {
-    Issue.record("\(markdown) parses to \(blocks[0]), not a paragraph")
-    return MarkdownText()
-  }
-  return text
-}
-
 /// The pieces as a parity test compares them: each piece's text, link, and session link target.
 private struct Seen: Equatable, CustomStringConvertible {
   let text: String

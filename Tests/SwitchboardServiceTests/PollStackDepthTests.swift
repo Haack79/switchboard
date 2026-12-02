@@ -40,14 +40,16 @@ private func peakStack(size: Int = 2 << 20, _ body: @escaping () -> Void) throws
 }
 
 @Suite struct PollStackDepthTests {
-  /// sbd serves each request on a thread with a 512 KB stack. Above `handle` sit `Server.serve` and the thread's
-  /// entry. Painting misses the part of the deepest frame that it reserves but never writes, which for
-  /// `Attention.openPR` is up to 17 KB in a debug build. 64 KB of headroom covers both.
+  /// The poller's timer runs `cycle` on the `sbd.github` queue, whose GCD thread has a 512 KB stack that sbd can't
+  /// change. A `poll` request runs the same `cycle` under `handle`, so its peak bounds the timer's. The peak leaves
+  /// out the summary that `queue.async` runs later on a state-queue thread. Painting misses the part of the deepest
+  /// frame that it reserves but never writes, which for `Attention.openPR` is up to 17 KB in a debug build. 64 KB of
+  /// headroom covers that part and the GCD frames above `cycle`.
   static let budget = 448 * 1024
 
   /// A poll that clears a draft PR's conflict records a `pr` event. The reply then decides the session's state.
   /// The event's fold then starts the turn's summary, which evaluates the session again.
-  @Test func aPollThatStartsATurnSummaryFitsAServerThread() throws {
+  @Test func aPollThatStartsATurnSummaryFitsAGCDThread() throws {
     let h = try PollerHarness()
     let (home, service, poller) = (h.home, h.service, h.poller)
     let github = StatusReads()
