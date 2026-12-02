@@ -125,8 +125,6 @@ extension Instance {
     case locked = "a lock"
     case hiddenChange = "a change that skip-worktree hides"
 
-    var testDescription: String { rawValue }
-
     var texts: [String] {
       switch self {
       case .untrackedFile: ["uncommitted"]

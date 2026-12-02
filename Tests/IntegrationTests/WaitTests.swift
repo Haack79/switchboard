@@ -12,8 +12,6 @@ import Testing
     return s
   }
 
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   @Test func aFreeTextWaitIsAManualWait() throws {
     let sbd = try Instance()
     let s = try sbd.idleSession()

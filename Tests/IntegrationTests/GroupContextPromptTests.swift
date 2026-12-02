@@ -13,8 +13,6 @@ import Testing
   static let doc = "https://example.com/docs/cache-design"
   static let triagePrompt = "Ask with AskUserQuestion."
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// The text that tells a session how to read its group.
   static func readLine(_ g: GroupSummary) -> String { "Read them with: sb group show \(g.id)" }
 
@@ -23,14 +21,6 @@ import Testing
   {
     let flag = description.map { ["--description", $0] } ?? []
     return try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + flag, env: env))
-  }
-
-  /// A work session that launched in the group and whose first turn ended.
-  func member(_ sbd: Instance, _ group: GroupSummary, name: String = "alpha") throws -> SessionSummary {
-    let s = try sbd.client.call(
-      "new", ["path": .string(sbd.work), "name": .string(name), "prompt": "hello", "group": .string(group.id)],
-      as: SessionSummary.self)
-    return try sbd.waitFor(s.id, "the first reply of \(name)", timeout: 30) { $0.lastReply == "Done: hello" }
   }
 
   /// Every argument in the session's claude.sh, which holds its latest launch.
@@ -55,7 +45,7 @@ import Testing
   }
 
   /// The environment of a command that Claude runs inside a new session outside every group.
-  func claude(_ sbd: Instance) throws -> [String: String] { shared.inside(try sbd.new(name: "writer").id) }
+  func claude(_ sbd: Instance) throws -> [String: String] { inside(try sbd.new(name: "writer").id) }
 
   /// The number of `noun`, as the block counts it.
   static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }

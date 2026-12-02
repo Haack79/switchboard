@@ -21,16 +21,6 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     return s
   }
 
-  private func tick(_ sbd: Instance) throws {
-    for _ in 0..<3 { try sbd.advanceClock(1_000) }
-  }
-
-  private func lastEvent(_ sbd: Instance, _ id: String) throws -> Int64 { try sbd.events(id).last?.id ?? 0 }
-
-  private func kinds(_ sbd: Instance, _ id: String, after: Int64 = 0) throws -> [String] {
-    try sbd.events(id).filter { $0.id > after }.map(\.kind)
-  }
-
   /// Drops the link, keeps it down, and waits for the session's `link_down`.
   private func drop(_ sbd: Instance, _ s: Remote, after mark: Int64) throws {
     try sbd.dropLinkAndRefuse(refusal)

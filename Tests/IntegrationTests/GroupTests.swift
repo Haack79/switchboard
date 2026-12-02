@@ -3,16 +3,7 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct GroupTests {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
   func list(_ sbd: Instance) throws -> GroupList { try decode(GroupList.self, sbd.sb("group", "ls", "--json")) }
-
-  func add(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> GroupSummary {
-    try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
-  }
 
   func suggestions(_ sbd: Instance) throws -> [GroupSuggestion] {
     try decode([GroupSuggestion].self, sbd.sb("group", "suggest", "--json"))
@@ -48,11 +39,6 @@ import Testing
   /// A session in a new worktree of the repo on the branch.
   func branched(_ sbd: Instance, _ repo: String, _ branch: String) throws -> SessionSummary {
     try sbd.client.call("new", ["path": .string(repo), "branch": .string(branch)], as: SessionSummary.self)
-  }
-
-  /// The text of each message that reached the session.
-  func sent(_ sbd: Instance, _ id: String) throws -> [String] {
-    try sbd.events(id).filter { $0.kind == "sent" }.compactMap { $0.data["text"]?.string }
   }
 
   /// Runs sb on a pseudo-terminal that `script` opens, and types `answer`

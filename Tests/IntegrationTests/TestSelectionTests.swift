@@ -36,10 +36,6 @@ private func packageJSON() throws -> Data {
   return try JSONSerialization.data(withJSONObject: package, options: [.prettyPrinted, .sortedKeys])
 }
 
-private func suiteFile(_ type: String, _ tests: String...) -> String {
-  "import Testing\n\nstruct \(type) {\n" + tests.map { "  @Test func \($0)() {}\n" }.joined() + "}\n"
-}
-
 /// A suite whose one test builds a path from #filePath into `folder` under the
 /// source folder, which the selection treats as reading the source folder.
 private func sourceReaderFile(_ type: String, _ test: String, folder: String) -> String {

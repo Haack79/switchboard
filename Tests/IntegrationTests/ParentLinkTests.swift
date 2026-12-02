@@ -152,11 +152,11 @@ import Testing
       try sbd.waitFor(child.id, "\(child.name)'s reply") { $0.lastReply == "Done: one" && $0.state == .needsYou }
     }
     try sbd.sb("parent", kid.id, "--clear")
-    let before = digest.contexts(sbd, m).count
+    let before = contexts(sbd, m).count
 
     try digest.prompt(sbd, m, "what changed")
 
-    let given = digest.contexts(sbd, m).dropFirst(before).joined(separator: "\n")
+    let given = contexts(sbd, m).dropFirst(before).joined(separator: "\n")
     #expect(given.contains("kept (\(kept.id))"), "the digest left out the linked child: \(given)")
     #expect(!given.contains(kid.id), "\(given)")
   }

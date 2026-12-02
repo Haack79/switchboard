@@ -3,43 +3,10 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct ChatTests {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  func addGroup(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> GroupSummary {
-    try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
-  }
-
-  /// Opens the group's chat, and creates it the first time.
-  func chat(_ sbd: Instance, _ group: String) throws -> SessionSummary {
-    try decode(SessionSummary.self, sbd.sb("chat", group, "--json"))
-  }
-
-  /// Sends a turn to the group's chat, as a script does. It returns the whole JSON reply.
-  func send(_ sbd: Instance, _ group: String, _ text: String) throws -> JSON {
-    try decode(JSON.self, sbd.sb("chat", group, "--send", text, "--json"))
-  }
-
-  /// The group's chat after its turn for `text` ended.
-  @discardableResult
-  func replied(_ sbd: Instance, _ group: String, _ text: String) throws -> SessionSummary {
-    let id = try #require(try send(sbd, group, text)["id"]?.string)
-    return try sbd.waitFor(id, "the reply to \(text)") { $0.lastReply == "Done: \(text)" }
-  }
-
-  func chatFolder(_ sbd: Instance, _ group: GroupSummary) -> String { "\(sbd.home.path)/chats/\(group.id)" }
-
-  func ls(_ sbd: Instance) throws -> [SessionSummary] { try decode([SessionSummary].self, sbd.sb("ls", "--json")) }
-
-  func triaged(_ sbd: Instance) throws -> [String] {
-    try sbd.client.call("triage", as: [SessionSummary].self).map(\.id)
-  }
-
   /// The switchboard server in the --mcp-config of each launch of the session's claude, oldest first.
   func launchConfigs(_ sbd: Instance, _ s: SessionSummary) -> [JSON?] {
     sbd.stubArgs().filter { $0.contains(s.claudeSessionId) }.map(MCPToolServerTests.switchboardConfig(in:))
   }
-
-  func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
 
   // MARK: The task's definition of done
 

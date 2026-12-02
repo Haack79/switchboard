@@ -300,8 +300,6 @@ private enum RunPath: String, CaseIterable, Sendable, CustomTestStringConvertibl
   case plain, shards
 
   var arguments: [String] { self == .plain ? ["--filter", "X"] : ["--shards", "2"] }
-
-  var testDescription: String { rawValue }
 }
 
 /// The helpers' own tests cover how they read the variables. These cases
@@ -327,8 +325,6 @@ private enum ShardEnd: String, CaseIterable, Sendable, CustomTestStringConvertib
   case helperKilled
   /// The fake swift exits 1.
   case failed
-
-  var testDescription: String { rawValue }
 }
 
 private struct WarningCase: Sendable, CustomTestStringConvertible {
@@ -359,8 +355,6 @@ private enum ShardFailure: String, CaseIterable, Sendable, CustomTestStringConve
   func arrange(_ rig: ShardRig) {
     if self != .count { rig.fail("AlphaTests") }
   }
-
-  var testDescription: String { rawValue }
 }
 
 /// bin/test --shards runs each shard as its own client of the build queue.

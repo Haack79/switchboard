@@ -24,19 +24,12 @@ import Testing
   /// `$SB_HOME/hold-removal-forget` exists, as with the other `hold-removal-*` gates.
   static let forgetGate = "hold-removal-forget"
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  func inside(_ id: String) -> [String: String] { handoff.inside(id) }
-
   func conversation(_ sbd: Instance, _ name: String = OperatorHandoffTests.conversationName) throws -> SessionSummary {
     try handoff.conversation(sbd, name)
   }
 
   /// The ids that `sb manager ls` lists.
-  func listed(_ sbd: Instance) throws -> [String] { try conversationHelpers.conversations(sbd).map(\.id) }
-
-  /// The strings of a JSON list.
-  func strings(_ value: JSON?) -> [String] { value?.array?.compactMap(\.string) ?? [] }
+  func listed(_ sbd: Instance) throws -> [String] { try conversations(sbd).map(\.id) }
 
   func dropFlags(_ ids: [String]) -> [String] { ids.flatMap { ["--drop", $0] } }
 
@@ -509,8 +502,6 @@ import Testing
     /// `hold` keeps the stub after SessionStart and before the prompt's UserPromptSubmit, until `report` exists.
     case afterSessionStart
 
-    var testDescription: String { rawValue }
-
     var gate: String {
       switch self {
       case .beforeSessionStart: "hold-start"
@@ -893,7 +884,7 @@ import Testing
     let c = try conversation(sbd)
     try #require(c.account == sbd.account("A"))
     try sbd.sb("account", "use", "B", "--new-only")
-    try #require(try conversationHelpers.newConversation(sbd, name: "Control").account == sbd.account("B"))
+    try #require(try newConversation(sbd, name: "Control").account == sbd.account("B"))
 
     let fresh = try started(try end(sbd, c, ["--new"]))
 

@@ -11,8 +11,6 @@ enum EarlyExit: String, CaseIterable, Sendable, CustomTestStringConvertible {
   /// The stub shows the workspace trust dialog while `ask-trust` exists, and Escape there ends it with no hook.
   case exitAtTrustDialog
 
-  var testDescription: String { rawValue }
-
   var gate: String {
     switch self {
     case .killed: "hold-start"
@@ -31,8 +29,6 @@ enum WaitingMessage: String, CaseIterable, Sendable, CustomTestStringConvertible
   case launchPromptInFlight
   /// A send queued for a claude that waits before SessionStart, after sbd recorded `running` for it.
   case queuedBeforeSessionStart
-
-  var testDescription: String { rawValue }
 }
 
 /// A message queued for a claude that then stopped before it took the message. The queue waits for claude's next
@@ -41,13 +37,6 @@ enum WaitingMessage: String, CaseIterable, Sendable, CustomTestStringConvertible
 /// refuses the move.
 @Suite(.blocking(timeLimit: .seconds(180))) struct StoppedQueueTests {
   static let queuedText = "the stranded note"
-
-  /// A sbd with accounts A and B and A active, so new sessions run under A and a move to B copies the transcript.
-  func instance() throws -> Instance {
-    let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset)
-    try sbd.sb("account", "use", "A")
-    return sbd
-  }
 
   func delivery(_ printed: String) throws -> String? {
     try #require(JSON.parse(printed))["delivery"]?.string

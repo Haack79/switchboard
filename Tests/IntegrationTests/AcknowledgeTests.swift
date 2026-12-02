@@ -23,14 +23,6 @@ extension Instance {
 @Suite(.blocking(timeLimit: .seconds(120))) struct AcknowledgeTests {
   static let readTheReply = "read its last reply and decide what's next"
 
-  /// A session whose first turn ended with an informational reply, so it needs you.
-  func needsYouSession(_ sbd: Instance, name: String = "t") throws -> SessionSummary {
-    let s = try sbd.new(prompt: "hello", name: name)
-    return try sbd.waitFor(s.id, "the summary of the first reply") {
-      $0.state == .needsYou && $0.triage?.source == .summary
-    }
-  }
-
   // Acknowledging
 
   @Test func acknowledgedSessionIsWaitingWithTheSameReason() throws {

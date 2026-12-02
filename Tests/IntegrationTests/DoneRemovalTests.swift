@@ -138,10 +138,6 @@ private func sorted(_ plan: RemovalPlan) -> RemovalPlan {
 /// A field that the preview sends as null, or leaves out as Swift's encoder does for nil.
 private func isNull(_ value: JSON?) -> Bool { value == nil || value == .null }
 
-private func parse(_ r: CommandResult) throws -> JSON {
-  try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
-}
-
 @Suite(.blocking(timeLimit: .seconds(120))) struct DoneRemovalTests {
   // MARK: Removal
 

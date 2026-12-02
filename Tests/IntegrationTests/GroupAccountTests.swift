@@ -11,11 +11,6 @@ import Testing
   let signedOut = SignedOutAccountTests()
   let liveCap = LiveCapTests()
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
   /// A sbd with accounts A and B and A active.
   func instance(_ extra: [String: JSON] = [:]) throws -> Instance {
     let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset, config: extra)
@@ -66,11 +61,6 @@ import Testing
   func sendAndWait(_ sbd: Instance, _ s: SessionSummary, _ text: String = "again") throws {
     try sbd.sb("send", s.id, text)
     try sbd.waitFor(s.id, "the reply to \(text)") { $0.lastReply == "Done: \(text)" }
-  }
-
-  /// The last run of the stub claude for this session.
-  func lastLaunch(_ sbd: Instance, _ s: SessionSummary) -> Instance.StubCall? {
-    sbd.stubCalls().last { $0.args.contains(s.claudeSessionId) }
   }
 
   func events(_ sbd: Instance, _ s: SessionSummary, _ kind: String) throws -> [Event] {
@@ -321,7 +311,7 @@ import Testing
     _ = try addGroup(sbd)
     try setAccount(sbd, "Flags", "B")
 
-    let chat = try ChatTests().chat(sbd, "Flags")
+    let chat = try chat(sbd, "Flags")
 
     #expect(chat.account == sbd.account("B"))
     try sbd.waitFor(chat.id, "the chat's claude") { $0.live }

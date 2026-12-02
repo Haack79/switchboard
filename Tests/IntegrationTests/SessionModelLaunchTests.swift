@@ -14,7 +14,7 @@ import Testing
 
   /// A new group and its chat, once the chat's claude runs.
   func liveChat(_ sbd: Instance) throws -> (group: GroupSummary, chat: SessionSummary) {
-    let group = try chats.addGroup(sbd, "Flags")
+    let group = try addGroup(sbd, "Flags")
     return (group, try GroupDescriptionTests().liveChat(sbd, group.id))
   }
 
@@ -25,7 +25,7 @@ import Testing
   ) throws -> SessionSummary {
     let s = try SpawnTests().spawnCLI(
       sbd, ["--repo", repo, "--branch", branch, "--name", branch, "--prompt", "hello"] + extra,
-      env: parent.map(conversations.inside) ?? [:])
+      env: parent.map(inside) ?? [:])
     try sbd.waitFor(s.id, "\(branch)'s claude") { $0.live }
     return s
   }
@@ -72,7 +72,7 @@ import Testing
 
     let fromCLI = try spawned(sbd, inside: m.id, repo: repo, branch: "cli")
     let fromTool = try spawned(
-      sbd, through: try MCPClient(sbd, env: conversations.inside(m.id)), repo: repo, branch: "tool")
+      sbd, through: try MCPClient(sbd, env: inside(m.id)), repo: repo, branch: "tool")
 
     for kid in [fromCLI, fromTool] {
       #expect(kid.parent == m.id, "\(kid.name)")
@@ -88,7 +88,7 @@ import Testing
 
     let fromCLI = try spawned(sbd, inside: chat.id, repo: repo, branch: "cli")
     let fromTool = try spawned(
-      sbd, through: try MCPClient(sbd, group: group.id, env: conversations.inside(chat.id)), repo: repo,
+      sbd, through: try MCPClient(sbd, group: group.id, env: inside(chat.id)), repo: repo,
       branch: "tool")
 
     #expect(fromCLI.parent == chat.id)
@@ -109,11 +109,11 @@ import Testing
     let fromTerminal = try spawned(sbd, repo: repo, branch: "terminal", "--model", "sonnet")
     let fromManager = try spawned(sbd, inside: m.id, repo: repo, branch: "manager", "--model", "sonnet")
     let fromTool = try spawned(
-      sbd, through: try MCPClient(sbd, env: conversations.inside(m.id)), repo: repo, branch: "tool", model: "sonnet")
-    let added = try chats.decode(
+      sbd, through: try MCPClient(sbd, env: inside(m.id)), repo: repo, branch: "tool", model: "sonnet")
+    let added = try decode(
       SessionSummary.self,
       sbd.sb("followup", "add", "--json", "--repo", "acme/widgets", "--model", "sonnet", "Fix the cache."))
-    let followup = try chats.decode(
+    let followup = try decode(
       SessionSummary.self, sbd.sb("followup", "start", "--json", "--path", repo, added.id))
     try sbd.waitFor(followup.id, "the follow-up's claude") { $0.live }
 
@@ -127,15 +127,15 @@ import Testing
   /// `ManagerModelTests` covers Manager conversations and the operator.
   @Test func aGroupChatRunsTheManagerModelAndFollowsAChange() throws {
     let sbd = try Instance(config: ["model": "opus", "manager": ["model": "haiku"]])
-    let (group, chat) = try liveChat(sbd)
-    #expect(try models.launchModel(sbd, chat.id) == "haiku")
+    let (group, groupChat) = try liveChat(sbd)
+    #expect(try models.launchModel(sbd, groupChat.id) == "haiku")
     // A chat resumes only once its claude has saved a transcript, which the first turn writes.
-    try chats.replied(sbd, group.id, "hello")
+    try replied(sbd, group.id, "hello")
 
     try sbd.sb("manager", "model", "sonnet")
-    try OperatorTests().resume(sbd, chat) { _ = try chats.chat(sbd, group.id) }
+    try OperatorTests().resume(sbd, groupChat) { _ = try chat(sbd, group.id) }
 
-    #expect(try models.launchModel(sbd, chat.id) == "sonnet")
+    #expect(try models.launchModel(sbd, groupChat.id) == "sonnet")
   }
 
   // MARK: Resume

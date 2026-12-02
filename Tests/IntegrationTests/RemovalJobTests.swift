@@ -32,16 +32,6 @@ private func comebackEvents(_ sbd: Instance, _ id: String) throws -> Int {
   try sbd.events(id).filter { ["started", "resumed", "UserPromptSubmit"].contains($0.kind) }.count
 }
 
-private func paneExists(_ t: Terminals, _ target: String) throws -> Bool {
-  try runCommand(t.tmux, ["-S", t.socket, "has-session", "-t", "=\(target)"]).status == 0
-}
-
-/// Whether the process has exec'd sleep.
-private func runsSleep(_ pid: pid_t) -> Bool {
-  guard let r = try? runCommand("/bin/ps", ["-o", "comm=", "-p", String(pid)]) else { return false }
-  return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("sleep")
-}
-
 /// A `sleep 100` that works in the folder, outside every pane. While it runs, a removal's pane stop waits up to
 /// 5 s for it to exit and then fails. Fixtures/reap can't find it, so a test calls `end` in a `defer`.
 private final class FolderHold {

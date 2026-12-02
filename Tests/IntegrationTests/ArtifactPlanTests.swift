@@ -10,8 +10,6 @@ private let start = "<!-- sb:status -->"
 private let end = "<!-- /sb:status -->"
 private let header = "| Session | State | Wait | PR |"
 
-private func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
-
 private let breakerRow = "| 1 | Breaker counts | In review ([posthog#122953](\(url(posthog, 122953)))) |"
 private let docsRow = "| 2 | Docs | Not started |"
 

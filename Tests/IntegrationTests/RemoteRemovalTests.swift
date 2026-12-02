@@ -34,8 +34,6 @@ enum WorktreeFault: String, CaseIterable, Sendable, CustomTestStringConvertible 
   case locked = "a lock"
   case notAWorktree = "a folder that is no longer a worktree of the repo"
 
-  var testDescription: String { rawValue }
-
   /// A text of the refusal on this Mac.
   var refusal: String {
     switch self {

@@ -877,7 +877,6 @@ extension FollowThroughTests {
 extension FollowThroughTests {
   enum Pending: String, CaseIterable, CustomTestStringConvertible {
     case held, awaitingJudgment
-    var testDescription: String { rawValue }
   }
 
   /// An unmet outcome still resolves a wait whose action is held or awaits judgment, so the wait never stays on

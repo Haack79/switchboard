@@ -165,10 +165,6 @@ extension Instance {
     try #require(github.pr(Self.number)["headRefOid"]?.string)
   }
 
-  func session(_ sbd: Instance) throws -> SessionSummary {
-    try sbd.session(in: DepotTests.posthog, branch: DepotTests.branch)
-  }
-
   /// Checks that `sb get --json` shows the PR and no `pr.codeOwners`.
   func expectNoField(_ sbd: Instance, _ s: SessionSummary, sourceLocation: SourceLocation = #_sourceLocation) throws {
     #expect(try sbd.get(s.id).pr?.number == Self.number, sourceLocation: sourceLocation)

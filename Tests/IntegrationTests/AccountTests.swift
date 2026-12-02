@@ -3,8 +3,6 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct AccountTests {
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   func accounts(_ sbd: Instance) throws -> [AccountInfo] {
     try JSONCoding.decode([AccountInfo].self, from: try sbd.sb("account", "--json"))
   }

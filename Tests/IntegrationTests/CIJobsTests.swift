@@ -77,10 +77,6 @@ private func packageJSON(_ targets: [[String: Any]]) throws -> Data {
   return try JSONSerialization.data(withJSONObject: package, options: [.prettyPrinted, .sortedKeys])
 }
 
-private func suiteFile(_ type: String, _ tests: String...) -> String {
-  "import Testing\n\nstruct \(type) {\n" + tests.map { "  @Test func \($0)() {}\n" }.joined() + "}\n"
-}
-
 /// The repo files that every test starts with. No file names another file's path. bin/test-gui builds the products
 /// without the tests. bin/lib/swift-testing.sh defines build_tests, which bin/test-gui does not call.
 private let baselineFiles: [String: String] = [

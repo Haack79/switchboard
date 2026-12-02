@@ -32,12 +32,6 @@ private let refusal = "ssh: connect to host mini.local port 22: Operation timed 
     for _ in 0..<3 { try sbd.advanceClock(11_000) }
   }
 
-  private func kinds(_ sbd: Instance, _ id: String, after: Int64 = 0) throws -> [String] {
-    try sbd.events(id).filter { $0.id > after }.map(\.kind)
-  }
-
-  private func lastEvent(_ sbd: Instance, _ id: String) throws -> Int64 { try sbd.events(id).last?.id ?? 0 }
-
   private func macCalls(_ sbd: Instance, for s: Running) throws -> [Instance.MachineCall] {
     try sbd.macCalls(id: s.id, cwd: s.cwd, claudeSessionId: s.claudeSessionId, pid: s.pid)
   }

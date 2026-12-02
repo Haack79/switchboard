@@ -130,11 +130,6 @@ private let notLoggedIn = "\u{1B}[1m\u{1B}[31m✖ User not logged in: please run
     try sbd.session(in: Self.posthog, branch: Self.posthogBranch)
   }
 
-  func resumed(_ sbd: Instance, _ s: SessionSummary, with message: String) throws {
-    try sbd.waitFor(s.id, "the resumed turn") { $0.lastReply == "Done: Switchboard: \(message)" }
-    #expect(try sbd.get(s.id).waits.isEmpty)
-  }
-
   @Test func aQueuedPRTakesItsStateFromTrunkRunInTheSessionsFolder() throws {
     let github = try FakeGitHub()
     let sbd = try Instance.withTrunk(github)

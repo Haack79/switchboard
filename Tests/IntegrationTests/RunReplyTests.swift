@@ -73,7 +73,7 @@ import Testing
 
   /// A conversation with a loop whose one run was pasted and answered. It returns the run's `sent` id.
   func conversationWithOneRun(_ sbd: Instance, _ prompt: String) throws -> (SessionSummary, Schedule, Int64) {
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let made = try fire.schedule(sbd, c.id, prompt)
     try sbd.advanceClock(ScheduleFireTests.pastDue)
     try sbd.waitFor(c.id, "the reply to the run", timeout: 30) { $0.lastReply == "Done: \(prompt)" }
@@ -111,7 +111,7 @@ import Testing
   /// the launch. `sb stop` keeps the clock short of the schedule's next run.
   @Test func aResumedRunsSentEventHoldsTheMarkAndChatLogMarksTheRun() throws {
     let sbd = try Instance()
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try sbd.sb("stop", c.id)
     try sbd.waitFor(c.id, "the stop") { $0.claudePid == nil && !$0.live }
     let sizeBefore = try transcriptBytes(sbd, c.claudeSessionId)
@@ -135,7 +135,7 @@ import Testing
   /// run's launch ends the earlier run's mark, so each run marks its own copy.
   @Test func eachOfTwoResumedRunsMarksItsOwnCopyOfThePrompt() throws {
     let sbd = try Instance()
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let made = try fire.schedule(sbd, c.id, "tick slow")
     for count in 1...2 {
       try sbd.sb("stop", c.id)
@@ -160,7 +160,7 @@ import Testing
   /// A user's message that relaunches the chat with the same text ends the run's mark, so the run keeps its link.
   @Test func aSendThatRelaunchesTheChatWithTheSamePromptEndsTheRunsMark() throws {
     let sbd = try Instance()
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try sbd.sb("stop", c.id)
     try sbd.waitFor(c.id, "the stop") { $0.claudePid == nil && !$0.live }
     let made = try fire.schedule(sbd, c.id, "tick again")
@@ -223,7 +223,7 @@ import Testing
   /// and Stop counts, because the reply text is the same for both runs.
   @Test func eachOfTwoRunsOfOneLoopMarksItsOwnCopyOfThePrompt() throws {
     let sbd = try Instance()
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let made = try fire.schedule(sbd, c.id, "tick twice")
     let history = ScheduleHistoryTests()
 
@@ -247,7 +247,7 @@ import Testing
     let sbd = try Instance()
     let stopped = StoppedQueueTests()
     let prompt = "tick twin"
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try sbd.sb("stop", c.id)
     try sbd.waitFor(c.id, "the stop") { $0.claudePid == nil }
     let launchMark = try sbd.lastEventId(c.id)
@@ -281,7 +281,7 @@ import Testing
   @Test func aRunThatComesDueWhileTheLastRunsPromptIsHeldMarksItsOwnCopy() throws {
     let sbd = try Instance()
     let prompt = "tick held"
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     let made = try fire.schedule(sbd, c.id, prompt)
     sbd.hold("hold")
     try sbd.advanceClock(ScheduleFireTests.pastDue)
@@ -338,8 +338,8 @@ import Testing
     try sbd.type(c.id, "clear \(next)")
     let cleared = try sbd.waitFor(c.id, "the new conversation") { $0.claudeSessionId == next }
     try sbd.waitFor("the new conversation's transcript") { sbd.transcriptContains(cleared, "/clear") }
-    try chats.turn(sbd, c.id, "note " + String(repeating: "x", count: from + 64))
-    try chats.turn(sbd, c.id, "tick before clear")
+    try turn(sbd, c.id, "note " + String(repeating: "x", count: from + 64))
+    try turn(sbd, c.id, "tick before clear")
 
     let plain = try chatLog(sbd, c.id)
     let anchored = try chatLog(sbd, c.id, sent: sent)
@@ -351,8 +351,8 @@ import Testing
   @Test func aRunOlderThanTheLimitIsReachedAndMarked() throws {
     let sbd = try Instance()
     let (c, _, sent) = try conversationWithOneRun(sbd, "tick old")
-    try chats.turn(sbd, c.id, "after one")
-    try chats.turn(sbd, c.id, "after two")
+    try turn(sbd, c.id, "after one")
+    try turn(sbd, c.id, "after two")
 
     let anchored = try chatLog(sbd, c.id, sent: sent, limit: 2)
     let plain = try chatLog(sbd, c.id, limit: 2)
@@ -371,8 +371,6 @@ import Testing
     case aPastingEventOfTheSession
     case aScheduleRanEventOfTheSession
     case anIdPastTheLastEvent
-
-    var testDescription: String { rawValue }
   }
 
   /// An event id of the shape. `other` is the `sent` id of the other session's run.
@@ -390,8 +388,8 @@ import Testing
   @Test(arguments: ForeignSent.allCases)
   func aSentThatIsNotASentEventOfTheSessionReturnsThePlainLog(_ foreign: ForeignSent) throws {
     let sbd = try Instance()
-    let a = try chats.idleConversation(sbd, name: "a")
-    let b = try chats.idleConversation(sbd, name: "b")
+    let a = try idleConversation(sbd, name: "a")
+    let b = try idleConversation(sbd, name: "b")
     let fromA = try fire.schedule(sbd, a.id, "tick shared")
     let fromB = try fire.schedule(sbd, b.id, "tick shared")
     try sbd.advanceClock(ScheduleFireTests.pastDue)
@@ -439,7 +437,7 @@ import Testing
   @Test(arguments: [JSON.string("abc"), .string("12"), .number(1.5), .bool(true)])
   func aSentThatIsNotAWholeNumberFails(_ value: JSON) throws {
     let sbd = try Instance()
-    let c = try chats.idleConversation(sbd)
+    let c = try idleConversation(sbd)
 
     let error = failure(sbd, "chat-log", ["session": .string(c.id), "sent": value])
 

@@ -370,13 +370,13 @@ enum InsideClaudeCode: String, CaseIterable, CustomStringConvertible {
     try sbd.setSummary(kid.id, threeDecisionCard)
     try sbd.waitFor(kid.id, "the kid's card") { $0.triage?.source == .session && $0.triage?.decisions.count == 3 }
     try digest.prompt(sbd, p, "first")
-    #expect(digest.contexts(sbd, p).contains { $0.contains(kid.id) }, "the parent never heard the kid need you")
-    let heard = digest.contexts(sbd, p).count
+    #expect(contexts(sbd, p).contains { $0.contains(kid.id) }, "the parent never heard the kid need you")
+    let heard = contexts(sbd, p).count
 
     _ = try sbd.ask(kid.id)
     try digest.prompt(sbd, p, "after the question")
 
-    let told = Array(digest.contexts(sbd, p).dropFirst(heard))
+    let told = Array(contexts(sbd, p).dropFirst(heard))
     #expect(!told.contains { $0.contains(kid.id) }, "\(told)")
     #expect(try sbd.sbdMessages(p.id).isEmpty)
   }

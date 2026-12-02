@@ -21,10 +21,6 @@ extension Instance {
   static let minuteMs: Int64 = 60_000
   static let reasonKeys = ["state", "reason", "snoozedUntil", "snoozeNote"]
 
-  func needsYouSession(_ sbd: Instance, name: String = "t") throws -> SessionSummary {
-    try AcknowledgeTests().needsYouSession(sbd, name: name)
-  }
-
   /// Runs `sb snooze` with `args` and returns sbd's clock before and after it.
   @discardableResult
   func snooze(_ sbd: Instance, _ args: String...) throws -> ClosedRange<Int64> {

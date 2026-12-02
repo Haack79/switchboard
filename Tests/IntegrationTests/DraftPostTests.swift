@@ -77,11 +77,6 @@ private func inBackground(_ body: @escaping () throws -> CommandResult) -> () ->
   }
 }
 
-/// The additionalContext of each hook answer that the session's claude got, oldest first.
-private func contexts(_ sbd: Instance, _ s: SessionSummary) -> [String] {
-  sbd.hookOutputs(s.claudeSessionId).compactMap { $0["hookSpecificOutput"]?["additionalContext"]?.string }
-}
-
 /// A command that sends `request` to sbd's socket with perl and prints the
 /// answer line. It skips sb, so sb's own CLAUDECODE check can't refuse it.
 private func socketClient(_ request: JSON) -> String {
@@ -435,7 +430,6 @@ extension Instance {
 
   enum Definite: String, CaseIterable, CustomTestStringConvertible {
     case unauthorized, forbidden, notFound, unprocessable, notLoggedIn
-    var testDescription: String { rawValue }
 
     var stderr: String {
       switch self {
@@ -486,7 +480,6 @@ extension Instance {
 
   enum Unclear: String, CaseIterable, CustomTestStringConvertible {
     case badGateway, serverError, connectionReset, garbage
-    var testDescription: String { rawValue }
 
     func route(_ sbd: Instance) throws {
       switch self {
@@ -782,7 +775,6 @@ extension Instance {
 
   enum NotPostable: String, CaseIterable, CustomTestStringConvertible {
     case noTarget, copyOnly, unresolved, checking
-    var testDescription: String { rawValue }
   }
 
   @Test(arguments: NotPostable.allCases)
