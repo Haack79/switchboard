@@ -6,8 +6,12 @@ import SwitchboardCore
 func audit(_ a: Args) {
   let fresh = a.switches.contains("--fresh")
   if fresh {
-    let polled = call("poll", ["all": true], timeout: 300)
-    if let error = polled["error"]?.string { warn("sb poll --all failed, so the PR reads may be old: \(error)") }
+    let polled = try? client.call("poll", ["all": true], timeout: 300)
+    if let polled {
+      if let error = polled["error"]?.string { warn("sb poll --all failed, so the PR reads may be old: \(error)") }
+    } else {
+      warn("sb poll --all got no answer, so the PR reads may be old")
+    }
   }
   let sessions = decode(call("ls"), as: [SessionSummary].self)
   let found = sessions.compactMap { s -> (SessionSummary, [InboxAudit.Finding])? in

@@ -500,7 +500,9 @@ struct CardDetails: View {
               CaptionedSection(caption: "Pull request") {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                   if let url = pr.link { Link("\(pr.line): \(pr.title)", destination: url) } else { Text(pr.line) }
-                  if let late = pr.lateReadText() { Text(late).foregroundStyle(.secondary) }
+                  TimelineView(.everyMinute) { _ in
+                    if let late = pr.lateReadText() { Text(late).foregroundStyle(.secondary) }
+                  }
                 }
               }
             }

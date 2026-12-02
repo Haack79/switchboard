@@ -582,6 +582,11 @@ public enum Triage {
     if verdict.savedAtAsk, let ask = facts.heldAsk {
       item = ask.item
       item.ref = ask.ref
+      let at = item.callouts.firstIndex { $0.title.hasPrefix(prChangedPrefix) }
+      if let at { item.callouts.remove(at: at) }
+      if let pr = facts.pr, let callout = prChangedCallout(item, pr: PRSummary(pr)) {
+        item.callouts.insert(callout, at: at ?? 0)
+      }
     } else if let card = facts.cards.first {
       item = cardItem(card)
     } else if let own = facts.sessionSummary?.value, let ref = sessionSummaryRef(facts) {
@@ -600,6 +605,7 @@ public enum Triage {
 
   /// Puts the callout that says that the PR changed ahead of the item's own callouts. A rule's callouts go ahead of it.
   private static func addPRChange(to item: inout TriageItem, pr: PullRequest?) {
+    // `PRSummary.init` copies the whole PR. `Service.summary` builds every item each second.
     guard item.seen != nil, let pr, let callout = prChangedCallout(item, pr: PRSummary(pr)) else { return }
     item.callouts.insert(callout, at: 0)
   }

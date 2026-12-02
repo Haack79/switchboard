@@ -1035,7 +1035,11 @@ final class BoardModel: ObservableObject {
   /// The sessions that needed the user in the last refresh and don't in `seen`. `seen` holds this refresh's sessions
   /// by id. Each of the sessions may have a notification that says it needs the user.
   func sessionsThatLeft(_ seen: [String: SessionSummary]) -> Set<String> {
-    Set(lastSeen.values.filter { Triage.needsYou($0) && !(seen[$0.id].map(Triage.needsYou) ?? false) }.map(\.id))
+    Set(
+      lastSeen.values.filter { last in
+        let stillNeedsYou = seen[last.id].map(Triage.needsYou) ?? false
+        return Triage.needsYou(last) && !stillNeedsYou
+      }.map(\.id))
   }
 
   /// The session's Inbox line, with names in place of ids. The menu bar and the notification both show it.

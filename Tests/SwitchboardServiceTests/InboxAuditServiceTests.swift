@@ -48,7 +48,7 @@ private func waitingOnAQuestion(_ answered: Bool = false) -> SessionSummary {
       #expect(response.ok, "\(response.error ?? "")")
       let seen = service.queue.sync { service.entries["s1"]?.facts.sessionSummary?.value.seen }
       #expect(seen?.pr == PRSummary(pr).line)
-      #expect(seen?.state != nil)
+      #expect(seen?.state == service.queue.sync { service.summary("s1").state })
     }
   }
 }

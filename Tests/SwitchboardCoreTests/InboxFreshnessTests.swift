@@ -103,7 +103,7 @@ private func carded(_ before: PullRequest?, card: TriageSummary = sessionCard, t
     let built = try #require(item(f, now: 200))
     try #require(built.source == .session)
 
-    #expect(prChangedCallouts(built).map(\.title) == [prChangedWording + line(failedPR)])
+    #expect(built.callouts.first?.title == prChangedWording + line(failedPR))
   }
 
   @Test func aSessionsCardWhosePRDidNotChangeHasNoCallout() throws {
