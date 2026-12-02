@@ -517,43 +517,33 @@ private let multiLineReply = "Done.\n\nShip it?"
     DecisionCard.SummaryReply(presentation: presentation, text: text)
   }
 
-  @Test(arguments: [DecisionCard.SummaryLayout.firstLine, .columns, .stack])
-  func aSummaryWithoutTheReplyShowsNone(_ layout: DecisionCard.SummaryLayout) {
-    #expect(DecisionCard.shownReply(summary(.none), layout: layout) == nil)
+  @Test func aSummaryWithoutTheReplyShowsNone() {
+    #expect(DecisionCard.shownReply(summary(.none)) == nil)
   }
 
   /// The disclosure offers the whole reply whether it is open or closed. The decision never reads its state.
-  @Test(arguments: [ReplyPresentation.collapsed, .expanded], [DecisionCard.SummaryLayout.firstLine, .columns, .stack])
-  func aReplyInTheDisclosureOrLatestReplyIsShown(
-    _ presentation: ReplyPresentation, _ layout: DecisionCard.SummaryLayout
-  ) {
-    #expect(DecisionCard.shownReply(summary(presentation), layout: layout) == replyText)
+  @Test(arguments: [ReplyPresentation.collapsed, .expanded, .replacesSummary])
+  func aReplyOnTheCardIsShown(_ presentation: ReplyPresentation) {
+    #expect(DecisionCard.shownReply(summary(presentation)) == replyText)
   }
 
-  @Test(arguments: [DecisionCard.SummaryLayout.columns, .stack])
-  func aReplyThatReplacesTheSummaryIsShown(_ layout: DecisionCard.SummaryLayout) {
-    #expect(DecisionCard.shownReply(summary(.replacesSummary), layout: layout) == replyText)
-  }
-
-  /// A first-line layout shows only the reply's first line. The rest of it shows only in Details.
-  @Test func aReplyThatReplacesTheSummaryInAFirstLineLayoutIsNotShown() {
-    #expect(DecisionCard.shownReply(summary(.replacesSummary), layout: .firstLine) == nil)
-  }
-
-  /// The reply text shows on the card at least once: whole in the Summary, or as the transcript's final step.
-  @Test(arguments: [ReplyPresentation.replacesSummary, .expanded, .collapsed, .none], [true, false])
-  func theReplyShowsOnTheCardAtLeastOnce(_ presentation: ReplyPresentation, _ listOpen: Bool) {
-    let reply = summary(presentation, multiLineReply)
+  /// The reply text shows on the card at least once: in the Summary, or as the transcript's final step.
+  @Test(arguments: [TriageSource.summary, .fallback, .session, .card], [true, false])
+  func theReplyShowsOnTheCardAtLeastOnce(_ source: TriageSource, _ listOpen: Bool) {
+    var session = workSession()
+    session.lastReply = multiLineReply
+    let reply = DecisionCard.summaryReply(
+      item: item(source), session: session, reply: multiLineReply, listOpen: listOpen)
     let final = TranscriptStep(kind: .text, text: multiLineReply)
-    let layout = DecisionCard.summaryLayout(
-      summary: DecisionCard.summaryText(item(), reply: reply), callouts: [], listOpen: listOpen)
 
-    let kept = CardDetails.shownSteps([toolStep, final], shownReply: DecisionCard.shownReply(reply, layout: layout))
+    let kept = CardDetails.shownSteps([toolStep, final], shownReply: DecisionCard.shownReply(reply))
 
     let summaryShowsAll: Bool =
-      switch presentation {
+      switch reply.presentation {
       case .expanded, .collapsed: true
-      case .replacesSummary: layout != .firstLine
+      case .replacesSummary:
+        DecisionCard.summaryLayout(
+          summary: DecisionCard.summaryText(item(source), reply: reply), callouts: [], listOpen: listOpen) != .firstLine
       case .none: false
       }
     #expect(kept.last == final || summaryShowsAll)
@@ -564,13 +554,13 @@ private let multiLineReply = "Done.\n\nShip it?"
   func aSummaryReplyReadFromTheHookDropsTheTranscriptsEqualStep(_ presentation: ReplyPresentation) {
     let kept = CardDetails.shownSteps(
       [toolStep, replyStep],
-      shownReply: DecisionCard.shownReply(summary(presentation, replyText + "  "), layout: .stack))
+      shownReply: DecisionCard.shownReply(summary(presentation, replyText + "  ")))
 
     #expect(kept == [toolStep])
   }
 
-  private func item() -> TriageItem {
-    TriageItem(title: "t", kind: .info, summary: "What the model said", source: .summary)
+  private func item(_ source: TriageSource = .summary) -> TriageItem {
+    TriageItem(title: "t", kind: .info, summary: "What the model said", source: source)
   }
 }
 

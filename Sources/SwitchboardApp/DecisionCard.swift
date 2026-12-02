@@ -22,13 +22,12 @@ struct DecisionCard: View {
     let held = Self.heldDrafts(item, listOpen: list != nil)
     let reply = Self.summaryReply(
       item: item, session: session, reply: model.reply(for: session), listOpen: list != nil)
-    let text = Self.summaryText(item, reply: reply)
-    let layout = Self.summaryLayout(summary: text, callouts: item.callouts, listOpen: list != nil)
     VStack(alignment: .leading, spacing: Self.rowSpacing) {
       header
       VStack(alignment: .leading, spacing: 8) {
         SectionTitle(text: "Summary")
-        switch layout {
+        let text = Self.summaryText(item, reply: reply)
+        switch Self.summaryLayout(summary: text, callouts: item.callouts, listOpen: list != nil) {
         case .firstLine:
           if let line = text.split(separator: "\n").first { MarkdownView(text: String(line)) }
         case .columns:
@@ -58,7 +57,7 @@ struct DecisionCard: View {
       // A new item starts with its own open or closed Details.
       CardDetails(
         session: session, ref: item.ref, details: item.details, callouts: list == nil ? [] : item.callouts,
-        shownReply: Self.shownReply(reply, layout: layout)
+        shownReply: Self.shownReply(reply)
       )
       .id(item.ref)
       VStack(alignment: .leading, spacing: 8) {
@@ -100,14 +99,9 @@ struct DecisionCard: View {
     return SummaryReply(presentation: Triage.replyPresentation(item: item, reply: hook, listOpen: listOpen), text: text)
   }
 
-  /// The reply text that the Summary shows whole or behind its "Read full reply" button, or nil. A reply that replaces
-  /// the summary is not whole when the layout shows only its first line.
-  static func shownReply(_ reply: SummaryReply, layout: SummaryLayout) -> String? {
-    switch reply.presentation {
-    case .collapsed, .expanded: reply.text
-    case .replacesSummary: layout == .firstLine ? nil : reply.text
-    case .none: nil
-    }
+  /// The reply text that the Summary shows whole or behind its "Read full reply" button, or nil.
+  static func shownReply(_ reply: SummaryReply) -> String? {
+    reply.presentation == .none ? nil : reply.text
   }
 
   /// The Summary's text: the reply when it replaces the item's summary, and the item's summary otherwise.
@@ -461,7 +455,9 @@ struct CardDetails: View {
     for step in steps.reversed() {
       guard step.kind == .text, let text = step.text else { break }
       texts.insert(text, at: 0)
-      if texts.joined(separator: "\n\n") == reply { return Array(steps.dropLast(texts.count)) }
+      let joined = texts.joined(separator: "\n\n")
+      if joined == reply { return Array(steps.dropLast(texts.count)) }
+      if !reply.hasSuffix(joined) { break }
     }
     return steps
   }
