@@ -877,43 +877,24 @@ enum SourceScan {
 }
 
 @Suite struct SourceScanBindings {
-  @Test func aStringKeyIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: #"Button("A") {}.keyboardShortcut("x")"#) == [1])
-  }
-
-  @Test func aNamedKeyWithModifiersIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: ".keyboardShortcut(.return, modifiers: .command)") == [1])
-  }
-
-  @Test func anArgumentOnTheNextLineIsFlagged() {
-    #expect(
-      SourceScan.rawShortcutBindings(in: "Button(\"A\") {}\n  .keyboardShortcut(\n    \"n\", modifiers: [.command])")
-        == [2])
-  }
-
-  @Test func aVariableIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: ".keyboardShortcut(shortcut)") == [1])
-  }
-
-  @Test func aConstructedShortcutIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: ".keyboardShortcut(KeyboardShortcut(\"k\"))") == [1])
-  }
-
-  /// A View extension can call the modifier without the dot.
-  @Test func aCallWithoutTheDotIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: "func f() -> some View { keyboardShortcut(\"x\") }") == [1])
-  }
-
-  @Test func aTernaryWithANonStandardBranchIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: ".keyboardShortcut(flag ? .defaultAction : custom)") == [1])
-  }
-
-  @Test func aTernaryWithAStringInItsConditionIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: #".keyboardShortcut(name == "x" ? .defaultAction : nil)"#) == [1])
-  }
-
-  @Test func theSecondOfTwoChainedCallsIsFlagged() {
-    #expect(SourceScan.rawShortcutBindings(in: ".keyboardShortcut(.cancelAction)\n.keyboardShortcut(\"x\")") == [2])
+  @Test(arguments: [
+    Named("aStringKeyIsFlagged", (#"Button("A") {}.keyboardShortcut("x")"#, [1])),
+    Named("aNamedKeyWithModifiersIsFlagged", (".keyboardShortcut(.return, modifiers: .command)", [1])),
+    Named(
+      "anArgumentOnTheNextLineIsFlagged",
+      ("Button(\"A\") {}\n  .keyboardShortcut(\n    \"n\", modifiers: [.command])", [2])),
+    Named("aVariableIsFlagged", (".keyboardShortcut(shortcut)", [1])),
+    Named("aConstructedShortcutIsFlagged", (".keyboardShortcut(KeyboardShortcut(\"k\"))", [1])),
+    // A View extension can call the modifier without the dot.
+    Named("aCallWithoutTheDotIsFlagged", ("func f() -> some View { keyboardShortcut(\"x\") }", [1])),
+    Named("aTernaryWithANonStandardBranchIsFlagged", (".keyboardShortcut(flag ? .defaultAction : custom)", [1])),
+    Named(
+      "aTernaryWithAStringInItsConditionIsFlagged", (#".keyboardShortcut(name == "x" ? .defaultAction : nil)"#, [1])),
+    Named("theSecondOfTwoChainedCallsIsFlagged", (".keyboardShortcut(.cancelAction)\n.keyboardShortcut(\"x\")", [2])),
+  ])
+  func aRawBindingIsFlaggedOnItsLine(_ scan: Named<(String, [Int])>) {
+    let (source, lines) = scan.value
+    #expect(SourceScan.rawShortcutBindings(in: source) == lines)
   }
 
   @Test(arguments: [
@@ -971,44 +952,34 @@ enum SourceScan {
 }
 
 @Suite struct SourceScanGlyphs {
-  /// The string literal still holds ⌘ after the trailing comment is removed.
-  @Test func aGlyphInAStringBeforeATrailingCommentIsFlagged() {
-    #expect(SourceScan.shortcutGlyphLines(in: #".help("Stop (⌘.)") // ⌘ here"#) == [1])
+  @Test(arguments: [
+    // The string literal still holds ⌘ after the trailing comment is removed.
+    Named("aGlyphInAStringBeforeATrailingCommentIsFlagged", (#".help("Stop (⌘.)") // ⌘ here"#, [1])),
+    // The `//` inside the string does not start a comment.
+    Named("aSlashSlashInsideAStringDoesNotHideTheRestOfTheString", (#"let s = "a // b ⌘""#, [1])),
+    Named("aGlyphInARawStringIsFlagged", (##"let s = #"a "b" // ⌃"#"##, [1])),
+    Named(
+      "aGlyphInAMultiLineStringIsFlaggedOnItsLine", ("let s = \"\"\"\n  Press ⌘K\n  \"\"\"\nlet t = 1 // ↩", [2])),
+    Named("aGlyphInAStringInsideAnInterpolationIsFlagged", (#"let s = "(\(flag ? "⇧" : ""))""#, [1])),
+  ])
+  func aGlyphInAStringIsFlaggedOnItsLine(_ scan: Named<(String, [Int])>) {
+    let (source, lines) = scan.value
+    #expect(SourceScan.shortcutGlyphLines(in: source) == lines)
   }
 
-  @Test func aGlyphOnlyInATrailingCommentPasses() {
-    #expect(SourceScan.shortcutGlyphLines(in: #".help("Stop") // ⌘ here"#).isEmpty)
-  }
-
-  /// The `//` inside the string does not start a comment.
-  @Test func aSlashSlashInsideAStringDoesNotHideTheRestOfTheString() {
-    #expect(SourceScan.shortcutGlyphLines(in: #"let s = "a // b ⌘""#) == [1])
-  }
-
-  @Test func aURLInAStringBeforeACommentPasses() {
-    #expect(SourceScan.shortcutGlyphLines(in: #"let url = "https://x" // ⇧"#).isEmpty)
+  @Test(arguments: [
+    Named("aGlyphOnlyInATrailingCommentPasses", #".help("Stop") // ⌘ here"#),
+    Named("aURLInAStringBeforeACommentPasses", #"let url = "https://x" // ⇧"#),
+    Named("anInterpolatedGlyphPropertyPasses", #".help("Stop Claude (\(AppShortcut.stopClaude.glyphs))")"#),
+  ])
+  func aLineWithNoGlyphInItsCodePasses(_ source: Named<String>) {
+    #expect(SourceScan.shortcutGlyphLines(in: source.value).isEmpty)
   }
 
   /// An escaped quote does not end the string.
   @Test func anEscapedQuoteDoesNotEndTheString() {
     #expect(SourceScan.shortcutGlyphLines(in: #"let s = "say \"hi\" // ⌥""#) == [1])
     #expect(SourceScan.shortcutGlyphLines(in: #"let s = "say \"hi\"" // ⌥"#).isEmpty)
-  }
-
-  @Test func aGlyphInARawStringIsFlagged() {
-    #expect(SourceScan.shortcutGlyphLines(in: ##"let s = #"a "b" // ⌃"#"##) == [1])
-  }
-
-  @Test func aGlyphInAMultiLineStringIsFlaggedOnItsLine() {
-    #expect(SourceScan.shortcutGlyphLines(in: "let s = \"\"\"\n  Press ⌘K\n  \"\"\"\nlet t = 1 // ↩") == [2])
-  }
-
-  @Test func aGlyphInAStringInsideAnInterpolationIsFlagged() {
-    #expect(SourceScan.shortcutGlyphLines(in: #"let s = "(\(flag ? "⇧" : ""))""#) == [1])
-  }
-
-  @Test func anInterpolatedGlyphPropertyPasses() {
-    #expect(SourceScan.shortcutGlyphLines(in: #".help("Stop Claude (\(AppShortcut.stopClaude.glyphs))")"#).isEmpty)
   }
 
   @Test(arguments: [

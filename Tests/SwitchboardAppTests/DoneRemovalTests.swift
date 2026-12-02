@@ -136,10 +136,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
 
   func confirmingModel(_ sent: SentRequests) -> BoardModel {
     let model = appliedModel(["a", "b", "c", "d"].map { needsItem($0, state: .done) })
-    model.send = { op, args in
-      sent.append(op, args)
-      return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-    }
+    model.send = queuingSend(sent)
     model.doneRemoval = .confirming(Self.plan, scope: .done)
     return model
   }
@@ -235,10 +232,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([needsItem("e", state: .done), done])
-    model.send = { op, args in
-      sent.append(op, args)
-      return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-    }
+    model.send = queuingSend(sent)
 
     model.deleteSession(done)
     await settle { !sent.queues.isEmpty }
@@ -253,10 +247,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([done])
-    model.send = { op, args in
-      sent.append(op, args)
-      return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-    }
+    model.send = queuingSend(sent)
 
     model.deleteSession(done)
     await settle { !sent.queues.isEmpty }
@@ -269,10 +260,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([done])
-    model.send = { op, args in
-      sent.append(op, args)
-      return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-    }
+    model.send = queuingSend(sent)
 
     model.deleteSession(done, resolve: ["t1", "t2"])
     await settle { !sent.queues.isEmpty }
@@ -285,10 +273,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let sent = SentRequests()
     let done = needsItem("d", state: .done)
     let model = appliedModel([done])
-    model.send = { op, args in
-      sent.append(op, args)
-      return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-    }
+    model.send = queuingSend(sent)
 
     model.perform("before", [:])
     model.deleteSession(done)
@@ -372,13 +357,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let plan = RemovalPlan(remove: [item("ph"), item("hk"), item("un")], skip: [skip("lo"), skip("ph2")])
     model.send = recordingSend(sent, plan: plan)
 
-    model.checkDoneRemoval()
-    await settle { if case .confirming = model.doneRemoval { true } else { false } }
-
-    guard case .confirming(let shown, _) = model.doneRemoval else {
-      Issue.record("the check did not finish")
-      return
-    }
+    guard let shown = await checkedDonePlan(model) else { return }
     // The unread session shows under the filter, but its org may be hidden, so Delete All skips it.
     #expect(shown.remove.map(\.id) == ["ph"])
     #expect(shown.skip.map(\.id) == ["un"])
@@ -391,13 +370,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let plan = RemovalPlan(remove: [], skip: [skip("ph"), skip("un"), skip("hk")])
     model.send = recordingSend(sent, plan: plan)
 
-    model.checkDoneRemoval()
-    await settle { if case .confirming = model.doneRemoval { true } else { false } }
-
-    guard case .confirming(let shown, _) = model.doneRemoval else {
-      Issue.record("the check did not finish")
-      return
-    }
+    guard let shown = await checkedDonePlan(model) else { return }
     #expect(shown.remove.isEmpty)
     #expect(shown.skip.map(\.id) == ["ph", "un"])
     #expect(shown.skip.allSatisfy { $0.reason == "has uncommitted files" })
@@ -409,13 +382,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let plan = RemovalPlan(remove: [item("ph"), item("ghost")], skip: [skip("phantom"), skip("lo")])
     model.send = recordingSend(sent, plan: plan)
 
-    model.checkDoneRemoval()
-    await settle { if case .confirming = model.doneRemoval { true } else { false } }
-
-    guard case .confirming(let shown, _) = model.doneRemoval else {
-      Issue.record("the check did not finish")
-      return
-    }
+    guard let shown = await checkedDonePlan(model) else { return }
     #expect(shown.remove.map(\.id) == ["ph"])
     #expect(shown.skip.map(\.id) == ["lo"])
   }
@@ -486,12 +453,7 @@ func removalItem(_ id: String) -> RemovalPlan.Item {
     let plan = RemovalPlan(remove: Self.done.map { item($0.id) }, skip: [])
     model.send = recordingSend(sent, plan: plan)
 
-    model.checkDoneRemoval()
-    await settle { if case .confirming = model.doneRemoval { true } else { false } }
-    guard case .confirming(let shown, _) = model.doneRemoval else {
-      Issue.record("the check did not finish")
-      return
-    }
+    guard let shown = await checkedDonePlan(model) else { return }
     #expect(shown == plan)
     let targets = await confirm(model, shown, sent)
 

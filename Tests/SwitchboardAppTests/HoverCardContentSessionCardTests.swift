@@ -49,12 +49,7 @@ private func strings(in object: NSObject, depth: Int = 0) -> [String] {
 @MainActor
 private func cardText(_ model: BoardModel, _ referent: Referent) async throws -> [String] {
   accessibilityOn
-  let window = NSWindow(
-    contentRect: NSRect(x: 200, y: 200, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
-    defer: false)
-  window.isReleasedWhenClosed = false
-  let anchor = NSView(frame: NSRect(x: 20, y: 250, width: 40, height: 14))
-  window.contentView?.addSubview(anchor)
+  let (window, anchor) = anchoredWindow()
   let card = try #require(model.referenceCard)
   card.pin(ReferenceCardID(referent: referent), below: HoverAnchor(view: anchor))
   defer { card.interrupt() }

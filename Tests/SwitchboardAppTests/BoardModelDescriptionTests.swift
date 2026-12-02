@@ -52,11 +52,7 @@ import Testing
 
   @Test func unchangedOrTooLongTextSendsNothing() {
     let model = model(description: "Flag evaluation")
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
 
     model.describeGroup("g1", "Flag evaluation", opened: "Flag evaluation")
     model.describeGroup(

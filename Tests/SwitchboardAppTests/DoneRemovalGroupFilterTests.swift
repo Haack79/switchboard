@@ -151,13 +151,7 @@ import Testing
     let model = model(GroupFilter(keys: ["g1"]), org: posthogOnly)
     model.send = recordingSend(sent, plan: plan(["d1", "d2", "du", "dh"]))
 
-    model.checkDoneRemoval()
-    await settle { if case .confirming = model.doneRemoval { true } else { false } }
-
-    guard case .confirming(let shown, _) = model.doneRemoval else {
-      Issue.record("the check did not finish")
-      return
-    }
+    guard let shown = await checkedDonePlan(model) else { return }
     #expect(shown.remove.map(\.id) == ["d1"])
     #expect(shown.skip.isEmpty)
   }
@@ -167,13 +161,7 @@ import Testing
     let model = model(GroupFilter(keys: ["g1"]), loaded: false)
     model.send = recordingSend(sent, plan: plan(["d1", "d2", "dh"]))
 
-    model.checkDoneRemoval()
-    await settle { if case .confirming = model.doneRemoval { true } else { false } }
-
-    guard case .confirming(let shown, _) = model.doneRemoval else {
-      Issue.record("the check did not finish")
-      return
-    }
+    guard let shown = await checkedDonePlan(model) else { return }
     #expect(shown.remove.isEmpty)
     #expect(shown.skip.map(\.id) == ["d1", "dh"])
     #expect(shown.skip.allSatisfy { $0.reason == BoardModel.unlistedGroupsReason })

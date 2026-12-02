@@ -22,11 +22,7 @@ import Testing
 
   @Test func ignoresASecondAcknowledgeWhileTheFirstRuns() {
     let model = offlineModel()
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
     model.acknowledge("a")
     model.acknowledge("a", undo: true)
     #expect(model.acknowledging == ["a"])
@@ -36,11 +32,7 @@ import Testing
 
   @Test func acknowledgingOneSessionLeavesAnotherFree() {
     let model = offlineModel()
-    let sent = Counter()
-    model.send = { _, _ in
-      sent.increment()
-      return .null
-    }
+    let sent = countingSends(model)
     model.acknowledge("a")
     model.acknowledge("b")
     #expect(model.acknowledging == ["a", "b"])

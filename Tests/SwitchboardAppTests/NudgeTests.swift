@@ -252,37 +252,39 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
   /// The owners asked are the addressees, in their mention form and lowercased, that own a group that has
   /// not approved.
   @Suite struct CodeOwner {
-    @Test func theAskedTeamOwningAWaitingGroupIsYourTeam() {
-      let pr = nudgePR(gist: flagsGist, codeOwners: teamOwners(["@PostHog/team-flags"]))
+    @Test(arguments: [
+      Named(
+        "theAskedTeamOwningAWaitingGroupIsYourTeam",
+        (
+          ["@PostHog/team-flags"], ["@PostHog/team-flags"],
+          "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
+        )),
+      Named(
+        "theAskedLoginOwningAWaitingGroupIsYourApproval",
+        (
+          ["@alice"], ["alice"],
+          "@alice could you review #1234? It caches flag reads per request. It needs your code-owner approval. \(url1234)"
+        )),
+      Named(
+        "twoAskedOwnersOfOneWaitingGroupAreOneOfYou",
+        (
+          ["@alice", "@bob"], ["alice", "bob"],
+          "@alice and @bob, could one of you review #1234? It caches flag reads per request. It needs a code-owner approval from one of you. \(url1234)"
+        )),
+      Named(
+        "aBareSlugThatResolvesToTheOwningTeamMatches",
+        (
+          ["@PostHog/team-flags"], ["team-flags"],
+          "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
+        )),
+    ])
+    func theAskedOwnersOfAWaitingGroupGetTheSentence(_ ask: Named<([String], [String], String)>) {
+      let (owners, reviewers, expected) = ask.value
+      let pr = nudgePR(gist: flagsGist, codeOwners: teamOwners(owners))
 
-      let text = Nudge.text(pr: pr, reviewers: ["@PostHog/team-flags"])
+      let text = Nudge.text(pr: pr, reviewers: reviewers)
 
-      #expect(
-        text
-          == "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
-      )
-    }
-
-    @Test func theAskedLoginOwningAWaitingGroupIsYourApproval() {
-      let pr = nudgePR(gist: flagsGist, codeOwners: teamOwners(["@alice"]))
-
-      let text = Nudge.text(pr: pr, reviewers: ["alice"])
-
-      #expect(
-        text
-          == "@alice could you review #1234? It caches flag reads per request. It needs your code-owner approval. \(url1234)"
-      )
-    }
-
-    @Test func twoAskedOwnersOfOneWaitingGroupAreOneOfYou() {
-      let pr = nudgePR(gist: flagsGist, codeOwners: teamOwners(["@alice", "@bob"]))
-
-      let text = Nudge.text(pr: pr, reviewers: ["alice", "bob"])
-
-      #expect(
-        text
-          == "@alice and @bob, could one of you review #1234? It caches flag reads per request. It needs a code-owner approval from one of you. \(url1234)"
-      )
+      #expect(text == expected)
     }
 
     @Test func aTeamAndALoginOfOneWaitingGroupAreOneOfYou() {
@@ -325,17 +327,6 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
       let text = Nudge.text(pr: pr, reviewers: ["@PostHog/team-flags"])
 
       #expect(text.contains(" It needs a code-owner approval from your team. "), "\(text)")
-    }
-
-    @Test func aBareSlugThatResolvesToTheOwningTeamMatches() {
-      let pr = nudgePR(gist: flagsGist, codeOwners: teamOwners(["@PostHog/team-flags"]))
-
-      let text = Nudge.text(pr: pr, reviewers: ["team-flags"])
-
-      #expect(
-        text
-          == "Could someone from @PostHog/team-flags review #1234? It caches flag reads per request. It needs a code-owner approval from your team. \(url1234)"
-      )
     }
 
     /// A code owner team of another org does not resolve the bare slug, so it stays `@team-flags`.
@@ -510,30 +501,19 @@ private let candidateTeams = ["@PostHog/team-flags", "@PostHog/team-hogql", "@Po
       #expect(Nudge.mention("PostHog/team-flags", pr: nudgePR()) == "@PostHog/team-flags")
     }
 
-    @Test func aBareSlugOfACodeOwnerTeamTakesItsOrgFromTheRepo() {
-      let pr = nudgePR(repo: "PostHog/posthog", codeOwners: teamOwners(["@PostHog/team-flags"]))
+    @Test(arguments: [
+      Named("aBareSlugOfACodeOwnerTeamTakesItsOrgFromTheRepo", ("@PostHog/team-flags", "@PostHog/team-flags")),
+      // The org keeps the case that `pr.repo` gives it, which is the case GitHub shows.
+      Named("theTeamsOrgKeepsTheRepoOwnersCase", ("@posthog/team-flags", "@PostHog/team-flags")),
+      Named("aBareSlugMatchesACodeOwnerTeamWithoutRegardToCase", ("@PostHog/Team-Flags", "@PostHog/team-flags")),
+      // A code owner team in another org is not this team: GitHub only asks teams of the repo's own org.
+      Named("aCodeOwnerTeamOfAnotherOrgDoesNotMakeABareNameATeam", ("@acme/team-flags", "@team-flags")),
+    ])
+    func aBareSlugMentionsACodeOwnerTeamOfTheReposOrg(_ owner: Named<(String, String)>) {
+      let (team, mention) = owner.value
+      let pr = nudgePR(repo: "PostHog/posthog", codeOwners: teamOwners([team]))
 
-      #expect(Nudge.mention("team-flags", pr: pr) == "@PostHog/team-flags")
-    }
-
-    /// The org keeps the case that `pr.repo` gives it, which is the case GitHub shows.
-    @Test func theTeamsOrgKeepsTheRepoOwnersCase() {
-      let pr = nudgePR(repo: "PostHog/posthog", codeOwners: teamOwners(["@posthog/team-flags"]))
-
-      #expect(Nudge.mention("team-flags", pr: pr) == "@PostHog/team-flags")
-    }
-
-    @Test func aBareSlugMatchesACodeOwnerTeamWithoutRegardToCase() {
-      let pr = nudgePR(repo: "PostHog/posthog", codeOwners: teamOwners(["@PostHog/Team-Flags"]))
-
-      #expect(Nudge.mention("team-flags", pr: pr) == "@PostHog/team-flags")
-    }
-
-    /// A code owner team in another org is not this team: GitHub only asks teams of the repo's own org.
-    @Test func aCodeOwnerTeamOfAnotherOrgDoesNotMakeABareNameATeam() {
-      let pr = nudgePR(repo: "PostHog/posthog", codeOwners: teamOwners(["@acme/team-flags"]))
-
-      #expect(Nudge.mention("team-flags", pr: pr) == "@team-flags")
+      #expect(Nudge.mention("team-flags", pr: pr) == mention)
     }
 
     @Test func aBareNameThatMatchesACodeOwnerLoginStaysALogin() {

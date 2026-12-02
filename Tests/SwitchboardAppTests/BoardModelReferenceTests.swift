@@ -398,12 +398,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     // The card's own task may ask again after the first answer.
     sbd.reply(.answer(try json(prReply)), .answer(try json(prReply)))
     let model = model(sbd)
-    let window = NSWindow(
-      contentRect: NSRect(x: 200, y: 200, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
-      defer: false)
-    window.isReleasedWhenClosed = false
-    let anchor = NSView(frame: NSRect(x: 20, y: 250, width: 40, height: 14))
-    window.contentView?.addSubview(anchor)
+    let (window, anchor) = anchoredWindow()
     let presenter = HoverCardPanel<ReferenceCardID>(clickable: true) { id in
       switch id.referent {
       case .github(let ref): AnyView(ReferenceCardView(model: model, ref: ref))
@@ -435,12 +430,7 @@ private func idle() async { try? await Task.sleep(nanoseconds: 200_000_000) }
     let sbd = FakeSbd()
     sbd.reply(.answer(try json(prReply)), .answer(try json(prReply)))
     let model = model(sbd)
-    let window = NSWindow(
-      contentRect: NSRect(x: 200, y: 200, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
-      defer: false)
-    window.isReleasedWhenClosed = false
-    let anchor = NSView(frame: NSRect(x: 20, y: 250, width: 40, height: 14))
-    window.contentView?.addSubview(anchor)
+    let (window, anchor) = anchoredWindow()
 
     model.referenceCard?.pin(ReferenceCardID(referent: .github(ref)), below: HoverAnchor(view: anchor))
     model.hoverCard?.pin("A", below: HoverAnchor(view: anchor))

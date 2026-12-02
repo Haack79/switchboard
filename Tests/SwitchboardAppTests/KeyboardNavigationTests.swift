@@ -202,30 +202,22 @@ import Testing
     /// Columns: a0 a1 a2 | (empty) | c0 c1 c2 | d0.
     static let sideways = BoardGrid(lanes: [[["a0", "a1", "a2"], [], ["c0", "c1", "c2"], ["d0"]]])
 
-    @Test func rightSkipsAnEmptyColumnAndKeepsTheStackIndex() {
-      #expect(Self.sideways.move(from: "a1", .right) == "c1")
-    }
-
-    @Test func leftSkipsAnEmptyColumnAndKeepsTheStackIndex() {
-      #expect(Self.sideways.move(from: "c2", .left) == "a2")
-    }
-
-    @Test func rightClampsTheStackIndexToAShorterCell() {
-      #expect(Self.sideways.move(from: "c2", .right) == "d0")
+    @Test(arguments: [
+      Named("rightSkipsAnEmptyColumnAndKeepsTheStackIndex", ("a1", BoardDirection.right, "c1")),
+      Named("leftSkipsAnEmptyColumnAndKeepsTheStackIndex", ("c2", .left, "a2")),
+      Named("rightClampsTheStackIndexToAShorterCell", ("c2", .right, "d0")),
+      Named("rightAtTheRightEdgeStays", ("d0", .right, "d0")),
+      Named("leftAtTheLeftEdgeStays", ("a1", .left, "a1")),
+    ])
+    func aSidewaysMoveFindsTheCardInTheNextFilledColumn(_ move: Named<(String, BoardDirection, String)>) {
+      let (from, direction, to) = move.value
+      #expect(Self.sideways.move(from: from, direction) == to)
     }
 
     @Test func leftClampsTheStackIndexToAShorterCell() {
       let grid = BoardGrid(lanes: [[["a0"], ["b0", "b1", "b2"]]])
 
       #expect(grid.move(from: "b2", .left) == "a0")
-    }
-
-    @Test func rightAtTheRightEdgeStays() {
-      #expect(Self.sideways.move(from: "d0", .right) == "d0")
-    }
-
-    @Test func leftAtTheLeftEdgeStays() {
-      #expect(Self.sideways.move(from: "a1", .left) == "a1")
     }
 
     /// The other lane has a card further along, but sideways moves never change lanes.

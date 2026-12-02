@@ -63,33 +63,24 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
     #expect(model.history.current == model.location)
   }
 
-  @Test func backFromIssuesReturnsToTheBoardAndForwardReturnsToIssues() {
+  @Test(arguments: [
+    Named(
+      "backFromIssuesReturnsToTheBoardAndForwardReturnsToIssues", (MainView.issues, NavLocation.Place.issues, "Issues")),
+    Named("backFromLoopsReturnsToTheBoardAndForwardReturnsToLoops", (.loops, .loops, "Loops")),
+  ])
+  func backFromAViewReturnsToTheBoardAndForwardReturnsToIt(_ view: Named<(MainView, NavLocation.Place, String)>) {
+    let (mainView, place, label) = view.value
     let model = threeSessions()
     model.show(.board)
-    model.show(.issues)
-    #expect(model.history.current == at(.issues))
-    #expect(model.label(for: at(.issues)) == "Issues")
+    model.show(mainView)
+    #expect(model.history.current == at(place))
+    #expect(model.label(for: at(place)) == label)
 
     model.goBack()
     #expect(model.mainView == .board)
 
     model.goForward()
-    #expect(model.mainView == .issues)
-    #expect(model.history.current == model.location)
-  }
-
-  @Test func backFromLoopsReturnsToTheBoardAndForwardReturnsToLoops() {
-    let model = threeSessions()
-    model.show(.board)
-    model.show(.loops)
-    #expect(model.history.current == at(.loops))
-    #expect(model.label(for: at(.loops)) == "Loops")
-
-    model.goBack()
-    #expect(model.mainView == .board)
-
-    model.goForward()
-    #expect(model.mainView == .loops)
+    #expect(model.mainView == mainView)
     #expect(model.history.current == model.location)
   }
 
@@ -417,11 +408,7 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
 
     model.apply(.success(sessions(["b", "c"])), followups: nil)
 
-    #expect(model.selection == nil)
-    #expect(model.history.entries.count == before)
-    #expect(model.history.current == at(.board))
-    #expect(model.canGoForward)
-    #expect(model.history.current == model.location)
+    expectTheSelectionsEntryBecameTheBoard(model, entries: before)
   }
 
   @Test func forwardStillWorksAfterARefreshDropsTheSelectedSession() throws {
@@ -458,21 +445,14 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
 
     model.remove("a")
 
-    #expect(model.selection == nil)
-    #expect(model.history.entries.count == before)
-    #expect(model.history.current == at(.board))
-    #expect(model.canGoForward)
-    #expect(model.history.current == model.location)
+    expectTheSelectionsEntryBecameTheBoard(model, entries: before)
   }
 
   @Test func deletingTheSelectedDoneSessionReplacesItsEntry() async throws {
     let done = needsItem("d", state: .done)
     let model = appliedModel(sessions(["b", "c"]) + [done])
     let sent = SentRequests()
-    model.send = { op, args in
-      sent.append(op, args)
-      return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-    }
+    model.send = queuingSend(sent)
     try selectBetween(model, "c", "d", "b")
     let before = model.history.entries.count
 
@@ -480,11 +460,7 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
     await settle { !sent.queues.isEmpty }
     model.apply(.success(sessions(["b", "c"]) + [removalSession("d", .queued, state: .done)]), followups: nil)
 
-    #expect(model.selection == nil)
-    #expect(model.history.entries.count == before)
-    #expect(model.history.current == at(.board))
-    #expect(model.canGoForward)
-    #expect(model.history.current == model.location)
+    expectTheSelectionsEntryBecameTheBoard(model, entries: before)
   }
 
   @Test func deletingTheSelectedSessionWithItsWorktreeReplacesItsEntry() async throws {
@@ -496,20 +472,13 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
     model.delete("d", branch: true)
     await settle { model.selection == nil }
 
-    #expect(model.selection == nil)
-    #expect(model.history.entries.count == before)
-    #expect(model.history.current == at(.board))
-    #expect(model.canGoForward)
-    #expect(model.history.current == model.location)
+    expectTheSelectionsEntryBecameTheBoard(model, entries: before)
   }
 
   @Test func deleteAllDoneThatRemovesTheSelectedSessionReplacesItsEntry() async throws {
     let model = appliedModel(sessions(["b", "c"]) + [needsItem("d", state: .done)])
     let sent = SentRequests()
-    model.send = { op, args in
-      sent.append(op, args)
-      return op == "rm-queue" ? try queuedEveryTarget(args) : .null
-    }
+    model.send = queuingSend(sent)
     try selectBetween(model, "c", "d", "b")
     let before = model.history.entries.count
     let plan = RemovalPlan(remove: [removalItem("d")], skip: [])
@@ -519,11 +488,7 @@ private func selectBetween(_ model: BoardModel, _ first: String, _ middle: Strin
     await settle { !sent.queues.isEmpty }
     model.apply(.success(sessions(["b", "c"]) + [removalSession("d", .queued, state: .done)]), followups: nil)
 
-    #expect(model.selection == nil)
-    #expect(model.history.entries.count == before)
-    #expect(model.history.current == at(.board))
-    #expect(model.canGoForward)
-    #expect(model.history.current == model.location)
+    expectTheSelectionsEntryBecameTheBoard(model, entries: before)
   }
 
   /// A refresh that lists the selected session as held by sbd's removal job hides it. The user did not navigate.

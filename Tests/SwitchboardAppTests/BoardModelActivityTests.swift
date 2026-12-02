@@ -581,11 +581,7 @@ private func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
   @Test(arguments: [nil, false] as [Bool?])
   func flushSendsNothingUnlessTheLogIsOn(_ enabled: Bool?) {
     let model = offlineModel()
-    let requests = Counter()
-    model.send = { _, _ in
-      requests.increment()
-      return .null
-    }
+    let requests = countingSends(model)
     model.recordActivity("app", ["event": "launch"])
     let buffered = model.activity.buffer
     model.activity.enabled = enabled

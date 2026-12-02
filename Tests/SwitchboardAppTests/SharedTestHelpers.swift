@@ -86,3 +86,61 @@ func caption(_ schedule: Schedule, _ session: SessionSummary = freeSession) -> S
 
 @MainActor
 func theme(_ mode: Mode) -> TerminalTheme { TerminalTheme(appearance: mode.appearance) }
+
+/// Counts the requests that `model` sends. Each request answers `.null`.
+@MainActor
+func countingSends(_ model: BoardModel) -> Counter {
+  let sent = Counter()
+  model.send = { _, _ in
+    sent.increment()
+    return .null
+  }
+  return sent
+}
+
+/// A `send` that records every request, queues every target of `rm-queue`, and answers anything else with `.null`.
+func queuingSend(_ sent: SentRequests) -> @Sendable (String, [String: JSON]) throws -> JSON {
+  { op, args in
+    sent.append(op, args)
+    return op == "rm-queue" ? try queuedEveryTarget(args) : .null
+  }
+}
+
+/// Runs the Delete All Done check and gives the plan that the confirmation shows. It records an issue at the
+/// caller and gives nil when the check does not finish.
+@MainActor
+func checkedDonePlan(_ model: BoardModel, sourceLocation: SourceLocation = #_sourceLocation) async -> RemovalPlan? {
+  model.checkDoneRemoval()
+  await settle { if case .confirming = model.doneRemoval { true } else { false } }
+
+  guard case .confirming(let shown, _) = model.doneRemoval else {
+    Issue.record("the check did not finish", sourceLocation: sourceLocation)
+    return nil
+  }
+  return shown
+}
+
+/// Expects that the selected session's entry became the Board, with the count of entries kept and the forward
+/// entries still there.
+@MainActor
+func expectTheSelectionsEntryBecameTheBoard(
+  _ model: BoardModel, entries before: Int, sourceLocation: SourceLocation = #_sourceLocation
+) {
+  #expect(model.selection == nil, sourceLocation: sourceLocation)
+  #expect(model.history.entries.count == before, sourceLocation: sourceLocation)
+  #expect(model.history.current == NavLocation(place: .board, terminal: false), sourceLocation: sourceLocation)
+  #expect(model.canGoForward, sourceLocation: sourceLocation)
+  #expect(model.history.current == model.location, sourceLocation: sourceLocation)
+}
+
+/// A window that stays alive when it closes, with a small anchor view near its top left corner.
+@MainActor
+func anchoredWindow() -> (NSWindow, NSView) {
+  let window = NSWindow(
+    contentRect: NSRect(x: 200, y: 200, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
+    defer: false)
+  window.isReleasedWhenClosed = false
+  let anchor = NSView(frame: NSRect(x: 20, y: 250, width: 40, height: 14))
+  window.contentView?.addSubview(anchor)
+  return (window, anchor)
+}
