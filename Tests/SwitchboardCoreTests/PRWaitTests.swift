@@ -51,6 +51,13 @@ import Testing
     for open in ["PENDING", "EXPECTED", nil] { #expect(ci.resolution(of: pr(checks: open)) == nil) }
   }
 
+  @Test func aCIWaitSaysWhenTheRollupFailedOnlyOnCancelledRuns() {
+    var cancelled = pr(checks: "FAILURE")
+    cancelled.failedChecks = Box(FailedChecks(failed: [], onlyCancelled: true))
+
+    #expect(wait(.ci).resolution(of: cancelled) == "the checks were cancelled")
+  }
+
   @Test func aWaitOnAPRThatEndedResolvesInsteadOfWaitingForever() {
     #expect(wait(.ci).resolution(of: pr(.merged)) == "the PR merged first")
     #expect(wait(.ci).resolution(of: pr(.closed, checks: "PENDING")) == "the PR closed first")

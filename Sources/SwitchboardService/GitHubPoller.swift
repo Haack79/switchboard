@@ -62,6 +62,11 @@ final class GitHubPoller {
   /// Each PR's merge details, by node id, with the head commit they belong
   /// to and when the poller read them.
   var mergeDetails: [String: (head: String, read: Int64, details: MergeDetails)] = [:]
+  /// Each PR's failed checks, by node id.
+  var failedChecks: [String: CachedFailedChecks] = [:]
+  /// The user whose token the poller reads GitHub with. The poller reads it once, when a PR first shows a removal
+  /// from Trunk's queue.
+  var viewer: GitHubViewer?
   /// When the last issues poll started, in ms.
   var issuesReadAt: Int64?
   /// The stack of each session PR, by node id. `Service.summary` reads it off `queue`, so a lock guards it.
@@ -105,6 +110,7 @@ final class GitHubPoller {
     var host: String?
     var branch = Branch()
     var divergence = DivergenceRead()
+    var remoteBranch = RemoteBranchRead()
     var transcript: Transcript
     /// When the poller last counted the folder's uncommitted files, the session's last activity at that time, and
     /// the count's key: the finished PR's id, or "" for a work session without a PR.
@@ -167,6 +173,8 @@ final class GitHubPoller {
     var reflogSize: UInt64?
     /// The remote that `GitHub.prRemote` picks from the repo's config when HEAD was last on a branch.
     var prRemote: String?
+    /// The remote that HEAD's branch pushes to, when HEAD was last on a branch.
+    var pushRemote: String?
   }
 
   /// The branch that a session's commit counts compare HEAD with.
@@ -196,14 +204,19 @@ final class GitHubPoller {
     var value: BranchDivergence
   }
 
-  /// The folder's count of commits ahead of and behind its base branch.
-  struct DivergenceRead {
-    /// The count's target, the base ref, the HEAD file, the reflog's size, the loose files of HEAD's branch and of
-    /// the base ref, and the packed refs' modification time when git last counted. A change to any of them makes the poller count again.
+  /// A count of the folder's commits ahead of and behind a ref.
+  struct CountRead<Counted> {
+    /// What the count depends on, as `countStamp` gives it, when git last counted. A change to any of it makes the
+    /// poller count again.
     var stamp: [String]?
     var at: Int64?
-    var counted: CountedDivergence?
+    var counted: Counted?
   }
+
+  /// The folder's count against its base branch.
+  typealias DivergenceRead = CountRead<CountedDivergence>
+  /// The folder's count against the branch that it pushes to.
+  typealias RemoteBranchRead = CountRead<BranchDivergence>
 
   /// The session's transcript and the PR of its last pr-link line.
   struct Transcript {
@@ -434,6 +447,9 @@ final class GitHubPoller {
     stats.trunkRuns = readTrunk(sessions, all: all, now: now)
     let mergeDetailsError = readMergeDetails(sessions, now: now, stats: &stats)
     applyMergeDetails()
+    let failedChecksError = readFailedChecks(all: all, now: now, stats: &stats)
+    applyFailedChecks()
+    let viewerError = readViewer(stats: &stats)
     for s in sessions { stats.changed += record(s, all: all, now: now) ? 1 : 0 }
     resolveWaits(interest, stats: &stats)
     recordDependencies(sessions, now: now, stats: &stats)
@@ -445,6 +461,7 @@ final class GitHubPoller {
     recordedDepot = recordedDepot.filter { kept.contains($0.key) }
     pruneCodeOwners()
     pruneMergeDetails()
+    pruneFailedChecks()
     let comments = Set(prs.values.flatMap { $0.comments.map(\.id) })
     bodies = bodies.filter { comments.contains($0.key) }
     feedHub(sessions, interest)
@@ -454,6 +471,8 @@ final class GitHubPoller {
     if let issuesError { result["issuesError"] = .string(issuesError) }
     if let codeOwnersError { result["codeOwnersError"] = .string(codeOwnersError) }
     if let mergeDetailsError { result["mergeDetailsError"] = .string(mergeDetailsError) }
+    if let failedChecksError { result["failedChecksError"] = .string(failedChecksError) }
+    if let viewerError { result["viewerError"] = .string(viewerError) }
     if let stacksError { result["stacksError"] = .string(stacksError) }
     if let problem = trunk.problem { result["trunkError"] = .string(problem) }
     let paused = client.pausedUntil
@@ -496,6 +515,7 @@ final class GitHubPoller {
     refreshBranch(
       &t.branch, cwd: s.cwd, at: site, all: all, now: now, watchReflog: !t.hidden.isEmpty, configs: &shared.configs)
     refreshDivergence(&t.divergence, t.branch, s, at: site, all: all, now: now)
+    refreshRemoteBranch(&t.remoteBranch, t.branch, s, at: site, all: all, now: now)
     // `/clear` starts another conversation, with its own transcript. The
     // session keeps the PR that the old one linked until the new one links
     // another.
@@ -561,6 +581,7 @@ final class GitHubPoller {
       }
       let config = configs[repo] ?? [:]
       b.prRemote = GitHub.prRemote(branch: branch, config: config)
+      b.pushRemote = GitHub.pushRemote(branch: branch, config: config)
       key = GitHub.branchKey(branch: branch, config: config) { remote in
         GitHub.defaultBranch(of: remote, common: common, read: read)
       }
@@ -594,18 +615,55 @@ final class GitHubPoller {
       return
     }
     let ref = "refs/remotes/\(remote)/\(base)"
-    let stamp = [
-      "\(target)", ref, head, machine.size("\(gitDir)/logs/HEAD").map { "\($0)" } ?? "",
-      // A repo with reflogs turned off records a commit only in the branch's ref.
-      b.name.flatMap { machine.text("\(common)/refs/heads/\($0)") } ?? "", machine.text("\(common)/\(ref)") ?? "",
-      machine.modified("\(common)/packed-refs").map { "\($0.timeIntervalSince1970)" } ?? "",
-    ]
+    let stamp = ["\(target)"] + countStamp(ref, b, gitDir: gitDir, common: common, head: head, machine)
+    recount(&d, stamp: stamp, ref: ref, base: "\(remote)/\(base)", s, at: site, all: all, now: now) {
+      CountedDivergence(base: target, value: $0)
+    }
+  }
+
+  /// Counts the commits between HEAD and the PR's head branch on the remote that HEAD's branch pushes to, while the
+  /// session's open PR conflicts. Only the conflict rule reads the count, because a push fails while that branch has
+  /// commits that HEAD lacks. git runs under the same conditions as in `refreshDivergence`.
+  private func refreshRemoteBranch(
+    _ d: inout RemoteBranchRead, _ b: Branch, _ s: Watched, at site: any SessionSite, all: Bool, now: Int64
+  ) {
+    guard s.kind == .work, let pr = s.facts.pr, pr.state == .open, pr.mergeable == .conflicting,
+      let gitDir = b.gitDir, let common = b.commonDir, let head = b.head, let pushRemote = b.pushRemote
+    else {
+      d = RemoteBranchRead()
+      return
+    }
+    let pushRef = "\(pushRemote)/\(pr.head)"
+    let ref = "refs/remotes/\(pushRef)"
+    let stamp = countStamp(ref, b, gitDir: gitDir, common: common, head: head, site.machine)
+    recount(&d, stamp: stamp, ref: ref, base: pushRef, s, at: site, all: all, now: now) { $0 }
+  }
+
+  /// Runs `git rev-list --left-right --count` against `ref` when `stamp` differs from the last count's, and once
+  /// per idle interval besides.
+  private func recount<Counted>(
+    _ d: inout CountRead<Counted>, stamp: [String], ref: String, base: String, _ s: Watched, at site: any SessionSite,
+    all: Bool, now: Int64, _ counted: (BranchDivergence) -> Counted
+  ) {
     guard all || stamp != d.stamp || GitHub.elapsed(since: d.at, settings.idleMs, now: now) else { return }
     d.stamp = stamp
     d.at = now
     d.counted = git(s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site).flatMap {
-      BranchDivergence(base: "\(remote)/\(base)", revListCount: $0).map { CountedDivergence(base: target, value: $0) }
+      BranchDivergence(base: base, revListCount: $0).map(counted)
     }
+  }
+
+  /// What a count against `ref` depends on: the ref, the HEAD file, the reflog's size, the loose files of HEAD's
+  /// branch and of `ref`, and the packed refs' modification time.
+  private func countStamp(
+    _ ref: String, _ b: Branch, gitDir: String, common: String, head: String, _ machine: any Machine
+  ) -> [String] {
+    [
+      ref, head, machine.size("\(gitDir)/logs/HEAD").map { "\($0)" } ?? "",
+      // A repo with reflogs turned off records a commit only in the branch's ref.
+      b.name.flatMap { machine.text("\(common)/refs/heads/\($0)") } ?? "", machine.text("\(common)/\(ref)") ?? "",
+      machine.modified("\(common)/packed-refs").map { "\($0.timeIntervalSince1970)" } ?? "",
+    ]
   }
 
   /// The folder's count of uncommitted files, or nil when git can't count them, and whether the folder is
@@ -921,6 +979,9 @@ final class GitHubPoller {
       event(s.id, "pr-refused", ["number": .null])
     }
     if let name = t.branch.name, name != s.branch { event(s.id, "branch", ["branch": .string(name)]) }
+    if t.remoteBranch.counted != s.facts.remoteBranch?.value {
+      event(s.id, "remote-branch", ["divergence": t.remoteBranch.counted.flatMap { try? JSON(encoding: $0) } ?? .null])
+    }
     let finished = (t.prId.flatMap({ prs[$0]?.pr }) ?? s.facts.pr).flatMap {
       $0.state != .open && s.facts.cleanedUp == nil ? $0 : nil
     }

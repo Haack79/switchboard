@@ -67,8 +67,7 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     }
     if state == .working || state == .notStarted { return BoardPlacement(column: .inProgress, since: stateSince) }
     if let pr, column == .approved {
-      let line = pr.approvers.isEmpty ? nil : "approved by \(Attention.names(pr.approvers))"
-      return BoardPlacement(column: .approved, since: prSince, line: line)
+      return BoardPlacement(column: .approved, since: prSince, line: Attention.approvalLine(pr))
     }
     if let pr, column == .inReview {
       let names = reviewers(facts)

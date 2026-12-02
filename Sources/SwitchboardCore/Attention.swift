@@ -148,6 +148,10 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public var headOnDefault = false
   /// What the cleanup checks of the last `worktree` event found.
   public var cleanupChecked: CleanupStatus?
+  /// The folder's commits ahead of and behind the branch that it pushes to, as the poller last counted them while
+  /// the session's open PR conflicted. nil when git could not count them, as for a branch that was never pushed. The box
+  /// keeps `SessionFacts` small enough for the server threads' stacks.
+  public var remoteBranch: Box<BranchDivergence>?
   /// The removal that a `cleanup` event recorded.
   public var cleanedUp: CleanupStatus?
   /// Whether `sb cleanup` can remove the worktree, or whether it did. The
@@ -491,6 +495,8 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       }
     case "branch":
       branch = d["branch"]?.string
+    case "remote-branch":
+      remoteBranch = d["divergence"].flatMap { try? JSONCoding.convert($0, to: BranchDivergence.self) }.map(Box.init)
     case "worktree":
       dirty = d["dirty"]?.int
       folderGone = d["gone"]?.bool ?? false

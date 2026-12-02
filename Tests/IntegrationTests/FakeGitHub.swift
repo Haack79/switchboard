@@ -70,11 +70,12 @@ final class FakeGitHub {
 
   /// The queries that ask for PR nodes.
   enum PRQuery: String {
-    case status, base, files, approvals, actions, mergeDetails
+    case status, base, files, approvals, actions, mergeDetails, failedChecks
 
     /// The queries whose answer projects each PR node through the query's selection, by operation name.
     static let selecting: [String: PRQuery] = [
       "Status": .status, "Base": .base, "Actions": .actions, "ApprovalTeams": .approvals, "MergeDetails": .mergeDetails,
+      "FailedChecks": .failedChecks,
     ]
   }
 
@@ -122,6 +123,8 @@ final class FakeGitHub {
   /// The lowercase owner/name of each repository that a repository source can read.
   private var listedRepos: Set<String> = []
   private var viewer = "robin-k"
+  /// The display name that a viewer query answers.
+  private var viewerName: String?
   /// Each PR's changed files, by number, with the `totalCount` that GitHub
   /// reports when it differs from the number of paths.
   private var changedFiles: [Int: (paths: [String], totalCount: Int?)] = [:]
@@ -218,8 +221,13 @@ final class FakeGitHub {
   /// Makes a repository exist for a repository source, with no issues.
   func addRepo(_ repo: String) { _ = lock.withLock { listedRepos.insert(repo.lowercased()) } }
 
-  /// The login that `viewer` answers.
-  func setViewer(_ login: String) { lock.withLock { viewer = login } }
+  /// The login that `viewer` answers, and the display name that a viewer query answers.
+  func setViewer(_ login: String, name: String? = nil) {
+    lock.withLock {
+      viewer = login
+      viewerName = name
+    }
+  }
 
   /// The filter of one alias of an issues query: a repository's open issues or its issues updated
   /// since a time, or an org search's terms.
@@ -502,6 +510,38 @@ final class FakeGitHub {
       pr["commits"] = [
         "nodes": .array(oids.map { ["commit": ["oid": .string($0), "statusCheckRollup": rollup]] })
       ]
+    }
+  }
+
+  /// Sets the check runs of the PR's head commit that a failed checks query reads: the runs in `failed`, by name,
+  /// conclusion, and whether the base branch requires them, and `cancelled` more runs that were cancelled. The
+  /// rollup state stays as the status query reads it.
+  func checkRuns(_ number: Int, failed: [(name: String, conclusion: String, required: Bool)], cancelled: Int = 0) {
+    change(number) { pr in
+      var commit = pr["commits"]?["nodes"]?.array?.first?["commit"]?.object ?? [:]
+      var counts: [String: Int] = ["CANCELLED": cancelled]
+      for run in failed { counts[run.conclusion, default: 0] += 1 }
+      var rollup = commit["statusCheckRollup"]?.object ?? [:]
+      rollup["contexts"] = [
+        "checkRunCountsByState": .array(
+          counts.sorted { $0.key < $1.key }.map { ["state": .string($0.key), "count": .number(Double($0.value))] }),
+        "statusContextCountsByState": [],
+      ]
+      commit["statusCheckRollup"] = .object(rollup)
+      commit["oid"] = commit["oid"] ?? pr["headRefOid"] ?? .null
+      commit["checkSuites"] = [
+        "nodes": [
+          [
+            "checkRuns": [
+              "nodes": .array(
+                failed.map {
+                  ["name": .string($0.name), "conclusion": .string($0.conclusion), "isRequired": .bool($0.required)]
+                })
+            ]
+          ]
+        ]
+      ]
+      pr["commits"] = ["nodes": [["commit": .object(commit)]]]
     }
   }
 
@@ -995,6 +1035,9 @@ final class FakeGitHub {
           ]
           data[alias] = match.1 == "r" ? ["issues": connection] : connection
         }
+      case "Viewer":
+        kind = "viewer"
+        data["viewer"] = ["login": .string(viewer), "name": viewerName.map(JSON.string) ?? .null]
       case "Reference":
         kind = "reference"
         let repo = "\(variables["o"]?.string ?? "")/\(variables["n"]?.string ?? "")".lowercased()
