@@ -95,8 +95,7 @@ import Testing
     let events = try sbd.events(s.id)
     let childEvents = events.filter { $0.data["session_id"]?.string == child }
     #expect(childEvents.isEmpty, "\(childEvents.map(\.kind))")
-    // The child's event of the session's own conversation keeps today's handling, which shows that its hooks reach
-    // sbd.
+    // sbd records the child's event of the session's own conversation, which shows that the child's hooks reach sbd.
     #expect(events.contains { $0.data["notification_type"]?.string == "nested_control" })
 
     sbd.hold("nested-release")

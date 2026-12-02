@@ -70,8 +70,8 @@ public struct ProcessTable: Sendable {
     self.init(nativeRows: listed.sorted { ($0.tty ?? 0, $0.pid) < ($1.tty ?? 0, $1.pid) })
   }
 
-  /// The process and each of its parents up to launchd, nearest first, with one `sysctl` call per process.
-  /// `command(of:)` reads commands as it does for `readLocal()`.
+  /// The process and each of its parents up to launchd, nearest first, with one `sysctl` call per process. It reads
+  /// every command at once, so the table keeps them after the processes exit.
   public static func ancestors(of pid: Int) -> ProcessTable {
     var rows: [ProcessRow] = []
     var next = pid
@@ -81,7 +81,9 @@ public struct ProcessTable: Sendable {
       rows.append(row(kp))
       next = Int(kp.kp_eproc.e_ppid)
     }
-    return ProcessTable(nativeRows: rows)
+    var table = ProcessTable(nativeRows: rows)
+    table.commands = Dictionary(uniqueKeysWithValues: rows.map { ($0.pid, table.command(of: $0.pid) ?? "") })
+    return table
   }
 
   private static func row(_ kp: kinfo_proc) -> ProcessRow {

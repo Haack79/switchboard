@@ -4,9 +4,10 @@ import Testing
 @testable import SwitchboardCore
 @testable import SwitchboardService
 
-/// `Service.isOtherClaude` tells whether a claude other than the Claude pane's own sent a hook, from the pid of the `sb hook` that carried it. Only the
-/// Claude pane's own claude may move the session to another conversation. A claude that another claude started, or
-/// one that runs in the session's shell pane, inherits SB_SESSION_ID too, and sbd drops its hooks.
+/// `Service.isOtherClaude` tells whether a claude other than the Claude pane's own sent a hook, from the pid of the
+/// `sb hook` that carried it. Only the Claude pane's own claude may move the session to another conversation. A
+/// claude that another claude started, or one that runs in the session's shell pane, inherits SB_SESSION_ID too, and
+/// sbd drops its hooks.
 @Suite struct HookSenderTests {
   static let tmux = 10
   static let claudePaneShell = 100
@@ -78,6 +79,14 @@ import Testing
       rows: [
         "110 \(paneClaude) 110 /bin/bash -c claude -p hi", "111 110 110 /Users/x/.local/bin/claude -p hi",
         "112 111 110 /bin/sh -c /x/bin/sb hook", "113 112 110 /x/bin/sb hook",
+      ],
+      peer: 113),
+    Case(
+      name: "a child claude with the pane's claude's command line, with a shell between them",
+      rows: [
+        "110 \(paneClaude) 110 /bin/bash -c claude",
+        "111 110 110 /Users/x/.local/bin/claude --session-id 1111 --settings /x/s.json",
+        "113 111 111 /x/bin/sb hook",
       ],
       peer: 113),
     Case(

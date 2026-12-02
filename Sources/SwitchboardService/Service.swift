@@ -1064,21 +1064,25 @@ public final class Service {
   /// `stamp` is set for an event that a host's shim made. Such an event is recorded with its id and its own
   /// time. The result is nil, and nothing is recorded, when the id is already recorded. It throws, and
   /// records nothing, when the store can't keep the event.
-  /// `peer` is the pid of the `sb hook` process that sent the event. The result is nil, and nothing is recorded,
+  /// `peer` holds the `sb hook` process that sent the event and its parents, nearest first. The result is nil, and nothing is recorded,
   /// for an event of another conversation that a claude other than the Claude pane's own sent, as `isOtherClaude`
   /// decides. Such a claude inherited `SB_SESSION_ID`, so its events would move the session to its conversation.
-  func hook(_ args: JSON, stamp: HostEventStamp? = nil, peer: Int? = nil) throws -> (event: Event, answer: JSON)? {
+  func hook(_ args: JSON, stamp: HostEventStamp? = nil, peer: ProcessTable? = nil) throws -> (
+    event: Event, answer: JSON
+  )? {
     guard let id = args["session"]?.string, let session = entries[id]?.session, var payload = args["payload"] else {
       return nil
     }
     let kind = payload["hook_event_name"]?.string ?? "unknown"
-    if let peer, let conversation = payload["session_id"]?.string, conversation != session.claudeSessionId,
+    if let peer, let sender = peer.all.first?.pid, let conversation = payload["session_id"]?.string,
+      conversation != session.claudeSessionId,
       Service.isOtherClaude(
-        peer: peer, in: .ancestors(of: peer), program: claudeProgram(for: session),
+        peer: sender, in: peer, program: claudeProgram(for: session),
         shellPane: livePanePids(id, panes: [.shell]).first)
     {
       if kind == "SessionStart" {
-        logLine("ignores the SessionStart of \(conversation) in \(id): a claude other than the Claude pane's own sent it")
+        logLine(
+          "ignores the SessionStart of \(conversation) in \(id): a claude other than the Claude pane's own sent it")
       }
       return nil
     }
@@ -2920,7 +2924,7 @@ public final class Service {
   /// so it needs no snapshot. A launch respawns the Claude pane, and the new claude's SessionStart can arrive
   /// before a snapshot shows its pane.
   static func isOtherClaude(peer: Int, in table: ProcessTable, program: String, shellPane: Int?) -> Bool {
-    var sender: String?
+    var senderCommand: String?
     var claudeBelow = false
     var pid = peer
     var seen: Set<Int> = []
@@ -2929,10 +2933,10 @@ public final class Service {
       let claude = isClaude(command, program: program)
       if claude {
         // A fork keeps its parent's command line, as a subshell of a script does. It is the same claude.
-        if let sender, !(claudeBelow && sender == command) { return true }
-        sender = command
+        if let senderCommand, !(claudeBelow && senderCommand == command) { return true }
+        senderCommand = command
       }
-      if pid == shellPane { return sender != nil }
+      if pid == shellPane { return senderCommand != nil }
       claudeBelow = claude
       pid = row.ppid
     }
