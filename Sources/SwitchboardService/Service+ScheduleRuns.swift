@@ -226,7 +226,8 @@ extension Service {
     let table = ProcessTable.readLocal()
     var found: [String: (session: Session, orphans: [Int: Int64])] = [:]
     for row in table.all where row.isOrphan {
-      guard let session = ProcessTable.environment(of: pid_t(row.pid)).lazy.compactMap({ markers[$0] }).first else {
+      guard let session = ProcessTable.environment(of: pid_t(row.pid)).variables.lazy.compactMap({ markers[$0] }).first
+      else {
         continue
       }
       for member in table.all where member.pid == row.pid || (row.pgid > 1 && member.pgid == row.pgid) {

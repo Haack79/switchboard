@@ -18,9 +18,8 @@ import Testing
   private static let noTerminal = ProcessRow.noTerminal
   private static let aTerminal: Int32 = 0x1000005
 
-  private static let marked = ["PATH=/bin", "SB_SESSION_ID=\(sessionId)"]
-  /// A `KERN_PROCARGS2` read that holds the arguments and no environment.
-  private static let hidden: [String] = []
+  private static let marked = ProcessTable.Environment.readable(["PATH=/bin", "SB_SESSION_ID=\(sessionId)"])
+  private static let hidden = ProcessTable.Environment.hidden
   private static let args = ["/usr/bin/nc", "-lkU", "../probe.sock"]
 
   private func user(_ pid: Int = Self.pid, _ use: FolderUse = .workingFolder) -> FolderUser {
@@ -37,23 +36,20 @@ import Testing
   /// Classifies with each pid's environment from `environments`, or `environment` for a pid that it leaves out.
   private func classify(
     _ users: [FolderUser], _ rows: [ProcessRow], recorded: [Int: Int64] = [:], sparing: Set<Int> = [],
-    environments: [Int: [String]] = [:], environment: [String] = Self.marked, argv: [String] = Self.args,
-    hidesEnvironment: Bool = true
+    environments: [Int: ProcessTable.Environment] = [:], environment: ProcessTable.Environment = Self.marked
   ) -> (own: [Int: Int64], foreign: [SessionProcesses.ForeignProcess]) {
     classify(
       users, ProcessTable(nativeRows: rows), recorded: recorded, sparing: sparing, environments: environments,
-      environment: environment, argv: argv, hidesEnvironment: hidesEnvironment)
+      environment: environment)
   }
 
   private func classify(
     _ users: [FolderUser], _ table: ProcessTable, recorded: [Int: Int64] = [:], sparing: Set<Int> = [],
-    environments: [Int: [String]] = [:], environment: [String] = Self.marked, argv: [String] = Self.args,
-    hidesEnvironment: Bool = true
+    environments: [Int: ProcessTable.Environment] = [:], environment: ProcessTable.Environment = Self.marked
   ) -> (own: [Int: Int64], foreign: [SessionProcesses.ForeignProcess]) {
     let result = SessionProcesses.classify(
       users: users, table: table, recorded: recorded, sessionId: Self.sessionId, startedSince: Self.created,
-      sparing: sparing, environment: { environments[$0] ?? environment }, argv: { _ in argv },
-      hidesEnvironment: { _ in hidesEnvironment })
+      sparing: sparing, environment: { environments[$0] ?? environment }, argv: { _ in Self.args })
     return (result.own, result.foreign)
   }
 
@@ -102,7 +98,7 @@ import Testing
 
   /// A failed `KERN_PROCARGS2` read gives no argv and no environment, which is not a hidden environment.
   @Test func aProcessWhoseArgumentsCantBeReadIsForeign() {
-    let result = classify([user()], [row()], environment: [], argv: [])
+    let result = classify([user()], [row()], environment: .unreadable)
 
     #expect(result.own.isEmpty)
     let reason = foreign(Self.pid, in: result)?.reason
@@ -111,7 +107,7 @@ import Testing
 
   /// A daemon that retitles itself zeroes its own environment strings, so the kernel hides nothing.
   @Test func aProcessThatEmptiedItsOwnEnvironmentIsForeign() {
-    let result = classify([user()], [row()], environment: Self.hidden, hidesEnvironment: false)
+    let result = classify([user()], [row()], environment: .readable([]))
 
     #expect(result.own.isEmpty)
     let reason = foreign(Self.pid, in: result)?.reason
@@ -182,7 +178,7 @@ import Testing
 
   @Test(arguments: ["swb_other", "\(sessionId)x"])
   func anOrphanWithAnotherSessionsMarkerIsForeign(other: String) {
-    let result = classify([user()], [row()], environment: ["PATH=/bin", "SB_SESSION_ID=\(other)"])
+    let result = classify([user()], [row()], environment: .readable(["PATH=/bin", "SB_SESSION_ID=\(other)"]))
 
     #expect(result.own.isEmpty)
     let reason = foreign(Self.pid, in: result)?.reason
@@ -192,7 +188,7 @@ import Testing
   /// `X_SB_SESSION_ID` is another variable, so the environment holds no `SB_SESSION_ID`.
   @Test(arguments: [["PATH=/bin"], ["PATH=/bin", "X_SB_SESSION_ID=\(sessionId)"]])
   func anOrphanWhoseReadableEnvironmentHoldsNoMarkerIsForeign(environment: [String]) {
-    let result = classify([user()], [row()], environment: environment)
+    let result = classify([user()], [row()], environment: .readable(environment))
 
     #expect(result.own.isEmpty)
     let reason = foreign(Self.pid, in: result)?.reason
@@ -234,9 +230,9 @@ import Testing
   /// The facts from the process table come before the environment, so the reason is the same whether the kernel
   /// shows the environment, as on CI, or hides it, as on this Mac.
   @Test(arguments: [
-    hidden, marked, ["PATH=/bin"], ["SB_SESSION_ID=swb_other"],
+    hidden, marked, .readable(["PATH=/bin"]), .readable(["SB_SESSION_ID=swb_other"]), .unreadable,
   ])
-  func aProcessThatStartedBeforeTheSessionGivesThatReasonForEveryEnvironment(environment: [String]) {
+  func aProcessThatStartedBeforeTheSessionGivesThatReasonForEveryEnvironment(environment: ProcessTable.Environment) {
     let result = classify([user()], [row(startTime: Self.createdMicroseconds - 60_000_000)], environment: environment)
 
     #expect(result.own.isEmpty)
@@ -257,7 +253,7 @@ import Testing
   /// A process whose arguments sbd can't read gives that reason before the way it uses the folder.
   @Test(arguments: [FolderUse.workingFolder, .program, .openFile])
   func aProcessWhoseArgumentsCantBeReadGivesUnreadableWhateverItsUse(use: FolderUse) {
-    let result = classify([user(Self.pid, use)], [row()], environment: [], argv: [])
+    let result = classify([user(Self.pid, use)], [row()], environment: .unreadable)
 
     let reason = foreign(Self.pid, in: result)?.reason
     #expect(reason == .unreadable, "\(String(describing: reason))")
@@ -265,8 +261,8 @@ import Testing
 
   /// A user's shell, an editor, and the test runner's children have a live parent. The hidden environment is the
   /// R3 case. The session's own marker is left out, because R2 doesn't need an orphan.
-  @Test(arguments: [hidden, ["PATH=/bin"], ["SB_SESSION_ID=swb_other"]])
-  func aProcessWithALiveParentIsForeignForThatParentWithEveryEnvironment(environment: [String]) {
+  @Test(arguments: [hidden, .readable(["PATH=/bin"]), .readable(["SB_SESSION_ID=swb_other"]), .unreadable])
+  func aProcessWithALiveParentIsForeignForThatParentWithEveryEnvironment(environment: ProcessTable.Environment) {
     let parent = 777
     let rows = [row(ppid: parent), row(parent, startTime: Self.createdMicroseconds - 60_000_000)]
 
@@ -443,7 +439,7 @@ import Testing
     let rows = [row(own), row(other)]
 
     let result = classify(
-      [user(own), user(other)], rows, environments: [other: ["SB_SESSION_ID=swb_other"]])
+      [user(own), user(other)], rows, environments: [other: .readable(["SB_SESSION_ID=swb_other"])])
 
     #expect(result.own == [own: Self.after])
     #expect(result.foreign.map(\.pid) == [other])
@@ -537,7 +533,7 @@ import Testing
     let result = SessionProcesses.classify(
       users: [user(root)], table: ProcessTable(nativeRows: rows), recorded: [:], sessionId: Self.sessionId,
       startedSince: Self.created, environment: { _ in Self.hidden },
-      argv: { $0 == master ? ["ssh: /Users/x/.ssh/cm-mini [mux]"] : Self.args }, hidesEnvironment: { _ in true })
+      argv: { $0 == master ? ["ssh: /Users/x/.ssh/cm-mini [mux]"] : Self.args })
 
     #expect(result.own[master] == nil)
     #expect(result.foreign.first { $0.pid == master }?.reason == .sshMaster)

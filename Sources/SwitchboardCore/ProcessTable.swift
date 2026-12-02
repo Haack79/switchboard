@@ -141,11 +141,26 @@ public struct ProcessTable: Sendable {
   /// refuses the read, as it does for another user's process.
   public static func argv(of pid: pid_t) -> [String] { argv(fromProcArgs: procArgs(of: pid)) }
 
-  /// The process's environment as it was when the process ran exec, one `NAME=value` string per variable. It is empty
-  /// when the kernel refuses the read, as it does for another user's process. The kernel can also leave the
-  /// environment out of the buffer for a program that ships with macOS, such as /bin/sh. Whether it does depends on
-  /// the Mac: it does on a developer's Mac and doesn't on a CI runner.
-  public static func environment(of pid: pid_t) -> [String] { environment(fromProcArgs: procArgs(of: pid)) }
+  /// What a process's `KERN_PROCARGS2` buffer shows of its environment.
+  public enum Environment: Equatable, Sendable {
+    /// The variables as they were when the process ran exec, one `NAME=value` string each. A process that overwrote
+    /// its own title and environment, as a daemon that retitles itself does, shows none.
+    case readable([String])
+    /// The kernel left the environment out of the buffer, which then ends with the last argument. It does this for
+    /// a program that ships with macOS, such as /bin/sh. Whether it does depends on the Mac: it does on a
+    /// developer's Mac and doesn't on a CI runner.
+    case hidden
+    /// The kernel refused the read, as it does for another user's process, or the buffer ends before its last
+    /// argument.
+    case unreadable
+
+    /// The variables, or none when sbd can't see them.
+    public var variables: [String] {
+      if case .readable(let variables) = self { variables } else { [] }
+    }
+  }
+
+  public static func environment(of pid: pid_t) -> Environment { environment(fromProcArgs: procArgs(of: pid)) }
 
   /// The process's `KERN_PROCARGS2` buffer, or an empty one when the kernel refuses the read.
   private static func procArgs(of pid: pid_t) -> [UInt8] {
@@ -161,29 +176,16 @@ public struct ProcessTable: Sendable {
   /// empty for a buffer that ends before its first argument.
   static func argv(fromProcArgs buffer: [UInt8]) -> [String] { argvAndRest(buffer).argv }
 
-  /// The environment in a `KERN_PROCARGS2` buffer. An empty string ends it. It is empty unless the buffer holds
-  /// every argument.
-  static func environment(fromProcArgs buffer: [UInt8]) -> [String] {
-    guard var rest = argvAndRest(buffer).rest else { return [] }
+  /// The environment in a `KERN_PROCARGS2` buffer. An empty string ends it.
+  static func environment(fromProcArgs buffer: [UInt8]) -> Environment {
+    guard var rest = argvAndRest(buffer).rest else { return .unreadable }
+    if rest.isEmpty { return .hidden }
     var environment: [String] = []
     while let end = rest.firstIndex(of: 0), end > rest.startIndex {
       environment.append(String(decoding: rest[..<end], as: UTF8.self))
       rest = rest[(end + 1)...]
     }
-    return environment
-  }
-
-  /// Whether the kernel left the environment out of the process's `KERN_PROCARGS2` buffer, as it does for a platform
-  /// binary. The buffer then ends with the last argument. A process that overwrote its own title and environment
-  /// leaves NUL padding or the apple strings after argv. Its environment then reads as empty, though the kernel did
-  /// not hide it.
-  public static func hidesEnvironment(of pid: pid_t) -> Bool {
-    hidesEnvironment(fromProcArgs: procArgs(of: pid))
-  }
-
-  static func hidesEnvironment(fromProcArgs buffer: [UInt8]) -> Bool {
-    let (args, rest) = argvAndRest(buffer)
-    return !args.isEmpty && rest?.isEmpty == true
+    return .readable(environment)
   }
 
   /// The argv in a `KERN_PROCARGS2` buffer and the bytes after it, which hold the environment. The buffer holds
