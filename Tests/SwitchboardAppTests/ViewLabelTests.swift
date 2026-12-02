@@ -18,6 +18,11 @@ import Testing
     #expect(MainView.allCases.map(\.title) == ["Inbox", "Board", "Issues", "Loops"])
   }
 
+  /// The Issues view's scope picker shows these titles.
+  @Test func issueScopeTitlesKeepThePickerOrder() {
+    #expect(IssueScope.allCases.map(\.title) == ["Mine", "Team", "All"])
+  }
+
   /// The View menu binds Show Inbox, Show Board, Show Issues, and Show Loops to ⌘1 to ⌘4.
   @Test func mainViewShortcutKeysAreOneToFour() {
     #expect(MainView.allCases.map { $0.shortcut.binding } == ["1", "2", "3", "4"].map { KeyboardShortcut($0) })
