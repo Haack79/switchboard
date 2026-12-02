@@ -242,7 +242,7 @@ import Testing
     let result = try mcp.call("pause", ["session": .string(s.member.name), "until": .string("session:\(ref)")])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("--until \(ref) is not in group"), "\(result.text)")
+    #expect(result.text.contains("--until \(ref) is not in project"), "\(result.text)")
     #expect(try sbd.pauseField(s.member.id) == nil)
   }
 

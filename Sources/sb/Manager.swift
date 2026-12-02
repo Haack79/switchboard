@@ -16,7 +16,7 @@ func manager(_ a: Args) {
   case "model":
     words.removeFirst()
     return modelCommand(
-      a, Array(words), "manager", runs: "Manager conversations and group chats run",
+      a, Array(words), "manager", runs: "Manager conversations and project chats run",
       switches: "A running conversation switches when its claude next starts.")
   case "skills":
     words.removeFirst()
@@ -77,7 +77,7 @@ func printConversations(_ result: JSON) {
   }
 }
 
-/// `sb manager end <conv> [--drop <id>]… [--new [--name N]]`, or `sb chat <group> --end <conv> …` with `group` in
+/// `sb manager end <conv> [--drop <id>]… [--new [--name N]]`, or `sb chat <project> --end <conv> …` with `group` in
 /// `scope`. Only the user ends a conversation, so it refuses inside Claude Code, and sbd refuses a session caller.
 func endConversation(_ a: Args, _ ref: String, scope: [String: JSON] = [:], command: String) {
   refuseInsideClaudeCode(

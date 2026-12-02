@@ -5,27 +5,27 @@ let usage = """
   Usage: sb <command> [arguments] [--json]
 
   Sessions:
-    ls [--org O1,O2] [--local] [--group G1,G2] [--ungrouped] [--brief]
+    ls [--org O1,O2] [--local] [--project P1,P2] [--no-project] [--brief]
                                   list sessions by state, or only those in the
                                   GitHub orgs O1 and O2, or with no GitHub
-                                  remote, and in the groups G1 and G2, or in no
-                                  group. --brief prints one line per session:
+                                  remote, and in the projects P1 and P2, or in no
+                                  project. --brief prints one line per session:
                                   its id, name, state, reason, PR, open waits,
                                   and url. The text and --brief lists leave out
                                   the operator. --json keeps it
     ls --removed                  list the sessions that sbd removed, newest
                                   first, with the name each had
     new <folder> [--branch B | --worktree] [--base REF] [--name N] [--prompt P]
-        [--model M] [--account A] [--group G] [--no-auto] [--plan-mode]
+        [--model M] [--account A] [--project P] [--no-auto] [--plan-mode]
         [--host H]
                                   start a session in the folder, or in a new
                                   worktree of its repo with --branch or
                                   --worktree. --worktree names the branch from
-                                  --name. It joins the group G, else its
-                                  parent's group. It runs under the group's
+                                  --name. It joins the project P, else its
+                                  parent's project. It runs under the project's
                                   account, else the account A, else its
                                   parent's, else the active account. It fails
-                                  when the group has an account and A names
+                                  when the project has an account and A names
                                   another. It starts in auto mode unless
                                   --no-auto or the autoMode setting is false.
                                   --plan-mode starts it in plan mode, which
@@ -83,7 +83,7 @@ let usage = """
     manager ls                    list the conversations, newest activity first
     manager <conv> --log          the conversation's last messages
     manager <conv> --read         mark the conversation's replies read
-    manager pin|unpin <conv>      pin the conversation, or a group chat's
+    manager pin|unpin <conv>      pin the conversation, or a project chat's
                                   conversation, to the top of its list in the
                                   app, or unpin it
     manager end <conv> [--drop <id>]… [--new [--name N]]
@@ -106,7 +106,7 @@ let usage = """
                                   setup, which a claude.ai connector needs. A change
                                   restarts its claude, after the turn when one runs
     manager model [<name>]        show or set the model of each Manager conversation
-                                  and group chat, sonnet by default. It applies
+                                  and project chat, sonnet by default. It applies
                                   from the next time their claude starts
     manager skills [<conv>]       list the skills that the Manager conversations
                                   and the operator can load, or only those of
@@ -173,19 +173,20 @@ let usage = """
                                   such as /go, to a Manager conversation or the
                                   operator, past the block. The skills that its
                                   turn calls run too. It refuses inside Claude Code
-    send --group G [--yes] <text> send a message to every session in the group, after
-                                  listing them and asking. Without a terminal, it
+    send --project P [--yes] <text>
+                                  send a message to every session in the project,
+                                  after listing them and asking. Without a terminal, it
                                   needs --yes. Inside a Claude session, it sends
                                   nothing and shows the message in Switchboard,
                                   where the user sends or cancels it
     send --pending N [--timeout S] wait up to S seconds (default 60) for the user's
-                                  decision on group message N
+                                  decision on project message N
     open <session> [--terminals]  resume the session if its claude is stopped.
                                   --terminals also starts the panes and prints
                                   their tmux targets as JSON
     stop <session>                stop the session's claude and wait up to 5 s
                                   for it to exit
-    pause <session|group> [--until WHEN] [--reason R] [--message M]
+    pause <session|project> [--until WHEN] [--reason R] [--message M]
           [--remind-after WHEN]
                                   stop the session's claude and keep it stopped.
                                   Nothing starts it or types into it, and every
@@ -203,8 +204,8 @@ let usage = """
                                   acknowledges it doesn't count. --remind-after (5d, 2026-11-15
                                   09:00) moves it to Needs you at that time. It
                                   stays paused.
-                                  A group pauses each session in it that has
-                                  started, isn't done, and isn't paused. A group
+                                  A project pauses each session in it that has
+                                  started, isn't done, and isn't paused. A project
                                   takes no --remind-after and no Slack --until
     pause <session> --remind-again WHEN | --clear-reminder
                                   move a paused session's reminder to WHEN, or
@@ -213,13 +214,13 @@ let usage = """
                                   drop the Slack answer that moved a paused
                                   session to Needs you, and wait for a later
                                   reply. The pause stays as it was
-    resume <session|group> [--message M]
+    resume <session|project> [--message M]
                                   resume the session's claude. A paused session
                                   gets M, else the pause's message, else a note
                                   that it was paused, then the messages that
                                   waited. --prompt is another name for --message.
-                                  A group resumes each paused session in it
-    pause|resume --group G ...    name the group when a session has its name
+                                  A project resumes each paused session in it
+    pause|resume --project P ...  name the project when a session has its name
     done <session>, undone <session>
     wait <session> <note>         wait on something by hand
     wait [<session>] --kind K [--target T] [--who W] [--env E] [--service S]
@@ -260,10 +261,10 @@ let usage = """
                                   at least 1m, such as 30m. sbd keeps it across
                                   restarts. A session holds 10 at most. Inside
                                   a session, name it too: $SB_SESSION_ID
-    schedule <session> --every <interval> --topup --group G --repo R
+    schedule <session> --every <interval> --topup --project P --repo R
       --target N --template-file F --rubric-file F2 [<prompt>]
                                   a work queue top-up: on each run sbd counts
-                                  the active work sessions of group G in repo
+                                  the active work sessions of project P in repo
                                   R (owner/name). Unless a session needs a
                                   merge or cleanup that no wait covers, or sbd
                                   can't read one, it sends nothing: with the
@@ -346,7 +347,7 @@ let usage = """
     parent <session> [<parent> | --clear]
                                   show the session's parent, move it to another
                                   parent, or unlink it with --clear. The parent
-                                  stops hearing what changed in it. Its group,
+                                  stops hearing what changed in it. Its project,
                                   account, host, and waits stay. Refuses the
                                   session that runs it
     rm <session> [--worktree [--delete-branch [--delete-remote-branch]]] [--resolve <id>]...
@@ -495,73 +496,73 @@ let usage = """
                                   multi-select answer with commas. Text that
                                   is no option's label goes as typed.
 
-  Groups:
-    group ls                      list the groups with their sessions, then Ungrouped
-    group show [<group>]          show one group with its links, every note in
-                                  full, its artifacts, and its plans. The group
+  Projects:
+    project ls                    list the projects with their sessions, then No Project
+    project show [<project>]      show one project with its links, every note in
+                                  full, its artifacts, and its plans. The project
                                   defaults to the one of $SB_SESSION_ID
-    group add <name> [<session>...] [--note N] [--description D]
-    group rm <group>              remove the group; its sessions become ungrouped
-    group move <session>... --to <group> | --ungrouped
-    group note <group> <text>
-    group describe <group> <text> | --clear
-                                  set or clear the group's description, at
+    project add <name> [<session>...] [--note N] [--description D]
+    project rm <project>          remove the project; its sessions move to No Project
+    project move <session>... --to <project> | --no-project
+    project note <project> <text>
+    project describe <project> <text> | --clear
+                                  set or clear the project's description, at
                                   most \(SessionGroup.descriptionLimit) characters
-    group link add <group> <url> [--title T]
+    project link add <project> <url> [--title T]
                                   add an http or https link, such as an RFC;
                                   the title defaults to the URL. A claude.ai
-                                  artifact link also lists under the group's
+                                  artifact link also lists under the project's
                                   artifacts. Inside Claude, only a claude.ai
                                   artifact link can be added, without --title:
                                   its title is its URL
-    group link rm <group> <link-id>
+    project link rm <project> <link-id>
                                   remove a link. Inside Claude, only a link
                                   that Claude added can be removed
-    group account <group> [<account> | --clear]
+    project account <project> [<account> | --clear]
                                   show, set, or clear the Claude account that the
-                                  group's sessions run under. A stopped session
+                                  project's sessions run under. A stopped session
                                   moves to it at its next launch. New sessions in
-                                  the group use it, and a different --account is
+                                  the project use it, and a different --account is
                                   refused
-    group suggest [--accept <id> | --decline <id> | --declined | --undecline <id>]
-                                  list at most 3 groups suggested from
+    project suggest [--accept <id> | --decline <id> | --declined | --undecline <id>]
+                                  list at most 3 projects suggested from
                                   dependencies, branch prefixes of two or more
                                   words, and PR title scopes, or accept or decline
                                   one. A session that you placed by hand never
                                   moves, and a finished session joins nothing.
                                   --declined lists the declined ids, and
                                   --undecline lets one be suggested again
-    chat <group> [<text> | --send <text>]
-                                  open the group's most recent chat
+    chat <project> [<text> | --send <text>]
+                                  open the project's most recent chat
                                   conversation, a session that manages the
-                                  group's sessions, starting it the first time.
+                                  project's sessions, starting it the first time.
                                   With text, send it a message
-    chat <group> --new [--name N] [<text>]
-                                  start another conversation in the group chat,
+    chat <project> --new [--name N] [<text>]
+                                  start another conversation in the project chat,
                                   named N, or for the first line of the text,
                                   or "New conversation" until its first prompt
                                   names it
-    chat <group> --session <conv> [<text>]
-                                  open that conversation of the group, or send
+    chat <project> --session <conv> [<text>]
+                                  open that conversation of the project, or send
                                   it the text
-    chat <group> --ls             list the group's conversations, newest first
-    chat <group> --end <conv> [--drop <id>]… [--new [--name N]]
-                                  remove a conversation of the group, as sb
+    chat <project> --ls           list the project's conversations, newest first
+    chat <project> --end <conv> [--drop <id>]… [--new [--name N]]
+                                  remove a conversation of the project, as sb
                                   manager end does, and with --new start
                                   another in its place
-    chat <group> --log [--session <conv>]
+    chat <project> --log [--session <conv>]
                                   the last messages of that conversation, or of
                                   the most recent one
-    chat <group> --read [--session <conv>]
+    chat <project> --read [--session <conv>]
                                   mark its replies read
 
   Plan documents:
-    plan attach <doc> (--group G | --session S) [--path P]
+    plan attach <doc> (--project <project> | --session S) [--path P]
                                   attach a local markdown file, an issue
                                   (owner/name#N or its URL), or with --path a
-                                  file in a PR. Sessions whose PRs a group's
-                                  plan links join the group
-    plan ls [--group G | --session S]
+                                  file in a PR. Sessions whose PRs a project's
+                                  plan links join the project
+    plan ls [--project <project> | --session S]
     plan get <plan>               show the plan and its out-of-date rows
     plan detach <plan>
     plan update <plan>            write the status table between
@@ -570,7 +571,7 @@ let usage = """
                                   and apply model updates without asking
     plan propose <plan>           ask the model to rewrite the out-of-date
                                   rows' Status cells now
-    plan proposals [--group G] [--plan P]
+    plan proposals [--project <project>] [--plan P]
                                   the updates and new rows that wait for you
     plan apply <proposal>         write a proposal into the document
     plan reject <proposal>        drop it. A declined row stays declined
@@ -582,7 +583,7 @@ let usage = """
                                   and being worked on by a session. Issues with a
                                   backlog label come last, and --no-backlog leaves
                                   them out. --json marks each with "backlog"
-    issues start <owner/name#N> [--preset P] [--group G] [--path FOLDER]
+    issues start <owner/name#N> [--preset P] [--project <project>] [--path FOLDER]
                                   start a session on the issue in a worktree on
                                   <branchPrefix><N>-<slug>, with the preset's prompt
     issues source add|rm <org|owner/name> [--label L] [--person P]
@@ -606,7 +607,7 @@ let usage = """
     self-driving refresh          read the list from PostHog now
     self-driving settings [--enable] [--project N] [--reviewer UUID]...
                          [--tag T]...
-                                  show or set the project, the teams whose
+                                  show or set the PostHog project, the teams whose
                                   reports it lists, and the tags of the flags
                                   filter. The key lives in the login Keychain
                                   as switchboard-posthog
@@ -627,7 +628,7 @@ let usage = """
                                   earlier import read
 
   docket reviews, rows with no terminal:
-    docket <pr> [--existing append|overwrite] [--name N] [--group G] [--parent S]
+    docket <pr> [--existing append|overwrite] [--name N] [--project P] [--parent S]
                                   start a docket review of the PR, or track the
                                   one docket has open, and add its row. sb rm
                                   removes the row and leaves docket's review
@@ -647,8 +648,8 @@ let usage = """
                                   first saves a snapshot of every session
     ping                          check that sbd answers
     mcp                           list the shared MCP servers that sbd runs
-    mcp-server [--group G]        run the MCP server for Claude on stdin and stdout.
-                                  --group limits its tools to the group's sessions
+    mcp-server [--project P]      run the MCP server for Claude on stdin and stdout.
+                                  --project limits its tools to the project's sessions
     host [ls]                     list the remote hosts in config.json and each
                                   host's ssh link
     host connect <host>           open the host's ssh link and keep it open. An
@@ -699,7 +700,7 @@ let usage = """
   On a remote host, ~/.sb/bin/sb runs this Mac's sb through the host's link, in
   a sandbox that reaches only that host's socket. It sees and acts on only the
   host's sessions, and new sessions start on the host. It refuses attach, hook,
-  mcp-server, service, rm, cleanup, groups, chats, the Manager, and the commands
+  mcp-server, service, rm, cleanup, projects, chats, the Manager, and the commands
   that act on this Mac or with its GitHub login. Its output arrives when the
   command ends, which is at most 600 s.
 
@@ -734,6 +735,10 @@ struct Args {
   var values: [String: String] { allValues.compactMapValues(\.last) }
   var switches: Set<String> = []
 
+  /// The old spelling of each flag that sb still reads under its new name. Stored commands use them, such as the
+  /// `mcp-server --group <id>` that a running project chat's claude starts its MCP server with.
+  static let aliases = ["--group": "--project", "--ungrouped": "--no-project"]
+
   /// After `literalAfter` positional arguments, every argument is text, even
   /// one that starts with --. Flags for those commands go before the session.
   init(_ argv: ArraySlice<String>, literalAfter: Int = .max) {
@@ -742,7 +747,7 @@ struct Args {
       "--since", "--host", "--every",
       "--id", "--resolve", "--rm", "--card",
       "--title", "--repo", "--on", "--after", "--link", "--parent", "--path", "--file",
-      "--group", "--to", "--note", "--accept", "--decline", "--undecline", "--existing", "--send", "--pending",
+      "--to", "--note", "--accept", "--decline", "--undecline", "--existing", "--send", "--pending",
       "--plan", "--text", "--wait",
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
@@ -750,11 +755,14 @@ struct Args {
       "--mcp", "--project", "--reviewer", "--tag", "--remind-after", "--remind-again",
     ]).union(waitFlags.keys)
     var rest = argv
-    while let arg = rest.popFirst() {
+    while let typed = rest.popFirst() {
       if positional.count >= literalAfter {
-        positional.append(arg)
-      } else if valued.contains(arg) {
-        guard let value = rest.popFirst() else { die("\(arg) needs a value") }
+        positional.append(typed)
+        continue
+      }
+      let arg = Self.aliases[typed] ?? typed
+      if valued.contains(arg) {
+        guard let value = rest.popFirst() else { die("\(typed) needs a value") }
         allValues[arg, default: []].append(value)
       } else if arg.hasPrefix("--") {
         switches.insert(arg)
@@ -891,11 +899,11 @@ func printSession(_ s: SessionSummary) {
   print(
     "  claude:  \(s.live ? "running, pid \(s.claudePid.map(String.init) ?? "?")" : "stopped")\(s.attached ? ", attached" : "")"
   )
-  if let group = s.chat { print("  chat of: group \(group)") }
+  if let group = s.chat { print("  chat of: project \(group)") }
   if let activity = s.activity { print("  unread:  \(activity.text)") }
   if let group = s.group {
     let description = s.groupDescription.map { ": \($0)" } ?? ""
-    print("  group:   \(s.groupName ?? group) (\(group))\(description)".printable)
+    print("  project: \(s.groupName ?? group) (\(group))\(description)".printable)
   }
   print("  folder:  \(s.cwd)")
   if let account = s.account { print("  account: \(Account.name(ofFolder: account))") }
@@ -1170,11 +1178,13 @@ if ["new", "spawn"].contains(command), argv.contains("--plan") {
 // `send` and `rename` read flags instead when the word after the session is
 // one. `send` reads its leading --image pairs itself, in Send.swift.
 let flagsAfterSession = ["wait", "note", "deny", "answer", "schedule"]
+// `group` and `groups` are the old words. A running session's system prompt still tells Claude to run sb group show.
+let projectCommands = ["project", "projects", "group", "groups"]
 var a = Args(argv, literalAfter: (["send", "rename", "choose"] + flagsAfterSession).contains(command) ? 1 : .max)
-// The text of `sb group note` and `sb group describe` is everything after the
-// group. `describe` reads flags instead when the word after the group is
+// The text of `sb project note` and `sb project describe` is everything after the
+// project. `describe` reads flags instead when the word after the project is
 // `--clear` or `--json`.
-if ["group", "groups"].contains(command), ["note", "describe"].contains(argv.first) {
+if projectCommands.contains(command), ["note", "describe"].contains(argv.first) {
   a = Args(argv, literalAfter: 2)
   if argv.first == "describe", a.positional.count > 2, ["--clear", "--json"].contains(a.positional[2]) {
     a = Args(argv)
@@ -1202,16 +1212,16 @@ case "ls", "list":
   let result = call("ls")
   var filter = SessionFilter(org: OrgFilter(list: (a.allValues["--org"] ?? []).joined(separator: ",")))
   if a.switches.contains("--local") { filter.org.insert(OrgFilter.localKey) }
-  let groupRefs = (a.allValues["--group"] ?? []).flatMap(splitList)
-  if !groupRefs.isEmpty || a.switches.contains("--ungrouped") {
+  let groupRefs = (a.allValues["--project"] ?? []).flatMap(splitList)
+  if !groupRefs.isEmpty || a.switches.contains("--no-project") {
     let groups = decode(call("group-ls"), as: GroupList.self).groups
     let items = groups.map { (id: $0.id, name: $0.name) }
     do {
-      filter.group = GroupFilter(keys: try groupRefs.map { try resolveRef($0, "group", items) })
+      filter.group = GroupFilter(keys: try groupRefs.map { try resolveRef($0, "project", items) })
     } catch {
       die("\(error)")
     }
-    if a.switches.contains("--ungrouped") { filter.group.insert(GroupFilter.ungroupedKey) }
+    if a.switches.contains("--no-project") { filter.group.insert(GroupFilter.ungroupedKey) }
     filter.knownGroups = Set(groups.map(\.id))
   }
   let brief = a.switches.contains("--brief")
@@ -1246,7 +1256,7 @@ case "new":
     worktree: a.switches.contains("--worktree"),
     prompt: a.values["--prompt"], model: a.values["--model"],
     parent: author == .claude ? ProcessInfo.processInfo.environment["SB_SESSION_ID"] : nil,
-    account: a.values["--account"], group: a.values["--group"],
+    account: a.values["--account"], group: a.values["--project"],
     autoMode: a.switches.contains("--no-auto") ? false : nil, planMode: planMode(a), host: host)
   printSessionAnswer(a, call("new", (try? JSON(encoding: args).object) ?? [:], timeout: 300))
 case "spawn":
@@ -1315,8 +1325,8 @@ case "parent":
   parentCommand(a)
 case "send" where a.values["--pending"] != nil:
   awaitGroupMessage(a, id: a.values["--pending"]!)
-case "send" where a.values["--group"] != nil:
-  sendGroup(a, group: a.values["--group"]!)
+case "send" where a.values["--project"] != nil:
+  sendGroup(a, group: a.values["--project"]!)
 case "send":
   sendCommand(a)
 case "rm" where a.switches.contains("--keep"):
@@ -1431,7 +1441,7 @@ case "activity":
   activity(a)
 case "live":
   live(a)
-case "group", "groups":
+case _ where projectCommands.contains(command):
   group(a)
 case "chat":
   chat(a)

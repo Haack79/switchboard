@@ -396,7 +396,7 @@ extension Instance {
     let r = try sbd.run(["pause", c.ref])
 
     #expect(r.status != 0, "\(r.stdout)")
-    #expect(r.stderr.contains("names a session and a group"), "\(r.stderr)")
+    #expect(r.stderr.contains("names a session and a project"), "\(r.stderr)")
     #expect(try sbd.pauseField(c.session.id) == nil)
     #expect(try sbd.pauseField(c.member.id) == nil)
   }
@@ -411,7 +411,7 @@ extension Instance {
     let r = try sbd.run(["resume", c.ref])
 
     #expect(r.status != 0, "\(r.stdout)")
-    #expect(r.stderr.contains("names a session and a group"), "\(r.stderr)")
+    #expect(r.stderr.contains("names a session and a project"), "\(r.stderr)")
     #expect(try sbd.pauseField(c.session.id) != nil)
     #expect(try sbd.pauseField(c.member.id) != nil)
   }
@@ -456,7 +456,7 @@ extension Instance {
     let r = try sbd.run(["pause", prefix])
 
     #expect(r.status != 0, "\(r.stdout)")
-    #expect(r.stderr.contains("names a session and a group"), "\(r.stderr)")
+    #expect(r.stderr.contains("names a session and a project"), "\(r.stderr)")
     for id in [g.a.id, g.b.id, member.id] { #expect(try sbd.pauseField(id) == nil, "\(id)") }
   }
 

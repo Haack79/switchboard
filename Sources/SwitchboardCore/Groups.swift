@@ -84,7 +84,7 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
   /// The description with its whitespace runs joined into single spaces, or
   /// nil when nothing remains. It refuses text over `descriptionLimit`.
   public static func cleanDescription(_ text: String?) throws -> String? {
-    try cleanLine(text, limit: descriptionLimit, noun: "a group description")
+    try cleanLine(text, limit: descriptionLimit, noun: "a project description")
   }
 
   /// The group with `rows` added after its kept artifact rows. No rows leave the group unchanged.
@@ -220,7 +220,7 @@ public struct GroupSuggestion: Codable, Equatable, Sendable, Identifiable {
   /// What accepting does, such as `join Flags`.
   public var action: String {
     if let merge { return "merge \(merge.name) into \(name)" }
-    return group == nil ? "new group \(name)" : "join \(name)"
+    return group == nil ? "new project \(name)" : "join \(name)"
   }
 
   /// Such as `s1, s2 stay, placed by hand`. Nil when no session stays.
@@ -483,7 +483,7 @@ public enum BoardRows {
     public var id: String { group ?? "" }
   }
 
-  public static let ungroupedTitle = "Ungrouped"
+  public static let ungroupedTitle = "No Project"
 
   /// Every group in the order of `groups`, with its sessions in the order of
   /// `sessions`. A session whose group is not in `groups` counts as

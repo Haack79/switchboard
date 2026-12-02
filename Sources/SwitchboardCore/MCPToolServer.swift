@@ -55,7 +55,7 @@ public struct MCPToolServer: Sendable {
   /// claude, limited to `group` when one is given.
   public static func launchConfig(sb: String, home: String, session: String, group: String?) -> JSON {
     let env: JSON = ["SB_HOME": .string(home), "SB_SESSION_ID": .string(session)]
-    let args = ["mcp-server"] + (group.map { ["--group", $0] } ?? [])
+    let args = ["mcp-server"] + (group.map { ["--project", $0] } ?? [])
     return [
       "mcpServers": [
         "switchboard": ["type": "stdio", "command": .string(sb), "args": .array(args.map(JSON.string)), "env": env]

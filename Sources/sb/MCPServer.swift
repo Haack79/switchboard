@@ -7,7 +7,7 @@ func mcpServer(_ a: Args) {
   let server: MCPToolServer
   do {
     server =
-      try a.values["--group"].map { try MCPToolServer.scoped(to: $0, client: client, caller: caller) }
+      try a.values["--project"].map { try MCPToolServer.scoped(to: $0, client: client, caller: caller) }
       ?? MCPToolServer(client: client, caller: caller)
   } catch {
     die("\(error)")

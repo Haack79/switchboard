@@ -94,7 +94,7 @@ extension Service {
     if let group = accountGroupForNew(session), let bound = group.account {
       if let named, named != bound {
         throw APIError(
-          "the group \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Leave out the account, or pick another group"
+          "the project \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Leave out the account, or pick another project"
         )
       }
       return bound
@@ -340,7 +340,7 @@ extension Service {
     }
     if let group = accountGroup(of: e.session), let bound = group.account, bound != target.folder {
       return
-        "its group \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Move it out of the group, or change the group's account with sb group account"
+        "its project \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Move it out of the project, or change the project's account with sb project account"
     }
     if starting.contains(id) { return "it is starting" }
     if let refusal = beingDeletedRefusal(id) { return "\(refusal)" }

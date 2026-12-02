@@ -92,9 +92,9 @@ extension Service {
     let source = try PlanSource(parsing: doc, path: args["path"]?.string, cwd: args["cwd"]?.string ?? home.path)
     let group = try args["group"].map { _ in try lookupGroup(args) }
     let session = try args["session"].map { _ in try lookup(args) }
-    guard (group == nil) != (session == nil) else { throw APIError("attach the plan to a group or to a session") }
+    guard (group == nil) != (session == nil) else { throw APIError("attach the plan to a project or to a session") }
     if source.kind == .artifact, group == nil {
-      throw APIError("an artifact plan needs a group, because the group's chat reads it. Attach it with --group")
+      throw APIError("an artifact plan needs a project, because the project's chat reads it. Attach it with --project")
     }
     return PlanDocument(
       id: shortId("p", taken: plans.keys), source: source, group: group, session: session, attached: nowMs())

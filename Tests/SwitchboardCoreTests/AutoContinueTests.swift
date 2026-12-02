@@ -45,7 +45,7 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
   }
 
   @Test func aGroupChatIsHeldBack() {
-    #expect(blocker { $0.session.chat = "g1" } == "a group chat")
+    #expect(blocker { $0.session.chat = "g1" } == "a project chat")
   }
 
   @Test func aSessionMarkedNotTheManagerPasses() {
@@ -299,7 +299,7 @@ private func blocker(_ change: (inout AutoContinueInput) -> Void) -> String? {
     let fixes: [(String, (inout AutoContinueInput) -> Void)] = [
       ("not in Claude can continue", { $0.verdict = offer }),
       ("the Manager", { $0.session.manager = nil }),
-      ("a group chat", { $0.session.chat = nil }),
+      ("a project chat", { $0.session.chat = nil }),
       ("an open card", { $0.facts.cards = [] }),
       ("an open card", { $0.facts.sessionSummary = nil }),
       ("an open wait", { $0.session.waits = nil }),

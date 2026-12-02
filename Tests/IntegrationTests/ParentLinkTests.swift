@@ -458,7 +458,7 @@ import Testing
         "caller": .string(chat),
       ])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
     let actual28 = try sbd.get(s.outside.id).parent
     #expect(actual28 == s.member.id)
   }
@@ -475,7 +475,7 @@ import Testing
         "scope": .string(s.group.id), "caller": .string(chat),
       ])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
     let actual29 = try sbd.get(s.member.id).parent
     #expect(actual29 == nil)
   }

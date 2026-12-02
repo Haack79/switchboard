@@ -580,7 +580,7 @@ import Testing
     let result = try tool.call(mcp, row)
 
     #expect(result.isError)
-    #expect(result.text.contains("not in group"), "\(result.text)")
+    #expect(result.text.contains("not in project"), "\(result.text)")
     #expect(try stored(sbd, target.id) == [row.schedule])
     #expect(try runNow.requested(sbd, target.id).isEmpty)
   }
@@ -636,7 +636,7 @@ import Testing
     let result = try tool.call(mcp, row)
 
     #expect(result.isError)
-    #expect(result.text.contains("not in group"), "\(result.text)")
+    #expect(result.text.contains("not in project"), "\(result.text)")
     #expect(try stored(sbd, s.member.id) == [row.schedule])
     #expect(try runNow.requested(sbd, s.member.id).isEmpty)
   }

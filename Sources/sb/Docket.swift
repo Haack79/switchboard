@@ -3,7 +3,7 @@ import SwitchboardCore
 
 func docket(_ a: Args) {
   guard let pr = a.positional.first, a.positional.count == 1 else { die("docket needs one pull request") }
-  var args = a.strings(["--existing": "existing", "--name": "name", "--group": "group"])
+  var args = a.strings(["--existing": "existing", "--name": "name", "--project": "group"])
   args["pr"] = .string(pr)
   // A review started inside a session records that session as its parent.
   args["parent"] = (a.values["--parent"] ?? ProcessInfo.processInfo.environment["SB_SESSION_ID"]).map(JSON.string)

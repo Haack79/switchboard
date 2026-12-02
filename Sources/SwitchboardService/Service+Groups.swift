@@ -8,7 +8,7 @@ extension Service {
       return try JSON(encoding: groupList())
     case "group-add":
       guard let name = args["name"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
-        throw APIError("group add needs a name")
+        throw APIError("project add needs a name")
       }
       let ids = try sessionRefs(args)
       let notes = try args["note"].map { try [groupNote($0.string, args, after: [])] } ?? []
@@ -27,7 +27,7 @@ extension Service {
       return ["removed": .string(id), "ungrouped": .array(members.map(JSON.string))]
     case "group-move":
       let ids = try sessionRefs(args)
-      guard !ids.isEmpty else { throw APIError("group move needs a session") }
+      guard !ids.isEmpty else { throw APIError("project move needs a session") }
       let group = args["ungrouped"]?.bool == true ? nil : try lookupGroup(args)
       try place(ids, in: group)
       let watched = watchedSlackKeys(now: nowMs())
@@ -39,7 +39,7 @@ extension Service {
     case "group-describe":
       return try updateGroup(args) { group in
         let clear = args["clear"]?.bool == true
-        guard clear || args["text"]?.string != nil else { throw APIError("group describe needs text, or clear") }
+        guard clear || args["text"]?.string != nil else { throw APIError("project describe needs text, or clear") }
         group.describe(
           clear ? nil : try SessionGroup.cleanDescription(args["text"]?.string),
           by: try Author(parsing: args["by"]?.string))
@@ -51,8 +51,8 @@ extension Service {
         if by == .claude {
           guard ArtifactLink.normalized(url) != nil else {
             throw APIError(
-              "Claude can add only a claude.ai artifact link to a group, and a command that runs inside a session "
-                + "counts as Claude's. Ask the user to run sb group link add from a terminal outside the sessions")
+              "Claude can add only a claude.ai artifact link to a project, and a command that runs inside a session "
+                + "counts as Claude's. Ask the user to run sb project link add from a terminal outside the sessions")
           }
           // A link's title reaches other sessions as text. Claude's link therefore has its URL as its title.
           guard args["title"]?.string == nil else {
@@ -75,7 +75,7 @@ extension Service {
         guard by == .you || link.by == .claude else {
           throw APIError(
             "Only you can remove a link you added, and a command that runs inside a session counts as Claude's. "
-              + "Ask the user to run sb group link rm from a terminal outside the sessions")
+              + "Ask the user to run sb project link rm from a terminal outside the sessions")
         }
         _ = group.removeLink(id: linkId)
       }
@@ -90,7 +90,7 @@ extension Service {
         guard !ref.isEmpty else { throw APIError("name an account") }
         if let remote = entries.values.map(\.session).first(where: { $0.group == id && $0.host != nil }) {
           throw APIError(
-            "\(remote.id) of the group is on \(remote.host!): it runs under the Claude login of \(remote.host!). Move it out of the group first"
+            "\(remote.id) of the project is on \(remote.host!): it runs under the Claude login of \(remote.host!). Move it out of the project first"
           )
         }
         group.account = try resolveClaudeAccount(ref).folder
@@ -103,7 +103,7 @@ extension Service {
       if args["declined"]?.bool == true { return try JSON(encoding: declinedGroupSuggestions()) }
       if let id = args["undecline"]?.string {
         guard try declinedGroupSuggestions().contains(id) else {
-          throw APIError("no declined suggestion \(id). List them with: sb group suggest --declined")
+          throw APIError("no declined suggestion \(id). List them with: sb project suggest --declined")
         }
         try store.removeDeclined([id])
         return ["undeclined": .string(id)]
@@ -112,7 +112,7 @@ extension Service {
       let accept = args["accept"]?.string
       guard let id = accept ?? args["decline"]?.string else { return try JSON(encoding: suggestions) }
       guard let suggestion = suggestions.first(where: { $0.id == id }) else {
-        throw APIError("no suggestion \(id). List them with: sb group suggest")
+        throw APIError("no suggestion \(id). List them with: sb project suggest")
       }
       if accept != nil { return try JSON(encoding: groupSummary(try acceptSuggestion(suggestion))) }
       try store.decline(suggestion: id)
@@ -142,8 +142,8 @@ extension Service {
 
   /// Finds a group by id, by unique id prefix, or by unique name.
   func lookupGroup(_ args: JSON) throws -> String {
-    guard let key = args["group"]?.string, !key.isEmpty else { throw APIError("name a group") }
-    return try resolveRef(key, "group", groups.values.map { ($0.id, $0.name) })
+    guard let key = args["group"]?.string, !key.isEmpty else { throw APIError("name a project") }
+    return try resolveRef(key, "project", groups.values.map { ($0.id, $0.name) })
   }
 
   private func sessionRefs(_ args: JSON) throws -> [String] {
@@ -153,7 +153,7 @@ extension Service {
   /// A note with the request's `by` and `kind`. It throws for a to-do, which a group can't have.
   private func groupNote(_ text: String?, _ args: JSON, after notes: [Note]) throws -> Note {
     let note = try makeNote(text, by: args["by"]?.string, kind: args["kind"]?.string, after: notes)
-    guard note.kind != .todo else { throw APIError("To-dos belong on sessions, not groups.") }
+    guard note.kind != .todo else { throw APIError("To-dos belong on sessions, not projects.") }
     return note
   }
 
@@ -161,7 +161,7 @@ extension Service {
   private func createGroup(_ name: String, description: String? = nil, by: Author? = nil, notes: [Note] = []) throws
     -> SessionGroup
   {
-    if groups.values.contains(where: { $0.name == name }) { throw APIError("a group named \(name) exists") }
+    if groups.values.contains(where: { $0.name == name }) { throw APIError("a project named \(name) exists") }
     // A removed group's chat keeps the group's id, so a new group never takes that id.
     let taken = Set(groups.keys).union(entries.values.compactMap(\.session.chat))
     let group = SessionGroup(
@@ -229,7 +229,7 @@ extension Service {
 
   private func refuseUngroupable(_ ids: [String]) throws {
     if let session = ids.compactMap({ entries[$0]?.session }).first(where: { !groupable($0) }) {
-      throw APIError("\(session.id) is \(session.kind.label ?? "a work session"), which belongs to no group")
+      throw APIError("\(session.id) is \(session.kind.label ?? "a work session"), which belongs to no project")
     }
   }
 
@@ -283,20 +283,20 @@ extension Service {
     guard args["session"] != nil else {
       throw APIError(
         origin == .mac
-          ? "name a group. In a Switchboard session, the group defaults to the session's group"
-          : "a request from a host reads the group of the session that SB_SESSION_ID names")
+          ? "name a project. In a Switchboard session, the project defaults to the session's project"
+          : "a request from a host reads the project of the session that SB_SESSION_ID names")
     }
     let session = try lookup(args)
     guard let own = groupOf(session).flatMap({ groups[$0] }) else {
       throw APIError(
         origin == .mac
-          ? "\(session) is in no group. Name a group: sb group show <group>"
-          : "\(session) is in no group")
+          ? "\(session) is in no project. Name a project: sb project show <project>"
+          : "\(session) is in no project")
     }
     if case .remote(let host) = origin, let key = args["group"]?.string,
-      (try? resolveRef(key, "group", [(own.id, own.name)])) == nil
+      (try? resolveRef(key, "project", [(own.id, own.name)])) == nil
     {
-      throw APIError("a request from \(host) reads only the group of the session that it names")
+      throw APIError("a request from \(host) reads only the project of the session that it names")
     }
     return groupSummary(own.id)
   }

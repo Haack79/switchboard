@@ -159,7 +159,7 @@ import Testing
         "scope": .string(s.group.id), "caller": .string(chat),
       ])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
     #expect(try sbd.highlightField(s.member.id) == (clear ? .bool(true) : nil))
   }
 

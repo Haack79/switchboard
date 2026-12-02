@@ -1,12 +1,12 @@
 import Foundation
 import SwitchboardCore
 
-/// `sb chat <group> [--new [--name N] | --session <conv>] [text]`, `sb chat <group> --ls`,
-/// `sb chat <group> --end <conv> [--drop <id>]… [--new [--name N]]`, or
-/// `sb chat <group> --log | --read [--session <conv>]`. Without `--new` or `--session` it opens the group's most
+/// `sb chat <project> [--new [--name N] | --session <conv>] [text]`, `sb chat <project> --ls`,
+/// `sb chat <project> --end <conv> [--drop <id>]… [--new [--name N]]`, or
+/// `sb chat <project> --log | --read [--session <conv>]`. Without `--new` or `--session` it opens the project's most
 /// recent chat.
 func chat(_ a: Args) {
-  guard let group = a.positional.first else { die("chat needs a group") }
+  guard let group = a.positional.first else { die("chat needs a project") }
   var target: [String: JSON] = ["group": .string(group)]
   if let ref = a.values["--session"] { target["session"] = .string(ref) }
   if a.switches.contains("--log") { return printChatLog(a, target) }
