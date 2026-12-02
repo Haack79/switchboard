@@ -1574,9 +1574,11 @@ public final class Service {
     var env = ["SB_SESSION_ID": id, "SB_HOME": home.path]
     // CLAUDE_CONFIG_DIR picks the Claude account. A session runs under the
     // account it recorded. A session without one, stored by an older sbd,
-    // uses sbd's account unless config.env sets another.
+    // uses sbd's account unless config.env, or the session's saved launch settings, set another.
     if let dir = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] { env["CLAUDE_CONFIG_DIR"] = dir }
-    for (key, value) in config.env { env[key] = value.expandingTilde }
+    for (key, value) in (entries[id]?.session.launchSettings).merged(env: config.env) {
+      env[key] = value.expandingTilde
+    }
     if let account = entries[id]?.session.claudeConfigDir { ClaudeAccount(folder: account).apply(to: &env) }
     return env
   }
@@ -1661,7 +1663,8 @@ public final class Service {
       }
     let spec = LaunchSpec(
       resume: resume, conversation: session.claudeSessionId, settings: settings, mcpArgs: mcpArgs,
-      noChrome: local && session.kind == .operator, model: model, claudeArgs: local ? config.claudeArgs : [],
+      noChrome: local && session.kind == .operator, model: model,
+      claudeArgs: local ? session.launchSettings.args(current: config.claudeArgs) : [],
       permissionMode: mode, appendedPrompt: appendedPrompt, prompt: prompt, baseEnv: try newPaneEnv(id),
       autoCompactWindow: window)
     // On a host, `$SB_HOME/bin` goes first on PATH, so claude and its tools run the host's `sb` wrapper.
@@ -1680,7 +1683,15 @@ public final class Service {
         name, cwd: session.cwd, env: spec.env, command: command, deadMessage: Service.stoppedPaneMessage)
     }
     markStarting(name)
-    if !session.started { try update(id) { $0.started = true } }
+    // The snapshot is what this launch used, because a launch without one takes the current config.
+    if !session.started || (local && session.launchSettings == nil) {
+      try update(id) {
+        $0.started = true
+        if local, $0.launchSettings == nil {
+          $0.launchSettings = LaunchSettings(env: config.env, claudeArgs: config.claudeArgs)
+        }
+      }
+    }
     forgetClaudePid(id)
     // This launch reads the current MCP servers, so no relaunch for a change to them is still due.
     entries[id]?.mcpRelaunch = nil

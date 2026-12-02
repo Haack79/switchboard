@@ -347,7 +347,9 @@ extension Service {
   /// from now, so the first tick after an upgrade doesn't move every old wait
   /// to Needs you at once. A Manager from before Manager conversations loads
   /// only the switchboard MCP server from its next launch. `mcpScoped`
-  /// records that switch, so a later change to the full setup stays.
+  /// records that switch, so a later change to the full setup stays. A local
+  /// session that started before sbd saved launch settings gets the current
+  /// config's, which are the settings in effect at the upgrade.
   func upgraded(_ session: Session) throws -> Session {
     var s = session
     if let note = s.waitNote {
@@ -359,6 +361,9 @@ extension Service {
     if s.manager == true, s.mcpScoped != true {
       s.mcp = []
       s.mcpScoped = true
+    }
+    if s.host == nil, s.started, s.launchSettings == nil {
+      s.launchSettings = LaunchSettings(env: config.env, claudeArgs: config.claudeArgs)
     }
     guard s != session else { return session }
     try store.save(s)

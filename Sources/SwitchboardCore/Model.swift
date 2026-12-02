@@ -142,6 +142,10 @@ public struct Session: Codable, Equatable, Sendable {
   /// True for the operator, the one background Manager session. It also has
   /// `manager` set, so an older sbd treats it as a conversation.
   public var isOperator: Bool?
+  /// config.json's `env` and `claudeArgs` when the session first started. Every launch uses them with
+  /// `LaunchSettings.merged(env:)` and `args(current:)`, so a key deleted from config.json stays with the sessions
+  /// that started with it. Nil for a host session, whose panes get neither, and until a local session first starts.
+  public var launchSettings: LaunchSettings?
 
   public var kind: SessionKind { SessionKind(isOperator: isOperator, manager: manager, chat: chat) }
 

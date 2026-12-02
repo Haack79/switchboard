@@ -67,7 +67,7 @@ final class TerminalHost {
     // another Claude session, out of the sessions that sbd starts.
     let env = ProcessInfo.processInfo.environment
     var base: [String: String] = ["TERM": "xterm-256color", "SHELL": shell, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-    for key in TerminalHost.inherited {
+    for key in PaneEnvironment.inherited {
       if let value = env[key] { base[key] = value }
     }
     base["LANG"] = base["LANG"] ?? "en_US.UTF-8"
@@ -78,16 +78,13 @@ final class TerminalHost {
     syncServer()
   }
 
-  /// The variables that panes get from sbd's own environment.
-  private static let inherited = ["HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SSH_AUTH_SOCK"]
-
   /// A tmux server outlives the sbd that started it and keeps that sbd's
   /// environment. A pane gets the server's value of each variable that its
   /// session lacks. So this gives a running server this sbd's values. tmux
   /// refuses when no server runs, and the next new-session starts one with
   /// them.
   private func syncServer() {
-    let commands = Set(baseEnv.keys).union(TerminalHost.inherited).sorted().map { key in
+    let commands = Set(baseEnv.keys).union(PaneEnvironment.inherited).sorted().map { key in
       ["set-environment", "-g"] + (baseEnv[key].map { [key, $0] } ?? ["-u", key])
     }
     _ = try? run(Array(commands.joined(separator: [";"])))
