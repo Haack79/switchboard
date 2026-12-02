@@ -40,7 +40,7 @@ extension Service {
   }
 
   /// Answers a `script` card. A deny closes it, from wherever it comes, because it stores nothing. An allow needs
-  /// the user, as `scriptAuthority` decides, so neither sbd's own code nor a Manager conversation approves for the
+  /// the user, as `requireUser` decides, so neither sbd's own code nor a Manager conversation approves for the
   /// user. A card past its expiry closes as expired, and an edit whose schedule no longer holds what the card showed
   /// closes as stale. Otherwise the allow stores the card's values through the same checks as an add or an edit, and
   /// closes the card in the same step. A failed check leaves the card open with the reason. It runs on the state
@@ -52,9 +52,7 @@ extension Service {
       throw APIError("card \(card.id) has no script proposal")
     }
     guard allow else { return try closeScriptProposal(card, .denied) }
-    guard try scriptAuthority(args, origin: origin, caller: caller) == .user else {
-      throw APIError("only you can allow a script, from the app or from sb in a terminal outside Switchboard")
-    }
+    try requireUser(args, origin: origin, caller: caller)
     guard nowMs() < proposal.expires else {
       _ = try closeScriptProposal(card, .expired)
       throw APIError("card \(card.id) expired, so no script was stored")

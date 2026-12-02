@@ -53,14 +53,19 @@ extension Service {
   }
 
   /// Ends a trust card whose claude exited at the dialog. The launch's prompt,
-  /// which claude never read, goes to the front of the queue, so the next
-  /// start delivers it before later messages.
+  /// which claude never read, goes back to the queue.
   func closeTrust(_ card: Card) {
     var data: [String: JSON] = ["card": .number(Double(card.id))]
-    if let prompt = card.input["prompt"]?.string, !prompt.isEmpty {
-      entries[card.session]?.pending.insert(QueuedMessage(text: prompt), at: 0)
-      data["prompt"] = .string(prompt)
-    }
+    data["prompt"] = requeueLaunchPrompt(card.session, card.input["prompt"]?.string).map(JSON.string)
     record(card.session, "trust_closed", .object(data))
+  }
+
+  /// Puts a launch's prompt that claude never read at the front of the queue, so the next start delivers it before
+  /// later messages. It returns the prompt, or nil when there is none to queue. The caller records the prompt in an
+  /// event that `SessionReplay` queues the same way.
+  func requeueLaunchPrompt(_ id: String, _ prompt: String?) -> String? {
+    guard let prompt, !prompt.isEmpty else { return nil }
+    entries[id]?.pending.insert(QueuedMessage(text: prompt), at: 0)
+    return prompt
   }
 }

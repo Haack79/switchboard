@@ -15,6 +15,29 @@ extension SessionSite {
     guard hostName != nil else { return try terminals.screen(pane, colors: colors) }
     return try confirmed("the screen read of \(pane)") { try terminals.answeredScreen(pane, colors: colors, on: $0) }
   }
+
+  /// The dead pane's scrollback and visible screen, without colors, as `TerminalHost.deadScreen` gives it. A site
+  /// that names a host returns only text that the host's tmux answered with, as `screen` does.
+  func deadScreen(_ pane: String) throws -> String {
+    let terminals = try terminals()
+    guard hostName != nil else { return try terminals.deadScreen(pane) }
+    return try confirmed("the dead screen read of \(pane)") {
+      try terminals.answeredScreen(pane, start: TerminalHost.firstHistoryLine, on: $0)
+    }
+  }
+
+  /// How the pane's program ended, such as "status 1" or "signal 9", or nil when the pane is missing. A site that
+  /// names a host throws `HostUnread` when the read got no answer, so an unread pane never reads as a missing one.
+  func exitText(_ pane: String) throws -> String? {
+    let terminals = try terminals()
+    return try confirmed("the exit read of \(pane)") { terminals.exitText(pane, on: $0) }
+  }
+
+  /// Deletes the pane's scrollback. A site that names a host throws `HostUnread` when the host did not answer.
+  func clearHistory(_ pane: String) throws {
+    let terminals = try terminals()
+    try confirmed("the history clear of \(pane)") { try terminals.clearHistory(pane, on: $0) }
+  }
 }
 
 /// Where a session's claude, shell, folder, and transcript are: this Mac or a remote host.

@@ -216,6 +216,12 @@
 # --resume fails when no transcript exists, and --session-id fails when one
 # does. Without CLAUDE_CONFIG_DIR, claude would use the user's ~/.claude, so
 # the stub uses $SB_HOME/claude instead.
+# When $SB_HOME/resume-needs-env holds a variable's name, --resume of a
+# conversation whose transcript exists fails unless that variable is 1, as
+# claude 2.1.334 fails to resume a session that started in Code Mode once
+# CLAUDE_CODE_EXPERIMENTAL_CODE_MODE is off. It then runs no hooks, prints
+# the three lines that claude prints with the variable's name and the
+# conversation's id, and exits 1.
 # While $SB_HOME/hold-start exists, it waits before SessionStart, as a claude
 # that starts slowly does. SIGTERM then ends it with no hook.
 # When $SB_HOME/start-linger holds n, SIGTERM before SessionStart ends it n s
@@ -1318,6 +1324,15 @@ case $source:$found in
 startup:yes) echo "Error: Session ID $session is already in use." && exit 1 ;;
 resume:no) echo "No conversation found with session ID: $session" && exit 1 ;;
 esac
+if [ "$source" = resume ] && [ -f "$SB_HOME/resume-needs-env" ]; then
+  read -r needed <"$SB_HOME/resume-needs-env"
+  if [[ $needed =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ "${!needed-}" != 1 ]; then
+    echo "This session was started in Code Mode (experimental), which is off, so it can't be resumed."
+    echo "To resume it, run:"
+    echo "  $needed=1 claude --resume $session"
+    exit 1
+  fi
+fi
 # Before the trap, so that SIGTERM at the dialog ends the stub with no hook,
 # as it ends claude before its SessionStart.
 if [ -e "$SB_HOME/start-linger" ]; then

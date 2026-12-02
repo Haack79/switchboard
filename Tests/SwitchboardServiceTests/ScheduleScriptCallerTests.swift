@@ -786,3 +786,128 @@ extension ScheduleScriptCallerTests {
     }
   }
 }
+
+extension ScheduleScriptCallerTests {
+  /// Stage 1 of the resume-failure plan: every card kind whose `needsUser` is true is decided only by the user, from
+  /// a terminal outside every session pane and not from a host. `requireUser` is that one check. The `Approval` suite
+  /// runs the same shapes through `answer`.
+  @Suite struct RequireUser {
+    private func answerArgs(caller claimed: String? = nil, group: String? = nil) -> JSON {
+      var a: [String: JSON] = ["session": .string(work), "card": 13, "behavior": "allow"]
+      if let claimed { a["caller"] = .string(claimed) }
+      if let group { a["group"] = .string(group) }
+      return .object(a)
+    }
+
+    private func check(
+      _ service: Service, _ args: JSON, origin: RequestOrigin = .mac, caller: Caller
+    ) -> Outcome {
+      service.queue.sync {
+        do {
+          try service.requireUser(args, origin: origin, caller: caller)
+          return .authority("user")
+        } catch {
+          return .refused("\(error)")
+        }
+      }
+    }
+
+    @Test func aClientOutsideEveryPaneIsTheUser() throws {
+      try withSessions { service in
+        #expect(check(service, answerArgs(), caller: me) == .authority("user"))
+      }
+    }
+
+    /// A dead pane keeps its last pid, which no longer names its program.
+    @Test func aClientWhosePaneIsDeadIsTheUser() throws {
+      try withSessions { service in
+        service.queue.sync {
+          service.mac.snapshot.panes[service.paneName(work, .claude)] = PaneRow(pid: myPid, dead: true, clients: 0)
+        }
+
+        #expect(check(service, answerArgs(), caller: me) == .authority("user"))
+      }
+    }
+
+    @Test(arguments: [Caller.inProcess, .client(pid: Int(getpid()))])
+    func aRemoteHostIsRefused(_ caller: Caller) throws {
+      try withSessions { service in
+        let outcome = check(service, answerArgs(), origin: .remote("mini"), caller: caller)
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+
+    /// sbd's own code never decides for the user.
+    @Test func anInProcessCallerIsRefused() throws {
+      try withSessions { service in
+        let outcome = check(service, answerArgs(), caller: .inProcess)
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+
+    @Test(arguments: [work, manager, chat, theOperator])
+    func aClientInASessionsClaudePaneIsRefused(_ id: String) throws {
+      try withSessions { service in
+        placeMe(service, in: id, pane: .claude)
+
+        let outcome = check(service, answerArgs(), caller: me)
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+
+    /// Claude can type into the shell pane with `tmux send-keys`.
+    @Test(arguments: [work, manager, chat, theOperator])
+    func aClientInASessionsShellPaneIsRefused(_ id: String) throws {
+      try withSessions { service in
+        placeMe(service, in: id, pane: .shell)
+
+        let outcome = check(service, answerArgs(), caller: me)
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+
+    @Test func aClientBelowTheTmuxServerInNoPaneIsRefused() throws {
+      try withSessions { service in
+        service.queue.sync {
+          service.mac.snapshot.panes["opened-by-a-session"] = PaneRow(
+            pid: unrelatedPane, dead: false, clients: 0, server: Int(getppid()))
+        }
+
+        let outcome = check(service, answerArgs(), caller: me)
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+
+    @Test(arguments: [nil, 0, Int(Int32.max)] as [Int?])
+    func aClientWhosePidCantBeReadIsRefused(_ pid: Int?) throws {
+      try withSessions { service in
+        let outcome = check(service, answerArgs(), caller: .client(pid: pid))
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+
+    /// A request that claims a caller is never the user, wherever it runs.
+    @Test(arguments: [work, manager, "zzzzz"])
+    func aRequestThatClaimsACallerIsRefused(_ claimed: String) throws {
+      try withSessions { service in
+        let outcome = check(service, answerArgs(caller: claimed), caller: me)
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+
+    @Test func aRequestWithAGroupScopeIsRefused() throws {
+      try withSessions { service in
+        let outcome = check(service, answerArgs(group: "Flags"), caller: me)
+
+        #expect(outcome.refused, "\(outcome)")
+      }
+    }
+  }
+}
