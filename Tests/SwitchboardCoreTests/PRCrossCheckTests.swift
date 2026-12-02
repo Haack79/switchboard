@@ -39,7 +39,8 @@ private func checked(
   _ item: TriageItem, repo: String? = ownRepo, own: PRCrossCheck.KnownPR? = nil, others: [PRCrossCheck.KnownPR] = []
 ) -> TriageItem {
   var item = item
-  PRCrossCheck.apply(to: &item, repo: repo, own: own) { r, n in
+  var list: DecisionList?
+  PRCrossCheck.apply(to: &item, list: &list, repo: repo, own: own) { r, n in
     others.first { $0.repo.lowercased() == r.lowercased() && $0.number == n }
   }
   return item

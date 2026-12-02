@@ -92,7 +92,7 @@ public enum Issues {
   /// code blocks does not count, because PR templates put examples there.
   /// nil when the body names none.
   public static func closingRefs(inBody body: String, repo: String) -> [IssueRef]? {
-    guard closingRef.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) != nil else { return nil }
+    guard closingRef.hasMatch(body) else { return nil }
     let text = withoutCode(
       htmlComment.stringByReplacingMatches(
         in: body, range: NSRange(body.startIndex..., in: body), withTemplate: " "))
