@@ -216,7 +216,8 @@ public enum SessionKind: String, Codable, Sendable {
   }
 
   /// Which of the session's items may reach the Inbox, the badge, the menu
-  /// bar, a notification, or Next Needing You.
+  /// bar, a notification, or Next Needing You. A due pause's item reaches them
+  /// on every kind.
   public var inboxItems: InboxItems {
     switch self {
     case .work: .all
@@ -417,6 +418,8 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   public var url: String?
   /// The session's pause, or nil when it isn't paused.
   public var pause: Pause?
+  /// Why the paused session needs you, from sbd's verdict, or nil while its pause waits.
+  public var pauseDue: PauseDue?
   /// How many messages wait in sbd's queue for the session: for a paused session's resume, for the end of the
   /// turn, or for claude's next start. It is nil when the session isn't paused and its queue is empty.
   public var heldMessages: Int?

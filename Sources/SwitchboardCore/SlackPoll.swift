@@ -242,6 +242,25 @@ public enum SlackPoll {
     return entries
   }
 
+  // MARK: The set-time check
+
+  /// The seconds that a client waits for sbd to answer a request that reads a Slack thread before it answers: a
+  /// `reply` `wait`, or a `pause` whose `until` is a Slack condition. It is nil for any other request, which
+  /// keeps the client's own timeout. sbd reads the thread first, with a profile call of up to 60 s and a read of up
+  /// to 80 s.
+  public static func setTimeout(op: String, args: [String: JSON]) -> TimeInterval? {
+    switch op {
+    case "wait":
+      return args["kind"]?.string == Wait.Kind.reply.rawValue ? 180 : nil
+    case "pause":
+      // The condition's kind doesn't depend on the clock, so any `now` reads it.
+      let condition = args["until"]?.string.flatMap { try? Pause.parseUntil($0, now: 0) }
+      return condition?.surfacesAnswer == true ? 180 : nil
+    default:
+      return nil
+    }
+  }
+
   // MARK: Parsing the stream
 
   /// One thread's answer that passed every check.
@@ -271,6 +290,8 @@ public enum SlackPoll {
       var input: [String: JSON]
       /// The raw text block of its tool result, or nil without a result or with an error result.
       var raw: String?
+      /// The text of its error result, or nil without one.
+      var error: String?
       /// The text of its tool result.
       var result: String? { raw.map(Stream.text) }
     }
@@ -278,10 +299,21 @@ public enum SlackPoll {
     var calls: [Call] = []
     var envelope: [String: JSON]?
 
+    /// The read tool's calls whose input is exactly `input`.
+    func reads(_ input: [String: JSON]) -> [Call] {
+      calls.filter { $0.name == SlackPoll.readTool && $0.input == input }
+    }
+
+    /// The texts of the calls' results that are not errors and hold the whole thread.
+    static func wholeThreads(_ calls: [Call]) -> [String] {
+      calls.compactMap(\.raw).filter(SlackPoll.isWholeThread).map(text)
+    }
+
     init(_ output: String) {
       var order: [String] = []
       var uses: [String: (name: String, input: [String: JSON])] = [:]
       var results: [String: String] = [:]
+      var errors: [String: String] = [:]
       for line in Headless.lines(output) {
         guard let o = JSON.parse(String(line))?.object else { continue }
         let blocks = o["message"]?["content"]?.array ?? []
@@ -294,15 +326,19 @@ public enum SlackPoll {
           }
         case "user":
           for b in blocks where b["type"]?.string == "tool_result" {
-            guard let id = b["tool_use_id"]?.string, b["is_error"]?.bool != true else { continue }
-            results[id] = Self.raw(b["content"])
+            guard let id = b["tool_use_id"]?.string else { continue }
+            if b["is_error"]?.bool == true {
+              errors[id] = Self.text(Self.raw(b["content"]))
+            } else {
+              results[id] = Self.raw(b["content"])
+            }
           }
         default:
           break
         }
       }
       calls = order.compactMap { id in
-        uses[id].map { Call(name: $0.name, input: $0.input, raw: results[id]) }
+        uses[id].map { Call(name: $0.name, input: $0.input, raw: results[id], error: errors[id]) }
       }
       envelope = Headless.envelope(output)
     }
@@ -337,13 +373,14 @@ public enum SlackPoll {
     }
   }
 
-  /// The result of each asked thread, in the order of `asked`. An answer is accepted only when a `slack_read_thread`
+  /// The result of each asked thread, in the order of `asked`. It accepts an answer only when a `slack_read_thread`
   /// call for exactly the asked channel, ts, and oldest got a result that isn't an error, and the answer says `ok`
   /// with a whole count from 0 to 10000. A count of 0 needs a result that shows no replies. With replies, the last
   /// reply's ts and author id must be well formed, the ts must come after the root and the oldest, and one message
-  /// header in that call's result must hold both. An answer for a thread that wasn't asked is dropped. A last reply
-  /// more than an hour after `now`, the scan's time, is refused, because a made-up ts would become the oldest of
-  /// every later read. It throws when the call failed as a whole.
+  /// header in that call's result must hold both. It drops an answer for a thread that wasn't asked. It refuses a
+  /// last reply more than an hour after `now`, the scan's time, because a made-up ts would become the oldest of every
+  /// later read. A thread whose matching calls got only error results fails with the first error's text. It throws
+  /// when the call failed as a whole.
   ///
   /// An accepted read with replies also gives `lastOther`: among the message headers of the whole-thread results,
   /// the one with the greatest ts whose author is neither `you` nor a bot id and whose ts is after the root, after
@@ -365,11 +402,17 @@ public enum SlackPoll {
   private static func read(_ ask: Ask, stream: Stream, answers: [JSON], you: String, now: Int64) throws(ReadError)
     -> ThreadRead
   {
-    let calls = stream.calls.filter { $0.name == readTool && $0.input == ask.input }
+    let calls = stream.reads(ask.input)
     guard !calls.isEmpty else { throw ReadError("claude didn't read the thread as asked") }
     let answered = calls.filter { $0.raw != nil }
-    guard !answered.isEmpty else { throw ReadError("the thread's read got no result") }
-    let results = answered.filter { isWholeThread($0.raw ?? "") }.compactMap(\.result)
+    guard !answered.isEmpty else {
+      // The text names the connector's reason, such as a channel that the account can't see.
+      if let refusal = calls.lazy.compactMap(\.error).first {
+        throw ReadError("the connector refused the read: \(SlackThreadStatus.clipped(refusal, max: 200))")
+      }
+      throw ReadError("the thread's read got no result")
+    }
+    let results = Stream.wholeThreads(answered)
     guard !results.isEmpty else { throw ReadError("the thread has more messages than one read returns") }
     let mine = answers.filter { $0["channel_id"]?.string == ask.channel && $0["message_ts"]?.string == ask.thread }
     guard mine.count == 1, let answer = mine.first?.object else {
@@ -407,15 +450,24 @@ public enum SlackPoll {
       throw ReadError("no message in the thread's read is from claude's last reply user at its ts")
     }
     let name = answer["last_reply_user_name"]?.string.flatMap(displayName)
-    let others = all.compactMap { header -> (header: Header, ts: Int64)? in
-      guard header.user != you, !isBotId(header.user), let value = tsValue(header.ts), value > floor,
+    let others = otherReplies(all, you: you, after: floor, now: now)
+    return ThreadRead(
+      count: count, lastReplyTs: ts, lastReplyUser: user, lastReplyName: name,
+      lastOther: others.max { $0.ts < $1.ts }?.header)
+  }
+
+  /// The headers whose author is neither `you` nor a bot id and whose ts is after `after` and at most an hour after
+  /// `now`, each with its ts in microseconds. `after` is in microseconds. The poll's `lastOther` and the judge's
+  /// replies follow this one rule, so a reply that the poll finds is one that the judge can name.
+  static func otherReplies(_ headers: [Header], you: String, after: Int64, now: Int64) -> [(header: Header, ts: Int64)]
+  {
+    let ceiling = (now + 3_600_000) * 1000
+    return headers.compactMap { header in
+      guard header.user != you, !isBotId(header.user), let value = tsValue(header.ts), value > after,
         value <= ceiling
       else { return nil }
       return (header, value)
     }
-    return ThreadRead(
-      count: count, lastReplyTs: ts, lastReplyUser: user, lastReplyName: name,
-      lastOther: others.max { $0.ts < $1.ts }?.header)
   }
 
   /// Whether a `slack_read_thread` result holds the whole thread after `oldest`. The connector's result is a JSON
@@ -463,6 +515,11 @@ public enum SlackPoll {
       return nil
     }
     return s * 1_000_000 + us
+  }
+
+  /// A Slack ts for a time in microseconds since the epoch.
+  public static func ts(micros: Int64) -> String {
+    String(format: "%010lld.%06lld", micros / 1_000_000, micros % 1_000_000)
   }
 
   /// Whether a `slack_read_thread` result shows no replies. The connector heads the replies with a line such as

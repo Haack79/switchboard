@@ -186,6 +186,7 @@ let usage = """
     stop <session>                stop the session's claude and wait up to 5 s
                                   for it to exit
     pause <session|group> [--until WHEN] [--reason R] [--message M]
+          [--remind-after WHEN]
                                   stop the session's claude and keep it stopped.
                                   Nothing starts it or types into it, and every
                                   message waits until the resume. --message sets
@@ -194,8 +195,24 @@ let usage = """
                                   when a PR merges (#123, pr:owner/name#123, a PR
                                   URL), or when another session reaches a state
                                   (session:<name>[=<state>], Done by default).
+                                  A Slack thread link never resumes it: sbd
+                                  checks at once that it can read the thread,
+                                  and moves the session to Needs you with the
+                                  link when someone other than you or a bot
+                                  answers the question. A reply that only
+                                  acknowledges it doesn't count. --remind-after (5d, 2026-11-15
+                                  09:00) moves it to Needs you at that time. It
+                                  stays paused.
                                   A group pauses each session in it that has
-                                  started, isn't done, and isn't paused
+                                  started, isn't done, and isn't paused. A group
+                                  takes no --remind-after and no Slack --until
+    pause <session> --remind-again WHEN | --clear-reminder
+                                  move a paused session's reminder to WHEN, or
+                                  clear it. The pause stays as it was
+    pause <session> --keep-waiting
+                                  drop the Slack answer that moved a paused
+                                  session to Needs you, and wait for a later
+                                  reply. The pause stays as it was
     resume <session|group> [--message M]
                                   resume the session's claude. A paused session
                                   gets M, else the pause's message, else a note
@@ -730,7 +747,7 @@ struct Args {
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
       "--reason", "--message", "--drop", "--end", "--template-file", "--rubric-file", "--input", "--agent", "--run",
-      "--mcp", "--project", "--reviewer", "--tag",
+      "--mcp", "--project", "--reviewer", "--tag", "--remind-after", "--remind-again",
     ]).union(waitFlags.keys)
     var rest = argv
     while let arg = rest.popFirst() {
@@ -788,16 +805,17 @@ let cliHost = ProcessInfo.processInfo.environment["SB_CLI_HOST"]
 /// The folder on the host that the host's `sb` ran in, or nil when this `sb` runs on this Mac.
 let cliCwd = cliHost == nil ? nil : ProcessInfo.processInfo.environment["SB_CLI_CWD"] ?? "/"
 
-func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60) -> JSON {
+/// A nil `timeout` waits 60 s.
+func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = nil) -> JSON {
   do {
-    return try client.call(op, args, timeout: timeout)
+    return try client.call(op, args, timeout: timeout ?? 60)
   } catch {
     die("\(error)")
   }
 }
 
 /// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer.
-func resultUnlessJSON(_ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60) -> JSON? {
+func resultUnlessJSON(_ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = nil) -> JSON? {
   let result = call(op, args, timeout: timeout)
   guard !a.json else {
     printJSON(result)
@@ -808,7 +826,7 @@ func resultUnlessJSON(_ a: Args, _ op: String, _ args: [String: JSON] = [:], tim
 
 /// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer as a `T`.
 func resultUnlessJSON<T: Decodable>(
-  _ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60, as type: T.Type
+  _ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval? = nil, as type: T.Type
 ) -> T? {
   resultUnlessJSON(a, op, args, timeout: timeout).map { decode($0, as: type) }
 }
@@ -1260,8 +1278,14 @@ case "open":
   }
 case "stop":
   sessionCommand("stop", a)
+case "pause" where a.switches.contains("--keep-waiting"):
+  pauseKeepWaitingCommand(a)
+case "pause" where a.values["--remind-again"] != nil || a.switches.contains("--clear-reminder"):
+  pauseReminderCommand(a)
 case "pause":
-  targetCommand("pause", a, flags: ["--until": "until", "--reason": "reason", "--message": "message"])
+  targetCommand(
+    "pause", a,
+    flags: ["--until": "until", "--reason": "reason", "--message": "message", "--remind-after": "remindAfter"])
 case "resume":
   targetCommand("resume", a, flags: ["--message": "message", "--prompt": "prompt"])
 case "done":

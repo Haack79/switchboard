@@ -18,6 +18,7 @@ public enum Prompt: String, CaseIterable, Sendable {
   case triageCard = "triage-card"
   case slackThreads = "slack-threads"
   case slackSelf = "slack-self"
+  case slackJudge = "slack-judge"
 
   public var fileName: String { rawValue + ".md" }
 
@@ -42,7 +43,7 @@ public enum Prompt: String, CaseIterable, Sendable {
       return ["ciFailureMaxMessage": String(OperatorJudge.CIFailure.maxMessage)]
     case .planUpdates:
       return ["planUpdatesCellLength": String(PlanUpdates.cellLength)]
-    case .slackThreads:
+    case .slackThreads, .slackJudge:
       return ["slackPollReadTool": SlackPoll.readTool]
     case .slackSelf:
       return ["slackPollProfileTool": SlackPoll.profileTool]

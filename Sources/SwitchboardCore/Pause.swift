@@ -30,12 +30,49 @@ public struct Pause: Codable, Equatable, Sendable {
   public var until: Wait?
   /// The message that the resume sends, verbatim, unless the resume names its own.
   public var message: String?
+  /// When the pause moves the session to Needs you, in ms since the epoch. The session stays paused.
+  public var remindAt: Int64?
+  /// The duration that the user gave for the reminder, in ms. It is nil when the user gave a time.
+  public var remindAfter: Int64?
+  /// The reply that sbd found in the thread of a Slack condition. The session stays paused.
+  public var answer: Answer?
+
+  /// A reply in a Slack condition's thread, from someone who is neither you nor a bot.
+  public struct Answer: Codable, Equatable, Sendable {
+    public var ts: String
+    public var user: String
+    public var name: String
+    /// The reply's link, which only `LinkTarget.slackReplyURL` builds.
+    public var link: String
+    /// False when sbd surfaced the reply without a judgment that it answers the question.
+    public var judged: Bool
+    /// Why the reply counts as the answer, in one line.
+    public var note: String?
+
+    public init(ts: String, user: String, name: String, link: String, judged: Bool, note: String? = nil) {
+      self.ts = ts
+      self.user = user
+      self.name = name
+      self.link = link
+      self.judged = judged
+      self.note = note
+    }
+
+    /// "<name> answered in Slack: <link>", or for a reply that sbd surfaced without a judgment, "<name> replied in
+    /// Slack, and sbd couldn't check whether it answers (<note>): <link>".
+    public var line: String {
+      let why = SlackThreadStatus.clipped(note ?? "no reason", max: 200)
+      let action = judged ? "answered in Slack" : "replied in Slack, and sbd couldn't check whether it answers (\(why))"
+      return Wait.slackReplyLine(name: name, action: action, link: link)
+    }
+  }
 
   /// The longest reason, in characters.
   public static let reasonLimit = 280
 
   public init(
-    by: Author, from: Pauser? = nil, reason: String? = nil, since: Int64, until: Wait? = nil, message: String? = nil
+    by: Author, from: Pauser? = nil, reason: String? = nil, since: Int64, until: Wait? = nil, message: String? = nil,
+    remindAt: Int64? = nil, remindAfter: Int64? = nil
   ) {
     self.by = by
     self.from = from
@@ -43,6 +80,8 @@ public struct Pause: Codable, Equatable, Sendable {
     self.since = since
     self.until = until
     self.message = message
+    self.remindAt = remindAt
+    self.remindAfter = remindAfter
   }
 
   /// "you", "Manager", "Operator", "the <group> chat" with the chat's own name after it, a work session's name, or
@@ -58,12 +97,75 @@ public struct Pause: Codable, Equatable, Sendable {
     }
   }
 
-  /// "Paused by <who>", then the reason and the condition.
+  /// "Paused by <who>", then the reason, the condition, and the reminder.
   public var line: String { "Paused by \(byText)\(detail)" }
 
-  /// The part of `line` after who paused: ": <reason>" and "; resumes when <condition>", each when set.
+  /// The part of `line` after who paused: ": <reason>", "; resumes when <condition>", and "; reminds you at
+  /// <time>", each when set.
   public var detail: String {
-    (reason.map { ": \($0)" } ?? "") + (until.map { "; resumes when \(Pause.condition($0))" } ?? "")
+    reasonAndCondition + (remindAt.map { "; reminds you at \(Wait.formatTime($0))" } ?? "")
+  }
+
+  private var reasonAndCondition: String {
+    let condition = until.map { until in
+      until.kind.surfacesAnswer
+        ? "; waits for an answer in \(until.replyThread?.title ?? "a Slack thread")"
+        : "; resumes when \(Pause.condition(until))"
+    }
+    return reasonText + (condition ?? "")
+  }
+
+  /// ": <reason>", or nothing without a reason.
+  private var reasonText: String { reason.map { ": \($0)" } ?? "" }
+
+  /// Why the pause needs you at `now`, or nil while it waits. An answer outranks the reminder.
+  public func due(now: Int64) -> PauseDue? {
+    if answer != nil { return .answer }
+    guard let remindAt, remindAt <= now else { return nil }
+    return .reminder
+  }
+
+  /// The line that the verdict and the Board card show at `now`: the answer or the reminder once the pause is due,
+  /// else `line`. Each names only fixed values, because `Verdict ==` compares the reason, and a reason that changed
+  /// on each tick would read as a new verdict.
+  public func line(now: Int64) -> String { line(due: due(now: now)) }
+
+  /// The line for `due`, the value that `due(now:)` gave. The Board card and the app take it from sbd's verdict.
+  public func line(due: PauseDue?) -> String {
+    switch due {
+    case .answer:
+      return "\(answer?.line ?? "") (paused by \(byText)\(reasonText))"
+    case .reminder:
+      let when = remindAfter.map { "after \(Pause.interval($0))" } ?? "at \(Wait.formatTime(remindAt ?? 0))"
+      let what = until?.kind.surfacesAnswer == true ? "no answer" : "still paused"
+      return "Reminder: \(what) \(when): paused by \(byText)\(reasonAndCondition)"
+    case nil:
+      return line
+    }
+  }
+
+  /// `ms` in the largest unit that holds it whole, such as "5d", "36h", or "90s". `Wait.durationMs` reads one unit,
+  /// so a duration that the user gave comes back as it was written, or in a larger unit.
+  public static func interval(_ ms: Int64) -> String {
+    let units: [(String, Int64)] = [("d", Attention.dayMs), ("h", 3_600_000), ("m", 60_000), ("s", 1000)]
+    guard let (unit, size) = units.first(where: { ms >= $0.1 && ms % $0.1 == 0 }) else { return compactDuration(ms) }
+    return "\(ms / size)\(unit)"
+  }
+
+  /// Reads the reminder time that `flag` gives, as `Wait.parseTime` reads it on sbd's clock: the time, and the
+  /// duration when the text is one. It refuses a time that has passed, and a time at or after the time that
+  /// `until` resumes the session.
+  public static func parseReminder(_ text: String, flag: String, until: Wait?, now: Int64) throws -> (
+    at: Int64, after: Int64?
+  ) {
+    guard let at = try Wait.parseFutureTime(text, now: now, name: "\(flag) \(text)") else {
+      throw APIError("can't read \(flag) \(text). Use a duration such as 5d or a time such as 2026-11-15 09:00")
+    }
+    if let until, until.kind == .date, let resume = until.until, resume <= at {
+      throw APIError(
+        "the pause resumes at \(Wait.formatTime(resume)), before the reminder at \(Wait.formatTime(at))")
+    }
+    return (at, Wait.durationMs(text.trimmingCharacters(in: .whitespaces)))
   }
 
   /// "#123 merges", "<name> reaches <State>", or "at 2026-11-15 09:00".
@@ -83,9 +185,10 @@ public struct Pause: Codable, Equatable, Sendable {
   }
 
   /// The message that the resume sends: `override` verbatim, else the stored message verbatim, else
-  /// `defaultMessage`. `outcome` says why the session resumes, such as "#123 merged".
+  /// `defaultMessage`. `outcome` says why the session resumes, such as "#123 merged". Without one, the answer that
+  /// sbd found in Slack says why.
   public func resumeText(outcome: String?, override: String?) -> String {
-    override ?? message ?? defaultMessage(outcome: outcome)
+    override ?? message ?? defaultMessage(outcome: outcome ?? answer?.line)
   }
 
   private func defaultMessage(outcome: String?) -> String {
@@ -94,13 +197,14 @@ public struct Pause: Codable, Equatable, Sendable {
     return "Switchboard: You were paused by \(byText)\(why).\(because) Continue where you left off."
   }
 
-  /// Reads the `--until` condition as the `wait` request that builds it: `session:<ref>[=<state>]` is a
-  /// `session` wait, a PR (`pr:123`, `#123`, `owner/name#123`, or a PR URL) is a `merge` wait, and a time that
-  /// `Wait.parseTime` reads is a `date` wait. `makeWait` then checks the state, the session, and that the time
-  /// hasn't passed.
+  /// Reads the `--until` condition as the `wait` request that builds it. `session:<ref>[=<state>]` is a `session`
+  /// wait. A Slack message link of a thread or a reply is a `reply` wait. A PR (`pr:123`, `#123`, `owner/name#123`,
+  /// or a PR URL) is a `merge` wait. A time that `Wait.parseTime` reads is a `date` wait. `makeWait` then checks the
+  /// state, the session, and that the time hasn't passed.
   public static func parseUntil(_ text: String, now: Int64) throws -> WaitRequest {
     let text = text.trimmingCharacters(in: .whitespaces)
-    let forms = "Use a time such as 2h or 2026-11-15 09:00, a PR such as #123, or session:<name>[=<state>]"
+    let forms =
+      "Use a time such as 2h or 2026-11-15 09:00, a PR such as #123, a Slack thread link, or session:<name>[=<state>]"
     guard !text.isEmpty else { throw APIError("--until needs a condition. \(forms)") }
     // Wait.PullRequest reads a bare number as a PR, so this refusal comes first.
     if text.allSatisfy({ $0.isASCII && $0.isNumber }) {
@@ -115,6 +219,7 @@ public struct Pause: Codable, Equatable, Sendable {
       return WaitRequest(
         kind: Wait.Kind.session.rawValue, target: String(ref), state: parts.dropFirst().first.map(String.init))
     }
+    if SlackThreadRef.link(text) != nil { return WaitRequest(kind: Wait.Kind.reply.rawValue, target: text) }
     let url = URL(string: text).flatMap(\.scheme).map { ["http", "https"].contains($0.lowercased()) } ?? false
     if text.hasPrefix("pr:") || text.contains("#") || url {
       guard Wait.PullRequest(parsing: text) != nil else { throw APIError("--until \(text) isn't a PR. \(forms)") }
@@ -128,6 +233,25 @@ public struct Pause: Codable, Equatable, Sendable {
   public static func cleanReason(_ text: String?) throws -> String? {
     try SessionGroup.cleanLine(text, limit: reasonLimit, noun: "a pause reason")
   }
+}
+
+extension Wait.Kind {
+  /// Whether a pause condition of this kind never resumes the session. When it is met, sbd sets the pause's answer
+  /// and the session moves to Needs you. Only a Slack thread's condition does this.
+  public var surfacesAnswer: Bool { self == .reply }
+}
+
+extension WaitRequest {
+  /// Whether the condition that the request builds is one whose kind `surfacesAnswer`.
+  public var surfacesAnswer: Bool { kind.flatMap(Wait.Kind.init(rawValue:))?.surfacesAnswer == true }
+}
+
+/// Why a paused session needs you while it stays paused.
+public enum PauseDue: String, Codable, Equatable, Sendable {
+  /// The reminder's time came.
+  case reminder
+  /// sbd found an answer in the thread of the Slack condition.
+  case answer
 }
 
 extension Session {

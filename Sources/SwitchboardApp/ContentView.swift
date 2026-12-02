@@ -168,6 +168,11 @@ struct ContentView: View {
       UntilPicker(
         session: id, verb: "Pause", apply: { model.pause(id, until: $0) }, close: { model.pickingPauseTime = nil })
     }
+    .sheet(model, presenting: \.pickingReminderTime) { id in
+      UntilPicker(
+        session: id, verb: "Remind Me", apply: { model.remindAgain(id, at: $0) },
+        close: { model.pickingReminderTime = nil }, heading: "Remind me about \(model.sessionNames.name(id)) at")
+    }
     .sheet(model, presenting: \.editingNotes) { id in NotesSheet(id: id) { model.editingNotes = nil } }
     .sheet(model, presenting: \.shortcutsOverlay) { ShortcutsOverlay(request: $0) }
     .sheet(model, presenting: \.renaming) { id in RenameSheet(id: id) { model.renaming = nil } }
@@ -469,7 +474,7 @@ struct SessionRow: View {
           Text(session.name).fontWeight(.medium).lineLimit(1)
           if let pause = session.pause {
             Image(systemName: "pause.circle").font(.caption).foregroundStyle(.secondary)
-              .help(pause.line).accessibilityLabel("Paused")
+              .help(pause.line(due: session.pauseDue)).accessibilityLabel("Paused")
           }
           Spacer()
           if session.hasNewReply { NewReplyMark() }
@@ -1192,7 +1197,7 @@ struct BoardCard: View {
             if let pr = s.pr { QueueBadge(pr: pr) }
             if let holder = s.holderBadge { HolderBadge(holder: holder) }
             if let until = s.snoozedUntil { SnoozeMark(until: until) }
-            if let pause = s.pause { PausedBadge(pause: pause) }
+            if let pause = s.pause { PausedBadge(pause: pause, due: s.pauseDue) }
             Text(statusLine)
               .font(.caption2).foregroundStyle(.secondary)
           }

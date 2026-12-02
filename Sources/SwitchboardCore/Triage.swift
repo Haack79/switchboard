@@ -461,6 +461,8 @@ public enum Triage {
     // A verdict from the operator's items comes only while no prompt blocks, so its item comes first. The owner's
     // decision list stays in its facts while an ask shows, and comes back once the ask closes.
     if let routed = operatorSourcedItem(facts, verdict) { return (routed, nil, false) }
+    // A card or a summary from before the pause can stay in the facts, so it must not give a due pause's item.
+    if let paused = pauseItem(verdict) { return (paused, nil, false) }
     switch kind.inboxItems {
     case .all:
       let live = liveItem(facts, verdict)
@@ -472,6 +474,15 @@ public enum Triage {
     case .operatorItems:
       return (operatorItem(facts, verdict), nil, false)
     }
+  }
+
+  /// The item of a due pause on a session of any kind, or nil for another verdict and for a due pause that the user
+  /// set aside. It offers no options, so it takes no reply question. The app shows the pause's buttons in their place.
+  static func pauseItem(_ verdict: Verdict) -> TriageItem? {
+    guard verdict.pauseDue != nil, AttentionState.inbox.contains(verdict.state) else { return nil }
+    var item = ruleItem(verdict)
+    item.ref = ruleRef(item.title)
+    return item
   }
 
   /// The item of the first prompt that blocks the session, or nil when none
@@ -928,7 +939,9 @@ public enum Triage {
   /// a notification, or Next Needing You. The app checks this itself, so a
   /// summary from an older sbd cannot add an item that this rule leaves out.
   public static func inInbox(_ s: SessionSummary) -> Bool {
-    itemSourceAllowed(
+    // A due pause's item is the reminder or the answer that the pause asked for, so it reaches the Inbox on every kind.
+    if s.pauseDue != nil, s.triage != nil { return true }
+    return itemSourceAllowed(
       kind: s.kind, source: s.triage?.source, blocking: hasBlockingPrompt(cards: s.cards, openPrompt: s.openPrompt))
   }
 

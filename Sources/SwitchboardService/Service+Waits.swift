@@ -10,12 +10,16 @@ extension Service {
   /// a conversation also reaches the waits that it handed to the operator. The
   /// answer to `clear-wait` adds `cleared`, the ids of the waits it cleared. `caller` sent the request, which
   /// decides whether a `wait` may arm an action. A `resolve-wait` from a client is never met, so a client can't
-  /// start an action. Only sbd's poller says that a condition was met, through `resolveWait`.
-  func waitRequest(_ op: String, _ args: JSON, origin: RequestOrigin = .mac, caller: Caller) throws -> JSON {
+  /// start an action. Only sbd's poller says that a condition was met, through `resolveWait`. `probed` is the Slack
+  /// thread that `route` read for a `reply` wait.
+  func waitRequest(
+    _ op: String, _ args: JSON, origin: RequestOrigin = .mac, caller: Caller, probed: SlackThreadRef? = nil
+  ) throws -> JSON {
     let id = try lookup(args)
     switch op {
     case "wait":
-      return try JSON(encoding: summary(setWait(args, waiter: id, from: origin, caller: caller), for: origin))
+      return try JSON(
+        encoding: summary(setWait(args, waiter: id, from: origin, caller: caller, probed: probed), for: origin))
     case "clear-wait":
       let cleared = try clearWaits(id, args["wait"]?.string)
       var answer = try JSON(encoding: summary(id, for: origin)).object ?? [:]
@@ -43,15 +47,21 @@ extension Service {
   /// and returns the id of that session. The caller holds the state queue.
   /// A wait from a host must pass `requireGitHubWait`. A wait with an action must pass `armAction`. A merge wait must
   /// land on the operator, because only the operator approves a merge. A reply wait without a target takes the
-  /// session's one Slack thread. A reply wait needs the Slack poll on.
-  func setWait(_ args: JSON, waiter named: String, from origin: RequestOrigin, caller: Caller) throws -> String {
+  /// session's one Slack thread. A reply wait needs the Slack poll on, and `probed`, the thread that `route` read
+  /// before it, must be the wait's thread.
+  func setWait(
+    _ args: JSON, waiter named: String, from origin: RequestOrigin, caller: Caller, probed: SlackThreadRef? = nil
+  ) throws -> String {
     let session = entries[named]!.session
     try refuseNotStarted(session)
     var request = try JSONCoding.convert(args, to: WaitRequest.self)
     if request.kind == Wait.Kind.reply.rawValue && request.target == nil { request.target = try replyTarget(of: named) }
     // The checks run against `named`, so a conversation still can't wait on itself.
     var wait = try request.makeWait(id: "", waiter: named, now: nowMs(), findSession: waitTarget)
-    if wait.kind == .reply { try requireSlackPoll() }
+    if wait.kind == .reply {
+      try requireSlackPoll()
+      try requireProbed(wait, probed)
+    }
     if case .remote(let host) = origin { try requireGitHubWait(wait, on: named, from: host) }
     if wait.action != nil { try armAction(&wait, args, origin: origin, caller: caller) }
     if wait.kind == .ci && wait.pr == nil {
@@ -261,9 +271,15 @@ extension Service {
 
   /// Resolves the waits that sbd watches itself: dates, rechecks, other
   /// sessions' states, and Slack replies in the rows that the poll stored.
+  /// A reply in the thread of a Slack pause condition sets the pause's answer instead.
   /// `tick` calls it after it records each session's state.
   func resolveDueWaits(now: Int64) {
     for (session, wait) in waitsToResolve() {
+      // A Slack pause condition never resumes the session. Its reply moves the session to Needs you instead.
+      if wait.kind.surfacesAnswer, pauseCondition(session.id, wait.id) != nil {
+        considerSlackAnswer(session.id, wait, now: now)
+        continue
+      }
       guard
         let settlement = wait.settlement(now: now, stateOf: lastState)
           ?? wait.settlement(thread: { slackThreads[$0] })

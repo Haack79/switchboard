@@ -111,6 +111,8 @@ public final class Service {
     /// queued resume message once that claude exits, even when it exited before its SessionStart. It stays set
     /// until a launch starts claude or the running claude reports SessionStart.
     var resumeLaunch: LaunchTrigger?
+    /// The judge of the session's Slack pause condition.
+    var slackJudge: SlackJudgeState?
     /// The user's "Run here anyway" for a work skill in a manager-kind session.
     var skillBypass: SkillBypass?
 
@@ -385,8 +387,8 @@ public final class Service {
   /// The stored Slack threads by `LinkTarget.key`.
   var slackThreads: [String: SlackThread] = [:]
   var slackPoll = SlackPollState()
-  /// Only `Service.slackQueue` touches it.
-  var slackAccounts: [String: SlackAccountState] = [:]
+  /// Slack calls read and write it from more than one thread. No call holds the lock while claude runs.
+  let slackAccounts = OSAllocatedUnfairLock(initialState: [String: SlackAccountState]())
   let keeper: SnapshotKeeper
 
   /// The panes and processes from one tmux and ps pass.
@@ -637,14 +639,25 @@ public final class Service {
           return try scheduleRequest(request.op, request.args, origin: origin, caller: caller)
         })
     case "wait", "clear-wait", "resolve-wait":
+      let wait = request.op == "wait" ? try? JSONCoding.convert(request.args, to: WaitRequest.self) : nil
+      // A reply wait's Slack read can take minutes, so it runs before the state queue block.
+      let probe = try probeSlackThread(for: request, wait: wait, clientGone: hookGone)
       // An action's check reads the client's panes, so it takes a new snapshot.
-      let arms =
-        request.op == "wait" && (try? JSONCoding.convert(request.args, to: WaitRequest.self))?.actionKind != nil
+      let arms = wait?.actionKind != nil
       let fresh = arms ? buildSnapshot() : nil
       return try .success(
         prepared(request, origin: origin) {
           install(fresh)
-          return try waitRequest(request.op, request.args, origin: origin, caller: caller)
+          if let probe { applySlackProbe(probe) }
+          return try waitRequest(request.op, request.args, origin: origin, caller: caller, probed: probe?.ref)
+        })
+    case "pause":
+      // A Slack condition's read can take minutes, so it runs before the state queue block.
+      let probe = try probeSlackThread(for: request, clientGone: hookGone)
+      return try .success(
+        prepared(request, origin: origin) {
+          if let probe { applySlackProbe(probe) }
+          return try pauseRequest(request.args, probed: probe?.ref)
         })
     // An advance runs a tick before the reply, so the stop rule sees the
     // new time. `tick` takes the state queue itself, so `clock` runs here
@@ -855,8 +868,10 @@ public final class Service {
       return try sendRequest(args, by: Service.author(args))
     case "dependency-resolved":
       return try dependencyResolved(args)
-    case "pause":
-      return try pauseRequest(args)
+    case "pause-reminder":
+      return try pauseReminderRequest(args)
+    case "pause-keep-waiting":
+      return try pauseKeepWaitingRequest(args)
     case "resume":
       return try resumeRequest(args, origin: origin)
     case "done":
@@ -3165,13 +3180,14 @@ public final class Service {
     if s.pause != nil || !e.pending.isEmpty { out.heldMessages = e.pending.count }
     if let pause = s.pause {
       out.pause = pause
+      out.pauseDue = verdict.pauseDue
       // A replay tracks each event under the current session, so the tracked state can start before the pause.
       if !s.done { out.since = pause.since }
     }
     if s.kind == .work && s.docket == nil {
       out.board = BoardColumn.place(
         state: verdict.state, setAside: verdict.setAside, stateSince: out.since, waits: s.waits ?? [],
-        facts: facts, created: s.created, pause: s.pause)
+        facts: facts, created: s.created, pause: s.pause, pauseDue: verdict.pauseDue)
       if s.runsClaude { out.issues = Issues.shown(set: s.issue, pr: facts.pr, branch: e.branch) }
     }
     if s.kind.isUserConversation { addConversationFields(to: &out, e, facts) }

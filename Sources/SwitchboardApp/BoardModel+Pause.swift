@@ -5,11 +5,27 @@ extension BoardModel {
   /// Pauses one session with no reason, condition, or message.
   func pause(_ id: String) { perform("pause", ["session": .string(id)]) }
 
-  /// Pauses one session until `until`, when sbd resumes it. sbd reads only whole seconds, so the formatter writes
-  /// no fractions.
+  /// Pauses one session until `until`, when sbd resumes it.
   func pause(_ id: String, until: Date) {
-    perform("pause", ["session": .string(id), "until": .string(ISO8601DateFormatter().string(from: until))])
+    perform("pause", ["session": .string(id), "until": .string(Self.requestTime(until))])
   }
+
+  /// Moves the reminder of a paused session to `at`.
+  func remindAgain(_ id: String, at: Date) {
+    perform("pause-reminder", ["session": .string(id), "at": .string(Self.requestTime(at))])
+  }
+
+  /// Moves the reminder of a paused session to `after` ms from now. It sends the interval as a duration, so sbd
+  /// keeps it as the pause's `remindAfter` and the next reminder offers the same interval.
+  func remindAgain(_ id: String, after: Int64) {
+    perform("pause-reminder", ["session": .string(id), "at": .string(Pause.interval(after))])
+  }
+
+  /// Stops reminding. The session stays paused, and sbd keeps watching its condition.
+  func clearReminder(_ id: String) { perform("pause-reminder", ["session": .string(id), "clear": true]) }
+
+  /// Drops the answer that sbd found in Slack. The session stays paused, and sbd judges later replies.
+  func keepWaiting(_ id: String) { perform("pause-keep-waiting", ["session": .string(id)]) }
 
   func pauseGroup(_ id: String) { sendToGroup("pause", id) }
 

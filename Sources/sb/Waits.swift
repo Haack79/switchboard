@@ -43,7 +43,10 @@ func waitCommand(_ a: Args) {
   if a.switches.contains("--needs-you") { args["needsYou"] = true }
   args.merge(callerArg) { $1 }
   if block { BlockingWait(session: session).run(args, timeout: timeout) }
-  guard let holder = resultUnlessJSON(a, "wait", args, as: SessionSummary.self) else { return }
+  guard
+    let holder = resultUnlessJSON(
+      a, "wait", args, timeout: SlackPoll.setTimeout(op: "wait", args: args), as: SessionSummary.self)
+  else { return }
   printSession(holder)
   // sbd appends the new wait, so the last wait is the one this command set.
   if let action = holder.waits.last?.action {
