@@ -209,7 +209,7 @@ import Testing
       Named("rightAtTheRightEdgeStays", ("d0", .right, "d0")),
       Named("leftAtTheLeftEdgeStays", ("a1", .left, "a1")),
     ])
-    func aSidewaysMoveFindsTheCardInTheNextFilledColumn(_ move: Named<(String, BoardDirection, String)>) {
+    func aSidewaysMoveSkipsEmptyColumnsAndStopsAtTheEdge(_ move: Named<(String, BoardDirection, String)>) {
       let (from, direction, to) = move.value
       #expect(Self.sideways.move(from: from, direction) == to)
     }

@@ -318,11 +318,11 @@ extension Instance {
     Named("aSnoozedSessionThatReachesDoneLosesItsHighlight", "snooze"),
     Named("anAcknowledgedSessionThatReachesDoneLosesItsHighlight", "ack"),
   ])
-  func aSessionSetAsideThenDoneLosesItsHighlight(_ c: Named<String>) throws {
+  func aSessionSetAsideThenDoneLosesItsHighlight(_ command: Named<String>) throws {
     let sbd = try Instance()
     let s = try needsYouSession(sbd)
     try sbd.sb("highlight", s.id)
-    try sbd.sb(c.value, s.id)
+    try sbd.sb(command.value, s.id)
 
     try sbd.sb("done", s.id)
 

@@ -520,8 +520,8 @@ func paths(inside folder: String) throws -> [String] {
   try FileManager.default.subpathsOfDirectory(atPath: folder).sorted()
 }
 
-/// Leaves the host's next answer out in the way that `shape` names: "a dropped link", "a connection whose setup has
-/// not run", or "script-status <status>".
+/// Makes the host's next command get no answer, in the way that `shape` names: "a dropped link", "a connection whose
+/// setup has not run", or "script-status <status>".
 private func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: SourceLocation = #_sourceLocation) throws
 {
   switch shape {

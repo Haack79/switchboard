@@ -11,13 +11,6 @@ import Testing
   let signedOut = SignedOutAccountTests()
   let liveCap = LiveCapTests()
 
-  /// A sbd with accounts A and B and A active.
-  func instance(_ extra: [String: JSON] = [:]) throws -> Instance {
-    let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset, config: extra)
-    try sbd.sb("account", "use", "A")
-    return sbd
-  }
-
   func addGroup(_ sbd: Instance, _ name: String = "Flags", _ sessions: String...) throws -> GroupSummary {
     try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
   }

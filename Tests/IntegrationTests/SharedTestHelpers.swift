@@ -27,8 +27,8 @@ func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECOD
 func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
 
 /// A sbd with accounts A and B and A active, so new sessions run under A.
-func instance() throws -> Instance {
-  let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset)
+func instance(_ extra: [String: JSON] = [:]) throws -> Instance {
+  let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset, config: extra)
   try sbd.sb("account", "use", "A")
   return sbd
 }

@@ -725,11 +725,7 @@ extension Instance {
     // refuses is whether the folder has the session's starting branch checked out.
     let other = "haacked/mcp-experiment-condition-ids"
     try sbd.git(s.cwd, "checkout", "-q", "-b", other)
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(122896) {
-      $0["state"] = "MERGED"
-      $0["headRefOid"] = .string(tip)
-    }
+    try setPRAtTip(github, sbd, s.cwd, number: 122896)
     try sbd.poll(all: true)
     #expect(try sbd.get(s.id).branch == other)
     #expect(try sbd.get(s.id).pr?.number == 122896)

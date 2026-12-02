@@ -20,12 +20,6 @@ import Testing
     Named(
       "theOwnerNameMatchesOnAnyLineOfThePrompt",
       ("/go Fix the cache bug.\nThe repo is haacked/switchboard.", PromptRepoTests.switchboard)),
-    Named(
-      "anAbsolutePathInsideAKnownRepoNamesIt",
-      ("/go Read /Users/me/dev/haacked/switchboard/docs/bug.md and fix it.", PromptRepoTests.switchboard)),
-    Named(
-      "aBacktickedPathNamesTheRepo",
-      ("/go Fix `/Users/me/dev/haacked/switchboard/Sources/x.swift`.", PromptRepoTests.switchboard)),
   ])
   func thePromptNamesTheRepo(_ prompt: Named<(String, KnownRepo)>) {
     let (text, repo) = prompt.value
@@ -49,6 +43,15 @@ import Testing
   }
 
   // MARK: Paths
+
+  @Test(arguments: [
+    Named(
+      "anAbsolutePathInsideAKnownRepoNamesIt", "/go Read /Users/me/dev/haacked/switchboard/docs/bug.md and fix it."),
+    Named("aBacktickedPathNamesTheRepo", "/go Fix `/Users/me/dev/haacked/switchboard/Sources/x.swift`."),
+  ])
+  func aPathInsideAKnownRepoNamesIt(_ prompt: Named<String>) {
+    #expect(PromptRepo.named(in: prompt.value, repos: Self.repos) == Self.switchboard)
+  }
 
   @Test func aTildePathInsideAKnownRepoNamesIt() {
     let x = KnownRepo(path: "~/dev/x".expandingTilde, name: "acme/x")
