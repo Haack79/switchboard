@@ -180,17 +180,15 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   private struct Replay {
     var mark: Int64
     var down: [JSON]
-    var recordedWhileDown: [String]
-    var after: [Event]
-    var up: Int
     var hooks: [Event]
-    var offsets: [Int64]
+    var offset: Int64
     var reconnectMs: Int64
   }
 
   /// Drops the link of an idle session, types each text on the box, runs `beforeReconnect`, and reconnects. It
-  /// requires the hooks before `link_up` to be the spooled hooks in the spool's order. `offsets` holds how far sbd
-  /// moved each hook's time from its box time.
+  /// requires the hooks before `link_up` to be the spooled hooks in the spool's order. It also checks that sbd didn't
+  /// record any hook while the link was down, that one `link_up` follows the hooks, and that sbd recorded each text
+  /// once. sbd must move every hook's time from its box time by the same offset, which `replay` returns.
   private func replay(
     _ sbd: Instance, _ s: Remote, typing texts: [String], beforeReconnect: () throws -> Void
   ) throws -> Replay {
@@ -219,9 +217,12 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     let offsets = try zip(hooks, down).map { event, line in
       event.t - (try #require(HostEventID(line["id"]?.string ?? ""))).ms
     }
-    return Replay(
-      mark: mark, down: down, recordedWhileDown: recordedWhileDown, after: after, up: up, hooks: hooks,
-      offsets: offsets, reconnectMs: reconnectMs)
+    #expect(recordedWhileDown.isEmpty, "sbd recorded \(recordedWhileDown) with the link down")
+    #expect(Set(offsets).count == 1, "the hooks moved by \(offsets) ms")
+    #expect(after.filter { $0.kind == "link_up" }.count == 1)
+    #expect(!after[up...].contains { SessionFacts.hookKinds.contains($0.kind) }, "a spooled hook follows link_up")
+    for text in texts { #expect(try prompts(sbd, s.id, text) == 1) }
+    return Replay(mark: mark, down: down, hooks: hooks, offset: try #require(offsets.first), reconnectMs: reconnectMs)
   }
 
   @Test func eventsSentWhileTheLinkIsDownAreRecordedInIdOrderOnceWithTheBoxesTimesAndLinkUpFollows() throws {
@@ -231,20 +232,14 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
     // The events wait long enough that the time of the reconnect differs from the time of the work.
     let r = try replay(sbd, s, typing: texts) { sleep(3) }
 
-    #expect(r.recordedWhileDown.isEmpty, "sbd recorded \(r.recordedWhileDown) with the link down")
     #expect(r.down.compactMap { $0["id"]?.string } == r.down.compactMap { $0["id"]?.string }.sorted())
     #expect(r.hooks.filter { $0.kind == "UserPromptSubmit" }.compactMap { $0.data["prompt"]?.string } == texts)
     // sbd moves each box time by one offset, which the reconnect's setup measures. The box and sbd share a clock
     // that the test has not moved. The setup script reads the box's clock. sbd reads its own clock after the
     // script returns. The offset is therefore at least 0 and at most the length of the reconnect.
-    #expect(Set(r.offsets).count == 1, "the hooks moved by \(r.offsets) ms")
     #expect(
-      r.offsets.allSatisfy { (0...r.reconnectMs).contains($0) },
-      "the hooks moved by \(r.offsets) ms in a reconnect of \(r.reconnectMs) ms")
+      (0...r.reconnectMs).contains(r.offset), "the hooks moved by \(r.offset) ms in a reconnect of \(r.reconnectMs) ms")
     #expect(r.hooks.map(\.t) == r.hooks.map(\.t).sorted(), "the event times run backwards")
-    #expect(r.after.filter { $0.kind == "link_up" }.count == 1)
-    #expect(!r.after[r.up...].contains { SessionFacts.hookKinds.contains($0.kind) }, "a spooled hook follows link_up")
-    for text in texts { #expect(try prompts(sbd, s.id, text) == 1) }
     let summary = try sbd.get(s.id)
     #expect(summary.lastReply == "Done: while down two")
     #expect(!summary.reason.hasPrefix(notConnected), "\(summary.reason)")
@@ -257,19 +252,15 @@ private let linkKinds: Set<String> = ["link_down", "link_up", "reconciled"]
   /// this Mac. Those times put the end of the last turn within `idleStopSeconds` of now. The session's claude keeps
   /// running.
   @Test func anHourWithTheLinkDownWhileTheSessionWorksRecordsTheSpooledEventsAtTheirTimesOnTheMac() throws {
-    let hour: Int64 = 3_600_000
+    let advance: Int64 = 61 * 60_000
     let sbd = try Instance.remote()
     let s = try idle(sbd)
     let texts = ["while asleep one", "while asleep two"]
-    let r = try replay(sbd, s, typing: texts) { try sbd.advanceClock(hour) }
+    let r = try replay(sbd, s, typing: texts) { try sbd.advanceClock(advance) }
 
-    #expect(Set(r.offsets).count == 1, "the hooks moved by \(r.offsets) ms")
     #expect(
-      r.offsets.allSatisfy { (hour...(hour + r.reconnectMs)).contains($0) },
-      "the hooks moved by \(r.offsets) ms after an advance of \(hour) ms and a reconnect of \(r.reconnectMs) ms")
-    #expect(r.after.filter { $0.kind == "link_up" }.count == 1)
-    #expect(!r.after[r.up...].contains { SessionFacts.hookKinds.contains($0.kind) }, "a spooled hook follows link_up")
-    for text in texts { #expect(try prompts(sbd, s.id, text) == 1) }
+      (advance...(advance + r.reconnectMs)).contains(r.offset),
+      "the hooks moved by \(r.offset) ms after an advance of \(advance) ms and a reconnect of \(r.reconnectMs) ms")
     let left = Set(sbd.boxSpoolLines().compactMap { $0["id"]?.string })
     #expect(left.isDisjoint(with: r.down.compactMap { $0["id"]?.string }), "recorded lines are still in the spool")
 
