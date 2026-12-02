@@ -19,6 +19,13 @@ public enum InboxAudit {
     case itemState = "item-state"
     /// A paused session's Board column comes from its PR.
     case pausedColumn = "paused-column"
+    /// The item's writer saw another PR line than the PR's line now, and the item doesn't say that the PR changed.
+    case prChanged = "pr-changed"
+    /// sbd last read the PR from GitHub more than three poll intervals ago.
+    case lateRead = "late-pr-read"
+    /// The transcript's last reply differs from the reply that sbd recorded, as when sbd missed a Stop hook.
+    /// Only `sb audit --fresh` reads the transcript.
+    case transcriptReply = "transcript-reply"
   }
 
   public struct Finding: Codable, Equatable, Sendable {
@@ -35,6 +42,31 @@ public enum InboxAudit {
     let setAside =
       s.acknowledged == true || s.requested == true || s.snoozedUntil != nil || s.pause != nil || s.queued == true
     return questionFindings(s, setAside: setAside) + itemFindings(s) + boardFindings(s, setAside: setAside)
+      + prFindings(s)
+  }
+
+  /// The finding when `transcriptReply`, the last reply in the session's transcript, differs from the reply that
+  /// sbd recorded. A running turn writes text that no Stop recorded yet, so a Working session has none.
+  public static func transcriptFinding(_ s: SessionSummary, transcriptReply: String) -> Finding? {
+    guard comparesTranscript(s), collapsed(transcriptReply) != collapsed(s.lastReply ?? "") else { return nil }
+    return Finding(
+      .transcriptReply,
+      "the transcript's last reply differs from the reply that sbd recorded (\(s.state.title): \(s.reason))")
+  }
+
+  /// Whether `transcriptFinding` compares the session's transcript. `sb audit --fresh` reads no other transcript.
+  public static func comparesTranscript(_ s: SessionSummary) -> Bool { s.state != .working && s.state != .notStarted }
+
+  private static func prFindings(_ s: SessionSummary) -> [Finding] {
+    guard let pr = s.pr else { return [] }
+    var out: [Finding] = []
+    if let item = s.triage, let changed = Triage.prChangedCallout(item, pr: pr), !item.callouts.contains(changed) {
+      out.append(Finding(.prChanged, "\"\(item.title)\" doesn't say \"\(changed.title)\""))
+    }
+    if pr.lateRead != nil {
+      out.append(Finding(.lateRead, "sbd hasn't read #\(pr.number) from GitHub for three poll intervals"))
+    }
+    return out
   }
 
   private static func questionFindings(_ s: SessionSummary, setAside: Bool) -> [Finding] {
@@ -94,6 +126,11 @@ public enum InboxAudit {
   }
 
   private static let titleEnd = CharacterSet(charactersIn: ".…").union(.whitespacesAndNewlines)
+
+  /// The text with each run of white space as one space, and none at either end.
+  private static func collapsed(_ text: String) -> String {
+    text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
 
   /// The text in lower case, without the mark that a cut title or a sentence ends with.
   private static func normalized(_ text: String) -> String {

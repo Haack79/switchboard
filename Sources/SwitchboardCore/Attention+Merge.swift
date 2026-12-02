@@ -126,7 +126,7 @@ extension Attention {
     if let d = details {
       parts.append("\(d.changedFiles) \(d.changedFiles == 1 ? "file" : "files"), +\(d.additions) -\(d.deletions).")
     }
-    parts.append(pr.approvers.isEmpty ? "No review required." : "Approved by \(names(pr.approvers)).")
+    parts.append(approvalLine(pr).map { Triage.capitalized($0) + "." } ?? "No review required.")
     parts.append("Checks passed.")
     if facts.mergeMethod == .unknown {
       parts.append("sbd can't tell how \(pr.repo) merges, so \(pr.mergeElsewhere).")

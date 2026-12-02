@@ -39,7 +39,7 @@ extension Attention {
   static func reviewState(_ pr: PullRequest, requested: [String]?) -> String {
     var parts: [String] = []
     if pr.reviewDecision == .reviewRequired { parts.append("review required") }
-    if !pr.approvers.isEmpty { parts.append("approved by \(names(pr.approvers))") }
+    if let approval = approvalLine(pr) { parts.append(approval) }
     if let changes = pr.changesRequestedText(by: pr.changesRequestedBy) { parts.append(changes) }
     if let requested, !requested.isEmpty {
       parts.append("review requested from \(names(requested))")
