@@ -393,6 +393,10 @@ func sendDecided(_ card: Int64, _ decision: String, t: Int64 = 20) -> Event {
     #expect(facts(permissionTurn()).cards.first?.send == nil)
   }
 
+  @Test func aSendCardNamesTheSendToProjectTool() {
+    #expect(facts([sendPending()]).cards.first?.tool == "send_to_project")
+  }
+
   @Test(arguments: turnEnds) func aSendCardSurvivesTheEndOfTheTurn(_ end: Event) {
     let f = facts([event("UserPromptSubmit", 0, ["prompt": "go"]), sendPending(), end])
 

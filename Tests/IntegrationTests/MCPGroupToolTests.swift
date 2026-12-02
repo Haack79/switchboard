@@ -9,7 +9,7 @@ import Testing
     let mcp = try MCPClient(sbd)
 
     let g = try mcp.call(
-      "add_group", ["name": "Flags", "sessions": [.string(a.id)], "note": "Ship by Friday"]
+      "add_project", ["name": "Flags", "sessions": [.string(a.id)], "note": "Ship by Friday"]
     ).decode(GroupSummary.self)
 
     #expect(g.name == "Flags")
@@ -25,7 +25,7 @@ import Testing
     let g = try addGroup(sbd, "Flags", a.id)
     let mcp = try MCPClient(sbd)
 
-    let groups = try mcp.call("list_groups").decode(GroupList.self)
+    let groups = try mcp.call("list_projects").decode(GroupList.self)
 
     #expect(groups.groups.map(\.id) == [g.id])
     #expect(groups.ungrouped == [loose.id])
@@ -37,9 +37,9 @@ import Testing
     let g = try addGroup(sbd, "Flags")
     let mcp = try MCPClient(sbd)
 
-    let moved = try mcp.call("move_to_group", ["sessions": [.string(a.id)], "group": "Flags"]).decode(
+    let moved = try mcp.call("move_to_project", ["sessions": [.string(a.id)], "project": "Flags"]).decode(
       [SessionSummary].self)
-    let out = try mcp.call("move_to_group", ["sessions": [.string(a.id)], "ungrouped": true]).decode(
+    let out = try mcp.call("move_to_project", ["sessions": [.string(a.id)], "no_project": true]).decode(
       [SessionSummary].self)
 
     #expect(moved.map(\.group) == [g.id])
@@ -52,7 +52,7 @@ import Testing
     let g = try addGroup(sbd, "Flags")
     let mcp = try MCPClient(sbd)
 
-    let noted = try mcp.call("add_group_note", ["group": "Flags", "text": "Ask Ana first."]).decode(
+    let noted = try mcp.call("add_project_note", ["project": "Flags", "text": "Ask Ana first."]).decode(
       GroupSummary.self)
 
     #expect(noted.id == g.id)
@@ -65,7 +65,7 @@ import Testing
     let g = try addGroup(sbd, "Flags", a.id)
     let mcp = try MCPClient(sbd)
 
-    let removed = try mcp.call("remove_group", ["group": "Flags"])
+    let removed = try mcp.call("remove_project", ["project": "Flags"])
 
     #expect(!removed.isError)
     #expect(removed.json?["removed"]?.string == g.id)
@@ -82,9 +82,9 @@ import Testing
       "new", ["path": .string(repo), "branch": "haacked/flag-evaluations-perf"], as: SessionSummary.self)
     let mcp = try MCPClient(sbd)
 
-    let found = try mcp.call("suggest_groups").decode([GroupSuggestion].self)
+    let found = try mcp.call("suggest_projects").decode([GroupSuggestion].self)
     let first = try #require(found.first)
-    let accepted = try mcp.call("suggest_groups", ["accept": .string(first.id)]).decode(GroupSummary.self)
+    let accepted = try mcp.call("suggest_projects", ["accept": .string(first.id)]).decode(GroupSummary.self)
 
     #expect(Set(first.sessions) == [a.id, b.id])
     #expect(Set(accepted.sessions) == [a.id, b.id])
@@ -97,7 +97,7 @@ import Testing
     let sbd = try Instance()
     let mcp = try MCPClient(sbd)
 
-    let g = try mcp.call("add_group", ["name": "Flags", "description": "Ship the cache."]).decode(GroupSummary.self)
+    let g = try mcp.call("add_project", ["name": "Flags", "description": "Ship the cache."]).decode(GroupSummary.self)
 
     #expect(g.description == "Ship the cache.")
     #expect(g.descriptionBy == .claude)
@@ -110,7 +110,7 @@ import Testing
     let sbd = try Instance()
     let mcp = try MCPClient(sbd)
 
-    let g = try mcp.call("add_group", ["name": "Flags"]).decode(GroupSummary.self)
+    let g = try mcp.call("add_project", ["name": "Flags"]).decode(GroupSummary.self)
 
     #expect(g.description == nil)
     #expect(g.descriptionBy == nil)
@@ -121,7 +121,7 @@ import Testing
     let mcp = try MCPClient(sbd)
     let text = String(repeating: "a", count: SessionGroup.descriptionLimit + 1)
 
-    let result = try mcp.call("add_group", ["name": "Flags", "description": .string(text)])
+    let result = try mcp.call("add_project", ["name": "Flags", "description": .string(text)])
 
     #expect(result.isError)
     #expect(try groupList(sbd).groups.isEmpty)
@@ -141,7 +141,7 @@ import Testing
     let g = try linkedAndDescribed(sbd)
     let mcp = try MCPClient(sbd)
 
-    let groups = try mcp.call("list_groups").decode(GroupList.self).groups
+    let groups = try mcp.call("list_projects").decode(GroupList.self).groups
 
     let flags = try #require(groups.first { $0.id == g.id })
     #expect(flags.links?.map(\.url) == ["https://example.com/rfc"])
@@ -153,8 +153,8 @@ import Testing
     let sbd = try Instance()
     let g = try linkedAndDescribed(sbd)
 
-    let unscoped = try MCPClient(sbd).call("list_groups").decode(GroupList.self).groups
-    let scoped = try MCPClient(sbd, group: g.id).call("list_groups").decode(GroupList.self).groups
+    let unscoped = try MCPClient(sbd).call("list_projects").decode(GroupList.self).groups
+    let scoped = try MCPClient(sbd, group: g.id).call("list_projects").decode(GroupList.self).groups
 
     let all = try #require(unscoped.first { $0.id == g.id })
     let one = try #require(scoped.first)
@@ -162,7 +162,7 @@ import Testing
     #expect(one.descriptionBy == all.descriptionBy)
   }
 
-  // MARK: send_group
+  // MARK: send_to_project
 
   func answer(_ sbd: Instance, _ session: String, _ card: Int64, allow: Bool) throws {
     _ = try sbd.client.call(
@@ -178,7 +178,7 @@ import Testing
     let g = try addGroup(sbd, "Flags", a.id, b.id)
     let mcp = try MCPClient(sbd, env: inside(caller.id))
 
-    let result = try mcp.call("send_group", ["group": "Flags", "text": "Rebase on main."])
+    let result = try mcp.call("send_to_project", ["project": "Flags", "text": "Rebase on main."])
 
     let pending = try result.decode(GroupSend.self)
     #expect(pending.group == g.id)
@@ -200,7 +200,7 @@ import Testing
     _ = try addGroup(sbd, "Flags", a.id)
     let mcp = try MCPClient(sbd, env: inside(caller.id))
 
-    let result = try mcp.call("send_group", ["group": "Flags", "text": "Rebase on main."])
+    let result = try mcp.call("send_to_project", ["project": "Flags", "text": "Rebase on main."])
 
     let instruction = try #require(result.json?["instruction"]?.string)
     #expect(instruction.contains("Switchboard"))
@@ -215,7 +215,8 @@ import Testing
     let mcp = try MCPClient(sbd, env: inside(caller.id))
     let card = try openPending(mcp)
 
-    let result = try mcp.call("send_group", ["pending": .number(Double(card)), "timeout": 0]).decode(GroupSend.self)
+    let result = try mcp.call("send_to_project", ["pending": .number(Double(card)), "timeout": 0]).decode(
+      GroupSend.self)
 
     #expect(result.pending == card)
     #expect(result.decision == .pending)
@@ -232,7 +233,8 @@ import Testing
     let card = try openPending(mcp)
     try answer(sbd, caller.id, card, allow: allow)
 
-    let result = try mcp.call("send_group", ["pending": .number(Double(card)), "timeout": 0]).decode(GroupSend.self)
+    let result = try mcp.call("send_to_project", ["pending": .number(Double(card)), "timeout": 0]).decode(
+      GroupSend.self)
 
     #expect(result.decision == (allow ? .sent : .cancelled))
     #expect(result.sent == allow)
@@ -256,7 +258,7 @@ import Testing
       }
     let mcp = try MCPClient(sbd, env: env)
 
-    let result = try mcp.call("send_group", ["group": "Flags", "text": "Rebase on main."])
+    let result = try mcp.call("send_to_project", ["project": "Flags", "text": "Rebase on main."])
 
     #expect(result.isError)
     #expect(try sbd.cards().isEmpty)
@@ -279,7 +281,8 @@ import Testing
       case .withTheCaller: [.string(caller.id), .string(a.id)]
       }
 
-    let result = try mcp.call("send_group", ["group": "Flags", "text": "Rebase on main.", "targets": .array(targets)])
+    let result = try mcp.call(
+      "send_to_project", ["project": "Flags", "text": "Rebase on main.", "targets": .array(targets)])
 
     #expect(result.isError || (try? result.decode(GroupSend.self))?.sent == false)
     #expect(try sent(sbd, a.id).isEmpty)
@@ -290,7 +293,7 @@ import Testing
     let sbd = try Instance()
     let mcp = try MCPClient(sbd)
 
-    let tool = try #require(try mcp.tools().first { $0["name"]?.string == "send_group" })
+    let tool = try #require(try mcp.tools().first { $0["name"]?.string == "send_to_project" })
 
     let properties = try #require(tool["inputSchema"]?["properties"]?.object)
     #expect(properties["pending"] != nil)
@@ -306,7 +309,8 @@ import Testing
     _ = try addGroup(sbd, "Flags", caller.id, a.id)
     let mcp = try MCPClient(sbd, env: inside(caller.id))
 
-    let pending = try mcp.call("send_group", ["group": "Flags", "text": "Rebase on main."]).decode(GroupSend.self)
+    let pending = try mcp.call("send_to_project", ["project": "Flags", "text": "Rebase on main."]).decode(
+      GroupSend.self)
     try answer(sbd, caller.id, try #require(pending.pending), allow: true)
 
     #expect(pending.targets.map(\.id) == [a.id])
@@ -323,7 +327,7 @@ import Testing
     try sbd.postArtifactHook(a.id)
     let mcp = try MCPClient(sbd)
 
-    let groups = try #require(try mcp.call("list_groups").json?["groups"]?.array)
+    let groups = try #require(try mcp.call("list_projects").json?["groups"]?.array)
 
     let flags = try #require(groups.first { $0["id"]?.string == g.id })
     let row = try #require(flags["artifacts"]?.array?.first)
@@ -340,7 +344,7 @@ import Testing
     try sbd.sb("rm", a.id)
     let mcp = try MCPClient(sbd)
 
-    let groups = try #require(try mcp.call("list_groups").json?["groups"]?.array)
+    let groups = try #require(try mcp.call("list_projects").json?["groups"]?.array)
 
     let flags = try #require(groups.first { $0["id"]?.string == g.id })
     #expect(flags["artifacts"]?.array?.compactMap { $0["session"]?.string } == [a.id])
@@ -356,7 +360,7 @@ import Testing
     let mcp = try MCPClient(sbd)
 
     let result = try mcp.call(
-      "add_group_artifact", ["group": "Flags", "url": .string("\(artifactPageURL)#top"), "title": "Delta Rates"])
+      "add_project_artifact", ["project": "Flags", "url": .string("\(artifactPageURL)#top"), "title": "Delta Rates"])
 
     #expect(!result.isError, "\(result.text)")
     #expect(result.json?["id"]?.string == g.id)
@@ -375,7 +379,7 @@ import Testing
     let g = try addGroup(sbd, "Flags")
     let mcp = try MCPClient(sbd)
 
-    let result = try mcp.call("add_group_artifact", ["group": "Flags", "url": "https://example.com/rfc"])
+    let result = try mcp.call("add_project_artifact", ["project": "Flags", "url": "https://example.com/rfc"])
 
     #expect(result.isError)
     #expect(try sbd.groupLinks(g.id).isEmpty)
@@ -387,7 +391,7 @@ import Testing
     let id = try sbd.addGroupLink(group: "Flags", url: artifactPageURL, by: .claude)
     let mcp = try MCPClient(sbd)
 
-    let result = try mcp.call("remove_group_artifact", ["group": "Flags", "link": .string(id)])
+    let result = try mcp.call("remove_project_artifact", ["project": "Flags", "link": .string(id)])
 
     #expect(!result.isError, "\(result.text)")
     let links = result.json?["links"]?.array ?? []
@@ -405,7 +409,7 @@ import Testing
     let mcp = try MCPClient(sbd)
 
     for id in ids {
-      let result = try mcp.call("remove_group_artifact", ["group": "Flags", "link": .string(id)])
+      let result = try mcp.call("remove_project_artifact", ["project": "Flags", "link": .string(id)])
       #expect(result.isError, "\(id)")
     }
 
@@ -416,7 +420,7 @@ import Testing
     let sbd = try Instance()
     let mcp = try MCPClient(sbd)
 
-    let tool = try #require(try mcp.tools().first { $0["name"]?.string == "list_groups" })
+    let tool = try #require(try mcp.tools().first { $0["name"]?.string == "list_projects" })
 
     #expect(tool["description"]?.string?.contains("artifacts") == true, "\(tool["description"]?.string ?? "")")
   }

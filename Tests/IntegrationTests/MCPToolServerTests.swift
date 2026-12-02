@@ -5,15 +5,15 @@ import Testing
 /// The values and types that the `sb mcp-server` suites share.
 enum MCPToolServerTests {
   static let allTools: Set<String> = [
-    "list_sessions", "get_session", "read_reply", "triage", "events", "send", "send_group", "spawn", "set_wait",
-    "clear_wait", "add_note", "add_link", "remove_link", "list_groups", "add_group", "remove_group", "move_to_group",
-    "add_group_note",
-    "add_group_artifact", "remove_group_artifact", "suggest_groups", "plan_artifact", "report", "approve",
+    "list_sessions", "get_session", "read_reply", "triage", "events", "send", "send_to_project", "spawn", "set_wait",
+    "clear_wait", "add_note", "add_link", "remove_link", "list_projects", "add_project", "remove_project",
+    "move_to_project", "add_project_note", "add_project_artifact", "remove_project_artifact", "suggest_projects",
+    "plan_artifact", "report", "approve",
     "add_schedule", "list_schedules", "remove_schedule", "edit_schedule", "run_schedule", "request_mcp_server", "pause",
     "resume", "highlight", "set_parent",
   ]
   /// The tools that a scoped server leaves out.
-  static let unscopedOnly: Set<String> = ["add_group", "remove_group", "suggest_groups"]
+  static let unscopedOnly: Set<String> = ["add_project", "remove_project", "suggest_projects"]
   /// The tools that only a Manager conversation's server lists.
   static let managerOnly: Set<String> = ["request_mcp_server"]
   static let hourMs: Int64 = 3600 * 1000
@@ -80,11 +80,11 @@ extension MCPToolServerSuite {
     return s
   }
 
-  /// The id of the card that a `send_group` call with text opens.
-  func openPending(_ mcp: MCPClient, _ args: [String: JSON] = ["group": "Flags", "text": "Rebase on main."]) throws
+  /// The id of the card that a `send_to_project` call with text opens.
+  func openPending(_ mcp: MCPClient, _ args: [String: JSON] = ["project": "Flags", "text": "Rebase on main."]) throws
     -> Int64
   {
-    try #require(try mcp.call("send_group", args).decode(GroupSend.self).pending)
+    try #require(try mcp.call("send_to_project", args).decode(GroupSend.self).pending)
   }
 
   func scope(_ sbd: Instance) throws -> Scope {

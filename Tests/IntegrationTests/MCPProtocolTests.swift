@@ -113,7 +113,7 @@ import Testing
     _ = try addGroup(sbd, "Flags", a.id)
     let mcp = try MCPClient(sbd)
 
-    let result = try mcp.call("list_groups")
+    let result = try mcp.call("list_projects")
 
     #expect(!result.isError)
     #expect(result.content.first?["type"] == "text")

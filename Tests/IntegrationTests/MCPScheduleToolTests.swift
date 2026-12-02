@@ -74,7 +74,7 @@ import Testing
 
     #expect(topup["type"]?.string == "object", Comment(rawValue: topup.text))
     #expect(
-      Set((topup["properties"]?.object ?? [:]).keys) == ["group", "repo", "target", "template", "rubric"],
+      Set((topup["properties"]?.object ?? [:]).keys) == ["project", "repo", "target", "template", "rubric"],
       Comment(rawValue: topup.text))
   }
 
@@ -88,7 +88,7 @@ import Testing
     let text = ((add["description"]?.string ?? "") + "\n" + topup).lowercased()
     #expect(!topup.isEmpty, Comment(rawValue: add.text))
     #expect(text.contains("target"), Comment(rawValue: text))
-    #expect(text.contains("group"), Comment(rawValue: text))
+    #expect(text.contains("project"), Comment(rawValue: text))
   }
 
   @Test func listSchedulesTakesAnOptionalSession() throws {
@@ -509,7 +509,7 @@ import Testing
       "add_schedule", ["session": .string(name(target.id, target.name, how)), "every": "1h", "prompt": "check"])
 
     #expect(result.isError)
-    #expect(result.text.contains("not in group"), "\(result.text)")
+    #expect(result.text.contains("not in project"), "\(result.text)")
     #expect(try stored(sbd, target.id) == nil)
   }
 
@@ -664,7 +664,7 @@ import Testing
     let result = try mcp.call("add_schedule", ["session": .string(s.member.id), "every": "1h", "prompt": "check"])
 
     #expect(result.isError)
-    #expect(result.text.contains("not in group"), "\(result.text)")
+    #expect(result.text.contains("not in project"), "\(result.text)")
     #expect(try stored(sbd, s.member.id) == nil)
   }
 
@@ -677,7 +677,7 @@ import Testing
   /// The `topup` argument of `add_schedule`, in the group named `group`.
   func topup(_ group: String, target: Int = 2) -> JSON {
     [
-      "group": .string(group), "repo": .string(Self.topupRepo), "target": .number(Double(target)),
+      "project": .string(group), "repo": .string(Self.topupRepo), "target": .number(Double(target)),
       "template": .string(Self.topupTemplate), "rubric": .string(Self.topupRubric),
     ]
   }
@@ -725,7 +725,7 @@ import Testing
   @Test(
     arguments: [
       (["repo": "widgets"], "owner/name"), (["target": 0], "1 to 20"), (["target": 21], "1 to 20"),
-      (["template": " \n "], "template"), (["rubric": ""], "rubric"), (["group": "Nowhere"], "Nowhere"),
+      (["template": " \n "], "template"), (["rubric": ""], "rubric"), (["project": "Nowhere"], "Nowhere"),
     ] as [([String: JSON], String)])
   func anAddScheduleWithABadTopupReturnsAnError(_ change: [String: JSON], _ mentions: String) throws {
     let sbd = try Instance()

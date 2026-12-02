@@ -88,7 +88,7 @@ import Testing
     _ = try addGroup(sbd, "Flags", a.id, b.id)
     let mcp = try MCPClient(sbd, env: inside(try managerID(sbd)))
 
-    let result = try mcp.call("pause", ["group": "Flags"])
+    let result = try mcp.call("pause", ["project": "Flags"])
 
     #expect(!result.isError, "\(result.text)")
     #expect(sbd.results(result.json) == [a.id: "paused", b.id: "paused"], "\(result.text)")
@@ -149,7 +149,7 @@ import Testing
     let b = try sbd.liveIdle("bravo")
     _ = try addGroup(sbd, "Flags", b.id)
     let mcp = try MCPClient(sbd, env: inside(try managerID(sbd)))
-    let args: [String: JSON] = target == .both ? ["session": .string(a.id), "group": "Flags"] : [:]
+    let args: [String: JSON] = target == .both ? ["session": .string(a.id), "project": "Flags"] : [:]
     let mark = try sbd.lastEventId(a.id)
 
     let result = try mcp.call(tool, args)
@@ -172,8 +172,8 @@ import Testing
     let pauseKeys = Set((pause["inputSchema"]?["properties"]?.object ?? [:]).keys)
     let resumeKeys = Set((resume["inputSchema"]?["properties"]?.object ?? [:]).keys)
     #expect(
-      pauseKeys.isSuperset(of: ["session", "group", "until", "reason", "message", "remind_after"]), "\(pauseKeys)")
-    #expect(resumeKeys.isSuperset(of: ["session", "group", "message"]), "\(resumeKeys)")
+      pauseKeys.isSuperset(of: ["session", "project", "until", "reason", "message", "remind_after"]), "\(pauseKeys)")
+    #expect(resumeKeys.isSuperset(of: ["session", "project", "message"]), "\(resumeKeys)")
   }
 
   /// The description says that a pause stops claude and holds every message. It also gives each `until` form.
@@ -222,7 +222,7 @@ import Testing
     let result = try mcp.call("pause", ["session": .string(name(target.id, target.name, how))])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("is not in group"), "\(result.text)")
+    #expect(result.text.contains("is not in project"), "\(result.text)")
     #expect(try sbd.pauseField(target.id) == nil)
   }
 
@@ -275,7 +275,7 @@ import Testing
     let (s, chat) = try scopeWithChat(sbd)
     let mcp = try scopedClient(sbd, s, chat: chat)
 
-    let result = try mcp.call("pause", ["group": "Flags"])
+    let result = try mcp.call("pause", ["project": "Flags"])
 
     #expect(!result.isError, "\(result.text)")
     #expect(sbd.results(result.json) == [s.member.id: "paused"], "\(result.text)")
@@ -291,10 +291,10 @@ import Testing
     let (s, chat) = try scopeWithChat(sbd)
     let mcp = try scopedClient(sbd, s, chat: chat)
 
-    let result = try mcp.call("pause", ["group": .string(name(s.other.id, s.other.name, how))])
+    let result = try mcp.call("pause", ["project": .string(name(s.other.id, s.other.name, how))])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("is not group"), "\(result.text)")
+    #expect(result.text.contains("is not project"), "\(result.text)")
     #expect(try sbd.pauseField(s.outside.id) == nil)
   }
 
@@ -322,7 +322,7 @@ import Testing
     let result = try mcp.call("resume", ["session": .string(target.id)])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("is not in group"), "\(result.text)")
+    #expect(result.text.contains("is not in project"), "\(result.text)")
     #expect(try sbd.pauseField(target.id) != nil)
     #expect(try sbd.launchEvents(target.id, after: mark).isEmpty)
   }
@@ -333,10 +333,10 @@ import Testing
     try sbd.pauseJSON(s.outside.id)
     let mcp = try scopedClient(sbd, s, chat: chat)
 
-    let result = try mcp.call("resume", ["group": "Billing"])
+    let result = try mcp.call("resume", ["project": "Billing"])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("is not group"), "\(result.text)")
+    #expect(result.text.contains("is not project"), "\(result.text)")
     #expect(try sbd.pauseField(s.outside.id) != nil)
   }
 
