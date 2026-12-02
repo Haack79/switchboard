@@ -217,16 +217,32 @@ public enum TrunkComments {
   /// The newest comment that names a state wins. A status counts from its
   /// last edit and a reply from its creation. Comments with the same time
   /// count in the order given.
-  public static func change(of pr: PullRequest, _ comments: [PRComment]) -> (state: TrunkQueueState, at: String?)? {
+  ///
+  /// `line` is the first line of the comment that names the state.
+  public static func change(of pr: PullRequest, _ comments: [PRComment]) -> (
+    state: TrunkQueueState, at: String?, line: String?
+  )? {
     guard pr.state == .open else { return nil }
-    var newest: (state: TrunkQueueState, at: String)?
+    var newest: (state: TrunkQueueState, at: String, body: String)?
     for c in comments where c.author == author {
-      guard let body = c.body else { return (.unknown, nil) }
+      guard let body = c.body else { return (.unknown, nil, nil) }
       guard let named = c.edited ? statusState(body) : replyState(body) else { continue }
       let at = c.editedAt ?? c.createdAt
-      if newest.map({ $0.at <= at }) ?? true { newest = (named, at) }
+      if newest.map({ $0.at <= at }) ?? true { newest = (named, at, body) }
     }
-    return newest.map { ($0.state, $0.at) }
+    return newest.map { ($0.state, $0.at, String($0.body.prefix { !$0.isNewline })) }
+  }
+
+  /// The person who cancelled the PR in Trunk's queue, as Trunk names them in a removal text such as "…removed from
+  /// the merge queue because it was cancelled by Jane Doe (a GitHub user). See more…" in a comment, or "…because it
+  /// was canceled by Jane Doe." in `trunk merge status`. nil when the text names nobody.
+  public static func canceller(_ text: String) -> String? {
+    guard let match = text.firstMatch(of: #/because it was cancell?ed by (.+?)(?: \(a GitHub user\))?(?:\.(?:\s|$)|$)/#)
+    else {
+      return nil
+    }
+    let name = match.1.trimmingCharacters(in: .whitespaces)
+    return name.isEmpty ? nil : name
   }
 
   /// The state that an edited status comment names. The control comment and

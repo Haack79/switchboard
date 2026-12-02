@@ -161,8 +161,12 @@ public enum GitHub {
   /// show the state that the timeline ends in. trunk reads the queue itself.
   /// The comments lag it. Comments that show another final state, or none,
   /// changed after trunk printed the timeline.
+  ///
+  /// `viewer` is the user who runs sbd. When a removal's text names the person who cancelled the PR,
+  /// `queueCancelledByUser` says whether that person is the viewer.
   public static func shown(
-    _ pr: PullRequest, _ comments: [PRComment], trunk: TrunkTimeline.Result? = nil, last: PullRequest?
+    _ pr: PullRequest, _ comments: [PRComment], trunk: TrunkTimeline.Result? = nil, last: PullRequest?,
+    viewer: GitHubViewer? = nil
   ) -> PullRequest {
     var shown = pr
     let change = TrunkComments.change(of: pr, comments)
@@ -184,6 +188,11 @@ public enum GitHub {
       default:
         break
       }
+    }
+    if shown.queue == .removed, let viewer,
+      let canceller = (shown.queueText ?? change?.line).flatMap(TrunkComments.canceller)
+    {
+      shown.queueCancelledByUser = viewer.isNamed(canceller)
     }
     if pr.mergeable == .unknown, let last, last.id == pr.id, last.headSha == pr.headSha, let kept = last.mergeable {
       shown.mergeable = kept

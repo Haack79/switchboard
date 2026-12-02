@@ -1,0 +1,108 @@
+import Foundation
+import SwitchboardCore
+import Testing
+
+/// The facts that the PR rules read beside the status query: the failed checks, the person who cancelled a PR in
+/// Trunk's queue, and the commits that the branch's remote has and the folder lacks.
+@Suite(.blocking(timeLimit: .seconds(120))) struct PRFactsTests {
+  /// A session on #18303's branch, which stamphog approved.
+  func chartsSession(_ github: FakeGitHub, _ sbd: Instance) throws -> SessionSummary {
+    let s = try sbd.session(in: MergeTests.charts, branch: MergeTests.branch)
+    try sbd.poll(all: true)
+    try sbd.waitFor(s.id, "the PR") { $0.pr?.number == MergeTests.number }
+    return s
+  }
+
+  func failChecks(_ github: FakeGitHub) {
+    github.change(MergeTests.number) { pr in
+      let head = pr["headRefOid"] ?? .null
+      pr["commits"] = ["nodes": [["commit": ["oid": head, "statusCheckRollup": ["state": "FAILURE"]]]]]
+    }
+  }
+
+  /// PostHog/posthog #146117: GitHub's rollup failed although every check that did not pass was cancelled. A rerun
+  /// at the same head that fails a check makes the next read find it.
+  @Test func cancelledChecksAreNotFailedChecks() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    let s = try chartsSession(github, sbd)
+    failChecks(github)
+    github.checkRuns(MergeTests.number, failed: [], cancelled: 3)
+
+    try sbd.poll(all: true)
+
+    let cancelled = try sbd.waitFor(s.id, "the cancelled checks") { $0.pr?.failedChecks != nil }
+    #expect(cancelled.pr?.failedChecks == FailedChecks(failed: [], onlyCancelled: true))
+    #expect(cancelled.pr?.blockers.contains("checks failed") == false)
+    #expect(cancelled.reason.hasPrefix("rerun the cancelled checks on #18303"))
+
+    github.checkRuns(MergeTests.number, failed: [("Django Tests", "FAILURE", true)], cancelled: 2)
+    try sbd.poll(all: true)
+
+    let failed = try sbd.waitFor(s.id, "the failed check") { $0.pr?.failedChecks?.onlyCancelled == false }
+    #expect(
+      failed.pr?.failedChecks?.failed == [FailedCheck(name: "Django Tests", conclusion: "FAILURE", required: true)])
+    #expect(failed.reason.hasPrefix("fix the checks on #18303"))
+  }
+
+  @Test func passingChecksAreNotRead() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    let s = try chartsSession(github, sbd)
+
+    try sbd.poll(all: true)
+
+    #expect(try sbd.get(s.id).pr?.failedChecks == nil)
+    #expect(!github.requests.contains { $0.kind == "failedChecks" })
+  }
+
+  /// PostHog/posthog #144914: "merge and push" fails while the PR's branch on the remote has commits that the folder
+  /// lacks, so the conflict's option asks the session to pull them first.
+  @Test func aConflictAsksToPullTheCommitsThatTheRemoteBranchHas() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    github.change(MergeTests.number) { $0["mergeable"] = "CONFLICTING" }
+    let s = try chartsSession(github, sbd)
+    let remote = "refs/remotes/origin/\(MergeTests.branch)"
+    _ = try sbd.git(s.cwd, "update-ref", remote, "HEAD")
+    try BranchDivergenceTests().advance(remote, in: s.cwd)
+
+    try sbd.poll()
+
+    let pull =
+      "Pull origin/\(MergeTests.branch) first, because it has 1 commit that this branch lacks. Then merge origin/main into this branch, resolve the conflicts, run the tests, and push."
+    let item = try #require(
+      try sbd.waitFor(s.id, "the pull") { $0.triage?.options.contains { $0.message == pull } == true }.triage)
+    #expect(item.callouts.first?.body.contains("lacks, so a push fails until the session pulls them.") == true)
+
+    _ = try sbd.git(s.cwd, "merge", "--ff-only", remote)
+    try sbd.poll()
+
+    try sbd.waitFor(s.id, "the merge message") {
+      $0.triage?.options.contains { $0.message == InboxRequestTests.message } == true
+    }
+  }
+
+  /// PostHog/posthog #141718: the user cancelled the PR in Trunk's queue, so nothing is left to find out.
+  @Test(arguments: [("Phil Haack", false), ("Someone Else", true)])
+  func aRemovalAsksWhyOnlyWhenSomeoneElseCancelledIt(viewer name: String, asks: Bool) throws {
+    let github = try FakeGitHub()
+    github.setViewer("haacked", name: name)
+    let sbd = try Instance.withTrunk(github)
+    let s = try TrunkPollerTests().posthogSession(sbd)
+    try sbd.poll(all: true)
+    github.edit(
+      comment: try TrunkPollerTests().trunkComment(github),
+      body:
+        "🚫 This pull request was removed from the merge queue because it was cancelled by Phil Haack (a GitHub user). See more details [here](https://app.trunk.io/x).\n- [ ] <!-- End PR Submit Checkbox -->",
+      at: stamp(-30))
+
+    try sbd.poll(all: true)
+
+    let summary = try sbd.waitFor(s.id, "the removal") { $0.pr?.queue == .removed }
+    let pr = try #require(summary.pr)
+    #expect(pr.queue == .removed)
+    try sbd.poll(all: true)
+    #expect(try sbd.get(s.id).reason.hasPrefix("find out why Trunk removed") == asks)
+  }
+}
