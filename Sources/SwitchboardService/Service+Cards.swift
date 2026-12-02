@@ -34,9 +34,9 @@ extension Service {
   /// off the state queue until the card gets an answer. When the hook goes
   /// away first, it records `card_closed`. No or Escape in the terminal ends
   /// the hook. Any other hook gets what `hook` answers.
-  func handleHook(_ args: JSON, hookGone: @escaping () -> Bool) throws -> Response {
+  func handleHook(_ args: JSON, caller: Caller, hookGone: @escaping () -> Bool) throws -> Response {
     let (answer, opened): (JSON, (card: Int64, request: HeldRequest)?) = try queue.sync {
-      guard let (event, answer) = try hook(args) else { return ([:], nil) }
+      guard let (event, answer) = try hook(args, peer: caller.pid) else { return ([:], nil) }
       return (answer, hold(event, hookGone: hookGone))
     }
     return .success(awaitAnswer(opened, else: answer) { true })

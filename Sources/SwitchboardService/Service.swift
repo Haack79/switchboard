@@ -572,7 +572,7 @@ public final class Service {
     let request = withCallerAuthor(request, origin: origin, caller: caller)
     switch request.op {
     case "hook":
-      return try handleHook(request.args, hookGone: hookGone)
+      return try handleHook(request.args, caller: caller, hookGone: hookGone)
     case "new":
       return try .success(
         JSON(encoding: newSession(JSONCoding.convert(request.args, to: NewSession.self), origin: origin)))
@@ -1064,11 +1064,24 @@ public final class Service {
   /// `stamp` is set for an event that a host's shim made. Such an event is recorded with its id and its own
   /// time. The result is nil, and nothing is recorded, when the id is already recorded. It throws, and
   /// records nothing, when the store can't keep the event.
-  func hook(_ args: JSON, stamp: HostEventStamp? = nil) throws -> (event: Event, answer: JSON)? {
+  /// `peer` is the pid of the `sb hook` process that sent the event. The result is nil, and nothing is recorded,
+  /// for an event of another conversation that a claude other than the Claude pane's own sent, as `isOtherClaude`
+  /// decides. Such a claude inherited `SB_SESSION_ID`, so its events would move the session to its conversation.
+  func hook(_ args: JSON, stamp: HostEventStamp? = nil, peer: Int? = nil) throws -> (event: Event, answer: JSON)? {
     guard let id = args["session"]?.string, let session = entries[id]?.session, var payload = args["payload"] else {
       return nil
     }
     let kind = payload["hook_event_name"]?.string ?? "unknown"
+    if let peer, let conversation = payload["session_id"]?.string, conversation != session.claudeSessionId,
+      Service.isOtherClaude(
+        peer: peer, in: .ancestors(of: peer), program: claudeProgram(for: session),
+        shellPane: livePanePids(id, panes: [.shell]).first)
+    {
+      if kind == "SessionStart" {
+        logLine("ignores the SessionStart of \(conversation) in \(id): a claude other than the Claude pane's own sent it")
+      }
+      return nil
+    }
     // The facts replay from the log, so the event itself names the account whose login may have failed.
     if kind == "StopFailure", case .object(var fields) = payload {
       fields["account"] = .string(claudeAccount(of: id).key)
@@ -2898,6 +2911,32 @@ public final class Service {
     let words = command.split(separator: " ").map { ($0 as NSString).lastPathComponent }
     guard let first = words.first else { return false }
     return first == program || (interpreters.contains(first) && words.dropFirst().first == program)
+  }
+
+  /// Whether the claude that ran the hook whose `sb hook` process is `peer` is not the Claude pane's own. That
+  /// claude is the nearest process at or above `peer` whose command `isClaude` matches. It is another claude when a
+  /// second claude runs above it or when it runs in the shell pane. A hook with no claude above it, as from a test
+  /// or a person who runs `sb hook`, is not from another claude. The check reads only the processes above `peer`,
+  /// so it needs no snapshot. A launch respawns the Claude pane, and the new claude's SessionStart can arrive
+  /// before a snapshot shows its pane.
+  static func isOtherClaude(peer: Int, in table: ProcessTable, program: String, shellPane: Int?) -> Bool {
+    var sender: String?
+    var claudeBelow = false
+    var pid = peer
+    var seen: Set<Int> = []
+    while Processes.isValidPid(pid), seen.insert(pid).inserted, let row = table.row(pid) {
+      let command = table.command(of: pid) ?? ""
+      let claude = isClaude(command, program: program)
+      if claude {
+        // A fork keeps its parent's command line, as a subshell of a script does. It is the same claude.
+        if let sender, !(claudeBelow && sender == command) { return true }
+        sender = command
+      }
+      if pid == shellPane { return sender != nil }
+      claudeBelow = claude
+      pid = row.ppid
+    }
+    return false
   }
 
   /// Takes a snapshot off the state queue and installs it, without making
