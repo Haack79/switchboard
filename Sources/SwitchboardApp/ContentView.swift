@@ -169,6 +169,14 @@ struct ContentView: View {
         ).environmentObject(model)
       }
     }
+    .sheet(isPresented: model.isPresent(\.pickingReminderTime)) {
+      if let id = model.pickingReminderTime {
+        UntilPicker(
+          session: id, verb: "Remind Me", apply: { model.remindAgain(id, at: $0) },
+          close: { model.pickingReminderTime = nil }, heading: "Remind me about \(model.sessionNames.name(id)) at"
+        ).environmentObject(model)
+      }
+    }
     .sheet(isPresented: model.isPresent(\.editingNotes)) {
       if let id = model.editingNotes {
         NotesSheet(id: id) { model.editingNotes = nil }.environmentObject(model)
@@ -495,7 +503,7 @@ struct SessionRow: View {
           Text(session.name).fontWeight(.medium).lineLimit(1)
           if let pause = session.pause {
             Image(systemName: "pause.circle").font(.caption).foregroundStyle(.secondary)
-              .help(pause.line).accessibilityLabel("Paused")
+              .help(pause.line(now: nowMs())).accessibilityLabel("Paused")
           }
           Spacer()
           if session.hasNewReply { NewReplyMark() }

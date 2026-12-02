@@ -11,6 +11,23 @@ extension BoardModel {
     perform("pause", ["session": .string(id), "until": .string(ISO8601DateFormatter().string(from: until))])
   }
 
+  /// Moves the reminder of a paused session to `at`, in whole seconds as `pause(_:until:)` sends it.
+  func remindAgain(_ id: String, at: Date) {
+    perform("pause-reminder", ["session": .string(id), "at": .string(ISO8601DateFormatter().string(from: at))])
+  }
+
+  /// Moves the reminder of a paused session to `after` ms from now. It sends the interval as a duration, so sbd
+  /// keeps it as the pause's `remindAfter` and the next reminder offers the same interval.
+  func remindAgain(_ id: String, after: Int64) {
+    perform("pause-reminder", ["session": .string(id), "at": .string(Pause.interval(after))])
+  }
+
+  /// Stops reminding. The session stays paused, and sbd keeps watching its condition.
+  func clearReminder(_ id: String) { perform("pause-reminder", ["session": .string(id), "clear": true]) }
+
+  /// Drops the answer that sbd found in Slack. The session stays paused, and sbd judges later replies.
+  func keepWaiting(_ id: String) { perform("pause-keep-waiting", ["session": .string(id)]) }
+
   func pauseGroup(_ id: String) { sendToGroup("pause", id) }
 
   /// Resumes each paused member with the message in its own pause.

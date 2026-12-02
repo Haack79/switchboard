@@ -153,7 +153,8 @@ final class BoardModel: ObservableObject {
   @Published var shortcutsOverlay: ShortcutsOverlayRequest?
   var presentingSheet: Bool {
     newSession != nil || showingImport || showingSearch || showingDoneRemoval || quickAsk != nil
-      || pickingSnoozeTime != nil || pickingPauseTime != nil || editingNotes != nil || loopEditor != nil
+      || pickingSnoozeTime != nil || pickingPauseTime != nil || pickingReminderTime != nil || editingNotes != nil
+      || loopEditor != nil
       || renaming != nil || shortcutsOverlay != nil || loopOutput != nil
   }
   func openNewSession(group: String? = nil, parent: String? = nil) {
@@ -241,6 +242,8 @@ final class BoardModel: ObservableObject {
   @Published var pickingSnoozeTime: String?
   /// The session whose pause end the Pick a Time… sheet of the Pause menu asks for.
   @Published var pickingPauseTime: String?
+  /// The session whose next reminder the Pick a Time… sheet of the Remind Me Again menu asks for.
+  @Published var pickingReminderTime: String?
   /// The session whose notes the Notes… sheet of a session row's context menu shows.
   @Published var editingNotes: String?
   /// The id of the conversation whose Rename sheet shows.

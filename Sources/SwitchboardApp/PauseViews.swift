@@ -42,33 +42,42 @@ struct PausedBadge: View {
   let pause: Pause
 
   var body: some View {
+    let line = pause.line(now: nowMs())
     Text("Paused")
       .capsuleBadge()
-      .help(pause.line)
-      .accessibilityLabel(pause.line)
+      .help(line)
+      .accessibilityLabel(line)
   }
 }
 
-/// A paused session's line: who paused it and why, the messages it holds, and Resume.
+/// A paused session's line: who paused it and why, the messages it holds, and Resume. A due pause shows its due line
+/// and the buttons of `PauseDueActions` in place of Resume.
 struct PauseBanner: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
 
+  static func text(_ pause: Pause, now: Int64) -> String { pause.line(now: now) }
+
   var body: some View {
     if let pause = session.pause {
+      let now = nowMs()
       HStack(spacing: 8) {
         Image(systemName: "pause.circle").foregroundStyle(.secondary).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-          Text(pause.line).lineLimit(2).textSelection(.enabled)
+          Text(Self.text(pause, now: now)).lineLimit(2).textSelection(.enabled)
           if let held = session.heldMessages, held > 0 {
             Text(held == 1 ? "1 message waits for the resume" : "\(held) messages wait for the resume")
               .font(.caption).foregroundStyle(.secondary)
           }
         }
         Spacer()
-        Button("Resume") { model.resume(session.id) }
-          .accessibilityLabel("Resume \(session.name)")
-          .help(PauseBanner.resumeHelp)
+        if pause.due(now: now) != nil {
+          PauseDueActions(session: session)
+        } else {
+          Button("Resume") { model.resume(session.id) }
+            .accessibilityLabel("Resume \(session.name)")
+            .help(PauseBanner.resumeHelp)
+        }
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 6)
@@ -80,6 +89,78 @@ struct PauseBanner: View {
     "Start claude again. It gets the resume message first, then each message that waited while it was paused."
   static let pauseHelp =
     "Stop claude and hold every message until you resume it. Nothing starts it again until then."
+}
+
+/// The buttons of a paused session that needs you, in the Inbox and the pause banner. A reminder offers Resume,
+/// Remind Me Again, and Clear Reminder. An answer from Slack offers Resume and Keep Waiting. Only Resume ends the
+/// pause.
+struct PauseDueActions: View {
+  @EnvironmentObject var model: BoardModel
+  let session: SessionSummary
+
+  enum Action: Hashable {
+    case resume, remindAgain, clearReminder, keepWaiting
+  }
+
+  static func actions(_ due: PauseDue) -> [Action] {
+    switch due {
+    case .reminder: [.resume, .remindAgain, .clearReminder]
+    case .answer: [.resume, .keepWaiting]
+    }
+  }
+
+  /// The buttons for the session at `now`, or none when it isn't paused or its pause isn't due.
+  static func actions(for session: SessionSummary, now: Int64) -> [Action] {
+    session.pause?.due(now: now).map(actions) ?? []
+  }
+
+  /// Remind Me Again's first item, "In <interval>", or nil when the user gave the reminder as a time.
+  static func remindAgainTitle(_ pause: Pause) -> String? {
+    pause.remindAfter.map { "In \(Pause.interval($0))" }
+  }
+
+  static func label(_ action: Action, session name: String) -> String {
+    switch action {
+    case .resume: "Resume \(name)"
+    case .remindAgain: "Remind me again about \(name)"
+    case .clearReminder: "Clear the reminder for \(name)"
+    case .keepWaiting: "Keep \(name) waiting for an answer in Slack"
+    }
+  }
+
+  var body: some View {
+    if let pause = session.pause {
+      HStack(spacing: 8) {
+        ForEach(Self.actions(for: session, now: nowMs()), id: \.self) { action in
+          button(action, pause).accessibilityLabel(Self.label(action, session: session.name))
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func button(_ action: Action, _ pause: Pause) -> some View {
+    switch action {
+    case .resume:
+      Button("Resume") { model.resume(session.id) }.help(PauseBanner.resumeHelp)
+    case .remindAgain:
+      Menu("Remind Me Again") {
+        if let title = Self.remindAgainTitle(pause), let after = pause.remindAfter {
+          Button(title) { model.remindAgain(session.id, after: after) }
+          Divider()
+        }
+        TimePresetItems(
+          pick: { model.pickingReminderTime = session.id }, choose: { model.remindAgain(session.id, at: $0) })
+      }
+      .fixedSize()
+      .help("Keep the session paused and remind you again later")
+    case .clearReminder:
+      Button("Clear Reminder") { model.clearReminder(session.id) }
+        .help("Stop reminding you. The session stays paused, and sbd keeps watching its condition.")
+    case .keepWaiting:
+      Button("Keep Waiting") { model.keepWaiting(session.id) }
+        .help("Keep the session paused. sbd judges each later reply in the Slack thread.")
+    }
+  }
 }
 
 /// A Board card's Resume button for a paused session.

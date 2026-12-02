@@ -138,10 +138,10 @@ public struct Pause: Codable, Equatable, Sendable {
     }
   }
 
-  /// `ms` in the largest unit that holds it whole, such as "5d" or "36h". `Wait.durationMs` reads one unit, so a
-  /// duration that the user gave comes back as it was written, or in a larger unit.
-  static func interval(_ ms: Int64) -> String {
-    let units: [(String, Int64)] = [("d", Attention.dayMs), ("h", 3_600_000), ("m", 60_000)]
+  /// `ms` in the largest unit that holds it whole, such as "5d", "36h", or "90s". `Wait.durationMs` reads one unit,
+  /// so a duration that the user gave comes back as it was written, or in a larger unit.
+  public static func interval(_ ms: Int64) -> String {
+    let units: [(String, Int64)] = [("d", Attention.dayMs), ("h", 3_600_000), ("m", 60_000), ("s", 1000)]
     guard let (unit, size) = units.first(where: { ms >= $0.1 && ms % $0.1 == 0 }) else { return compactDuration(ms) }
     return "\(ms / size)\(unit)"
   }
