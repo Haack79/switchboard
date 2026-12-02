@@ -115,14 +115,16 @@ public enum Issues {
   /// that starts with inline code opens no fence. Only a run of the same
   /// character, at least as long as the opening run and with nothing after
   /// it, closes a fence. A comment marker inside a fence is code. A fence
-  /// marker inside a comment is part of the comment. Each comment becomes a
-  /// space. Text after a comment that spans lines joins the line that opened
-  /// it.
+  /// marker inside a comment is part of the comment. A comment opener that
+  /// follows text on its line and has no closing marker before the next
+  /// blank line is text. Each comment becomes a space. Text after a comment
+  /// that spans lines joins the line that opened it.
   static func withoutCommentsOrCode(_ body: String) -> String {
     var fence: (char: Character, count: Int)?
     var inComment = false
     var text = ""
-    for line in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+    let lines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    for (index, line) in lines.enumerated() {
       var rest = line
       if inComment {
         guard let end = rest.firstRange(of: "-->") else { continue }
@@ -145,9 +147,15 @@ public enum Issues {
         text += "\n"
       }
       while let start = rest.firstRange(of: "<!--") {
+        let end = rest[start.upperBound...].firstRange(of: "-->")
+        if end == nil, !rest[..<start.lowerBound].allSatisfy({ $0 == " " }),
+          !closesBeforeBlankLine(lines[(index + 1)...])
+        {
+          break
+        }
         text += rest[..<start.lowerBound]
         text += " "
-        guard let end = rest[start.upperBound...].firstRange(of: "-->") else {
+        guard let end else {
           inComment = true
           break
         }
@@ -156,6 +164,15 @@ public enum Issues {
       if !inComment { text += rest }
     }
     return String(text.dropFirst())
+  }
+
+  /// Whether a `-->` comes before the paragraph ends at a blank line.
+  private static func closesBeforeBlankLine(_ lines: ArraySlice<Substring>) -> Bool {
+    for line in lines {
+      if line.contains("-->") { return true }
+      if line.allSatisfy(\.isWhitespace) { return false }
+    }
+    return false
   }
 
   /// The issue number at the start of the branch's last `/` part, as in

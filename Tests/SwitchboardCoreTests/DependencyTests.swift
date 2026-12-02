@@ -116,6 +116,10 @@ private func refs(_ body: String) -> [String] {
   @Test(arguments: [
     ("Depends on #2 <!-- and #3 once it opens -->", ["acme/widgets#2"]),
     ("Depends on: <!-- #123 -->", []),
+    ("Depends on #2 <!-- a --> and <!-- #3 -->", ["acme/widgets#2"]),
+    ("Depends on #2 <!--\nnote\n--> (deployed)", ["acme/widgets#2 deploy"]),
+    ("<!--\nexample\n--> Depends on #2", ["acme/widgets#2"]),
+    ("Depends on #2 <!-- note\nmore -->", ["acme/widgets#2"]),
   ])
   func commentOnAVisibleLineHidesOnlyItsOwnText(_ body: String, _ expected: [String]) {
     #expect(refs(body) == expected)
@@ -126,6 +130,16 @@ private func refs(_ body: String) -> [String] {
   /// edits a PR template and quotes part of it in a fence writes this.
   @Test func commentOpenerInsideAFenceDoesNotHideTheLineAfterIt() {
     #expect(refs("```html\n<!-- start of the banner\n```\nDepends on #2") == ["acme/widgets#2"])
+  }
+
+  /// GitHub shows a `<!--` after text as plain text when no `-->` comes
+  /// before the next blank line.
+  @Test(arguments: [
+    "Strips `<!--` openers.\n\nDepends on #5\n\n<!-- template note -->",
+    "Strips `<!--` openers.\n\nDepends on #5",
+  ])
+  func unclosedOpenerInProseDoesNotHideTheLinesAfterIt(_ body: String) {
+    #expect(refs(body) == ["acme/widgets#5"])
   }
 
   @Test func commentedDeployExampleDoesNotMakeTheRealLineADeployRef() {
