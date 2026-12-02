@@ -277,7 +277,7 @@ extension Service {
     for (session, wait) in waitsToResolve() {
       // A Slack pause condition never resumes the session. Its reply moves the session to Needs you instead.
       if wait.kind == .reply, pauseCondition(session.id, wait.id) != nil {
-        considerSlackAnswer(session.id, wait)
+        considerSlackAnswer(session.id, wait, now: now)
         continue
       }
       guard

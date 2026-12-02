@@ -748,3 +748,45 @@ extension PauseCoreTests {
     }
   }
 }
+
+extension PauseCoreTests {
+  /// D11 of the plan: after 3 failed judgments sbd surfaces the reply without a judgment, and the line says so.
+  @Suite struct UnjudgedAnswer {
+    static let unjudged = answerJSON(judged: false, note: "the judge timed out")
+
+    @Test func theLineSaysThatSbdCouldNotCheckTheReply() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition), Self.unjudged)
+
+      let line = pause.line(now: 0)
+
+      #expect(
+        line.hasPrefix(
+          "Other replied in Slack, and sbd couldn't check whether it answers (the judge timed out): "
+            + LinkFixtures.slackReply),
+        "\(line)")
+    }
+
+    @Test func anUnjudgedAnswerMakesThePauseDue() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition), Self.unjudged)
+
+      #expect(Answer.isAnswer(pause.due(now: 0)), "\(String(describing: pause.due(now: 0)))")
+    }
+
+    @Test func theVerdictNeedsYouWithTheUnjudgedLine() throws {
+      let pause = try answered(pauseOf(reason: slackReason, until: slackCondition), Self.unjudged)
+
+      let v = Attention.evaluate(pausedSession(pause), facts([]), now: 10)
+
+      #expect(v.state == .needsYou)
+      #expect(v.reason == pause.line(now: 10))
+    }
+
+    /// The judge's reason of a judged answer is kept on the answer, not shown in the line of D5.
+    @Test func aJudgedAnswersNoteKeepsTheAnswerLine() throws {
+      let pause = try answered(
+        pauseOf(reason: slackReason, until: slackCondition), answerJSON(note: "It names the v2 endpoint."))
+
+      #expect(pause.line(now: 0) == answerLine())
+    }
+  }
+}

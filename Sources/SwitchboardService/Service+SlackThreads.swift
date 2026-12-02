@@ -274,8 +274,12 @@ extension Service {
   {
     if let known = slackAccounts.withLock({ $0[account.folder]?.selfId }) { return .success(known) }
     let profile = slackCall(
-      .slackSelf, allowed: SlackPoll.profileTool, schema: SlackPoll.selfSchema, system: SlackPoll.selfSystem,
-      input: SlackPoll.selfInput, timeout: 60, env: env, account: account, model: model, parse: SlackPoll.parseSelf)
+      .slackSelf, allowed: SlackPoll.profileTool,
+      arguments: {
+        SlackPoll.arguments(
+          model: model, schema: SlackPoll.selfSchema, system: SlackPoll.selfSystem, allowed: SlackPoll.profileTool,
+          deny: $0)
+      }, input: SlackPoll.selfInput, timeout: 60, env: env, account: account, parse: SlackPoll.parseSelf)
     switch profile {
     case .success(let id):
       slackAccounts.withLock { $0[account.folder, default: SlackAccountState()].selfId = id }
@@ -291,24 +295,50 @@ extension Service {
     _ asks: [SlackPoll.Ask], selfId: String, env: [String: String], account: ClaudeAccount, model: String, now: Int64
   ) -> Result<[Result<SlackPoll.ThreadRead, SlackPoll.ReadError>], SlackPoll.ReadError> {
     slackCall(
-      .slackThreads, allowed: SlackPoll.readTool, schema: SlackPoll.threadsSchema, system: SlackPoll.threadsSystem,
-      input: SlackPoll.threadsInput(asks), timeout: 60 + 20 * Double(asks.count), env: env, account: account,
-      model: model, parse: { try SlackPoll.parseThreads($0, asked: asks, you: selfId, now: now) }
+      .slackThreads, allowed: SlackPoll.readTool,
+      arguments: {
+        SlackPoll.arguments(
+          model: model, schema: SlackPoll.threadsSchema, system: SlackPoll.threadsSystem, allowed: SlackPoll.readTool,
+          deny: $0)
+      }, input: SlackPoll.threadsInput(asks), timeout: 60 + 20 * Double(asks.count), env: env, account: account,
+      parse: { try SlackPoll.parseThreads($0, asked: asks, you: selfId, now: now) }
     ).mapError { SlackPoll.ReadError(oneLine("\($0)", max: 300)) }
   }
 
-  /// One Slack call. When its init lists tools beyond its own, sbd adds deny entries for them to the account's
-  /// state and retries once. It doesn't hold the lock while claude runs, so Slack calls on other threads don't wait.
+  /// Starts the judge of the session's Slack condition on `slackQueue`, and applies its result to the session on the
+  /// state queue. It starts nothing and returns false while the account has no usage left. It runs on the state queue.
+  func startSlackJudge(
+    _ id: String, condition: String, candidate: SlackPoll.Header, ask: SlackJudge.Ask, now: Int64
+  ) -> Bool {
+    let (env, account) = slackAccount()
+    guard quota.hasBudget(account: account.folder) else { return false }
+    let model = config.slack.model
+    Service.slackQueue.async { [self] in
+      let result = slackSelfId(env: env, account: account, model: model).flatMap { selfId in
+        slackCall(
+          .slackJudge, allowed: SlackPoll.readTool, arguments: { SlackJudge.arguments(model: model, deny: $0) },
+          input: SlackJudge.input(ask), timeout: 80, env: env, account: account,
+          parse: { try SlackJudge.parse($0, ask: ask, you: selfId, now: now) }
+        ).mapError { SlackPoll.ReadError(oneLine("\($0)", max: 300)) }
+      }
+      queue.sync { applySlackJudgment(id, condition: condition, candidate: candidate, ask: ask, result) }
+    }
+    return true
+  }
+
+  /// One Slack call whose one tool is `allowed`, with the arguments that `arguments` builds from the deny entries.
+  /// When its init lists tools beyond its own, sbd adds deny entries for them to the account's state and retries
+  /// once. It doesn't hold the lock while claude runs, so Slack calls on other threads don't wait.
   private func slackCall<T>(
-    _ kind: HeadlessKind, allowed: String, schema: JSON, system: String, input: String, timeout: Double,
-    env: [String: String], account: ClaudeAccount, model: String, parse: (String) throws -> T
+    _ kind: HeadlessKind, allowed: String, arguments: ([String]) -> [String], input: String, timeout: Double,
+    env: [String: String], account: ClaudeAccount, parse: (String) throws -> T
   ) -> Result<T, any Error> {
     let label = Self.label(account)
     func attempt(deny: [String]) -> (Result<T, any Error>, extra: [String]) {
       let handler = SlackPoll.LineHandler(allowed: allowed, account: label)
       let call = headlessCall(
         kind, session: nil,
-        arguments: SlackPoll.arguments(model: model, schema: schema, system: system, allowed: allowed, deny: deny),
+        arguments: arguments(deny),
         input: input, env: env, folder: home.path, timeout: timeout, onLine: handler.onLine, parse: parse)
       return (call.result, handler.extraTools)
     }

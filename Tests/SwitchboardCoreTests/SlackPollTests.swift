@@ -3,9 +3,9 @@ import Testing
 
 @testable import SwitchboardCore
 
-/// The inputs of the Slack poll tests. The tool and server names are spelled out, so a change to the constants in
+/// The inputs of the Slack poll and judge tests. The tool and server names are spelled out, so a change to the constants in
 /// `SlackPoll` fails here.
-private enum PollFx {
+enum PollFx {
   static let structured = "StructuredOutput"
   static let read = "mcp__claude_ai_Slack__slack_read_thread"
   static let profile = "mcp__claude_ai_Slack__slack_read_user_profile"
@@ -2109,7 +2109,7 @@ extension SlackPollTests {
     }
 
     /// The accepted read of the one asked thread. It fails the test when the read was refused.
-    fileprivate static func read(
+    static func read(
       _ parts: [PollFx.Part], ask: SlackPoll.Ask = PollFx.askB, you: String = PollFx.selfId
     ) throws -> SlackPoll.ThreadRead {
       let results = try SlackPoll.parseThreads(PollFx.stream(parts), asked: [ask], you: you, now: PollFx.now)
@@ -2432,7 +2432,7 @@ extension SlackPollTests {
     }
 
     /// The stub's call and answer for the shape.
-    fileprivate static func stubPart(_ shape: LastOtherShape) -> (PollFx.Part, SlackPoll.Ask) {
+    static func stubPart(_ shape: LastOtherShape) -> (PollFx.Part, SlackPoll.Ask) {
       let ask = SlackPoll.Ask(channel: PollFx.chB, thread: PollFx.rootB, oldest: shape.oldest)
       let replies = kept(shape)
       var p = PollFx.Part(

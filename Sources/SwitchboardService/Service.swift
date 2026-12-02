@@ -93,6 +93,8 @@ public final class Service {
     /// queued resume message once that claude exits, even when it exited before its SessionStart. It stays set
     /// until a launch starts claude or the running claude reports SessionStart.
     var resumeLaunch: LaunchTrigger?
+    /// The judge of the session's Slack pause condition.
+    var slackJudge: SlackJudgeState?
     /// The user's "Run here anyway" for a work skill in a manager-kind session.
     var skillBypass: SkillBypass?
 

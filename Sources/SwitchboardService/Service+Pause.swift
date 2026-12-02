@@ -85,19 +85,83 @@ extension Service {
     return try JSON(encoding: summary(id))
   }
 
-  /// Sets the answer of the session's Slack condition from the newest reply in the thread's row that is neither yours
-  /// nor a bot's and came after the condition was set and after its cursor, which moves to that reply. It records
+  /// The judge calls on one candidate reply before sbd surfaces it without a judgment.
+  static let slackJudgeTries = 3
+
+  /// Judges the newest reply in the thread of the session's Slack condition that is neither yours nor a bot's and
+  /// came after the condition was set and after its cursor. It runs at most one judge per session, and after a
+  /// failed judgment it judges the same reply again at most once per `slack.pollSeconds`. It runs on the state queue.
+  func considerSlackAnswer(_ id: String, _ condition: Wait, now: Int64) {
+    guard let pause = entries[id]?.session.pause, pause.answer == nil, entries[id]?.slackJudge?.running != true,
+      let reply = condition.newReply(thread: { slackThreads[$0] }),
+      let thread = condition.replyThread.flatMap(SlackThreadRef.init(target:))
+    else { return }
+    var state = entries[id]?.slackJudge
+    if state?.condition != condition.id || state?.candidate != reply.header.ts {
+      state = SlackJudgeState(condition: condition.id, candidate: reply.header.ts)
+    }
+    guard var state else { return }
+    if let last = state.lastTry, now - last < Int64(config.slack.pollSeconds * 1000) { return }
+    let ask = SlackJudge.Ask(
+      channel: thread.channel, thread: thread.thread, after: condition.replyFloor, question: pause.reason)
+    guard startSlackJudge(id, condition: condition.id, candidate: reply.header, ask: ask, now: now) else { return }
+    state.running = true
+    state.lastTry = now
+    entries[id]?.slackJudge = state
+  }
+
+  /// Applies a judgment while the session still has the same Slack condition and no answer. An answer becomes the
+  /// pause's answer. "Not an answer" moves the cursor past the candidate and every reply that the judge read, and
+  /// records `pause-judged`. A failure records `pause-judged` too, and the `slackJudgeTries`th failure on the
+  /// candidate makes it the answer with `judged` false. It runs on the state queue.
+  func applySlackJudgment(
+    _ id: String, condition: String, candidate: SlackPoll.Header, ask: SlackJudge.Ask,
+    _ result: Result<SlackJudge.Judgment, SlackPoll.ReadError>
+  ) {
+    entries[id]?.slackJudge?.running = false
+    guard var pause = entries[id]?.session.pause, pause.answer == nil, var until = pause.until,
+      until.id == condition, let workspace = until.replyThread?.workspace
+    else { return }
+    func answer(_ header: SlackPoll.Header, judged: Bool, note: String) {
+      let link = LinkTarget.slackReplyURL(workspace: workspace, channel: ask.channel, thread: ask.thread, ts: header.ts)
+      setSlackAnswer(
+        id,
+        Pause.Answer(
+          ts: header.ts, user: header.user, name: header.name ?? header.user, link: link, judged: judged, note: note))
+    }
+    switch result {
+    case .success(let judgment):
+      entries[id]?.slackJudge = nil
+      if let header = judgment.answer {
+        answer(header, judged: true, note: judgment.reason)
+        return
+      }
+      until.moveJudged(to: [candidate.ts] + (judgment.newest.map { [$0] } ?? []))
+      pause.until = until
+      do {
+        try update(id) { $0.pause = pause }
+        record(id, "pause-judged", ["ts": .string(until.judged ?? candidate.ts), "reason": .string(judgment.reason)])
+      } catch {
+        logLine("can't store the Slack judgment of \(id): \(error)")
+      }
+    case .failure(let error):
+      let failures = (entries[id]?.slackJudge?.failures ?? 0) + 1
+      entries[id]?.slackJudge?.failures = failures
+      logLine("can't judge the Slack reply \(candidate.ts) of \(id): \(error.reason)")
+      record(
+        id, "pause-judged",
+        ["ts": .string(candidate.ts), "error": .string(error.reason), "failures": .number(Double(failures))])
+      if failures >= Self.slackJudgeTries { answer(candidate, judged: false, note: oneLine(error.reason, max: 200)) }
+    }
+  }
+
+  /// Sets the answer of the session's Slack condition, moves the condition's cursor to it, and records
   /// `pause-answer`. The session stays paused, and a pause that has an answer keeps it until Keep Waiting or a
   /// resume. It runs on the state queue.
-  func considerSlackAnswer(_ id: String, _ condition: Wait) {
-    guard var pause = entries[id]?.session.pause, pause.answer == nil,
-      let reply = condition.newReply(thread: { slackThreads[$0] })
-    else { return }
-    let answer = Pause.Answer(
-      ts: reply.header.ts, user: reply.header.user, name: reply.header.name ?? reply.header.user, link: reply.link,
-      judged: true)
+  private func setSlackAnswer(_ id: String, _ answer: Pause.Answer) {
+    guard var pause = entries[id]?.session.pause else { return }
     pause.answer = answer
-    pause.until?.judged = answer.ts
+    pause.until?.moveJudged(to: [answer.ts])
     do {
       try update(id) { $0.pause = pause }
       record(id, "pause-answer", try JSON(encoding: answer))
@@ -422,4 +486,14 @@ extension Service {
 
 private func nonBlank(_ text: String) -> String? {
   text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+}
+
+/// The judge of a paused session's Slack condition in this run of sbd: the condition, the candidate reply that it
+/// judges, whether a call runs, the failed calls on the candidate, and when the last call started.
+struct SlackJudgeState {
+  var condition: String
+  var candidate: String
+  var running = false
+  var failures = 0
+  var lastTry: Int64?
 }

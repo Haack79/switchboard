@@ -432,15 +432,24 @@ public enum SlackPoll {
       throw ReadError("no message in the thread's read is from claude's last reply user at its ts")
     }
     let name = answer["last_reply_user_name"]?.string.flatMap(displayName)
-    let others = all.compactMap { header -> (header: Header, ts: Int64)? in
-      guard header.user != you, !isBotId(header.user), let value = tsValue(header.ts), value > floor,
+    let others = otherReplies(all, you: you, after: floor, now: now)
+    return ThreadRead(
+      count: count, lastReplyTs: ts, lastReplyUser: user, lastReplyName: name,
+      lastOther: others.max { $0.ts < $1.ts }?.header)
+  }
+
+  /// The headers whose author is neither `you` nor a bot id and whose ts is after `after` and at most an hour after
+  /// `now`, each with its ts in microseconds. `after` is in microseconds. The poll's `lastOther` and the judge's
+  /// replies follow this one rule, so a reply that the poll finds is one that the judge can name.
+  static func otherReplies(_ headers: [Header], you: String, after: Int64, now: Int64) -> [(header: Header, ts: Int64)]
+  {
+    let ceiling = (now + 3_600_000) * 1000
+    return headers.compactMap { header in
+      guard header.user != you, !isBotId(header.user), let value = tsValue(header.ts), value > after,
         value <= ceiling
       else { return nil }
       return (header, value)
     }
-    return ThreadRead(
-      count: count, lastReplyTs: ts, lastReplyUser: user, lastReplyName: name,
-      lastOther: others.max { $0.ts < $1.ts }?.header)
   }
 
   /// Whether a `slack_read_thread` result holds the whole thread after `oldest`. The connector's result is a JSON

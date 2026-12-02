@@ -532,6 +532,17 @@ public struct Wait: Codable, Equatable, Sendable {
     return (other, link, value / 1000)
   }
 
+  /// The ts after which a reply in this `reply` wait's thread is new, as `newReply` decides: the later of `judged`
+  /// and the last microsecond of the millisecond `countsAfter`.
+  public var replyFloor: String {
+    SlackJudge.ts(micros: max(countsAfter * 1000 + 999, judged.flatMap(SlackPoll.tsValue) ?? 0))
+  }
+
+  /// Moves `judged` to the latest of itself and the ts values, so the cursor never moves back.
+  public mutating func moveJudged(to ts: [String]) {
+    judged = (ts + (judged.map { [$0] } ?? [])).max { (SlackPoll.tsValue($0) ?? 0) < (SlackPoll.tsValue($1) ?? 0) }
+  }
+
   /// "<name> <action>: <link>" for a Slack reply, with the author's name on one line, escaped and cut to 80
   /// characters. `link` comes from `LinkTarget.slackReplyURL`.
   public static func slackReplyLine(name: String, action: String, link: String) -> String {

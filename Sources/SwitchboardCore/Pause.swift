@@ -58,8 +58,13 @@ public struct Pause: Codable, Equatable, Sendable {
       self.note = note
     }
 
-    /// "<name> answered in Slack: <link>".
-    public var line: String { Wait.slackReplyLine(name: name, action: "answered in Slack", link: link) }
+    /// "<name> answered in Slack: <link>", or for a reply that sbd surfaced without a judgment, "<name> replied in
+    /// Slack, and sbd couldn't check whether it answers (<note>): <link>".
+    public var line: String {
+      let why = SlackThreadStatus.clipped(note ?? "no reason", max: 200)
+      let action = judged ? "answered in Slack" : "replied in Slack, and sbd couldn't check whether it answers (\(why))"
+      return Wait.slackReplyLine(name: name, action: action, link: link)
+    }
   }
 
   /// The longest reason, in characters.

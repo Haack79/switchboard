@@ -3,33 +3,33 @@ import SwitchboardCore
 import Testing
 
 private let dayMs: Int64 = 24 * 3_600_000
-private let slackReason = "waiting on Slack"
+let slackReason = "waiting on Slack"
 
 extension Instance {
   /// The session's pause condition. The test fails when the session has no pause or no condition.
-  fileprivate func slackCondition(_ id: String) throws -> JSON {
+  func slackCondition(_ id: String) throws -> JSON {
     let until = try #require(try pauseField(id)?["until"], "the session has no pause condition")
     try #require(until != .null, "the session has no pause condition")
     return until
   }
 
   /// When the condition was set, on sbd's clock.
-  fileprivate func conditionCreated(_ id: String) throws -> Int64 {
+  func conditionCreated(_ id: String) throws -> Int64 {
     Int64(try #require(try slackCondition(id)["created"]?.int))
   }
 
   /// A session that you paused after its first turn on the fixture's Slack thread, once its claude exited.
-  fileprivate func pausedOnSlack(_ name: String = "t", _ more: [String] = []) throws -> SessionSummary {
+  func pausedOnSlack(_ name: String = "t", _ more: [String] = []) throws -> SessionSummary {
     try pausedStopped(name, ["--until", SlackExample.root, "--reason", slackReason] + more)
   }
 
   /// Waits until the session needs you, and returns it.
   @discardableResult
-  fileprivate func waitForAnswer(_ id: String) throws -> SessionSummary {
+  func waitForAnswer(_ id: String) throws -> SessionSummary {
     try waitFor(id, "Needs you on the answer", timeout: 30) { $0.state == .needsYou }
   }
 
-  fileprivate func pauseEvents(_ id: String, _ kind: String, after mark: Int64 = 0) throws -> [Event] {
+  func pauseEvents(_ id: String, _ kind: String, after mark: Int64 = 0) throws -> [Event] {
     try events(id, after: mark).filter { $0.kind == kind }
   }
 
@@ -39,7 +39,7 @@ extension Instance {
   }
 
   /// Checks that the session stays paused and Waiting for 2 s, with no answer and with its held messages.
-  fileprivate func staysWaiting(_ id: String, after mark: Int64, held: Int = 0) throws {
+  func staysWaiting(_ id: String, after mark: Int64, held: Int = 0) throws {
     try stays("the session stays Waiting") { try get(id).state == .waiting }
     #expect(try pauseField(id)?["answer"] == nil)
     #expect(try pauseEvents(id, "pause-answer", after: mark).isEmpty)
@@ -49,7 +49,7 @@ extension Instance {
 }
 
 /// The answer line of D5 of the plan for a reply by `name` at `ts` in the fixture's thread.
-private func answerLine(_ ts: String, name: String = "Other") -> String {
+func answerLine(_ ts: String, name: String = "Other") -> String {
   "\(name) answered in Slack: \(ReplyWaitTests.replyLink(ts)) (paused by you: \(slackReason))"
 }
 

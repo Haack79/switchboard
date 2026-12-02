@@ -56,13 +56,38 @@ extension Instance {
     return runs
   }
 
+  /// The JSON between `<tag>` and `</tag>` in each prompt that the stub logged in the file, oldest first.
+  private func taggedInputs(_ file: String, _ tag: String) -> [JSON] {
+    let text = (try? String(contentsOfFile: "\(home.path)/\(file)", encoding: .utf8)) ?? ""
+    return text.components(separatedBy: "<\(tag)>").dropFirst().compactMap { block in
+      guard let end = block.range(of: "</\(tag)>") else { return nil }
+      return JSON.parse(String(block[..<end.lowerBound]))
+    }
+  }
+
   /// The threads that each `<slack-threads>` input asked for, oldest first, as `[{channel_id, message_ts, oldest?}]`.
   func slackAsks() -> [[JSON]] {
-    let text = (try? String(contentsOfFile: "\(home.path)/slack-inputs.log", encoding: .utf8)) ?? ""
-    return text.components(separatedBy: "<slack-threads>").dropFirst().compactMap { block in
-      guard let end = block.range(of: "</slack-threads>") else { return nil }
-      return JSON.parse(String(block[..<end.lowerBound]))?.array
-    }
+    taggedInputs("slack-inputs.log", "slack-threads").compactMap(\.array)
+  }
+
+  /// The input of each `<slack-judge>` run, oldest first, as `{channel_id, message_ts, after, question}`.
+  func slackJudgeAsks() -> [JSON] {
+    taggedInputs("slack-judge-inputs.log", "slack-judge")
+  }
+
+  /// Every `<slack-judge>` run, oldest first, each as its arguments.
+  func slackJudgeRuns() -> [[String]] { slackRuns("slack-judge-calls.log") }
+
+  /// The `<slack-judge>` runs that claude let past its init message, oldest first. On a fresh sbd, a run whose init
+  /// lists Slack tools that sbd doesn't allow is refused and retried at once with those tools denied, so a refused run
+  /// is not a judgment.
+  func slackJudgments() -> [[String]] {
+    slackJudgeRuns().filter { SlackThreadPollTests.disallowed($0).contains(SlackThreadPollTests.sendTool) }
+  }
+
+  /// Makes the stub's judge give this answer in place of its own rule.
+  func writeSlackJudgeAnswer(_ answer: JSON) throws {
+    try answer.text.write(toFile: "\(home.path)/slack-judge-answer.json", atomically: true, encoding: .utf8)
   }
 
   func writeSlackThread(
