@@ -9,6 +9,12 @@ public struct ProcessRow: Sendable, Equatable {
   /// Microseconds since the epoch. A row parsed from `ps` text holds 0.
   public var startTime: Int64 = 0
   public var isZombie = false
+  /// The device of the controlling terminal, or `noTerminal` for a process without one. A row parsed from `ps` text
+  /// holds nil.
+  public var tty: Int32? = nil
+
+  /// The device that the kernel reports for a process without a controlling terminal, which C names `NODEV`.
+  public static let noTerminal: Int32 = -1
 }
 
 /// The processes of one machine, from one read.
@@ -61,7 +67,7 @@ public struct ProcessTable: Sendable {
         tty: kp.kp_eproc.e_tdev,
         row: ProcessRow(
           pid: Int(kp.kp_proc.p_pid), ppid: Int(kp.kp_eproc.e_ppid), pgid: Int(kp.kp_eproc.e_pgid),
-          startTime: Self.startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB)
+          startTime: Self.startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB, tty: kp.kp_eproc.e_tdev)
       )
     }
     self.init(nativeRows: listed.sorted { ($0.tty, $0.row.pid) < ($1.tty, $1.row.pid) }.map(\.row))

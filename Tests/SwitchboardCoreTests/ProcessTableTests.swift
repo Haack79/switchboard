@@ -209,4 +209,13 @@ import Testing
     #expect(table.children(of: Int(getppid())).contains { $0.pid == me })
     #expect(table.command(of: me) == CommandLine.arguments.joined(separator: " "))
   }
+
+  /// launchd has no controlling terminal.
+  @Test func readingThisMacGivesLaunchdNoTerminal() {
+    #expect(ProcessTable.readLocal().row(1)?.tty == ProcessRow.noTerminal)
+  }
+
+  @Test func aTableParsedFromPsHoldsNoTerminal() {
+    #expect(ProcessTable.parse("42 1 42 /bin/sleep 100\n").row(42)?.tty == nil)
+  }
 }

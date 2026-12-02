@@ -5,8 +5,9 @@ import SwitchboardCore
 struct PaneStop {
   /// The claude that got SIGTERM, when one ran.
   var claudePid: Int?
-  /// The panes' processes and every process below them.
-  var processes: Set<Int>
+  /// The panes' processes and every process below them, each with its start time in microseconds since the epoch. A
+  /// start time that sbd couldn't read is 0.
+  var processes: [Int: Int64]
   /// Every pane's process on this Mac, each of their ancestors, and sbd's tmux servers. A stop of leftovers never
   /// signals them, because their exit ends sessions.
   var spared: Set<Int> = []
@@ -79,7 +80,9 @@ extension Service {
   func beginPaneStop(_ id: String, ancestry: Set<Int>?, command: String) throws -> PaneStop {
     try requireRead(id)
     if let refusal = insideRefusal(id, ancestry, command: command) { throw refusal }
-    let processes = self.processes(of: id).descendants(of: livePanePids(id))
+    let table = self.processes(of: id)
+    let processes = Dictionary(
+      uniqueKeysWithValues: table.descendants(of: livePanePids(id)).map { ($0, table.row($0)?.startTime ?? 0) })
     try closePane(id, .shell, at: site(of: id))
     var claudePid: Int?
     if case .running(let pid) = claudeState(id) {
@@ -94,7 +97,7 @@ extension Service {
   /// as `Processes.using` defines it. It runs off the state queue. A claude
   /// that has not exited `stopWaitSeconds` after SIGTERM throws, and its pane stays open, so
   /// that a later call finds it. When every recorded process has exited and each process that
-  /// still uses the folder is a leftover, as `leftovers` defines it, of a session on this Mac,
+  /// still uses the folder is a leftover, as `SessionProcesses.leftovers` defines it, of a session on this Mac,
   /// sbd stops the leftovers as `stopLeftovers` describes. A process that still runs or still
   /// uses the folder `stopWaitSeconds` after the pane closes, or after the leftovers' stop, throws.
   /// sbd signals no process other than a leftover, because the user may want to keep it.
@@ -107,13 +110,13 @@ extension Service {
     }
     try closePane(session.id, .claude, at: site)
     let deadline = Date().addingTimeInterval(config.stopWaitSeconds)
-    let running = try waitForExit(stop.processes, seconds: deadline.timeIntervalSinceNow, at: site)
+    let running = try waitForExit(Set(stop.processes.keys), seconds: deadline.timeIntervalSinceNow, at: site)
     var users = try site.folderUsers(session.cwd).filter { !running.contains($0.pid) }
     let local = site.hostName == nil
     var leftovers: [Int: Int64]?
     while running.isEmpty, !users.isEmpty {
       if local {
-        let found = Self.leftovers(
+        let found = SessionProcesses.leftovers(
           users, in: try site.processes(), sessionId: session.id, startedSince: session.created,
           sparing: stop.spared)
         if users.allSatisfy({ found[$0.pid] != nil }) {
@@ -157,28 +160,6 @@ extension Service {
       found.insert(pane.server)
       var pid = pane.pid
       while Processes.isValidPid(pid), found.insert(pid).inserted, let row = table.row(pid) { pid = row.ppid }
-    }
-    return found
-  }
-
-  /// The start time, in microseconds since the epoch, of each user that is a leftover of the session. A leftover's
-  /// parent is pid 1, so no process waits on it. It is not a zombie, and it started at or after `since`, which is in
-  /// milliseconds since the epoch. Its environment holds the session's `SB_SESSION_ID`, so the session started it.
-  /// The Bash tool runs each command in a new POSIX session, so the environment is the only link between the
-  /// session and a watcher that a Bash command starts. A process whose environment the kernel leaves out, as
-  /// `ProcessTable.environment(of:)` describes, is never a leftover. A pid in `sparing` is never a leftover. A table
-  /// parsed from `ps` holds start time 0, so it gives no leftover.
-  static func leftovers(
-    _ users: [FolderUser], in table: ProcessTable, sessionId: String, startedSince since: Int64,
-    sparing: Set<Int> = [], environment: (Int) -> [String] = { ProcessTable.environment(of: pid_t($0)) }
-  ) -> [Int: Int64] {
-    let marker = "SB_SESSION_ID=\(sessionId)"
-    var found: [Int: Int64] = [:]
-    for user in users where !sparing.contains(user.pid) {
-      guard let row = table.row(user.pid), isOrphan(row), row.startTime >= since * 1000,
-        environment(user.pid).contains(marker)
-      else { continue }
-      found[user.pid] = row.startTime
     }
     return found
   }

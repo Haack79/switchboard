@@ -4,10 +4,10 @@ import Testing
 @testable import SwitchboardCore
 @testable import SwitchboardService
 
-/// `Service.leftovers` compares a session's `created`, in milliseconds since the epoch, with each row's `startTime`,
+/// `SessionProcesses.leftovers` compares a session's `created`, in milliseconds since the epoch, with each row's `startTime`,
 /// in microseconds since the epoch. The values have real magnitudes, so a comparison that mixes the units includes
 /// or excludes every process.
-@Suite struct LeftoverProcessTests {
+@Suite struct SessionProcessesTests {
   private static let created: Int64 = 1_700_000_000_000
   private static let createdMicroseconds = created * 1000
   private static let pid = 4242
@@ -30,7 +30,7 @@ import Testing
     environment: [String] = ["PATH=/bin", "SB_SESSION_ID=\(sessionId)"]
   ) -> Set<Int> {
     Set(
-      Service.leftovers(
+      SessionProcesses.leftovers(
         users, in: ProcessTable(nativeRows: rows), sessionId: Self.sessionId, startedSince: Self.created,
         sparing: sparing, environment: { _ in environment }
       ).keys)
@@ -97,7 +97,7 @@ import Testing
   @Test func anOrphanInATableParsedFromPsIsNotALeftover() {
     let table = ProcessTable.parse("\(Self.pid) 1 \(Self.pid) /bin/sleep 100\n")
 
-    let result = Service.leftovers(
+    let result = SessionProcesses.leftovers(
       [user()], in: table, sessionId: Self.sessionId, startedSince: Self.created,
       environment: { _ in ["SB_SESSION_ID=\(Self.sessionId)"] })
 
