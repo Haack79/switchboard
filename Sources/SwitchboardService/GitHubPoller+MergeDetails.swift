@@ -51,22 +51,15 @@ extension GitHubPoller {
     _ ids: [String], threads: Bool, now: Int64, stats: inout Stats, failure: inout String?
   ) -> Set<String> {
     var read: Set<String> = []
-    for chunk in GitHub.chunks(ids.sorted()) {
-      do {
-        let response = try client.request(
-          GitHub.mergeDetailsQuery, idsVariable(chunk, with: ["threads": .bool(threads)]), stats: &stats)
-        let nodes = response["data"]?["nodes"]?.array ?? []
-        for (i, id) in chunk.enumerated() {
-          guard i < nodes.count, let (head, details) = GitHub.parseMergeDetails(nodes[i]) else {
-            failure = failure ?? "GitHub failed to read the merge details of \(id): \(GitHub.message(response))"
-            continue
-          }
-          mergeDetails[id] = (head, now, details)
-          read.insert(id)
-        }
-      } catch {
-        failure = failure ?? "merge details: \(error)"
+    readNodes(
+      ids.sorted(), GitHub.mergeDetailsQuery, with: ["threads": .bool(threads)], what: "merge details", stats: &stats,
+      failure: &failure
+    ) { id, node, response, _ in
+      guard let (head, details) = GitHub.parseMergeDetails(node) else {
+        throw APIError("GitHub failed to read the merge details of \(id): \(GitHub.message(response))")
       }
+      mergeDetails[id] = (head, now, details)
+      read.insert(id)
     }
     return read
   }

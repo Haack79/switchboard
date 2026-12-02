@@ -17,8 +17,7 @@ func review(_ a: Args) {
   if dismiss { args["dismiss"] = true }
   if !reviewers.isEmpty { args["reviewers"] = .array(reviewers.map(JSON.string)) }
   // sbd waits up to 60 s for gh.
-  let result = call("review", args, timeout: 120)
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "review", args, timeout: 120) else { return }
   if let suggestions = result["suggestions"]?.array {
     let rows = suggestions.compactMap { s in s["login"]?.string.map { ($0, s["reason"]?.string ?? "") } }
     let width = rows.map(\.0.count).max() ?? 0

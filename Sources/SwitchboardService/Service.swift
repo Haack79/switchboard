@@ -3,6 +3,24 @@ import Foundation
 import SwitchboardCore
 import os
 
+private func jobQueue(_ name: String, width: Int) -> OperationQueue {
+  let jobs = OperationQueue()
+  jobs.name = name
+  jobs.maxConcurrentOperationCount = width
+  return jobs
+}
+
+/// Runs `body` and logs "`what`: <the error>" when it throws. It returns whether `body` finished.
+@discardableResult func logFailure(_ what: @autoclosure () -> String, _ body: () throws -> Void) -> Bool {
+  do {
+    try body()
+    return true
+  } catch {
+    logLine("\(what()): \(error)")
+    return false
+  }
+}
+
 /// sbd's state and operations. Every change runs on `queue`, so requests,
 /// hooks, and the stop rule see one consistent state. Work that takes long,
 /// such as git, a process snapshot, or a paste, runs off that queue, because
@@ -254,12 +272,7 @@ public final class Service {
   var hostSendTimeoutSeconds: Double = 30
   /// When sbd last pruned the recorded ids of the hosts' events.
   var hostEventsPruned: Int64 = 0
-  let triageJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.triage"
-    jobs.maxConcurrentOperationCount = 2
-    return jobs
-  }()
+  let triageJobs = jobQueue("sbd.triage", width: 2)
   /// The skills that each account's Manager conversations and operator can load, by account folder and name.
   var skillIndex: [String: [String: CatalogEntry]] = [:]
   /// The classifier's labels, as `Home.skillLabels` holds them.
@@ -277,29 +290,14 @@ public final class Service {
   /// The reason, account folder, and cache key of each `skill_unchecked` event that this run of sbd recorded.
   var skillUnchecked: Set<String> = []
   /// Runs the skill classifier, one run at a time, because a first scan can queue dozens.
-  let skillJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.skills"
-    jobs.maxConcurrentOperationCount = 1
-    return jobs
-  }()
+  let skillJobs = jobQueue("sbd.skills", width: 1)
   /// Runs the calls that name new sessions, apart from `triageJobs`, so names and turn summaries don't wait on each
   /// other.
-  let nameJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.session-names"
-    jobs.maxConcurrentOperationCount = 2
-    return jobs
-  }()
+  let nameJobs = jobQueue("sbd.session-names", width: 2)
   /// Runs the scans of the accounts' skill folders, one at a time.
   let skillScanQueue = DispatchQueue(label: "sbd.skill-scan")
   /// Runs the gh reads of draft reply targets.
-  let ghJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.gh"
-    jobs.maxConcurrentOperationCount = 2
-    return jobs
-  }()
+  let ghJobs = jobQueue("sbd.gh", width: 2)
   var mcp: [SharedServer] = []
   /// The ssh link of each remote host that has one, by host name.
   let hostLinks: [String: HostLink]
@@ -382,12 +380,7 @@ public final class Service {
   /// The plans whose update turn is running.
   var planUpdatesRunning: Set<String> = []
   /// Runs the update turns that the poller starts, one at a time.
-  let planJobs: OperationQueue = {
-    let jobs = OperationQueue()
-    jobs.name = "sbd.plans"
-    jobs.maxConcurrentOperationCount = 1
-    return jobs
-  }()
+  let planJobs = jobQueue("sbd.plans", width: 1)
   var docketPoll = DocketPoll()
   /// The stored Slack threads by `LinkTarget.key`.
   var slackThreads: [String: SlackThread] = [:]
@@ -613,8 +606,10 @@ public final class Service {
       return .success(try mergeRequest(request.args))
     case "review":
       return .success(try reviewRequest(request.args))
-    case "draft-post", "draft-check":
-      return .success(try draftReplyRequest(request.op, request.args, caller: caller))
+    case "draft-post":
+      return .success(try postDraft(request.args, caller: caller))
+    case "draft-check":
+      return .success(try checkDraft(request.args))
     case "wait-approve":
       // The check reads the client's panes, so it takes a new snapshot.
       let fresh = buildSnapshot()
@@ -662,8 +657,17 @@ public final class Service {
         runRemovals()
       }
       return .success(now)
-    case "followup-add", "followup-ls", "followup-start", "followup-rm", "followup-import":
-      return .success(try followupRequest(request.op, request.args))
+    // The follow-up requests take the state queue themselves, because `add` and `start` run git first.
+    case "followup-add":
+      return .success(try JSON(encoding: addFollowup(request.args)))
+    case "followup-ls":
+      return .success(try JSON(encoding: queue.sync { summaries().filter(\.waitsToStart) }))
+    case "followup-start":
+      return .success(try JSON(encoding: startFollowup(request.args)))
+    case "followup-rm":
+      return .success(try removeFollowup(request.args))
+    case "followup-import":
+      return .success(try importFollowups(request.args))
     case "importable":
       let all = request.args["all"]?.bool ?? false
       return .success(try JSON(encoding: importList(all: all, repo: request.args["repo"]?.string)))
@@ -906,13 +910,20 @@ public final class Service {
     case "manager-hint":
       return try managerHint(args)
     case "manager-model":
-      return try managerModelRequest(args)
+      return try modelRequest(args, "manager", example: "sonnet", who: "the Manager", current: { managerModel }) {
+        managerModel = $0
+      }
     case "operator-model":
-      return try operatorModelRequest(args)
+      return try modelRequest(
+        args, "operator", example: "haiku", who: "the operator", current: { operatorSettings.model })
     case "auto-mode":
-      return try autoModeRequest(args)
+      return try onOffRequest(
+        args, "autoMode", \.defaultAutoMode, refusal: "auto mode is on or off", on: "new sessions start in auto mode",
+        off: "new sessions start without auto mode")
     case "open-shell":
-      return try openShellRequest(args)
+      return try onOffRequest(
+        args, "openShell", \.openShellByDefault, refusal: "open shell is on or off", on: "new sessions open a shell",
+        off: "new sessions open without a shell")
     case "auto-remove":
       return try autoRemoveRequest(args)
     case "rename":
@@ -972,7 +983,8 @@ public final class Service {
     case "activity-report":
       return try activityReport(args)
     case "activity-clear":
-      return try activityClear()
+      try store.clearActivity()
+      return try activityRequest([:])
     case "headless-usage":
       return try headlessUsage(args)
     case "activity-record":
@@ -1169,7 +1181,8 @@ public final class Service {
   /// each tick, and once at startup.
   func afterTrack(_ id: String, _ verdict: Verdict) {
     recordDoneSince(id, verdict)
-    startSummaries(id, verdict)
+    summarizeTurn(id, verdict)
+    summarizeMerge(id, verdict)
     resolveDraftTargets(id, verdict)
     clearHighlightOnDone(id, verdict)
   }
@@ -1794,7 +1807,8 @@ public final class Service {
       }
       if author == .you, id == operatorID() { extra["reports"] = .array(list) }
     }
-    let delivery = try send(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+    let delivery = try deliver(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+      .delivery
     if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
@@ -1805,6 +1819,13 @@ public final class Service {
     return .object(reply)
   }
 
+  /// How `deliver` handled a message, and the `sent` event it stored.
+  struct SentMessage {
+    var delivery: Delivery
+    var sent: Event
+  }
+
+  /// Sends `text` to the session and returns how it handled the message and the `sent` event it stored.
   /// `by` is who wrote the message, which the `sent` event records. With `launchesWithPrompt` false, a stopped
   /// claude starts without a prompt and gets the message as a paste, which
   /// checks that the log still holds the `sent` event. It throws, and pastes
@@ -1813,23 +1834,6 @@ public final class Service {
   /// A paused session holds every message in its queue, with no launch and no paste, until the resume.
   /// `runHere` lets the message's work skill run in a manager-kind session, from the moment claude gets it.
   /// `extra` adds fields to the `sent` event.
-  func send(
-    _ id: String, _ text: String, by: MessageAuthor, launchesWithPrompt: Bool = true, trigger: LaunchTrigger,
-    from: String? = nil, runHere: Bool = false, extra: [String: JSON] = [:]
-  ) throws -> Delivery {
-    try deliver(
-      id, text, by: by, launchesWithPrompt: launchesWithPrompt, trigger: trigger, from: from, runHere: runHere,
-      extra: extra
-    ).delivery
-  }
-
-  /// How `deliver` handled a message, and the `sent` event it stored.
-  struct SentMessage {
-    var delivery: Delivery
-    var sent: Event
-  }
-
-  /// As `send`, but it also returns the message's `sent` event.
   func deliver(
     _ id: String, _ text: String, by: MessageAuthor, launchesWithPrompt: Bool = true, trigger: LaunchTrigger,
     from: String? = nil, runHere: Bool = false, extra: [String: JSON] = [:]
@@ -2436,7 +2440,12 @@ public final class Service {
     var released = ReleasedFiles(worktree: repo != nil)
     if let repo, let branch {
       do {
-        released.branch = try deleteBranch(repo, branch, pr: pr, inMain: supacode, at: site)
+        if supacode {
+          released.branch = try deleteBranchInMain(repo, branch, at: site)
+        } else {
+          try deleteMergedBranch(repo, branch, pr: pr, at: site)
+          released.branch = true
+        }
       } catch {
         released.keptBranch = (branch.name, error)
       }
@@ -2498,10 +2507,8 @@ public final class Service {
       }
       if let notice {
         logLine(notice)
-        do {
+        logFailure("can't record the removal notice for \(session.id)") {
           try store.addRemovalNotice(session: session.id, name: session.name, message: notice)
-        } catch {
-          logLine("can't record the removal notice for \(session.id): \(error)")
         }
       }
       terminals?.kill(paneName(session.id, .claude))

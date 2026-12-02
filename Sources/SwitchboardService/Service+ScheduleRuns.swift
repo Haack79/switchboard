@@ -235,10 +235,8 @@ extension Service {
       }
     }
     for (session, orphans) in found.values {
-      do {
+      logFailure("can't stop the orphaned runs of \(session.id)") {
         try stopLeftovers(orphans, of: session, at: site(for: session))
-      } catch {
-        logLine("can't stop the orphaned runs of \(session.id): \(error)")
       }
     }
   }

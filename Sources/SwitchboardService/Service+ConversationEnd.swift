@@ -154,7 +154,7 @@ extension Service {
               + "Only the user ends a conversation. Run it from a terminal outside the sessions.")
         }
       }
-      let id = try endTarget(ref, args)
+      let id = try args["group"] == nil ? userConversation(ref) : groupChat(ref, of: lookupGroup(args))
       let e = entries[id]!
       if e.facts.inTurnOrJob {
         throw APIError(
@@ -198,13 +198,6 @@ extension Service {
     var findTranscript: () -> String?
     /// The ids of the conversation's own waits, pause condition, and schedules that `drop` names.
     var dropped: [String]
-  }
-
-  /// The conversation that `manager-end` ends: a chat of the request's `group` when it names one, else a Manager
-  /// conversation or a group chat. It runs on the state queue.
-  private func endTarget(_ ref: String, _ args: JSON) throws -> String {
-    guard args["group"] != nil else { return try userConversation(ref) }
-    return try groupChat(ref, of: lookupGroup(args))
   }
 
   /// Starts an untitled conversation of the kind of `ended`, or one named `name`, with the account, MCP servers,

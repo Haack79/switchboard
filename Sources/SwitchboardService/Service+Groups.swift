@@ -179,11 +179,7 @@ extension Service {
     try store.save(group: group)
     groups[group.id] = group
     guard described else { return }
-    do {
-      try groupDescribed(group.id)
-    } catch {
-      logLine("groups: can't update the chat of \(group.id) with its description: \(error)")
-    }
+    logFailure("groups: can't update the chat of \(group.id) with its description") { try groupDescribed(group.id) }
   }
 
   /// Applies `change` to the request's group, saves the group, and answers with its summary. A throw from `change`
@@ -209,12 +205,10 @@ extension Service {
   /// longer has. It logs a failure instead of throwing, because the caller's
   /// own change is already done.
   func pruneDeclinedSuggestions() {
-    do {
+    logFailure("groups: can't prune the declined suggestions") {
       let gone = DeclinedSuggestions.prunable(
         declined: try store.declinedSuggestions(), groups: Set(groups.keys), sessions: Set(entries.keys))
       if !gone.isEmpty { try store.removeDeclined(gone) }
-    } catch {
-      logLine("groups: can't prune the declined suggestions: \(error)")
     }
   }
 
@@ -410,7 +404,7 @@ extension Service {
   func deliver(_ text: String, to ids: [String]) -> [GroupSend.Result] {
     ids.map { id in
       do {
-        return GroupSend.Result(session: id, delivery: try send(id, text, by: .sbd, trigger: .group))
+        return GroupSend.Result(session: id, delivery: try deliver(id, text, by: .sbd, trigger: .group).delivery)
       } catch {
         return GroupSend.Result(session: id, error: "\(error)")
       }

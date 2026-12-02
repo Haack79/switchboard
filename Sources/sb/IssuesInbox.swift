@@ -13,19 +13,14 @@ func issues(_ a: Args) {
       hiddenBacklog = list.issues.filter(\.backlog).count
       list.issues.removeAll(where: \.backlog)
     }
-    if a.json {
-      printJSON((try? JSON(encoding: list)) ?? .null)
-    } else {
-      printIssues(list, hiddenBacklog: hiddenBacklog)
-    }
+    if a.json { return printJSON((try? JSON(encoding: list)) ?? .null) }
+    printIssues(list, hiddenBacklog: hiddenBacklog)
   case "start":
     guard let ref = words.first else { die("usage: sb issues start <owner/name#N> [--preset P] [--group G]") }
     var args: [String: JSON] = ["issue": .string(ref)]
-    if let preset = a.values["--preset"] { args["preset"] = .string(preset) }
-    if let group = a.values["--group"] { args["group"] = .string(group) }
+    args.merge(a.strings(["--preset": "preset", "--group": "group"])) { $1 }
     if let path = a.values["--path"] { args["path"] = .string(URL(fileURLWithPath: path.expandingTilde).path) }
-    let result = call("issues-start", args, timeout: 300)
-    if a.json { printJSON(result) } else { printSession(summary(result)) }
+    printSessionAnswer(a, call("issues-start", args, timeout: 300))
   case "source", "sources":
     issueSource(a, words)
   case "team":
@@ -34,22 +29,17 @@ func issues(_ a: Args) {
     if let people = a.allValues["--person"] { args["people"] = .array(people.map(JSON.string)) }
     if let backlog = a.allValues["--backlog"] { args["backlog"] = .array(backlog.map(JSON.string)) }
     let team = decode(call(args.isEmpty ? "issues" : "issues-settings", args), as: IssueList.self).team
-    if a.json {
-      printJSON((try? JSON(encoding: team)) ?? .null)
-    } else {
-      print("labels: \(team.labels.isEmpty ? "none" : team.labels.joined(separator: ", "))")
-      print("people: \(team.people.isEmpty ? "none" : team.people.joined(separator: ", "))")
-      if !team.backlog.isEmpty { print("backlog: \(team.backlog.joined(separator: ", "))") }
-    }
+    if a.json { return printJSON((try? JSON(encoding: team)) ?? .null) }
+    print("labels: \(team.labels.isEmpty ? "none" : team.labels.joined(separator: ", "))")
+    print("people: \(team.people.isEmpty ? "none" : team.people.joined(separator: ", "))")
+    if !team.backlog.isEmpty { print("backlog: \(team.backlog.joined(separator: ", "))") }
   default:
     die("usage: sb issues [--mine] [--no-backlog] | start | source add|rm|ls | team")
   }
 }
 
 private func issueSource(_ a: Args, _ words: [String]) {
-  var args: [String: JSON] = [:]
-  if let label = a.values["--label"] { args["label"] = .string(label) }
-  if let person = a.values["--person"] { args["person"] = .string(person) }
+  var args = a.strings(["--label": "label", "--person": "person"])
   let result: JSON
   switch words.first {
   case "add", "rm":
@@ -61,13 +51,10 @@ private func issueSource(_ a: Args, _ words: [String]) {
   default:
     die("usage: sb issues source add|rm|ls")
   }
-  if a.json {
-    printJSON(result)
-  } else {
-    let sources = decode(result, as: [IssueSource].self)
-    if sources.isEmpty { print(noSources) }
-    for source in sources { print(source.key) }
-  }
+  if a.json { return printJSON(result) }
+  let sources = decode(result, as: [IssueSource].self)
+  if sources.isEmpty { print(noSources) }
+  for source in sources { print(source.key) }
 }
 
 /// Prints the buckets, then the backlog under its own heading. `hiddenBacklog` counts the backlog issues that

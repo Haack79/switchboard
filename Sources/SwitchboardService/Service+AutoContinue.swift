@@ -43,7 +43,7 @@ extension Service {
     data["text"] = .string(message)
     var delivery: Delivery?
     do {
-      let sent = try send(id, message, by: .sbd, trigger: .autoContinue)
+      let sent = try deliver(id, message, by: .sbd, trigger: .autoContinue).delivery
       data["delivery"] = .string(sent.rawValue)
       delivery = sent
     } catch {

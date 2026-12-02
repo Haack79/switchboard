@@ -3,12 +3,7 @@ import SwitchboardCore
 
 /// Lists the shared MCP servers that sbd runs.
 func mcp(_ a: Args) {
-  let result = call("mcp")
-  if a.json {
-    printJSON(result)
-    return
-  }
-  let servers = decode(result, as: [MCPServerStatus].self)
+  guard let servers = resultUnlessJSON(a, "mcp", as: [MCPServerStatus].self) else { return }
   if servers.isEmpty {
     print("No shared MCP servers. Add them under mcpServers in \(client.home.config).")
     return

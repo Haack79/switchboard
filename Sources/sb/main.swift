@@ -753,6 +753,13 @@ struct Args {
     guard let s = positional.first else { die("\(command) needs a session") }
     return s
   }
+
+  /// The value of each flag in `flags` that the command line gives, under its request field.
+  func strings(_ flags: [String: String]) -> [String: JSON] {
+    flags.reduce(into: [:]) { args, flag in
+      if let value = values[flag.key] { args[flag.value] = .string(value) }
+    }
+  }
 }
 
 /// Escapes each control character but newline and tab. A refusal
@@ -787,6 +794,28 @@ func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60
   } catch {
     die("\(error)")
   }
+}
+
+/// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer.
+func resultUnlessJSON(_ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60) -> JSON? {
+  let result = call(op, args, timeout: timeout)
+  guard !a.json else {
+    printJSON(result)
+    return nil
+  }
+  return result
+}
+
+/// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer as a `T`.
+func resultUnlessJSON<T: Decodable>(
+  _ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60, as type: T.Type
+) -> T? {
+  resultUnlessJSON(a, op, args, timeout: timeout).map { decode($0, as: type) }
+}
+
+/// Prints sbd's answer with --json, and otherwise the session that it describes.
+func printSessionAnswer(_ a: Args, _ result: JSON) {
+  if a.json { printJSON(result) } else { printSession(summary(result)) }
 }
 
 func decode<T: Decodable>(_ value: JSON, as type: T.Type) -> T {
@@ -920,8 +949,7 @@ func printImportable(_ list: ImportList, repo: String? = nil) {
 func sessionCommand(_ op: String, _ a: Args, session: String? = nil, extra: [String: JSON] = [:]) {
   var args = extra
   args["session"] = .string(session ?? a.session(op))
-  let result = call(op, args)
-  if a.json { printJSON(result) } else { printSession(summary(result)) }
+  printSessionAnswer(a, call(op, args))
 }
 
 // MARK: Commands
@@ -1202,8 +1230,7 @@ case "new":
     parent: author == .claude ? ProcessInfo.processInfo.environment["SB_SESSION_ID"] : nil,
     account: a.values["--account"], group: a.values["--group"],
     autoMode: a.switches.contains("--no-auto") ? false : nil, planMode: planMode(a), host: host)
-  let result = call("new", (try? JSON(encoding: args).object) ?? [:], timeout: 300)
-  if a.json { printJSON(result) } else { printSession(summary(result)) }
+  printSessionAnswer(a, call("new", (try? JSON(encoding: args).object) ?? [:], timeout: 300))
 case "spawn":
   spawn(a)
 case "account", "accounts":
@@ -1234,9 +1261,9 @@ case "open":
 case "stop":
   sessionCommand("stop", a)
 case "pause":
-  targetCommand("pause", a, flags: ["until", "reason", "message"])
+  targetCommand("pause", a, flags: ["--until": "until", "--reason": "reason", "--message": "message"])
 case "resume":
-  targetCommand("resume", a, flags: ["message", "prompt"])
+  targetCommand("resume", a, flags: ["--message": "message", "--prompt": "prompt"])
 case "done":
   sessionCommand("done", a, extra: ["done": .bool(true)])
 case "undone":
@@ -1294,7 +1321,7 @@ case "ack":
 case "snooze":
   snoozeCommand(a)
 case "unsnooze":
-  unsnoozeCommand(a)
+  sessionCommand("unsnooze", a, extra: callerArg)
 case "highlight":
   highlightCommand(a)
 case "cleanup":

@@ -254,8 +254,6 @@ extension Service {
   }
 
   private func saveSlackThreads(_ threads: [String: SlackThread], deleting: [String]) {
-    do { try store.save(slackThreads: threads, deleting: deleting) } catch {
-      logLine("can't store the Slack threads: \(error)")
-    }
+    logFailure("can't store the Slack threads") { try store.save(slackThreads: threads, deleting: deleting) }
   }
 }

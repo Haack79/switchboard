@@ -5,11 +5,6 @@ import SwitchboardCore
 /// panes without it, so a command typed in a session's shell counts as yours.
 let author = ProcessInfo.processInfo.environment["CLAUDECODE"] == "1" ? Author.claude : Author.you
 
-/// `by`, and `from` when Claude runs the command inside a session.
-func whoAsks() -> [String: JSON] {
-  fromArg.merging(["by": .string(author.rawValue)]) { $1 }
-}
-
 /// The flags of a typed wait and the request field that each one sets.
 let waitFlags = [
   "--kind": "kind", "--target": "target", "--who": "who", "--env": "environment", "--service": "service",
@@ -38,10 +33,7 @@ func waitCommand(_ a: Args) {
     if let resolve { extra["outcome"] = .string(resolve) }
     return sessionCommand(resolve == nil ? "clear-wait" : "resolve-wait", a, session: session, extra: extra)
   }
-  var args: [String: JSON] = [:]
-  for (flag, key) in waitFlags {
-    if let value = a.values[flag] { args[key] = .string(value) }
-  }
+  var args = a.strings(waitFlags)
   if !words.isEmpty { args["note"] = .string(words) }
   if args.isEmpty { die("wait needs a note, --kind, --clear, or --resolve") }
   guard let session else { die("wait needs a session") }
@@ -51,9 +43,7 @@ func waitCommand(_ a: Args) {
   if a.switches.contains("--needs-you") { args["needsYou"] = true }
   args.merge(callerArg) { $1 }
   if block { BlockingWait(session: session).run(args, timeout: timeout) }
-  let result = call("wait", args)
-  if a.json { return printJSON(result) }
-  let holder = summary(result)
+  guard let holder = resultUnlessJSON(a, "wait", args, as: SessionSummary.self) else { return }
   printSession(holder)
   // sbd appends the new wait, so the last wait is the one this command set.
   if let action = holder.waits.last?.action {
@@ -106,9 +96,7 @@ func resolvedTodosCommand(_ a: Args) {
     guard let n = Int(limit) else { die("--limit needs a whole number") }
     args["limit"] = .number(Double(n))
   }
-  let result = call("resolved-todos", args)
-  if a.json { return printJSON(result) }
-  let rows = decode(result, as: [ResolvedTodo].self)
+  guard let rows = resultUnlessJSON(a, "resolved-todos", args, as: [ResolvedTodo].self) else { return }
   if rows.isEmpty { print("No resolved to-dos.") }
   for r in rows {
     print("\(r.note)  \(r.text) (\(r.how) \(ago(r.resolved)); \(r.session) \(r.name))".printable)

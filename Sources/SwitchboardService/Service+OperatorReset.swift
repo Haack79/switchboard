@@ -20,8 +20,8 @@ extension Service {
       guard stopPolicy.isQuiet(stopInput(e, jobs: jobs, now: now)), e.facts.subagents.isEmpty, !e.facts.exiting,
         now - e.lastJobSeen >= StopPolicy.capJobGraceMs
       else { return }
-      do { try stop(id, reason: "its conversation restarts") } catch {
-        logLine("can't stop the operator \(id) for a fresh conversation: \(error)")
+      logFailure("can't stop the operator \(id) for a fresh conversation") {
+        try stop(id, reason: "its conversation restarts")
       }
     case .stopped:
       // The new id and the event that keeps the old id owned are stored together, or neither changes.

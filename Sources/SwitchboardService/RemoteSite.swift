@@ -475,8 +475,6 @@ final class RemoteSite: SessionSite, @unchecked Sendable {
 
   func terminals() throws -> TerminalHost { try current().terminals }
 
-  func requireReady() throws { _ = try current() }
-
   func sbFolder() throws -> String { try current().facts.folder }
 
   func userHome() throws -> String { try current().facts.home }
@@ -484,8 +482,6 @@ final class RemoteSite: SessionSite, @unchecked Sendable {
   func git() throws -> String { try current().facts.git }
 
   func worktreeRoot() throws -> String { try expand(config.worktreeRoot) }
-
-  func sessionFolder(_ id: String) throws -> String { "\(try sbFolder())/sessions/\(id)" }
 
   /// `~` and `~/x` become the host's home. Any other `~name` throws, because sbd does not know that user's home.
   func expand(_ path: String) throws -> String {

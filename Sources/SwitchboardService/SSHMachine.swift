@@ -148,12 +148,10 @@ struct SSHMachine: Machine {
       logLine("host: signal \(signal) has no name that a host knows, so pid \(pid) got nothing")
       return
     }
-    do {
+    logFailure("host: signal did not run") {
       // The shell's `kill` exits 1 when it can't signal the process, which is its answer.
       let status = try fileCommand(RemoteShellProtocol.signal(name: name, pid: pid)).status
       if status > 1 { unanswered("signal ended with status \(status)") }
-    } catch {
-      logLine("host: signal did not run: \(error)")
     }
   }
 }

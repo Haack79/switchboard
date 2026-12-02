@@ -18,10 +18,7 @@ func live(_ a: Args) {
   } else {
     result = call("live", args)
   }
-  if a.json {
-    printJSON(result)
-    return
-  }
+  if a.json { return printJSON(result) }
   let status = decode(result, as: LiveStatus.self)
   if let priority = status.priority, !priority.isEmpty {
     print("priority: \(priority.joined(separator: ", "))".printable)
