@@ -4,8 +4,8 @@ import Testing
 
 private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
 
-/// A local session saves config.json's `env` and `claudeArgs` as `launchSettings` when it first starts. Each later
-/// launch applies the current `env` plus each saved key that the current `env` lacks, and passes the saved
+/// A local session saves config.json's `env` and `claudeArgs` as `launchSettings` when it starts a new conversation.
+/// Each resume applies the current `env` plus each saved key that the current `env` lacks, and passes the saved
 /// `claudeArgs` instead of the current ones. A host session saves none. sbd fills in the snapshot of a local session
 /// that an older sbd stored when it loads the store.
 ///
@@ -204,7 +204,7 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     try restart(sbd, env: [:])
 
     #expect(try resumedEnv(sbd, s.id)[codeMode] == "1")
-    // A launch must not save the snapshot again, or the next resume would lose the key.
+    // A resume must not save the snapshot again, or the next resume would lose the key.
     #expect(try snapshot(sbd, s.id) == settings(env: [codeMode: "1"], claudeArgs: []))
   }
 
@@ -234,6 +234,23 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
 
     #expect(try claudeEnv(sbd, s.id)[codeMode] == nil)
     #expect(try snapshot(sbd, s.id) == settings(env: [:], claudeArgs: []))
+  }
+
+  /// A session whose transcript is gone starts a new conversation, which takes the current config and saves it in
+  /// place of the old snapshot.
+  @Test func aNewConversationTakesTheCurrentConfigAndSavesIt() throws {
+    let (sbd, s) = try stoppedSession(env: [codeMode: "1"])
+    try #require(try snapshot(sbd, s.id) == settings(env: [codeMode: "1"], claudeArgs: []))
+    let transcript = try #require(Transcript.find(s.claudeSessionId, account: sbd.inheritedAccount!, cwd: s.cwd))
+    try FileManager.default.removeItem(atPath: transcript)
+    try restart(sbd, env: [:])
+
+    try sbd.sb("send", s.id, "run envdump")
+
+    #expect(try claudeEnv(sbd, s.id)[codeMode] == nil)
+    #expect(try snapshot(sbd, s.id) == settings(env: [:], claudeArgs: []))
+    let launch = sbd.stubArgs().last { $0.contains(s.claudeSessionId) }
+    #expect(launch?.hasPrefix("--session-id \(s.claudeSessionId) ") == true, "\(sbd.stubArgs())")
   }
 
   /// A key that config.env still has takes its current value, as a tunable such as SB_BUILD_SLOTS must, and a key

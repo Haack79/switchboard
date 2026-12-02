@@ -124,6 +124,8 @@ public struct Config: Codable, Equatable, Sendable {
   public var openShell = true
   /// Extra environment for both panes, such as CLAUDE_CONFIG_DIR.
   public var env: [String: String] = [:]
+  /// `env` and `claudeArgs` as a session saves them when it starts a conversation.
+  public var launchSettings: LaunchSettings { LaunchSettings(env: env, claudeArgs: claudeArgs) }
   /// Lets the `clock` request move sbd's clock forward. While the home holds
   /// `hold-paste`, each paste waits before it starts. A paste that starts
   /// while the home holds `hold-delivered` waits until the file is gone before

@@ -1,7 +1,7 @@
 import Foundation
 
-/// config.json's `env` and `claudeArgs` as they were when a local session first started. `env` holds the values as
-/// config.json wrote them, before sbd expands a `~`.
+/// config.json's `env` and `claudeArgs` as they were when a local session started its conversation. `env` holds the
+/// values as config.json wrote them, before sbd expands a `~`.
 public struct LaunchSettings: Codable, Equatable, Sendable {
   public var env: [String: String]
   public var claudeArgs: [String]
@@ -17,9 +17,6 @@ public struct LaunchSettings: Codable, Equatable, Sendable {
   public func merged(env current: [String: String]) -> [String: String] {
     current.merging(env.filter { !PaneEnvironment.fallsBack.contains($0.key) }) { current, _ in current }
   }
-
-  /// The saved claudeArgs, which replace the current list, because a list of flags and values can't be merged.
-  public func args(current: [String]) -> [String] { claudeArgs }
 }
 
 extension Optional where Wrapped == LaunchSettings {
@@ -28,12 +25,18 @@ extension Optional where Wrapped == LaunchSettings {
     self?.merged(env: current) ?? current
   }
 
+  /// The saved claudeArgs, which replace the current list, because a list of flags and values can't be merged.
   /// `current` unchanged without a snapshot.
-  public func args(current: [String]) -> [String] { self?.args(current: current) ?? current }
+  public func args(current: [String]) -> [String] { self?.claudeArgs ?? current }
 }
 
 /// The variables that a local pane gets from somewhere other than config.env when config.env lacks them.
 public enum PaneEnvironment {
+  /// The variables that sbd sets for every local pane, whatever sbd's own environment holds.
+  public static func setBySbd(shell: String) -> [String: String] {
+    ["TERM": "xterm-256color", "SHELL": shell, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+  }
+
   /// The variables that panes get from sbd's own environment.
   public static let inherited = ["HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SSH_AUTH_SOCK"]
 
@@ -45,5 +48,5 @@ public enum PaneEnvironment {
   ]
 
   /// The variables that a launch never takes from a session's saved launch settings.
-  public static let fallsBack = Set(inherited + copiedFromTerminals)
+  public static let fallsBack = Set(setBySbd(shell: "").keys).union(inherited).union(copiedFromTerminals)
 }

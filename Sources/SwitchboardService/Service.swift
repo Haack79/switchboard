@@ -1639,8 +1639,14 @@ public final class Service {
       moveToGroupAccount(id)
       trustOwnFolder(id)
     }
-    let session = entries[id]!.session
+    var session = entries[id]!.session
     let resume = try hasTranscript(session)
+    // A resume keeps the saved config, so a key deleted from config.env still reaches the conversation that started
+    // with it.
+    if local, !resume || session.launchSettings == nil, session.launchSettings != config.launchSettings {
+      try update(id) { $0.launchSettings = config.launchSettings }
+      session = entries[id]!.session
+    }
     let settings: String
     if local {
       try writeClaudeSettings(id, session)
@@ -1683,15 +1689,7 @@ public final class Service {
         name, cwd: session.cwd, env: spec.env, command: command, deadMessage: Service.stoppedPaneMessage)
     }
     markStarting(name)
-    // The snapshot is what this launch used, because a launch without one takes the current config.
-    if !session.started || (local && session.launchSettings == nil) {
-      try update(id) {
-        $0.started = true
-        if local, $0.launchSettings == nil {
-          $0.launchSettings = LaunchSettings(env: config.env, claudeArgs: config.claudeArgs)
-        }
-      }
-    }
+    if !session.started { try update(id) { $0.started = true } }
     forgetClaudePid(id)
     // This launch reads the current MCP servers, so no relaunch for a change to them is still due.
     entries[id]?.mcpRelaunch = nil

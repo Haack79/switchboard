@@ -363,7 +363,7 @@ extension Service {
       s.mcpScoped = true
     }
     if s.host == nil, s.started, s.launchSettings == nil {
-      s.launchSettings = LaunchSettings(env: config.env, claudeArgs: config.claudeArgs)
+      s.launchSettings = config.launchSettings
     }
     guard s != session else { return session }
     try store.save(s)

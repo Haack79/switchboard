@@ -8,7 +8,7 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
 /// Values that a decoder, a shell, or a merge that tests a key's value instead of its presence could change.
 private let edgeValues: [String] = ["", "null", "0", "007", "  42  ", "~/x", #"{"a":"b\"c"}"#, "1"]
 
-/// config.env shapes for the parity tests, each with values from `edgeValues`.
+/// config.env shapes, each with values from `edgeValues`.
 private let edgeEnvs: [[String: String]] = [
   [:],
   ["EMPTY": ""],
@@ -19,7 +19,7 @@ private let edgeEnvs: [[String: String]] = [
   ["CLAUDE_CODE_AUTO_COMPACT_WINDOW": "50000"],
 ]
 
-/// claudeArgs shapes for the parity tests.
+/// claudeArgs shapes.
 private let edgeArgs: [[String]] = [
   [],
   ["--verbose"],
@@ -28,41 +28,11 @@ private let edgeArgs: [[String]] = [
   ["--", "null", ""],
 ]
 
-private let base = ["SB_SESSION_ID": "s1", "SB_HOME": "/Users/u/.sb"]
-
-/// A launch with the values that `startClaude` takes from the session and sbd, and the claudeArgs and config.env
-/// under test.
-private func spec(claudeArgs: [String], configEnv: [String: String]) -> LaunchSpec {
-  LaunchSpec(
-    resume: true, conversation: "0b9f3c1e-5d2a-4f8e-9c7b-1a2b3c4d5e6f",
-    settings: "/Users/u/.sb/sessions/s1/claude-settings.json", mcpArgs: [], noChrome: false, model: "opus",
-    claudeArgs: claudeArgs, permissionMode: nil, appendedPrompt: nil, prompt: "again",
-    baseEnv: base.merging(configEnv) { $1 }, autoCompactWindow: 0)
-}
-
-/// `LaunchSettings` is what config.json's `env` and `claudeArgs` held when a session first started. A launch applies
+/// `LaunchSettings` is what config.json's `env` and `claudeArgs` held when a session started its conversation. A launch applies
 /// the current env plus each saved key that the current env lacks, and passes the saved claudeArgs in place of the
 /// current ones. Without a snapshot, a launch gets the current values exactly.
 @Suite struct LaunchSettingsTests {
   // MARK: env
-
-  @Test func aKeyThatConfigEnvNoLongerHasComesFromTheSnapshot() {
-    let saved = LaunchSettings(env: [codeMode: "1"], claudeArgs: [])
-
-    #expect(saved.merged(env: [:]) == [codeMode: "1"])
-  }
-
-  @Test func aKeyThatConfigEnvStillHasKeepsTheConfigsValue() {
-    let saved = LaunchSettings(env: ["SB_BUILD_SLOTS": "3"], claudeArgs: [])
-
-    #expect(saved.merged(env: ["SB_BUILD_SLOTS": "5"]) == ["SB_BUILD_SLOTS": "5"])
-  }
-
-  @Test func aKeyThatConfigEnvAddedApplies() {
-    let saved = LaunchSettings(env: [codeMode: "1"], claudeArgs: [])
-
-    #expect(saved.merged(env: ["SB_TEST_ADDED": "added"]) == [codeMode: "1", "SB_TEST_ADDED": "added"])
-  }
 
   @Test func theMergeFillsOnlyTheDeletedKeys() {
     let saved = LaunchSettings(env: [codeMode: "1", "SB_BUILD_SLOTS": "3", "GONE": "x"], claudeArgs: [])
@@ -113,30 +83,20 @@ private func spec(claudeArgs: [String], configEnv: [String: String]) -> LaunchSp
     #expect(saved.merged(env: [key: "current"]) == [key: "current"])
   }
 
-  @Test func theKeysThatFallBackHoldWhatPanesInheritAndSshAuthSock() {
+  @Test func theKeysThatFallBackHoldWhatSbdGivesPanesAndSshAuthSock() {
     #expect(PaneEnvironment.fallsBack.isSuperset(of: PaneEnvironment.inherited))
+    #expect(PaneEnvironment.fallsBack.isSuperset(of: PaneEnvironment.setBySbd(shell: "/bin/zsh").keys))
+    #expect(PaneEnvironment.fallsBack.isSuperset(of: ["PATH", "SHELL", "TERM"]))
     #expect(PaneEnvironment.fallsBack.contains("SSH_AUTH_SOCK"))
     #expect(!PaneEnvironment.fallsBack.contains(codeMode))
   }
 
   // MARK: claudeArgs
 
-  @Test func savedClaudeArgsReplaceTheCurrentList() {
-    let saved = LaunchSettings(env: [:], claudeArgs: ["--verbose"])
-
-    #expect(saved.args(current: ["--debug"]) == ["--verbose"])
-  }
-
   /// A session that started with no claudeArgs keeps none. An empty saved list is a list, not a missing one.
-  @Test func aSavedEmptyListReplacesACurrentOne() {
-    let saved = LaunchSettings(env: [:], claudeArgs: [])
-
-    #expect(saved.args(current: ["--debug"]) == [])
-  }
-
   @Test(arguments: edgeArgs)
   func savedClaudeArgsComeBackInTheirOrder(_ args: [String]) {
-    let saved = LaunchSettings(env: [:], claudeArgs: args)
+    let saved: LaunchSettings? = LaunchSettings(env: [:], claudeArgs: args)
 
     #expect(saved.args(current: ["--debug", "--model", "opus"]) == args)
   }
@@ -164,26 +124,15 @@ private func spec(claudeArgs: [String], configEnv: [String: String]) -> LaunchSp
     #expect(saved.args(current: ["--debug"]) == ["--verbose"])
   }
 
-  // MARK: Parity with LaunchSpec
+  // MARK: A snapshot of the current config
 
-  /// A session without a snapshot, such as a host session, launches with exactly the argv and env of today.
+  /// A session whose config.json has not changed since it started launches with the config's env and claudeArgs.
   @Test(arguments: edgeEnvs, edgeArgs)
-  func aLaunchWithoutASnapshotMatchesTodaysLaunch(_ env: [String: String], _ args: [String]) {
-    let none: LaunchSettings? = nil
+  func aSnapshotThatMatchesTheConfigGivesTheConfigExactly(_ env: [String: String], _ args: [String]) {
+    let saved: LaunchSettings? = LaunchSettings(env: env, claudeArgs: args)
 
-    let launched = spec(claudeArgs: none.args(current: args), configEnv: none.merged(env: env))
-
-    #expect(launched == spec(claudeArgs: args, configEnv: env))
-  }
-
-  /// A session whose config.json has not changed since it started launches as it did before snapshots existed.
-  @Test(arguments: edgeEnvs, edgeArgs)
-  func aLaunchWhoseSnapshotMatchesTheConfigMatchesTodaysLaunch(_ env: [String: String], _ args: [String]) {
-    let saved = LaunchSettings(env: env, claudeArgs: args)
-
-    let launched = spec(claudeArgs: saved.args(current: args), configEnv: saved.merged(env: env))
-
-    #expect(launched == spec(claudeArgs: args, configEnv: env))
+    #expect(saved.merged(env: env) == env)
+    #expect(saved.args(current: args) == args)
   }
 
   // MARK: Codable

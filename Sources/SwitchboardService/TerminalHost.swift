@@ -66,7 +66,7 @@ final class TerminalHost {
     // short list keeps variables such as CLAUDECODE, which mark a child of
     // another Claude session, out of the sessions that sbd starts.
     let env = ProcessInfo.processInfo.environment
-    var base: [String: String] = ["TERM": "xterm-256color", "SHELL": shell, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+    var base = PaneEnvironment.setBySbd(shell: shell)
     for key in PaneEnvironment.inherited {
       if let value = env[key] { base[key] = value }
     }
