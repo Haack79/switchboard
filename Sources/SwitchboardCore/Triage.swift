@@ -479,14 +479,10 @@ public enum Triage {
   static func promptItem(_ facts: SessionFacts, _ verdict: Verdict) -> TriageItem? {
     guard AttentionState.inbox.contains(verdict.state) else { return nil }
     if let card = facts.cards.first(where: { blocks($0.kind) }) {
-      var item = cardItem(card)
-      item.ref = card.ref
-      return item
+      return cardItem(card)
     }
     guard let open = Attention.openPromptVerdict(facts) else { return nil }
-    var item = ruleItem(open)
-    item.ref = ruleRef(item.title)
-    return item
+    return ruleItem(open)
   }
 
   /// Whether a card of this kind stops the session's turn until the user
@@ -556,13 +552,11 @@ public enum Triage {
       item.ref = ask.ref
     } else if let card = facts.cards.first {
       item = cardItem(card)
-      item.ref = card.ref
     } else if let own = facts.sessionSummary?.value, let ref = sessionSummaryRef(facts) {
       item = TriageItem(own, source: .session, ref: ref)
       if verdict.source != .reply { addRule(verdict, to: &item) }
     } else if !fromReply(facts, verdict) {
       item = ruleItem(verdict)
-      item.ref = ruleRef(item.title)
     } else {
       item = facts.triage.map { TriageItem($0.value, source: .summary) } ?? fallbackItem(facts.lastReply ?? "", verdict)
       item.ref = "stop:\(facts.lastStop)"
@@ -654,57 +648,48 @@ public enum Triage {
   }
 
   static func cardItem(_ card: Card) -> TriageItem {
+    func approval(
+      _ summary: String, allow: String = "Allow", deny: String = "Deny", recommended: Bool = true,
+      extra: [TriageOption] = [], details: TriageDetails = TriageDetails()
+    ) -> TriageItem {
+      TriageItem(
+        title: title(card.reason), kind: .approval, summary: summary,
+        options: [
+          TriageOption(label: allow, action: .allow, recommended: recommended),
+          TriageOption(label: deny, action: .deny),
+        ] + extra, source: .card, ref: card.ref, details: details)
+    }
     switch card.kind {
     case .send:
-      return TriageItem(
-        title: title(card.reason), kind: .approval,
-        summary: "Claude asks to send \(card.summary). Nothing is sent until you send it.",
-        options: [
-          TriageOption(label: "Send", action: .allow),
-          TriageOption(label: "Cancel", action: .deny),
-        ], source: .card,
+      return approval(
+        "Claude asks to send \(card.summary). Nothing is sent until you send it.", allow: "Send", deny: "Cancel",
+        recommended: false,
         details: TriageDetails(
           openByDefault: true, toolInput: .init(tool: card.tool, text: card.send?.text ?? ""),
           targets: (card.send?.targets ?? []).map { sessionMention(name: $0.name, id: $0.id) }))
     case .trust:
-      return TriageItem(
-        title: title(card.reason), kind: .approval,
-        summary:
-          "Claude Code asks whether you trust \(codeSpan(card.summary)) before it starts. Trust lets it read, edit, and run files there. Exit stops it and keeps your message for the next start.",
-        options: [
-          TriageOption(label: "Trust", action: .allow, recommended: true),
-          TriageOption(label: "Exit", action: .deny),
-        ], source: .card)
+      return approval(
+        "Claude Code asks whether you trust \(codeSpan(card.summary)) before it starts. Trust lets it read, edit, and run files there. Exit stops it and keeps your message for the next start.",
+        allow: "Trust", deny: "Exit")
     case .mcp:
-      return TriageItem(
-        title: title(card.reason), kind: .approval, summary: card.mcpRequest?.effect ?? "",
-        options: [
-          TriageOption(label: "Allow", action: .allow, recommended: true),
-          TriageOption(label: "Deny", action: .deny),
-        ], source: .card,
+      return approval(
+        card.mcpRequest?.effect ?? "",
         details: TriageDetails(
           openByDefault: true, toolInput: .init(tool: card.tool, text: card.mcpRequest?.reason ?? "")))
     case .script:
       // Allow stores a command that runs with no permission prompt, so neither option is the default.
       let proposal = card.scriptProposal?.value
-      return TriageItem(
-        title: title(card.reason), kind: .approval, summary: proposal.map(scriptSummary) ?? "",
-        options: [TriageOption(label: "Allow", action: .allow), TriageOption(label: "Deny", action: .deny)],
-        source: .card,
+      return approval(
+        proposal.map(scriptSummary) ?? "", recommended: false,
         details: TriageDetails(
           openByDefault: true, toolInput: .init(tool: card.tool, text: proposal?.command ?? ""),
           notes: proposal.map(scriptNotes) ?? []))
     case .permission:
-      return TriageItem(
-        title: title(card.reason), kind: .approval, summary: permissionSummary(card),
-        options: [
-          TriageOption(label: "Allow", action: .allow, recommended: true),
-          TriageOption(label: "Deny", action: .deny),
-        ]
-          + card.offeredExtras.compactMap { extra in
-            extra.triageAction.map { TriageOption(label: extra.label, action: $0) }
-          },
-        source: .card,
+      return approval(
+        permissionSummary(card),
+        extra: card.offeredExtras.compactMap { extra in
+          extra.triageAction.map { TriageOption(label: extra.label, action: $0) }
+        },
         details: TriageDetails(
           openByDefault: !summaryShowsCall(card), toolInput: .init(tool: card.tool, text: card.details)))
     case .question:
@@ -716,7 +701,7 @@ public enum Triage {
       return TriageItem(
         title: title(card.reason), kind: .question,
         summary: card.questions.map(\.question).joined(separator: " "), options: options,
-        multiSelect: only?.multiSelect ?? false, source: .card)
+        multiSelect: only?.multiSelect ?? false, source: .card, ref: card.ref)
     }
   }
 
@@ -737,11 +722,12 @@ public enum Triage {
 
   static func ruleItem(_ verdict: Verdict) -> TriageItem {
     let text = capitalized(verdict.reason)
+    let title = ruleTitle(verdict.reason)
     return TriageItem(
-      title: ruleTitle(verdict.reason), kind: verdict.kind,
+      title: title, kind: verdict.kind,
       summary: verdict.summary ?? (text.hasSuffix(".") ? text : text + "."),
       options: verdict.options, callouts: verdict.callouts, review: verdict.review, source: .rule,
-      details: TriageDetails(overdueWaits: verdict.overdueWaits))
+      ref: ruleRef(title), details: TriageDetails(overdueWaits: verdict.overdueWaits))
   }
 
   /// A rule item whose session's last reply asks something leads with the

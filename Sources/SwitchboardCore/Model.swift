@@ -511,6 +511,16 @@ public func firstLine(_ text: String) -> String? {
   return nil
 }
 
+/// The text on one line, with each whitespace run, line breaks included, as one space.
+func collapsingWhitespace(_ text: String) -> String {
+  text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+}
+
+extension NSRegularExpression {
+  /// Whether the pattern matches anywhere in `text`.
+  func hasMatch(_ text: String) -> Bool { firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
+}
+
 /// The text on one line, cut to `max` characters with an ellipsis.
 public func oneLine(_ text: String, max: Int = 70) -> String {
   let line = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }

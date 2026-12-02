@@ -58,9 +58,8 @@ public enum TriageCard {
       }
     }
     let drafts = TriageDrafts.read(raw["drafts"], &dropped)
-    let title = oneLine(raw["title"]?.string ?? "", max: Triage.titleLength)
     let card = TriageSummary(
-      title: title.isEmpty ? oneLine(first, max: Triage.titleLength) : title,
+      title: nonEmptyLine(raw["title"], max: Triage.titleLength) ?? oneLine(first, max: Triage.titleLength),
       kind: kind ?? (decisions.formList ? .decision : self.kind(for: options)),
       summary: lines.prefix(maxLines).joined(separator: "\n"), options: options, callouts: callouts,
       multiSelect: multiSelect, decisions: decisions, drafts: drafts)
@@ -103,21 +102,15 @@ public enum TriageCard {
   }
 
   static func option(_ raw: JSON, actions: [TriageAction], now: Int64) throws -> TriageOption {
-    let label = oneLine(raw["label"]?.string ?? "", max: labelLength)
-    guard !label.isEmpty else { throw APIError("it has no label") }
-    let name: String
-    if let value = raw["action"] {
-      guard let text = value.string else { throw APIError("its action is not text") }
-      name = text
-    } else {
-      name = TriageAction.send.rawValue
+    guard let label = nonEmptyLine(raw["label"], max: labelLength) else { throw APIError("it has no label") }
+    guard let name = (raw["action"] ?? .string(TriageAction.send.rawValue)).string else {
+      throw APIError("its action is not text")
     }
     guard let action = TriageAction(rawValue: name), actions.contains(action) else {
       throw APIError("\"\(oneLine(name, max: 40))\" is not one of \(actions.map(\.rawValue).joined(separator: ", "))")
     }
-    let detail = oneLine(raw["detail"]?.string ?? "", max: lineLength)
     var option = TriageOption(
-      label: label, detail: detail.isEmpty ? nil : detail, action: action,
+      label: label, detail: nonEmptyLine(raw["detail"], max: lineLength), action: action,
       recommended: raw["recommended"]?.bool ?? false)
     switch action {
     case .send:
@@ -126,8 +119,7 @@ public enum TriageCard {
           .prefix(messageLength))
       option.message = message.isEmpty ? label : message
     case .reply:
-      let placeholder = oneLine(raw["placeholder"]?.string ?? "", max: labelLength)
-      option.placeholder = placeholder.isEmpty ? nil : placeholder
+      option.placeholder = nonEmptyLine(raw["placeholder"], max: labelLength)
     case .wait:
       guard let value = raw["wait"], var wait = try? JSONCoding.convert(value, to: WaitRequest.self) else {
         throw APIError("a wait option needs a wait object, such as {\"kind\": \"ci\"}")
@@ -157,18 +149,17 @@ public enum TriageCard {
   static func decision(_ raw: JSON) throws -> PendingDecision {
     typealias D = PendingDecision
     guard let number = raw["number"]?.int, number > 0 else { throw APIError("it needs a number of 1 or more") }
-    let header = oneLine(raw["header"]?.string ?? "", max: D.headerLength)
-    guard !header.isEmpty else { throw APIError("it has no header") }
-    let question = oneLine(raw["question"]?.string ?? "", max: D.questionLength)
-    guard !question.isEmpty else { throw APIError("it has no question") }
+    guard let header = nonEmptyLine(raw["header"], max: D.headerLength) else { throw APIError("it has no header") }
+    guard let question = nonEmptyLine(raw["question"], max: D.questionLength) else {
+      throw APIError("it has no question")
+    }
     let context = String(
       (raw["context"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(D.contextLength))
     let options = try (raw["options"]?.array ?? []).map { raw -> D.Option in
-      let label = oneLine(raw["label"]?.string ?? "", max: labelLength)
-      guard !label.isEmpty else { throw APIError("an option has no label") }
-      let detail = oneLine(raw["detail"]?.string ?? "", max: D.detailLength)
+      guard let label = nonEmptyLine(raw["label"], max: labelLength) else { throw APIError("an option has no label") }
       return D.Option(
-        label: label, detail: detail.isEmpty ? nil : detail, recommended: raw["recommended"]?.bool ?? false)
+        label: label, detail: nonEmptyLine(raw["detail"], max: D.detailLength),
+        recommended: raw["recommended"]?.bool ?? false)
     }
     guard (D.minOptions...D.maxOptions).contains(options.count) else {
       throw APIError("it has \(options.count) options, and a decision has \(D.minOptions) to \(D.maxOptions)")
@@ -188,10 +179,15 @@ public enum TriageCard {
       throw APIError(
         "\"\(oneLine(name, max: 40))\" is not one of \(Callout.Kind.allCases.map(\.rawValue).joined(separator: ", "))")
     }
-    let title = oneLine(raw["title"]?.string ?? "", max: labelLength)
-    guard !title.isEmpty else { throw APIError("it has no title") }
+    guard let title = nonEmptyLine(raw["title"], max: labelLength) else { throw APIError("it has no title") }
     let body = String((raw["body"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(bodyLength))
     return Callout(kind: kind, title: title, body: body)
+  }
+
+  /// The text on one line, cut to `max`, or nil when nothing remains.
+  static func nonEmptyLine(_ value: JSON?, max: Int) -> String? {
+    let text = oneLine(value?.string ?? "", max: max)
+    return text.isEmpty ? nil : text
   }
 
   /// What `sb summary help` prints: how a session writes its card.

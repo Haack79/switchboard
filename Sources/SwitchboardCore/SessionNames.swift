@@ -17,11 +17,6 @@ public struct RemovedSession: Codable, Equatable, Sendable {
 /// The names of live and removed sessions, and the matcher that finds their
 /// ids in text that sbd or Claude wrote.
 public struct SessionNames: Equatable, Sendable {
-  public struct Entry: Equatable, Sendable {
-    public let name: String
-    public let removed: Bool
-  }
-
   public struct Match: Equatable, Sendable {
     public var id: String
     public var name: String
@@ -30,14 +25,14 @@ public struct SessionNames: Equatable, Sendable {
 
   private typealias Span = InlineMentions.Span
 
-  private let entries: [String: Entry]
+  private let entries: [String: Match]
 
   /// A live name wins over a removed one. An empty name resolves nothing,
   /// because the id would then vanish from the text.
   public init(live: [String: String], removed: [String: String]) {
-    var entries: [String: Entry] = [:]
-    for (id, name) in removed where !name.isEmpty { entries[id] = Entry(name: name, removed: true) }
-    for (id, name) in live where !name.isEmpty { entries[id] = Entry(name: name, removed: false) }
+    var entries: [String: Match] = [:]
+    for (id, name) in removed where !name.isEmpty { entries[id] = Match(id: id, name: name, removed: true) }
+    for (id, name) in live where !name.isEmpty { entries[id] = Match(id: id, name: name, removed: false) }
     self.entries = entries
   }
 
@@ -45,7 +40,7 @@ public struct SessionNames: Equatable, Sendable {
 
   public var isEmpty: Bool { entries.isEmpty }
 
-  public func entry(_ id: String) -> Entry? { entries[id] }
+  public func entry(_ id: String) -> Match? { entries[id] }
 
   /// The session's name, or `id` when no session has it.
   public func name(_ id: String) -> String { entries[id]?.name ?? id }
@@ -90,8 +85,8 @@ public struct SessionNames: Equatable, Sendable {
       TokenBoundary.allowedAfter(i + length, s)
     else { return nil }
     let id = String(String.UnicodeScalarView(s[i..<i + length]))
-    guard let entry = entries[id] else { return nil }
-    return (Match(id: id, name: entry.name, removed: entry.removed), length)
+    guard let match = entries[id] else { return nil }
+    return (match, length)
   }
 
   /// The id's range widened to `<name> (<id>)` or `<id> (<name>)` when the

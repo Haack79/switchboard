@@ -15,40 +15,17 @@ public struct SessionNameSettings: Codable, Equatable, Sendable {
     self.init(parsing: try JSON(from: decoder))
   }
 
-  /// Reads the section and never fails. It logs a bad value and keeps that
-  /// value's default. So a typo can't make sbd ignore all of config.json.
+  /// Reads the section and never fails, as `SettingsSection` describes.
   public init(parsing json: JSON?) {
-    guard let json, json != .null else { return }
-    guard let fields = json.object else {
-      logLine("skipping sessionNames: its value must be an object")
-      return
-    }
-    if let value = fields["enabled"] {
-      if let enabled = value.bool {
-        self.enabled = enabled
-      } else {
-        logLine("skipping sessionNames.enabled: its value must be true or false")
-      }
-    }
-    if let value = fields["model"] {
-      if let model = value.string, !model.isEmpty {
-        self.model = model
-      } else {
-        logLine("skipping sessionNames.model: its value must be a model name")
-      }
-    }
-    if let value = fields["timeoutSeconds"] {
-      if let seconds = value.double, seconds > 0 {
-        timeoutSeconds = min(seconds, Self.maxTimeout)
-      } else {
-        logLine("skipping sessionNames.timeoutSeconds: its value must be a number of seconds above 0")
-      }
-    }
+    guard let section = SettingsSection(json, name: "sessionNames") else { return }
+    enabled = section.field("enabled", must: "true or false", \.bool) ?? enabled
+    model = section.model ?? model
+    timeoutSeconds = section.timeoutSeconds(max: Self.maxTimeout) ?? timeoutSeconds
   }
 }
 
 /// The one-shot call that names a session from its first prompt.
-public enum SessionNamer {
+public enum SessionNamer: HeadlessPrompt {
   /// The most characters of the prompt that the call reads.
   public static let maxPrompt = 4000
   /// The most characters of a name the model gives. A suffix that makes the name unique may add more.
@@ -68,11 +45,6 @@ public enum SessionNamer {
     ],
     "required": ["name"],
   ]
-
-  /// The arguments of the `claude` command, after the program.
-  public static func arguments(model: String) -> [String] {
-    Headless.arguments(model: model, schema: schema, system: system)
-  }
 
   /// The call's input. It holds the first `maxPrompt` characters of the
   /// prompt and each other part that is present, each between tags, and

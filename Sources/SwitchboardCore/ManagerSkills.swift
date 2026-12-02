@@ -26,30 +26,13 @@ public struct ManagerSkillSettings: Codable, Equatable, Sendable {
     self.init(parsing: try JSON(from: decoder))
   }
 
-  /// Reads the section and never fails. It logs a bad value and keeps that
-  /// value's default. So a typo can't make sbd ignore all of config.json.
+  /// Reads the section and never fails, as `SettingsSection` describes.
   public init(parsing json: JSON?) {
-    guard let json, json != .null else { return }
-    guard let fields = json.object else {
-      logLine("skipping managerSkills: its value must be an object")
-      return
-    }
-    if let value = fields["model"] {
-      if let model = value.string, !model.isEmpty {
-        self.model = model
-      } else {
-        logLine("skipping managerSkills.model: its value must be a model name")
-      }
-    }
-    if let value = fields["timeoutSeconds"] {
-      if let seconds = value.double, seconds > 0 {
-        timeoutSeconds = min(seconds, Self.maxTimeout)
-      } else {
-        logLine("skipping managerSkills.timeoutSeconds: its value must be a number of seconds above 0")
-      }
-    }
-    let work = Self.names(fields["work"], list: "work")
-    let safe = Self.names(fields["safe"], list: "safe")
+    guard let section = SettingsSection(json, name: "managerSkills") else { return }
+    model = section.model ?? model
+    timeoutSeconds = section.timeoutSeconds(max: Self.maxTimeout) ?? timeoutSeconds
+    let work = Self.names(section.fields["work"], list: "work")
+    let safe = Self.names(section.fields["safe"], list: "safe")
     let both = Set(work).intersection(safe)
     for name in both.sorted() {
       logLine("skipping \(name) in managerSkills: it is in both work and safe, so the classifier decides")
@@ -220,7 +203,7 @@ public enum SkillHash {
 }
 
 /// The `claude -p` turn that labels one skill `work` or `safe` from its file.
-public enum SkillClassifier {
+public enum SkillClassifier: HeadlessPrompt {
   /// Part of every cache key. A change to the prompt or the schema needs a new version, which relabels every skill.
   public static let version = 1
   /// The most characters of a skill file that the turn reads.
@@ -237,11 +220,6 @@ public enum SkillClassifier {
     ],
     "required": ["label", "reason"],
   ]
-
-  /// The arguments of the `claude` command, after the program.
-  public static func arguments(model: String) -> [String] {
-    Headless.arguments(model: model, schema: schema, system: system)
-  }
 
   /// The turn's input: the name, then the first `maxInput` characters of the
   /// text, each between tags. A listing-only skill's text is its
