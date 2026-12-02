@@ -4,12 +4,6 @@ import Testing
 
 @testable import SwitchboardCore
 
-private func write(_ data: Data, to path: String) throws {
-  try FileManager.default.createDirectory(
-    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-  try data.write(to: URL(fileURLWithPath: path))
-}
-
 private func sha256hex(_ data: Data) -> String {
   SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }

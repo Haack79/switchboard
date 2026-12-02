@@ -5,8 +5,6 @@ import Testing
 
 // MARK: - Transcript lines
 
-private func textBlock(_ text: String) -> JSON { ["type": "text", "text": .string(text)] }
-
 private func useBlock(_ name: String, _ input: JSON, id: String) -> JSON {
   ["type": "tool_use", "id": .string(id), "name": .string(name), "input": input]
 }
@@ -35,8 +33,6 @@ private func toolResult(_ id: String, _ content: JSON = "ok", error: Bool = fals
 /// conversation. `Transcript.message(_:)` drops every one of them, so the context reader must drop them too.
 enum TranscriptDecoy: String, CaseIterable, CustomTestStringConvertible {
   case sidechain, apiRequestBlob, meta, compactSummary, transcriptOnly, system, userLine, toolResult
-
-  var testDescription: String { rawValue }
 
   func line(_ blocks: [JSON]) -> JSON {
     switch self {
@@ -591,29 +587,15 @@ private func anchorOf(_ item: TriageItem?, cards: [Card], lastReply: String?) ->
 }
 
 /// This Mac, except that a read from before `readsFrom` fails, as an ssh read that drops partway does.
-private struct TailOnlyMachine: Machine {
+private struct TailOnlyMachine: ForwardingMachine {
   let readsFrom: UInt64
   private let local = LocalMachine()
 
   init(readsFrom: UInt64) { self.readsFrom = readsFrom }
 
-  func run(
-    _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
-  ) throws -> CommandResult {
-    try local.run(executable, args, env: env, input: input, timeout: timeout)
-  }
-
   func read(_ path: String, from offset: UInt64, count: Int?) -> Data? {
     offset < readsFrom ? nil : local.read(path, from: offset, count: count)
   }
-
-  func size(_ path: String) -> UInt64? { local.size(path) }
-  func exists(_ path: String) -> Bool { local.exists(path) }
-  func isFolder(_ path: String) -> Bool { local.isFolder(path) }
-  func modified(_ path: String) -> Date? { local.modified(path) }
-  func list(_ folder: String) -> [String] { local.list(folder) }
-  func createFolder(_ path: String) throws { try local.createFolder(path) }
-  func signal(_ pid: Int, _ signal: Int32) { local.signal(pid, signal) }
 }
 
 // MARK: - The reply anchor (guard)
@@ -731,7 +713,6 @@ private struct TailOnlyMachine: Machine {
 @Suite struct ItemContextParityTests {
   enum Storage: String, CaseIterable, CustomTestStringConvertible {
     case blocks, string
-    var testDescription: String { rawValue }
     func line(_ text: String) -> JSON { self == .blocks ? said(text) : assistant(.string(text)) }
   }
 

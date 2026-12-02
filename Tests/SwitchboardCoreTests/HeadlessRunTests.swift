@@ -34,18 +34,9 @@ private final class LineLog: Sendable {
   }
 }
 
-/// The pid that a script wrote to the file, or nil when it wrote none.
-private func writtenPid(_ file: String) -> pid_t? {
-  guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return nil }
-  return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
-}
-
 /// Whether a process with the pid still exists. `Headless.run` reaps the process before it returns, so a process
 /// that it ended no longer exists.
 private func exists(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
-
-/// The seconds since `start`.
-private func since(_ start: Date) -> Double { Date().timeIntervalSince(start) }
 
 /// Scripts whose output a line handler must leave as it is: lines, a last line without a newline, no output, a
 /// character split across two reads, a line split across two reads, and many reads.

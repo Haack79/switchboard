@@ -898,8 +898,6 @@ let staleCardShapes: [StaleCardShape] = [
   enum OneStep: String, CaseIterable, CustomTestStringConvertible {
     case retarget, requestedChanges, trunkRemoval, depotFailure
 
-    var testDescription: String { rawValue }
-
     var pr: PullRequest {
       var pr: PullRequest
       switch self {

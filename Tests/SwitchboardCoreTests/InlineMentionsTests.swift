@@ -139,16 +139,6 @@ private func withoutContext(_ wants: [Want]) -> [Want] {
   return out
 }
 
-private func paragraph(_ markdown: String) throws -> MarkdownText {
-  let blocks = MarkdownBlock.parse(markdown)
-  try #require(blocks.count == 1, "\(markdown) parses to \(blocks)")
-  guard case .paragraph(let text) = blocks[0] else {
-    Issue.record("\(markdown) parses to \(blocks[0]), not a paragraph")
-    return MarkdownText()
-  }
-  return text
-}
-
 /// Whether the pieces spell `input` in order, where each session piece stands
 /// for its id, its `name (id)`, or its `id (name)`. So no two pieces cover the
 /// same text and no text is lost.

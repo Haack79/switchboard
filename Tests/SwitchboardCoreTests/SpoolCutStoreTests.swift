@@ -12,12 +12,6 @@ private func eventId(_ ns: UInt64) throws -> HostEventID {
   return try #require(HostEventID("\(String(repeating: "0", count: 20 - digits.count))\(digits)-4242-a1b2"))
 }
 
-private func withStore(_ body: (Store) throws -> Void) throws {
-  let dir = try tempFolder()
-  defer { try? FileManager.default.removeItem(atPath: dir) }
-  try body(try Store(path: "\(dir)/sb.db"))
-}
-
 private func stop(_ session: String) -> Event { Event(session: session, t: 1_000, kind: "Stop", data: [:]) }
 
 /// What the store tells the spool cut: which ids sbd recorded for a host and a session, which sessions of a

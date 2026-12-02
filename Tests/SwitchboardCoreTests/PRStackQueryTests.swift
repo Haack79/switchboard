@@ -38,9 +38,6 @@ private func expectedNode(
     .up(repo: "other-owner/gadget-repo", branch: "fix/thing"),
   ]
 
-  /// The query without whitespace, so a check doesn't depend on its layout.
-  func compact(_ query: String) -> String { query.filter { !$0.isWhitespace } }
-
   /// The nodes that `parseStack` gives each read of a response with `data`.
   func parsed(_ data: JSON, _ reads: [StackRead] = Self.reads) -> [StackRead: [PRStack.Node]] {
     GitHub.parseStack(["data": data], reads)

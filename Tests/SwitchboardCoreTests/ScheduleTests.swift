@@ -16,16 +16,6 @@ private func make(every: String? = "30m", prompt: String? = "check the queue", b
   try ScheduleRequest(every: every, prompt: prompt, by: by).makeSchedule(id: "rk3x9p", now: time)
 }
 
-/// The message of the error that the body throws, or "no error".
-private func message(_ body: () throws -> Any) -> String {
-  do {
-    _ = try body()
-    return "no error"
-  } catch {
-    return "\(error)"
-  }
-}
-
 private func sessionWithSchedules() throws -> Session {
   var s = Session(id: "s1", name: "manager", cwd: "/tmp/a", claudeSessionId: "u1", created: 5)
   var active = try make(every: "30m", prompt: "/audit-waiting")

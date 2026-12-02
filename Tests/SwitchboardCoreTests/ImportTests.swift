@@ -23,8 +23,6 @@ private func assistantLine(_ content: JSON, at time: String, type: String = "ass
   ]
 }
 
-private func textBlock(_ text: String) -> JSON { ["type": "text", "text": .string(text)] }
-
 private let toolUseBlock: JSON = ["type": "tool_use", "id": "t1", "name": "Bash", "input": ["command": "make test"]]
 
 @Suite struct TranscriptTests {

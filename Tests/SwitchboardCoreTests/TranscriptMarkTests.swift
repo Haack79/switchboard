@@ -92,8 +92,6 @@ import Testing
   enum Decoy: String, CaseIterable, CustomTestStringConvertible {
     case sidechain, meta, compactSummary, transcriptOnly, toolResult, reply, notice, commandOutput
 
-    var testDescription: String { rawValue }
-
     func line(holding text: String) -> String {
       switch self {
       case .sidechain: Line.user(text, ["isSidechain": true])
@@ -111,8 +109,6 @@ import Testing
   /// A prompt that a transcript line stores in a form other than plain ASCII string content.
   enum Stored: String, CaseIterable, CustomTestStringConvertible {
     case blocksWithAnImage, escapedAndMultiByte
-
-    var testDescription: String { rawValue }
 
     var text: String {
       switch self {
@@ -461,8 +457,6 @@ import Testing
 
   enum Shape: String, CaseIterable, CustomTestStringConvertible {
     case empty, missing, oneChunk, manyChunks, lineOverFourMB, decoys, noTrailingNewline, blankAndBrokenLines
-
-    var testDescription: String { rawValue }
 
     var lines: [String] {
       switch self {

@@ -418,9 +418,6 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
     .branch(repo: "third-owner/thing-repo", branch: "fix/thing", owner: "third-owner"),
   ]
 
-  /// The query without whitespace, so a check doesn't depend on its layout.
-  func compact(_ query: String) -> String { query.filter { !$0.isWhitespace } }
-
   @Test func variablesCarryEachKeysValues() {
     let (_, variables) = GitHub.lookupQuery(Self.keys)
 

@@ -7,12 +7,6 @@ private func write(_ text: String, to path: String) throws {
   try write(Data(text.utf8), to: path)
 }
 
-private func write(_ data: Data, to path: String) throws {
-  try FileManager.default.createDirectory(
-    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-  try data.write(to: URL(fileURLWithPath: path))
-}
-
 private func skillFile(_ name: String) -> String {
   "---\nname: \(name)\ndescription: The \(name) skill.\n---\nSay hi.\n"
 }

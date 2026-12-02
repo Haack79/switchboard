@@ -441,7 +441,6 @@ private func stateName(_ post: DraftPost) throws -> String? {
 /// One attempt event, in the order a test lists them.
 enum AttemptStep: String, Sendable, CustomTestStringConvertible {
   case posting, posted, failed, unknown
-  var testDescription: String { rawValue }
 }
 
 /// The events of `steps`, numbered after the resolution, which is event 4.
@@ -1004,8 +1003,6 @@ enum ThreadDraftCase: String, CaseIterable, Sendable, CustomTestStringConvertibl
   /// The thread is the 11th open one, which the panel doesn't show.
   case beyondTheShownThreads
   case aThreadWhoseURLDoesNotParse
-
-  var testDescription: String { rawValue }
 
   var matches: Bool {
     switch self {
