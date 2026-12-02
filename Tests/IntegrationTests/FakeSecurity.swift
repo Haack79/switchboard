@@ -1,16 +1,8 @@
 import Foundation
 import SwitchboardCore
 
-/// A stub of /usr/bin/security for config.json's `selfDriving.security`, so no test reads or writes the login
-/// Keychain. It keeps its items as files under `security-state/items/<service>/<account>`.
-///
-/// - `find-generic-password -s <service> -w` prints the first item's password, or exits 44 when there is none.
-/// - `find-generic-password -s <service>` prints that item's attribute block, as the real `security` does. The block's
-///   first `<blob>=` line names the service, and only the `"acct"` line names the account.
-/// - `-i` reads one `add-generic-password -U -s <service> -a <account> -w <password>` line from stdin and stores it,
-///   or fails as `write(_:)` says.
-///
-/// It logs each run's arguments and each `-i` run's stdin.
+/// A copy of Fixtures/security-stub for config.json's `selfDriving.security`, so no test reads or writes the login
+/// Keychain. The fixture's header says how it answers.
 struct FakeSecurity {
   /// How `security -i` answers.
   enum WriteMode: String, CaseIterable, Sendable {
@@ -36,8 +28,8 @@ struct FakeSecurity {
     path = "\(dir)/security-stub"
     state = "\(dir)/security-state"
     try FileManager.default.createDirectory(atPath: state, withIntermediateDirectories: true)
-    try script.write(toFile: path, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+    try FileManager.default.copyItem(
+      atPath: Instance.root.appendingPathComponent("Tests/IntegrationTests/Fixtures/security-stub").path, toPath: path)
     if let key { try answer(key: key, account: account) }
   }
 
@@ -104,98 +96,5 @@ struct FakeSecurity {
   private func remove(_ name: String) throws {
     let target = "\(state)/\(name)"
     if FileManager.default.fileExists(atPath: target) { try FileManager.default.removeItem(atPath: target) }
-  }
-
-  private var script: String {
-    let dir = state
-    return #"""
-      #!/bin/sh
-      dir='\#(dir)'
-      items="$dir/items"
-      printf '%s\n' "$*" >> "$dir/calls.log"
-      if [ -f "$dir/fail.sh" ]; then . "$dir/fail.sh"; fi
-      mode=$(cat "$dir/write-mode" 2>/dev/null || echo store)
-      case "$1" in
-      find-generic-password)
-        shift
-        svc=""
-        reveal=0
-        while [ $# -gt 0 ]; do
-          case "$1" in
-          -s) svc="$2"; shift 2 ;;
-          -w) reveal=1; shift ;;
-          *) shift ;;
-          esac
-        done
-        acct=$(ls "$items/$svc" 2>/dev/null | head -n 1)
-        if [ -z "$acct" ] && [ ! -f "$dir/attributes" ]; then
-          echo 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.' >&2
-          exit 44
-        fi
-        if [ "$reveal" = 1 ]; then
-          if [ -f "$dir/read-value" ]; then cat "$dir/read-value"; else cat "$items/$svc/$acct"; fi
-          printf '\n'
-          exit 0
-        fi
-        if [ -f "$dir/attributes" ]; then cat "$dir/attributes"; exit 0; fi
-        printf 'keychain: "/Users/sbtest/Library/Keychains/login.keychain-db"\n'
-        printf 'version: 512\nclass: "genp"\nattributes:\n'
-        printf '    0x00000007 <blob>="%s"\n' "$svc"
-        printf '    0x00000008 <blob>=<NULL>\n'
-        printf '    "acct"<blob>="%s"\n' "$acct"
-        printf '    "cdat"<timedate>=0x32303236313230323130303030305A00  "20261202100000Z"\n'
-        printf '    "svce"<blob>="%s"\n' "$svc"
-        exit 0
-        ;;
-      -i)
-        input=$(cat)
-        printf '%s\n--end--\n' "$input" >> "$dir/stdin.log"
-        case "$mode" in
-        silent)
-          echo 'security: SecKeychainItemCreateFromContent (<default>): The specified item already exists in the keychain.' >&2
-          exit 0
-          ;;
-        failEcho)
-          printf 'security: add-generic-password failed: %s\n' "$input" >&2
-          exit 1
-          ;;
-        hang)
-          exec sleep 30
-          ;;
-        stdoutEchoNoStore)
-          printf '%s\n' "$input"
-          exit 0
-          ;;
-        stdoutEcho)
-          printf '%s\n' "$input"
-          ;;
-        esac
-        set -f
-        set -- $input
-        cmd="$1"
-        shift
-        svc=""
-        acct=""
-        pw=""
-        while [ $# -gt 0 ]; do
-          case "$1" in
-          -s) svc="$2"; shift 2 ;;
-          -a) acct="$2"; shift 2 ;;
-          -w) pw="$2"; shift 2 ;;
-          *) shift ;;
-          esac
-        done
-        if [ "$cmd" != add-generic-password ] || [ -z "$svc" ] || [ -z "$acct" ] || [ -z "$pw" ]; then
-          echo "security: the stub can't run that command" >&2
-          exit 0
-        fi
-        mkdir -p "$items/$svc"
-        printf '%s' "$pw" > "$items/$svc/$acct"
-        exit 0
-        ;;
-      esac
-      echo "security stub: unexpected arguments" >&2
-      exit 2
-      """#
   }
 }

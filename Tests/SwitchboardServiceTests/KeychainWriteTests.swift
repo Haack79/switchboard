@@ -7,10 +7,8 @@ import Testing
 private let pasted = "phx_PASTEDKEY_kcwrite_5e1b7a"
 private let service = SelfDriving.keychainService
 
-/// A stub of /usr/bin/security in a new folder, so no test reads or writes the login Keychain. It keeps its items as
-/// files under `items/<service>/<account>`. `find-generic-password -s` prints the attribute block of the first item, or
-/// exits 44 when there is none. `-w` prints the item's password. `-i` reads one `add-generic-password` line from stdin
-/// and stores it, or fails as the write mode says. It logs each run's arguments and each `-i` run's stdin.
+/// A copy of IntegrationTests/Fixtures/security-stub in a new folder, so no test reads or writes the login Keychain.
+/// The fixture's header says how it answers.
 struct KeychainStub {
   /// How `security -i` answers.
   enum WriteMode: String {
@@ -28,122 +26,42 @@ struct KeychainStub {
     case hang
   }
 
+  static let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("IntegrationTests/Fixtures/security-stub").path
+
   let dir: String
-  var path: String { "\(dir)/security" }
+  var path: String { "\(dir)/security-stub" }
+  private var state: String { "\(dir)/security-state" }
 
   init() throws {
     dir = FileManager.default.temporaryDirectory.appendingPathComponent("kc-write-\(UUID().uuidString)").path
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    let script = #"""
-      #!/bin/sh
-      dir='\#(dir)'
-      items="$dir/items"
-      printf '%s\n' "$*" >> "$dir/calls.log"
-      if [ -f "$dir/fail.sh" ]; then . "$dir/fail.sh"; fi
-      mode=$(cat "$dir/write-mode" 2>/dev/null || echo store)
-      case "$1" in
-      find-generic-password)
-        shift
-        svc=""
-        reveal=0
-        while [ $# -gt 0 ]; do
-          case "$1" in
-          -s) svc="$2"; shift 2 ;;
-          -w) reveal=1; shift ;;
-          *) shift ;;
-          esac
-        done
-        acct=$(ls "$items/$svc" 2>/dev/null | head -n 1)
-        if [ -z "$acct" ] && [ ! -f "$dir/attributes" ]; then
-          echo 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.' >&2
-          exit 44
-        fi
-        if [ "$reveal" = 1 ]; then
-          if [ -f "$dir/read-value" ]; then cat "$dir/read-value"; else cat "$items/$svc/$acct"; fi
-          printf '\n'
-          exit 0
-        fi
-        if [ -f "$dir/attributes" ]; then cat "$dir/attributes"; exit 0; fi
-        printf 'keychain: "/Users/sbtest/Library/Keychains/login.keychain-db"\n'
-        printf 'version: 512\nclass: "genp"\nattributes:\n'
-        printf '    0x00000007 <blob>="%s"\n' "$svc"
-        printf '    0x00000008 <blob>=<NULL>\n'
-        printf '    "acct"<blob>="%s"\n' "$acct"
-        printf '    "cdat"<timedate>=0x32303236313230323130303030305A00  "20261202100000Z"\n'
-        printf '    "svce"<blob>="%s"\n' "$svc"
-        exit 0
-        ;;
-      -i)
-        input=$(cat)
-        printf '%s\n--end--\n' "$input" >> "$dir/stdin.log"
-        case "$mode" in
-        silent)
-          echo 'security: SecKeychainItemCreateFromContent (<default>): The specified item already exists in the keychain.' >&2
-          exit 0
-          ;;
-        failEcho)
-          printf 'security: add-generic-password failed: %s\n' "$input" >&2
-          exit 1
-          ;;
-        hang)
-          exec sleep 30
-          ;;
-        stdoutEchoNoStore)
-          printf '%s\n' "$input"
-          exit 0
-          ;;
-        stdoutEcho)
-          printf '%s\n' "$input"
-          ;;
-        esac
-        set -f
-        set -- $input
-        cmd="$1"
-        shift
-        svc=""
-        acct=""
-        pw=""
-        while [ $# -gt 0 ]; do
-          case "$1" in
-          -s) svc="$2"; shift 2 ;;
-          -a) acct="$2"; shift 2 ;;
-          -w) pw="$2"; shift 2 ;;
-          *) shift ;;
-          esac
-        done
-        if [ "$cmd" != add-generic-password ] || [ -z "$svc" ] || [ -z "$acct" ] || [ -z "$pw" ]; then
-          echo "security: the stub can't run that command" >&2
-          exit 0
-        fi
-        mkdir -p "$items/$svc"
-        printf '%s' "$pw" > "$items/$svc/$acct"
-        exit 0
-        ;;
-      esac
-      echo "security stub: unexpected arguments" >&2
-      exit 2
-      """#
-    try script.write(toFile: path, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+    try FileManager.default.createDirectory(atPath: "\(dir)/security-state", withIntermediateDirectories: true)
+    try FileManager.default.copyItem(atPath: Self.fixture, toPath: "\(dir)/security-stub")
+  }
+
+  /// Makes every run exit with the status after it prints the text to stdout and stderr.
+  func fail(status: Int32, stdout: String = "", stderr: String = "") throws {
+    try "printf '%s' '\(stdout)'\nprintf '%s' '\(stderr)' >&2\nexit \(status)\n".write(
+      toFile: "\(state)/fail.sh", atomically: true, encoding: .utf8)
   }
 
   func seed(account: String, password: String) throws {
-    try FileManager.default.createDirectory(atPath: "\(dir)/items/\(service)", withIntermediateDirectories: true)
-    try password.write(toFile: "\(dir)/items/\(service)/\(account)", atomically: true, encoding: .utf8)
+    try FileManager.default.createDirectory(atPath: "\(state)/items/\(service)", withIntermediateDirectories: true)
+    try password.write(toFile: "\(state)/items/\(service)/\(account)", atomically: true, encoding: .utf8)
   }
 
   /// Prints this text for every `find-generic-password` without `-w`, whatever the store holds.
   func attributes(_ text: String) throws {
-    try text.write(toFile: "\(dir)/attributes", atomically: true, encoding: .utf8)
+    try text.write(toFile: "\(state)/attributes", atomically: true, encoding: .utf8)
   }
 
   func write(_ mode: WriteMode) throws {
-    try mode.rawValue.write(toFile: "\(dir)/write-mode", atomically: true, encoding: .utf8)
+    try mode.rawValue.write(toFile: "\(state)/write-mode", atomically: true, encoding: .utf8)
   }
 
   /// Makes every `-w` read print this value in place of the stored password.
   func readBack(_ value: String) throws {
-    try value.write(toFile: "\(dir)/read-value", atomically: true, encoding: .utf8)
+    try value.write(toFile: "\(state)/read-value", atomically: true, encoding: .utf8)
   }
 
   /// The arguments of each run, one line per run.
@@ -151,13 +69,13 @@ struct KeychainStub {
 
   /// What each `-i` run read from stdin.
   var stdin: [String] {
-    let text = (try? String(contentsOfFile: "\(dir)/stdin.log", encoding: .utf8)) ?? ""
+    let text = (try? String(contentsOfFile: "\(state)/stdin.log", encoding: .utf8)) ?? ""
     return text.components(separatedBy: "\n--end--\n").filter { !$0.isEmpty }
   }
 
   /// The accounts that hold a `switchboard-posthog` item, with each item's password.
   var items: [String: String] {
-    let folder = "\(dir)/items/\(service)"
+    let folder = "\(state)/items/\(service)"
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
     return Dictionary(
       uniqueKeysWithValues: names.map {
@@ -168,7 +86,7 @@ struct KeychainStub {
   var writes: [String] { calls.filter { $0 == "-i" || $0.hasPrefix("-i ") } }
 
   private func lines(_ name: String) -> [String] {
-    ((try? String(contentsOfFile: "\(dir)/\(name)", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    ((try? String(contentsOfFile: "\(state)/\(name)", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
   }
 }
 
@@ -222,6 +140,14 @@ private func block(account line: String) -> String {
     try stub.seed(account: account, password: pasted)
 
     #expect(try Keychain.account(service: service, security: stub.path) == account)
+  }
+
+  /// Only exit 44 means that no item exists. Any other failure, such as a locked Keychain, throws.
+  @Test func aLookupThatFailsOtherwiseThrows() throws {
+    let stub = try KeychainStub()
+    try stub.fail(status: 51, stderr: "security: the keychain is locked")
+
+    #expect(throws: (any Error).self) { try Keychain.account(service: service, security: stub.path) }
   }
 
   @Test func noItemIsNoAccount() throws {
@@ -340,6 +266,17 @@ private func block(account line: String) -> String {
 
     #expect(throws: (any Error).self) { try PostHogKey.save(pasted, security: stub.path) }
 
+    #expect(stub.writes.isEmpty)
+  }
+
+  /// A failed lookup leaves the account unknown, so sbd writes nothing rather than guess one.
+  @Test func aFailedAccountLookupIsRefusedAndNothingIsWritten() throws {
+    let stub = try KeychainStub()
+    try stub.fail(status: 51, stderr: "security: the keychain is locked")
+
+    let error = try #require(thrown { try PostHogKey.save(pasted, security: stub.path) })
+
+    #expect(texts(error).contains { $0.contains("couldn't read the login Keychain") }, "\(texts(error))")
     #expect(stub.writes.isEmpty)
   }
 
