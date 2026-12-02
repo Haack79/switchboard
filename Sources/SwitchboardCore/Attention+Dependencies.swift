@@ -23,13 +23,4 @@ extension Attention {
     else { return nil }
     return Verdict(state: .waiting, reason: oneLine("rebase onto \(base.label(from: pr.repo)) once its turn ends"))
   }
-
-  /// Waiting while a dependency holds the open PR and the last reply neither
-  /// asks nor offers anything.
-  static func heldPR(_ facts: SessionFacts) -> Verdict? {
-    guard let pr = facts.pr, pr.state == .open, let dependency = facts.dependencies.first(where: \.holds),
-      classify(facts.lastReply ?? "") == .other
-    else { return nil }
-    return Verdict(state: .waiting, reason: oneLine(dependency.waitLine(from: pr.repo)))
-  }
 }
