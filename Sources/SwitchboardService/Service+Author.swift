@@ -43,6 +43,15 @@ extension Service {
     guard try Author(parsing: args["by"]?.string) == .you else { throw APIError(refusal) }
   }
 
+  /// Throws unless the user sent the request, as `scriptAuthority` decides: the app, or `sb` in a terminal outside
+  /// every session pane. It refuses a host, sbd's own code, and a client below a session's pane. A card whose kind
+  /// `needsUser` is allowed only through it. It runs on the state queue, after `install` of a fresh snapshot.
+  func requireUser(_ args: JSON, origin: RequestOrigin, caller: Caller) throws {
+    guard try scriptAuthority(args, origin: origin, caller: caller) == .user else {
+      throw APIError("only you can allow a script, from the app or from sb in a terminal outside Switchboard")
+    }
+  }
+
   /// Throws unless the request comes from the user or from Claude in session `id`: a request whose `by` is
   /// `claude` must name `id` in `caller`. `act` names what the request does, such as "add or remove links".
   func requireOwnSession(_ id: String, _ args: JSON, _ act: String) throws {

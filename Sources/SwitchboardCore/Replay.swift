@@ -56,14 +56,19 @@ public struct SessionReplay: Codable, Equatable, Sendable {
         pending.append(text)
       }
     case "trust_closed":
-      // A launch's prompt that claude never read, because it exited at the
-      // trust dialog, goes to the front, as `Service.closeTrust` puts it.
-      if let prompt = event.data["prompt"]?.string, !prompt.isEmpty { pending.insert(prompt, at: 0) }
+      // claude exited at the trust dialog before it read the launch's prompt.
+      requeueLaunchPrompt(of: event)
     default:
       break
     }
     events += 1
     if event.id > 0 { lastEvent = event.id }
+  }
+
+  /// Puts the event's `prompt`, a launch's prompt that claude never read, at the front, as
+  /// `Service.requeueLaunchPrompt` puts it.
+  private mutating func requeueLaunchPrompt(of event: Event) {
+    if let prompt = event.data["prompt"]?.string, !prompt.isEmpty { pending.insert(prompt, at: 0) }
   }
 
   /// A restart ended every held request, as `card_closed` does for one.

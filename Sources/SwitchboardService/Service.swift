@@ -1639,47 +1639,45 @@ public final class Service {
     }
     let session = entries[id]!.session
     let resume = try hasTranscript(session)
-    var args = [claudeCommand(for: session)]
-    args += resume ? ["--resume", session.claudeSessionId] : ["--session-id", session.claudeSessionId]
+    let settings: String
     if local {
       try writeClaudeSettings(id, session)
-      args += ["--settings", home.claudeSettings(id)]
+      settings = home.claudeSettings(id)
     } else {
-      args += ["--settings", "\(try site(for: session).sbFolder())/claude-settings.json"]
+      settings = "\(try site(for: session).sbFolder())/claude-settings.json"
     }
     let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
-    args += ClaudeLaunch.options(
-      mcpArgs: local ? launchMCPArgs(id, session) : [], noChrome: local && session.kind == .operator,
-      model: SessionModel.launch(
-        kind: session.kind, stored: session.model, coordinatorModel: managerModel,
-        operatorModel: operatorSettings.model),
-      claudeArgs: local ? config.claudeArgs : [], permissionMode: mode,
-      appendedPrompt: appendedSystemPrompt(for: session))
-    // `--` keeps a prompt that starts with a dash from reading as an option.
-    if let prompt, !prompt.isEmpty { args += ["--", prompt] }
+    let mcpArgs = local ? launchMCPArgs(id, session) : []
+    let model = SessionModel.launch(
+      kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model)
+    let appendedPrompt = appendedSystemPrompt(for: session)
     let site = self.site(for: session)
     let terminals = try site.terminals()
-    var env = try newPaneEnv(id)
     let window =
       switch session.kind {
       case .manager: config.manager.autoCompactWindow
       case .operator: operatorSettings.autoCompactWindow
       case .work, .chat: 0
       }
-    AutoCompact.apply(window: window, to: &env)
+    let spec = LaunchSpec(
+      resume: resume, conversation: session.claudeSessionId, settings: settings, mcpArgs: mcpArgs,
+      noChrome: local && session.kind == .operator, model: model, claudeArgs: local ? config.claudeArgs : [],
+      permissionMode: mode, appendedPrompt: appendedPrompt, prompt: prompt, baseEnv: try newPaneEnv(id),
+      autoCompactWindow: window)
     // On a host, `$SB_HOME/bin` goes first on PATH, so claude and its tools run the host's `sb` wrapper.
     let path = local ? "" : #"export PATH="$SB_HOME/bin:$PATH""# + "\n"
     try writeLauncher(
       path + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
-        + args.map(shellQuote).joined(separator: " ") + "\n",
+        + ([claudeCommand(for: session)] + spec.args).map(shellQuote).joined(separator: " ") + "\n",
       for: id, at: site)
     let command =
       "\(terminals.shell) \(Service.claudeShellFlags.joined(separator: " ")) 'source \"$SB_HOME/sessions/$SB_SESSION_ID/claude.sh\"'"
     let name = paneName(id, .claude)
     if paneRow(id, .claude) != nil {
-      try terminals.respawn(name, cwd: session.cwd, env: env, command: command)
+      try terminals.respawn(name, cwd: session.cwd, env: spec.env, command: command)
     } else {
-      try terminals.create(name, cwd: session.cwd, env: env, command: command, deadMessage: Service.stoppedPaneMessage)
+      try terminals.create(
+        name, cwd: session.cwd, env: spec.env, command: command, deadMessage: Service.stoppedPaneMessage)
     }
     markStarting(name)
     if !session.started { try update(id) { $0.started = true } }

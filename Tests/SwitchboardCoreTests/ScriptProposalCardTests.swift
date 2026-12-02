@@ -295,6 +295,24 @@ let scriptCardSurvivors = turnEnds + [event("idle", 4)]
     #expect(ScriptProposal.expirySeconds == 86_400)
     #expect(ScriptProposal.expirySeconds == Int64(Card.holdSeconds))
   }
+
+  // MARK: Who decides the card
+
+  /// Whether only the user, outside every session pane and not from a host, may decide a card of the kind. The
+  /// switch has no default, so a new kind does not compile here until someone decides it.
+  private static func onlyTheUserDecides(_ kind: Card.Kind) -> Bool {
+    switch kind {
+    case .script: true
+    case .permission, .question, .send, .trust, .mcp: false
+    }
+  }
+
+  /// Stage 1 of the resume-failure plan: one check decides which card kinds need the user, and only a script card
+  /// does so far.
+  @Test(arguments: [Card.Kind.permission, .question, .send, .trust, .mcp, .script])
+  func onlyAScriptCardNeedsTheUser(_ kind: Card.Kind) {
+    #expect(kind.needsUser == Self.onlyTheUserDecides(kind))
+  }
 }
 
 /// The MCP tools tell Claude that a script from a session other than a Manager conversation waits for the

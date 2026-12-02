@@ -133,9 +133,11 @@ final class TerminalHost {
     return "/bin/zsh"
   }
 
+  /// `machine` runs tmux in place of the server's own machine, so a host's `confirmed` call checks the answer.
   @discardableResult
-  func run(_ args: [String], input: Data? = nil) throws -> String {
-    let r = try machine.run(tmux, ["-S", socket, "-f", conf] + args, env: baseEnv, input: input, timeout: timeout)
+  func run(_ args: [String], input: Data? = nil, on machine: (any Machine)? = nil) throws -> String {
+    let r = try (machine ?? self.machine).run(
+      tmux, ["-S", socket, "-f", conf] + args, env: baseEnv, input: input, timeout: timeout)
     guard r.status == 0 else {
       throw APIError("tmux \(args.first ?? ""): \(r.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
     }
@@ -181,8 +183,8 @@ final class TerminalHost {
   /// For a missing pane, tmux prints the format with every value empty and
   /// exits 0. Every pane's `#{pane_id}` starts with `%`, so a line that
   /// doesn't start with one means the pane is missing.
-  private func display(_ name: String, _ format: String) -> String? {
-    guard let line = try? run(["display-message", "-p", "-t", "=\(name):", "#{pane_id}:\(format)"]),
+  private func display(_ name: String, _ format: String, on machine: (any Machine)? = nil) -> String? {
+    guard let line = try? run(["display-message", "-p", "-t", "=\(name):", "#{pane_id}:\(format)"], on: machine),
       line.hasPrefix("%"), let colon = line.firstIndex(of: ":")
     else { return nil }
     return line[line.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -194,8 +196,8 @@ final class TerminalHost {
   }
 
   /// How the pane's program ended, such as "status 3" or "signal kill".
-  func exitText(_ name: String) -> String? {
-    display(name, "#{?pane_dead_signal,signal #{pane_dead_signal},status #{pane_dead_status}}")
+  func exitText(_ name: String, on machine: (any Machine)? = nil) -> String? {
+    display(name, "#{?pane_dead_signal,signal #{pane_dead_signal},status #{pane_dead_status}}", on: machine)
   }
 
   /// Starts a pane in its own tmux session. When the session already exists,
@@ -343,13 +345,22 @@ final class TerminalHost {
   /// that many lines of scrollback above it. `colors` keeps the colors as
   /// SGR escape sequences, which `ClaudeScreen.promptIsEmpty` reads.
   func screen(_ name: String, history: Int = 0, colors: Bool = false) throws -> String {
-    try run(Self.captureArgs(name, colors: colors, history: history))
+    try run(Self.captureArgs(name, colors: colors, start: history > 0 ? "-\(history)" : nil))
   }
 
+  /// The pane's whole scrollback and its visible screen as text, without colors. After `clearHistory` and a
+  /// respawn, a dead pane's text is only the new program's output.
+  func deadScreen(_ name: String) throws -> String {
+    try run(Self.captureArgs(name, colors: false, start: Self.firstHistoryLine))
+  }
+
+  /// The `-S` value of the oldest line of scrollback.
+  static let firstHistoryLine = "-"
+
   /// The `capture-pane` arguments of the pane's screen. Here `-S` is the first line of scrollback, not the socket.
-  private static func captureArgs(_ name: String, colors: Bool, history: Int = 0) -> [String] {
-    ["capture-pane", "-p", "-J"] + (colors ? ["-e"] : []) + (history > 0 ? ["-S", "-\(history)"] : [])
-      + ["-t", "=\(name):"]
+  /// A nil `start` captures only the visible screen.
+  private static func captureArgs(_ name: String, colors: Bool, start: String? = nil) -> [String] {
+    ["capture-pane", "-p", "-J"] + (colors ? ["-e"] : []) + (start.map { ["-S", $0] } ?? []) + ["-t", "=\(name):"]
   }
 
   /// Prints the exit status of the command in `$@` and its output, with a NUL after each. An `x` ends the
@@ -357,10 +368,12 @@ final class TerminalHost {
   private static let answeredScript = #"out=$("$@" 2>&1; s=$?; printf x; exit $s); printf '%s\0%s\0' "$?" "$out""#
 
   /// The visible screen, read through `machine` in a form that shows tmux answered: tmux's exit status and
-  /// the screen, each ended by a NUL. It throws for any other output, which a capture that its timeout ended
-  /// gives, and for a capture that tmux refused.
-  func answeredScreen(_ name: String, colors: Bool = false, on machine: any Machine) throws -> String {
-    let capture = ["-S", socket, "-f", conf] + Self.captureArgs(name, colors: colors)
+  /// the screen, each ended by a NUL. `start` adds scrollback from that line, as `-S` reads it. It throws for any
+  /// other output, which a capture that its timeout ended gives, and for a capture that tmux refused.
+  func answeredScreen(
+    _ name: String, colors: Bool = false, start: String? = nil, on machine: any Machine
+  ) throws -> String {
+    let capture = ["-S", socket, "-f", conf] + Self.captureArgs(name, colors: colors, start: start)
     let r = try machine.run(
       "/bin/sh", ["-c", Self.answeredScript, "sb", tmux] + capture, env: baseEnv, input: nil, timeout: timeout)
     guard r.status == 0 else { throw APIError("the screen read of \(name) exited with status \(r.status)") }
@@ -382,7 +395,8 @@ final class TerminalHost {
     return lines.isEmpty ? nil : Array(lines.suffix(count))
   }
 
-  func clearHistory(_ name: String) {
-    _ = try? run(["clear-history", "-t", "=\(name):"])
+  /// Deletes the pane's scrollback. The visible screen stays.
+  func clearHistory(_ name: String, on machine: (any Machine)? = nil) throws {
+    try run(["clear-history", "-t", "=\(name):"], on: machine)
   }
 }
