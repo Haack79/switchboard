@@ -86,24 +86,20 @@ private final class KeyAnswer {
     let older = try JSON(encoding: try setupFixture(projects: [1]))
     let newer = try setupFixture(projects: [9])
     let newerJSON = try JSON(encoding: newer)
-    let calls = OSAllocatedUnfairLock(initialState: 0)
+    let calls = Counter()
     let olderAnswered = OSAllocatedUnfairLock(initialState: false)
     let gate = DispatchSemaphore(value: 0)
     let model = offlineModel()
     model.send = { op, _ in
       guard op == "selfdriving-setup" else { return .null }
-      let n = calls.withLock {
-        $0 += 1
-        return $0
-      }
-      guard n == 1 else { return newerJSON }
+      guard calls.increment() == 1 else { return newerJSON }
       gate.wait()
       olderAnswered.withLock { $0 = true }
       return older
     }
 
     model.loadSelfDrivingSetup()
-    await settle { calls.withLock { $0 } == 1 }
+    await settle { calls.value == 1 }
     model.loadSelfDrivingSetup()
     await settle { model.selfDrivingSetup == newer }
     gate.signal()

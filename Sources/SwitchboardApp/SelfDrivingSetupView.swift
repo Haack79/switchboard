@@ -33,6 +33,7 @@ struct SelfDrivingSetupView: View {
 
   var body: some View {
     let setup = model.selfDrivingSetup
+    let problems = Self.problems(saved: model.selfDrivingList, setup: setup)
     VStack(alignment: .leading, spacing: 14) {
       GroupBox("PostHog API Key") { SelfDrivingKeyField(setup: setup).padding(Spacing.xSmall) }
       GroupBox("Reports") {
@@ -54,7 +55,7 @@ struct SelfDrivingSetupView: View {
         .padding(Spacing.xSmall)
       }
       Toggle("Show the Self-driving view", isOn: $fields.enabled)
-      ForEach(Self.problems(saved: model.selfDrivingList, setup: setup), id: \.self) { line in
+      ForEach(problems, id: \.self) { line in
         Label(line, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
       }
       HStack {
@@ -66,9 +67,7 @@ struct SelfDrivingSetupView: View {
       }
       .announcesRefusal(saveError)
     }
-    .onChange(of: Self.problems(saved: model.selfDrivingList, setup: setup)) { _, lines in
-      if !lines.isEmpty { AccessibilityNotification.Announcement(lines.joined(separator: " ")).post() }
-    }
+    .announcesRefusal(problems.isEmpty ? nil : problems.joined(separator: " "))
     .padding(20)
     .frame(width: 600)
     .onAppear {

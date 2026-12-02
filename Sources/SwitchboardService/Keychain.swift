@@ -35,18 +35,13 @@ enum Keychain {
     return (.failed(failure, stdout: r.stdout), r.timedOut)
   }
 
-  /// Why a lookup failed. Its message holds the status and stderr, never stdout.
-  struct Failure: Error, CustomStringConvertible {
-    let description: String
-  }
-
   /// The account of the service's item, or nil when the Keychain has none. An item without an account line answers
   /// an empty account, which no caller can pass on. It runs
   /// `<security> find-generic-password -s <service>`, which prints the item's attributes but not its password.
   static func account(service: String, security: String) throws -> String? {
     let r = try run(security, ["find-generic-password", "-s", service])
     if r.status == itemNotFound { return nil }
-    if let failure = failure(status: r.status, stderr: r.stderr) { throw Failure(description: failure) }
+    if let failure = failure(status: r.status, stderr: r.stderr) { throw APIError(failure) }
     return account(attributes: r.stdout) ?? ""
   }
 
@@ -65,9 +60,9 @@ enum Keychain {
   }
 
   /// Runs `security` with a 10 s limit. It throws when `security` outlasts the limit.
-  private static func run(_ security: String, _ args: [String]) throws -> CommandResult {
-    let r = try runCommand(security, args, timeout: 10)
-    if r.timedOut { throw Failure(description: "\(security) did not answer within 10 s") }
+  private static func run(_ security: String, _ args: [String], input: Data? = nil) throws -> CommandResult {
+    let r = try runCommand(security, args, input: input, timeout: 10)
+    if r.timedOut { throw APIError("\(security) did not answer within 10 s") }
     return r
   }
 
@@ -108,10 +103,8 @@ enum Keychain {
     service: String, account: String, value: String, valueCharacters: Set<UInt8> = base64, security: String
   ) throws {
     let line = try addCommandLine(service: service, account: account, value: value, valueCharacters: valueCharacters)
-    let r = try runCommand(security, ["-i"], input: Data(line.utf8), timeout: 10)
-    guard r.status == 0, !r.timedOut else {
-      throw APIError(r.timedOut ? "security didn't finish in 10 s" : "security exited with status \(r.status)")
-    }
+    let r = try run(security, ["-i"], input: Data(line.utf8))
+    guard r.status == 0 else { throw APIError("security exited with status \(r.status)") }
   }
 
   /// Why `security find-generic-password` failed, or nil when it succeeded or found no item.

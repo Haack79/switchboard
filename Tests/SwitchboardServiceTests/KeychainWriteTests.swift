@@ -35,8 +35,8 @@ struct KeychainStub {
 
   init() throws {
     dir = FileManager.default.temporaryDirectory.appendingPathComponent("kc-write-\(UUID().uuidString)").path
-    try FileManager.default.createDirectory(atPath: "\(dir)/security-state", withIntermediateDirectories: true)
-    try FileManager.default.copyItem(atPath: Self.fixture, toPath: "\(dir)/security-stub")
+    try FileManager.default.createDirectory(atPath: state, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(atPath: Self.fixture, toPath: path)
   }
 
   /// Makes every run exit with the status after it prints the text to stdout and stderr.
@@ -160,13 +160,17 @@ private func block(account line: String) -> String {
 // MARK: - The write
 
 @Suite struct KeychainSetGenericPasswordTests {
+  private func save(_ stub: KeychainStub) throws {
+    try Keychain.setGenericPassword(
+      service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
+      security: stub.path)
+  }
+
   /// Risk 3: `ps` shows argv, so the key goes only to stdin.
   @Test func theWriteRunsSecurityDashIWithTheCommandOnStdin() throws {
     let stub = try KeychainStub()
 
-    try Keychain.setGenericPassword(
-      service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
-      security: stub.path)
+    try save(stub)
 
     #expect(stub.calls == ["-i"])
     #expect(stub.stdin == ["add-generic-password -U -s switchboard-posthog -a haacked -w \(pasted)"])
@@ -179,9 +183,7 @@ private func block(account line: String) -> String {
 
     let error = try #require(
       thrown {
-        try Keychain.setGenericPassword(
-          service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
-          security: stub.path)
+        try save(stub)
       })
 
     #expect("\(error)".contains("status 1"), "\(error)")
@@ -195,9 +197,7 @@ private func block(account line: String) -> String {
     try stub.write(.stdoutEchoNoStore)
 
     let error = thrown {
-      try Keychain.setGenericPassword(
-        service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
-        security: stub.path)
+      try save(stub)
     }
 
     for text in error.map(texts) ?? [] {
@@ -211,9 +211,7 @@ private func block(account line: String) -> String {
     let start = Date()
 
     #expect(throws: (any Error).self) {
-      try Keychain.setGenericPassword(
-        service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
-        security: stub.path)
+      try save(stub)
     }
 
     #expect(Date().timeIntervalSince(start) < 20)
@@ -312,15 +310,11 @@ private func block(account line: String) -> String {
     }
   }
 
-  enum Leak: String, CaseIterable, Sendable {
-    case failEcho, stdoutEchoNoStore, stdoutEcho
-  }
-
   /// `security` echoes the key on stderr or stdout. No error holds it.
-  @Test(arguments: Leak.allCases)
-  func aSaveWhoseSecurityEchoesTheKeyLeavesItOutOfEveryError(_ leak: Leak) throws {
+  @Test(arguments: [KeychainStub.WriteMode.failEcho, .stdoutEchoNoStore, .stdoutEcho])
+  func aSaveWhoseSecurityEchoesTheKeyLeavesItOutOfEveryError(_ leak: KeychainStub.WriteMode) throws {
     let stub = try KeychainStub()
-    try stub.write(KeychainStub.WriteMode(rawValue: leak.rawValue)!)
+    try stub.write(leak)
     if leak == .stdoutEcho { try stub.readBack("phx_OTHERKEY_kcwrite_999999") }
 
     let error = try #require(thrown { try PostHogKey.save(pasted, security: stub.path) })
