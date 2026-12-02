@@ -3139,9 +3139,11 @@ public final class Service {
     out.url = SessionLink.url(for: id).absoluteString
     if let pr = facts.pr, let github {
       out.pr?.source = github.hub.source(of: PRRef(repo: pr.repo, number: pr.number))
-      // A `pr` event is a read too, and the poller has none for a PR until its first poll after a restart.
-      let readAt = max(github.polledAt.withLock { $0[pr.id] } ?? 0, facts.prRead ?? 0)
-      out.pr?.lateRead = config.github.lateRead(of: pr, readAt: readAt, now: now)
+      // The poller has no read of a PR until its first poll after a restart, so the PR's last `pr` event stands in.
+      // A `pr` event is not always a GitHub read, because a Depot change records one too.
+      let read = github.polledAt.withLock { $0[pr.id] }
+      out.pr?.lateRead = config.github.lateRead(
+        of: pr, readAt: read?.at ?? facts.prRead ?? 0, needed: read?.needed ?? false, now: now)
     }
     // `prNumbers` keeps no repo, so a host could read the number of an earlier PR in a repo that it may not read.
     // `shownFacts` keeps every number, because `seedParentMarks` reads them to skip PRs that a parent already heard about.

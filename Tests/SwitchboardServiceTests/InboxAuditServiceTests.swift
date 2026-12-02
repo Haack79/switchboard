@@ -31,6 +31,42 @@ private func waitingOnAQuestion(_ answered: Bool = false) -> SessionSummary {
     #expect(json["summary"]?["id"]?.string == "s1")
   }
 
+  /// A Depot change records a `pr` event without a GitHub read, so the event must not hide a late GitHub read.
+  @Test func theLateReadIsThePollersReadEvenAfterANewerPREvent() throws {
+    let h = try PollerHarness(pollSeconds: 30)
+    try h.service.addLive("s1", name: "s1")
+    let now = nowMs()
+    let pr = cachePR()
+    h.service.queue.sync {
+      h.service.entries["s1"]!.facts.apply(
+        Event(session: "s1", t: now, kind: "pr", data: ["pr": (try? JSON(encoding: pr)) ?? .null, "comments": []]))
+    }
+    let read = now - 3_600_000
+    h.poller.polledAt.withLock { $0[pr.id] = GitHubPoller.PolledPR(at: read, needed: false) }
+
+    #expect(h.service.queue.sync { h.service.summary("s1").pr?.lateRead } == read)
+  }
+
+  @Test(arguments: [false, true])
+  func theReplyOpSaysWhetherATurnIsRunning(_ running: Bool) throws {
+    try withService { service, _ in
+      try service.addLive("s1", name: "s1")
+      service.queue.sync {
+        service.entries["s1"]!.facts.apply(
+          Event(session: "s1", t: 1, kind: "Stop", data: ["last_assistant_message": "Done."]))
+        if running {
+          service.entries["s1"]!.facts.apply(
+            Event(session: "s1", t: 2, kind: "UserPromptSubmit", data: ["prompt": "Run the tests."]))
+        }
+      }
+
+      let response = service.handle(Request(op: "reply", args: ["session": "s1"]))
+
+      #expect(response.ok, "\(response.error ?? "")")
+      #expect(response.result?["turnRunning"]?.bool == running)
+    }
+  }
+
   @Test func aCardRecordsThePRLineAndTheStateThatTheSessionSaw() throws {
     try withService { service, _ in
       try service.addLive("s1", name: "s1")

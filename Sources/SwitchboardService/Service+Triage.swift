@@ -173,15 +173,19 @@ extension Service {
   /// The session's last assistant reply from its transcript, which is read
   /// off the state queue, else the one its Stop hook reported.
   private func reply(_ request: Request, origin: RequestOrigin) throws -> JSON {
-    let (id, findTranscript, machine, hooked) = try queue.sync {
-      () -> (String, () -> String?, any Machine, String?) in
+    let (id, findTranscript, machine, hooked, turnRunning) = try queue.sync {
+      () -> (String, () -> String?, any Machine, String?, Bool) in
       try requireOnHost(request, origin: origin)
       let id = try lookup(request.args)
-      return (id, transcriptFinder(id), try site(of: id).machine, entries[id]!.facts.lastReply)
+      let facts = entries[id]!.facts
+      return (id, transcriptFinder(id), try site(of: id).machine, facts.lastReply, facts.turnRunning)
     }
     let text = findTranscript().flatMap { Transcript.tail($0, on: machine).lastReply }
     guard let reply = text ?? hooked else { throw APIError("\(id) has no reply yet") }
-    return ["session": .string(id), "reply": .string(reply), "source": .string(text == nil ? "hook" : "transcript")]
+    return [
+      "session": .string(id), "reply": .string(reply), "source": .string(text == nil ? "hook" : "transcript"),
+      "turnRunning": .bool(turnRunning),
+    ]
   }
 
   /// The `item-context` request: the transcript steps that lead up to the

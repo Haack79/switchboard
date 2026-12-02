@@ -66,8 +66,18 @@ final class GitHubPoller {
   var issuesReadAt: Int64?
   /// The stack of each session PR, by node id. `Service.summary` reads it off `queue`, so a lock guards it.
   let stacks = OSAllocatedUnfairLock(initialState: [String: CachedStack]())
-  /// Each PR's `CachedPR.polled`, by node id, as of the end of the last poll. `Service.summary` reads it off `queue`.
-  let polledAt = OSAllocatedUnfairLock(initialState: [String: Int64]())
+  /// Each PR's last read from GitHub, by node id, as of the end of the last poll. `Service.summary` reads it off
+  /// `queue`.
+  let polledAt = OSAllocatedUnfairLock(initialState: [String: PolledPR]())
+  /// The PRs that the last poll read at the pending rate because a wait or Trunk's queue needed them.
+  var neededPRs: Set<String> = []
+
+  /// When the poller last read a PR from GitHub, in ms, and whether a wait or Trunk's queue needed it read at the
+  /// pending rate.
+  struct PolledPR: Sendable {
+    var at: Int64
+    var needed: Bool
+  }
   /// How long a PR's stack lasts before a poll walks it again, in ms.
   var stackRefreshMs: Int64 = 600_000
 
@@ -394,7 +404,9 @@ final class GitHubPoller {
     let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
-    polledAt.withLock { $0 = prs.mapValues(\.polled) }
+    let published = Dictionary(
+      uniqueKeysWithValues: prs.map { ($0.key, PolledPR(at: $0.value.polled, needed: neededPRs.contains($0.key))) })
+    polledAt.withLock { $0 = published }
     recordedDepot = recordedDepot.filter { kept.contains($0.key) }
     pruneCodeOwners()
     pruneMergeDetails()
@@ -681,6 +693,7 @@ final class GitHubPoller {
         pr: prs[id]?.pr, lastPolled: prs[id]?.polled, waitedAt: waited.created[id], requested: requested[id],
         needs: waited.needs(of: id, queued: queued))
     }
+    neededPRs = Set(candidates.filter { !$0.value.needs.isEmpty }.keys)
     let triggers = GitHub.dueReads(candidates, all: all, now: now, policy: pollPolicy())
     let ids = triggers.keys.sorted()
     if !hub.providers.isEmpty {

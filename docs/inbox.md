@@ -93,9 +93,9 @@ A message that answers a PR rule's item holds the session in Waiting while it wo
 - `paused-column`: a paused session's Board column comes from its PR.
 - `pr-changed`: the PR's line differs from the one that the item's writer saw, and the item lacks the "PR changed since this summary" callout with the line now.
 - `late-pr-read`: sbd last read the open PR from GitHub more than three poll intervals ago.
-- `transcript-reply`: only with `--fresh`. The session's transcript ends in another reply than the one that sbd recorded at the last Stop, as when sbd missed a Stop hook. A Working or Not started session has none, because its turn writes text that no Stop recorded yet.
+- `transcript-reply`: only with `--fresh`. The session's transcript ends in another reply than the one that sbd recorded at the last Stop, as when sbd missed a Stop hook. A Not started session has none, and neither has a session whose turn is running, even when a permission prompt or a card shows it as Needs you. That turn writes text that no Stop recorded yet.
 
-`sb audit --fresh` first runs `sb poll --all`, so `late-pr-read` reports only the PRs that GitHub didn't answer for, and then reads each session's transcript for `transcript-reply`.
+`sb audit --fresh` first runs `sb poll --all`, so `late-pr-read` reports only the PRs that GitHub didn't answer for, and then reads each session's transcript for `transcript-reply`. It warns about each session whose transcript sbd can't read, because it can't compare that session's reply.
 
 sbd also runs the audit every minute. For each session and check that the last run didn't find, it writes the finding to `sbd.log` once, as `audit: <name> (<id>): <check>: <what it found>`, with the path of a JSON file under `~/.sb/audit/` that holds the finding and the session's summary. A later change to what the same check finds isn't logged. A check that stops finding something and finds it again is logged again, and so is every finding after sbd restarts. sbd doesn't delete those files.
 

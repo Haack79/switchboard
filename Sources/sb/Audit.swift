@@ -12,14 +12,23 @@ func audit(_ a: Args) {
     }
   }
   let sessions = decode(call("ls"), as: [SessionSummary].self)
+  var unread: [String] = []
   let found = sessions.compactMap { s -> (SessionSummary, [InboxAudit.Finding])? in
     var findings = InboxAudit.check(s)
-    if fresh, InboxAudit.comparesTranscript(s), let reply = transcriptReply(s),
-      let finding = InboxAudit.transcriptFinding(s, transcriptReply: reply)
-    {
-      findings.append(finding)
+    if fresh, InboxAudit.comparesTranscript(s) {
+      switch transcriptReply(s) {
+      case .reply(let reply):
+        if let finding = InboxAudit.transcriptFinding(s, transcriptReply: reply) { findings.append(finding) }
+      case .unread: unread.append(s.name)
+      case .turnRunning: break
+      }
     }
     return findings.isEmpty ? nil : (s, findings)
+  }
+  if !unread.isEmpty {
+    warn(
+      "sb audit --fresh couldn't read the transcript of \(unread.joined(separator: ", ")), so it didn't compare their replies"
+    )
   }
   if a.json {
     let rows = found.map { s, findings -> JSON in
@@ -36,10 +45,21 @@ func audit(_ a: Args) {
   }
 }
 
-/// The last reply in the session's transcript, or nil when sbd can't read the transcript.
-private func transcriptReply(_ s: SessionSummary) -> String? {
-  guard let answer = try? client.call("reply", ["session": .string(s.id)], timeout: 60),
-    answer["source"]?.string == "transcript"
-  else { return nil }
-  return answer["reply"]?.string
+private enum TranscriptRead {
+  case reply(String)
+  /// sbd can't read the session's transcript.
+  case unread
+  /// A turn is running, so the transcript holds text that no Stop recorded yet.
+  case turnRunning
+}
+
+/// The last reply in the session's transcript.
+private func transcriptReply(_ s: SessionSummary) -> TranscriptRead {
+  guard let answer = try? client.call("reply", ["session": .string(s.id)], timeout: 60) else {
+    // sbd answers with an error when neither the transcript nor the Stop hook has a reply, and then they agree.
+    return s.lastReply == nil ? .reply("") : .unread
+  }
+  if answer["turnRunning"]?.bool == true { return .turnRunning }
+  guard answer["source"]?.string == "transcript", let reply = answer["reply"]?.string else { return .unread }
+  return .reply(reply)
 }
