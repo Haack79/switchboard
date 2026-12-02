@@ -1,0 +1,6 @@
+{
+  "task_id": "7c000000-0000-4000-8000-000000000002",
+  "run_id": null,
+  "task_url": "https://us.posthog.com/project/2/tasks/7c000000-0000-4000-8000-000000000002",
+  "run_error": "The sandbox could not start: no capacity"
+}

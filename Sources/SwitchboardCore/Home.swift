@@ -206,6 +206,8 @@ public struct Config: Codable, Equatable, Sendable {
   public var recheck = RecheckSettings()
   /// Where the Issues view reads issues from, the team, and the Start presets.
   public var issues = IssueSettings()
+  /// The PostHog self-driving inbox reports that the Self-driving view lists.
+  public var selfDriving = SelfDrivingSettings()
 
   public init() {}
 
@@ -220,7 +222,7 @@ public struct Config: Codable, Equatable, Sendable {
       slack, planUpdates,
       quickAsk, managerSkills, sessionNames
     case manager
-    case issues, `operator`
+    case issues, `operator`, selfDriving
     case recheck = "recheckSeconds"
     case testTrashOtherVolume
   }
@@ -344,6 +346,12 @@ public struct Config: Codable, Equatable, Sendable {
       issues = try c.decodeIfPresent(IssueSettings.self, forKey: .issues) ?? d.issues
     } catch {
       logLine("skipping issues: \(error)")
+    }
+    // A bad field resets the whole section to its defaults, as for `issues`.
+    do {
+      selfDriving = try c.decodeIfPresent(SelfDrivingSettings.self, forKey: .selfDriving) ?? d.selfDriving
+    } catch {
+      logLine("skipping selfDriving: \(error)")
     }
   }
 }

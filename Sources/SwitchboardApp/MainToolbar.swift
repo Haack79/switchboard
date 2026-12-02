@@ -58,9 +58,25 @@ private struct AccountItems: ToolbarContent {
   }
 }
 
-/// Inbox, Board, Issues, and Loops. No segment is selected while a session shows.
+/// Inbox, Board, Issues, Loops, and Self-driving while it shows. No segment is selected while a session shows.
 private struct ViewPicker: View {
   @EnvironmentObject var model: BoardModel
+
+  /// The picker's tooltip, which names each view that it offers with its shortcut.
+  static func help(_ views: [MainView]) -> String {
+    let names = views.map { view in
+      let name =
+        switch view {
+        case .inbox: "the Inbox"
+        case .board: "the Board"
+        case .issues, .loops, .selfDriving: view.title
+        }
+      return "\(name) (\(view.shortcut.glyphs))"
+    }
+    guard let last = names.last else { return "" }
+    let rest = names.dropLast()
+    return "Show " + (rest.isEmpty ? last : rest.joined(separator: ", ") + ", or " + last)
+  }
 
   var body: some View {
     // The Loops count changes with the time alone, while sbd's `ls` answer stays the same.
@@ -72,16 +88,14 @@ private struct ViewPicker: View {
           get: { model.selected == nil ? model.mainView : nil },
           set: { if let view = $0 { model.show(view) } })
       ) {
-        ForEach(MainView.allCases, id: \.self) { view in
+        ForEach(model.shownMainViews, id: \.self) { view in
           Text(ContentView.viewLabel(view.title, model.viewCount(view, now: now))).tag(MainView?.some(view))
         }
       }
       .pickerStyle(.segmented)
       .labelsHidden()
       .clickAnchor("view-picker")
-      .help(
-        "Show the Inbox (\(AppShortcut.showInbox.glyphs)), the Board (\(AppShortcut.showBoard.glyphs)), Issues (\(AppShortcut.showIssues.glyphs)), or Loops (\(AppShortcut.showLoops.glyphs))"
-      )
+      .help(Self.help(model.shownMainViews))
     }
   }
 }

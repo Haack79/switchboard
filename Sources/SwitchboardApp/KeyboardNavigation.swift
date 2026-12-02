@@ -44,7 +44,7 @@ enum TextInput {
 
 /// The list that ⌘L focuses.
 enum ListFocus: Equatable {
-  case sidebar, inbox, board, issues, loops
+  case sidebar, inbox, board, issues, loops, selfDriving
 }
 
 enum ListStep {
