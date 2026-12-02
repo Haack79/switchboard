@@ -6,7 +6,6 @@ import Testing
 /// group's name, the description only when the user wrote it, each link's title and URL, the number of notes and
 /// artifacts, and `Read them with: sb group show <id>`. Note bodies and Claude-written text never go in.
 @Suite(.blocking(timeLimit: .seconds(120))) struct GroupContextPromptTests {
-  let shared = GroupTests()
   let conversations = ManagerConversationsTests()
 
   static let rfc = "https://example.com/rfcs/flag-evaluations"

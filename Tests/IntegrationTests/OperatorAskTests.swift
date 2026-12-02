@@ -11,7 +11,6 @@ import Testing
 @Suite(.blocking(timeLimit: .seconds(120))) struct OperatorAskTests {
   let reportHelpers = OperatorReportTests()
   let operatorHelpers = OperatorTests()
-  let conversationHelpers = ManagerConversationsTests()
   let handoff = OperatorHandoffTests()
 
   static let question = OperatorReportTests.question

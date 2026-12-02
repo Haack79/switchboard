@@ -8,7 +8,6 @@ import Testing
 /// The wait records the conversation in `handedFrom`, and only the operator
 /// wakes. Clearing and resolving through the conversation follow the wait.
 @Suite(.blocking(timeLimit: .seconds(120))) struct OperatorHandoffTests {
-  let conversationHelpers = ManagerConversationsTests()
   let operatorHelpers = OperatorTests()
   let digest = DigestTests()
 

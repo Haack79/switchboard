@@ -10,7 +10,6 @@ import Testing
 @Suite(.blocking(timeLimit: .seconds(120))) struct SessionModelLaunchTests {
   let models = ManagerModelTests()
   let conversations = ManagerConversationsTests()
-  let chats = ChatTests()
 
   /// A new group and its chat, once the chat's claude runs.
   func liveChat(_ sbd: Instance) throws -> (group: GroupSummary, chat: SessionSummary) {

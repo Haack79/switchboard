@@ -6,8 +6,6 @@ import Testing
 /// turn's latest API call from the transcript and records it as a `context` event. The stub's `context <n>` prompt
 /// writes an assistant line whose usage gives n tokens.
 @Suite(.blocking(timeLimit: .seconds(120))) struct ConversationContextTests {
-  let conv = ManagerConversationsTests()
-
   /// A conversation whose turn for `context <tokens>` has ended and whose summary shows that size.
   @discardableResult
   func contextConversation(_ sbd: Instance, _ tokens: Int) throws -> SessionSummary {

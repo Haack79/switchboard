@@ -11,7 +11,6 @@ import Testing
   let ends = ConversationEndTests()
   let descriptions = GroupDescriptionTests()
   let lists = ConversationListTests()
-  let groups = GroupTests()
 
   /// Starts a conversation in the group with `sb chat <group> --new`, and requires that it is a session that did not
   /// exist before.

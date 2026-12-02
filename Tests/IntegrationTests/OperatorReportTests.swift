@@ -11,7 +11,6 @@ import Testing
 /// the routing.
 @Suite(.blocking(timeLimit: .seconds(120))) struct OperatorReportTests {
   let operatorHelpers = OperatorTests()
-  let conversationHelpers = ManagerConversationsTests()
 
   static let question = "PR #12 is green. Merge it?"
   /// The reason of the session that owns the report.

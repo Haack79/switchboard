@@ -8,7 +8,6 @@ import Testing
 /// window with nothing marked. The loops run on Manager conversations, because `chat-log` reads only chat kinds.
 @Suite(.blocking(timeLimit: .seconds(120))) struct RunReplyTests {
   let fire = ScheduleFireTests()
-  let chats = ChatReadTests()
 
   // MARK: Helpers
 
