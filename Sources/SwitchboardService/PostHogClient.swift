@@ -131,7 +131,9 @@ enum PostHogKey {
       }
       var written: Error?
       do {
-        try Keychain.setGenericPassword(service: service, account: account, password: key, security: security)
+        try Keychain.setGenericPassword(
+          service: service, account: account, value: key, valueCharacters: SelfDriving.keyCharacters, security: security
+        )
       } catch {
         written = error
       }

@@ -431,9 +431,11 @@ let usage = """
                                   continue, in the order to go through them, each
                                   with a title, a summary, and options
     next                          the first of them
-    audit                         the sessions whose state, Inbox item, last
+    audit [--fresh]               the sessions whose state, Inbox item, last
                                   reply, and Board line disagree, one line per
-                                  finding
+                                  finding. --fresh first reads every PR from
+                                  GitHub and compares each transcript's last
+                                  reply with the one sbd recorded
     choose <session> <option> [--text T]
                                   click an option, by number or label: run its action,
                                   such as send its message or merge. A reply option
@@ -615,6 +617,13 @@ let usage = """
                                   (user UUIDs) whose reports it lists, and the tags of the flags
                                   filter. The key lives in the login Keychain
                                   as switchboard-posthog
+
+  ArgoCD, sbd's login to PostHog's ArgoCD for deploy tracking:
+    argocd [status] [--json]      whether sbd is logged in, and as whom. It
+                                  exits 1 when it isn't
+    argocd login [--json]         log in through the browser. The login lives in
+                                  the login Keychain as switchboard-argocd and
+                                  lasts 30 days
 
   Follow-ups, sessions that haven't started:
     followup add <text> [--title T] [--repo owner/name] [--branch B] [--on WHEN]
@@ -1450,6 +1459,8 @@ case "issues":
   issues(a)
 case "self-driving":
   selfDriving(a)
+case "argocd":
+  argoCD(a)
 case "ref":
   refCommand(a)
 case "sources":

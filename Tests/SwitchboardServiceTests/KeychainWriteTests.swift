@@ -164,7 +164,9 @@ private func block(account line: String) -> String {
   @Test func theWriteRunsSecurityDashIWithTheCommandOnStdin() throws {
     let stub = try KeychainStub()
 
-    try Keychain.setGenericPassword(service: service, account: "haacked", password: pasted, security: stub.path)
+    try Keychain.setGenericPassword(
+      service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
+      security: stub.path)
 
     #expect(stub.calls == ["-i"])
     #expect(stub.stdin == ["add-generic-password -U -s switchboard-posthog -a haacked -w \(pasted)"])
@@ -177,7 +179,9 @@ private func block(account line: String) -> String {
 
     let error = try #require(
       thrown {
-        try Keychain.setGenericPassword(service: service, account: "haacked", password: pasted, security: stub.path)
+        try Keychain.setGenericPassword(
+          service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
+          security: stub.path)
       })
 
     #expect(texts(error).contains { $0.contains("1") })
@@ -191,7 +195,9 @@ private func block(account line: String) -> String {
     try stub.write(.stdoutEchoNoStore)
 
     let error = thrown {
-      try Keychain.setGenericPassword(service: service, account: "haacked", password: pasted, security: stub.path)
+      try Keychain.setGenericPassword(
+        service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
+        security: stub.path)
     }
 
     for text in error.map(texts) ?? [] {
@@ -205,7 +211,9 @@ private func block(account line: String) -> String {
     let start = Date()
 
     #expect(throws: (any Error).self) {
-      try Keychain.setGenericPassword(service: service, account: "haacked", password: pasted, security: stub.path)
+      try Keychain.setGenericPassword(
+        service: service, account: "haacked", value: pasted, valueCharacters: SelfDriving.keyCharacters,
+        security: stub.path)
     }
 
     #expect(Date().timeIntervalSince(start) < 20)

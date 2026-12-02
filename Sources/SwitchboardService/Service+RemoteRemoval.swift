@@ -292,9 +292,7 @@ extension Service {
     let listed = try site.machine.run(site.git(), ["-C", dir, "config", "--get-regexp", GitHubPoller.branchKeyConfig])
     guard listed.status == 0 || listed.status == 1 else { return nil }
     let key = GitHub.branchKey(branch: branch, config: GitHub.gitConfig(listed.stdout)) { remote in
-      site.machine.text("\(common)/refs/remotes/\(remote)/HEAD").flatMap {
-        GitHub.branch(head: $0, under: "refs/remotes/\(remote)/")
-      }
+      GitHub.defaultBranch(of: remote, common: common, read: site.machine.text)
     }
     guard case .branch(let repo, let head, _) = key, repo.lowercased() == pr.repo.lowercased(), head == pr.head
     else { return nil }

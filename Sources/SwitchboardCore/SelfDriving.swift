@@ -263,18 +263,17 @@ public enum SelfDriving {
   /// Whether the text could be a personal API key: 8 to 200 ASCII letters, digits, underscores, and hyphens. sbd
   /// refuses anything else before it sends or saves it, which also keeps `security -i`'s command line unambiguous.
   public static func isKeyShaped(_ key: String) -> Bool {
-    (8...200).contains(key.utf8.count) && key.utf8.allSatisfy(isWordByte)
+    (8...200).contains(key.utf8.count) && key.utf8.allSatisfy(keyCharacters.contains)
   }
 
   /// Whether sbd can pass the Keychain account to `security -i` as one word: 1 to 64 letters, digits, dots,
   /// underscores, and hyphens.
   public static func isSafeAccount(_ account: String) -> Bool {
-    (1...64).contains(account.utf8.count) && account.utf8.allSatisfy { isWordByte($0) || $0 == 0x2E }
+    (1...64).contains(account.utf8.count) && account.utf8.allSatisfy { keyCharacters.contains($0) || $0 == 0x2E }
   }
 
-  private static func isWordByte(_ b: UInt8) -> Bool {
-    (0x30...0x39).contains(b) || (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b) || b == 0x5F || b == 0x2D
-  }
+  /// The bytes of a PostHog personal API key: letters, digits, underscores, and hyphens.
+  public static let keyCharacters = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".utf8)
 
   public static func inboxURL(appURL: String, projectId: Int) -> String { "\(appURL)/project/\(projectId)/inbox" }
 

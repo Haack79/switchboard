@@ -110,6 +110,8 @@ extension MergeBlockerTests {
       case baseWithReviewRequested, reviewRequestedFromACodeOwnerTeam
       case baseWithNoChecks, reviewRequestedWithMergeabilityUnknown, mergeabilityUnreadWithNoChecks
       case staleChangeRequestWithRunningChecks
+      case trunkSubmittedWithFailedRequiredCheck, trunkSubmittedWithFailedOptionalCheck, cancelledChecks
+      case baseWithApprovalOnAnOlderCommit
 
       func apply(_ pr: inout PullRequest) {
         switch self {
@@ -167,6 +169,31 @@ extension MergeBlockerTests {
         case .staleChangeRequestWithRunningChecks:
           MergeBlockerTests.addStaleChangeRequest(&pr)
           pr.checks = "PENDING"
+        // PostHog/posthog #145854: Trunk held it as submitted. "Frontend typechecking" and the required
+        // "Frontend Tests Pass" failed.
+        case .trunkSubmittedWithFailedRequiredCheck:
+          pr.queue = .submitted
+          pr.checks = "FAILURE"
+          pr.failedChecks = Box(
+            FailedChecks(
+              failed: [
+                FailedCheck(name: "Frontend typechecking", conclusion: "FAILURE", required: false),
+                FailedCheck(name: "Frontend Tests Pass", conclusion: "FAILURE", required: true),
+              ], onlyCancelled: false))
+        case .trunkSubmittedWithFailedOptionalCheck:
+          pr.queue = .submitted
+          pr.checks = "FAILURE"
+          pr.failedChecks = Box(
+            FailedChecks(
+              failed: [FailedCheck(name: "Frontend typechecking", conclusion: "FAILURE", required: false)],
+              onlyCancelled: false))
+        // PostHog/posthog #146117: every check that did not pass was cancelled.
+        case .cancelledChecks:
+          pr.checks = "FAILURE"
+          pr.failedChecks = Box(FailedChecks(failed: [], onlyCancelled: true))
+        case .baseWithApprovalOnAnOlderCommit:
+          pr.base = "release"
+          pr.verdicts = [sampleVerdict("alice", "APPROVED", on: "older")]
         }
       }
 
@@ -197,8 +224,14 @@ extension MergeBlockerTests {
         case .baseWithFailedChecks, .failedChecksWithMergeabilityUnknown:
           Verdict(state: .needsYou, reason: "fix the checks on #42; approved by alice")
         case .holdingDependencyWithFailedChecks: Verdict(state: .waiting, reason: "waits on #7; #42 approved")
-        case .trunkSubmittedWithFailedChecks:
+        case .trunkSubmittedWithFailedChecks, .trunkSubmittedWithFailedOptionalCheck:
           Verdict(state: .needsYou, reason: "read its last reply and decide what's next")
+        case .trunkSubmittedWithFailedRequiredCheck:
+          Verdict(state: .needsYou, reason: "fix Frontend typechecking and Frontend Tests Pass on #42; approved by…")
+        case .cancelledChecks:
+          Verdict(state: .needsYou, reason: "rerun the cancelled checks on #42; approved by alice")
+        case .baseWithApprovalOnAnOlderCommit:
+          Verdict(state: .needsYou, reason: "#42 targets release, not main; approved by alice on an older commit")
         case .reviewRequestedFromACodeOwnerTeam:
           Verdict(
             state: .waiting,
@@ -216,11 +249,12 @@ extension MergeBlockerTests {
           .unrecognizedChecks, .baseWithRunningChecks, .reviewRequestedWithRunningChecks, .mergeabilityUnknownWithBase,
           .baseWithReviewRequested, .reviewRequestedFromACodeOwnerTeam, .baseWithNoChecks,
           .reviewRequestedWithMergeabilityUnknown, .mergeabilityUnreadWithNoChecks,
-          .staleChangeRequestWithRunningChecks:
+          .staleChangeRequestWithRunningChecks, .baseWithApprovalOnAnOlderCommit:
           true
         case .queueUnknownWithFailedChecks, .mergeabilityUnknownWithNoChecks, .baseWithFailedChecks,
           .holdingDependencyWithFailedChecks, .trunkSubmittedWithFailedChecks, .runningChecksWithMergeabilityUnknown,
-          .failedChecksWithMergeabilityUnknown:
+          .failedChecksWithMergeabilityUnknown, .trunkSubmittedWithFailedRequiredCheck,
+          .trunkSubmittedWithFailedOptionalCheck, .cancelledChecks:
           false
         }
       }

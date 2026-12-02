@@ -6,7 +6,7 @@ enum Keychain {
   enum Read {
     /// What `security` printed to stdout, untrimmed.
     case found(String)
-    /// The Keychain has no item for the service.
+    /// The Keychain has no item for the service and account.
     case notFound
     /// `security` exited with another status. The message names the status and holds stderr, never stdout.
     /// `stdout` holds what `security` printed there anyway, so that a caller can redact a copy of it from other text.
@@ -18,12 +18,15 @@ enum Keychain {
   /// The exit status of `security find-generic-password` when no item matches.
   private static let itemNotFound: Int32 = 44
 
-  /// Runs `<security> find-generic-password -s <service> -w`, which prints the item's password. `timedOut` is true
-  /// when the run outlasted its 10 s limit, which can cut stdout short whatever the status.
-  static func genericPassword(service: String, security: String = "/usr/bin/security") -> (read: Read, timedOut: Bool) {
+  /// Runs `<security> find-generic-password -s <service> [-a <account>] -w`, which prints the item's password.
+  /// `timedOut` is true when the run outlasted its 10 s limit, which can cut stdout short whatever the status.
+  static func genericPassword(service: String, account: String? = nil, security: String = "/usr/bin/security") -> (
+    read: Read, timedOut: Bool
+  ) {
     let r: CommandResult
     do {
-      r = try runCommand(security, ["find-generic-password", "-s", service, "-w"], timeout: 10)
+      let accountArgs = account.map { ["-a", $0] } ?? []
+      r = try runCommand(security, ["find-generic-password", "-s", service] + accountArgs + ["-w"], timeout: 10)
     } catch {
       return (.cannotRun(error), false)
     }
@@ -32,7 +35,7 @@ enum Keychain {
     return (.failed(failure, stdout: r.stdout), r.timedOut)
   }
 
-  /// Why a write or a lookup failed. Its message holds the status and stderr, never stdout.
+  /// Why a lookup failed. Its message holds the status and stderr, never stdout.
   struct Failure: Error, CustomStringConvertible {
     let description: String
   }
@@ -61,25 +64,54 @@ enum Keychain {
     return nil
   }
 
-  /// Adds or updates (`-U`) the service's item for the account. The password goes to `<security> -i` on stdin, so
-  /// no argv that `ps` shows holds it. The caller must pass words that need no quoting. `security -i` can exit 0
-  /// after its command failed, so the caller reads the item back.
-  static func setGenericPassword(service: String, account: String, password: String, security: String) throws {
-    let command = "add-generic-password -U -s \(service) -a \(account) -w \(password)\n"
-    let r = try run(security, ["-i"], input: Data(command.utf8))
-    guard r.status == 0 else {
-      // `security -i` can echo the command line, which holds the password, on stderr.
-      let stderr = r.stderr.replacingOccurrences(of: password, with: "[key]")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      throw Failure(description: "security exited with status \(r.status): \(stderr)")
-    }
-  }
-
   /// Runs `security` with a 10 s limit. It throws when `security` outlasts the limit.
-  private static func run(_ security: String, _ args: [String], input: Data? = nil) throws -> CommandResult {
-    let r = try runCommand(security, args, input: input, timeout: 10)
+  private static func run(_ security: String, _ args: [String]) throws -> CommandResult {
+    let r = try runCommand(security, args, timeout: 10)
     if r.timedOut { throw Failure(description: "\(security) did not answer within 10 s") }
     return r
+  }
+
+  /// The longest line, newline included, that `security -i` runs as one command with its own exit status. It reads
+  /// 4096 bytes at most and runs the rest as another command, which prints that text to stderr. A line of exactly 4096
+  /// bytes leaves the newline as an empty command, which resets the exit status to 0.
+  static let maxLineBytes = 4095
+
+  static let base64 = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=".utf8)
+
+  /// The `security -i` line that adds or replaces the item. It throws when the line would pass the limit or holds a
+  /// character that `security` could read as anything but part of a word: the value takes only `valueCharacters`,
+  /// and the service and the account take letters, digits, and `._:-`. The error never holds the value.
+  static func addCommandLine(
+    service: String, account: String, value: String, valueCharacters: Set<UInt8> = base64
+  ) throws -> String {
+    let name = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-".utf8)
+    guard !service.isEmpty, service.utf8.allSatisfy(name.contains) else {
+      throw APIError("the Keychain service has a character that security -i can't take")
+    }
+    guard !account.isEmpty, account.utf8.allSatisfy(name.contains) else {
+      throw APIError("the Keychain account has a character that security -i can't take")
+    }
+    guard !value.isEmpty, value.utf8.allSatisfy(valueCharacters.contains) else {
+      throw APIError("the Keychain value has a character that security -i can't take")
+    }
+    let line = "add-generic-password -U -s \(service) -a \(account) -w \(value)\n"
+    guard line.utf8.count <= maxLineBytes else {
+      throw APIError("the Keychain line is \(line.utf8.count) bytes, more than security -i reads")
+    }
+    return line
+  }
+
+  /// Adds or replaces the item. The value goes to `security -i` on stdin, so no process list shows it. The item
+  /// trusts `security`, which reads it back, so a rebuilt sbd reads it without a Keychain prompt. A failure
+  /// names the exit status only, because `security` can print the value.
+  static func setGenericPassword(
+    service: String, account: String, value: String, valueCharacters: Set<UInt8> = base64, security: String
+  ) throws {
+    let line = try addCommandLine(service: service, account: account, value: value, valueCharacters: valueCharacters)
+    let r = try runCommand(security, ["-i"], input: Data(line.utf8), timeout: 10)
+    guard r.status == 0, !r.timedOut else {
+      throw APIError(r.timedOut ? "security didn't finish in 10 s" : "security exited with status \(r.status)")
+    }
   }
 
   /// Why `security find-generic-password` failed, or nil when it succeeded or found no item.

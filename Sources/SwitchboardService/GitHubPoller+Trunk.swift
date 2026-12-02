@@ -7,7 +7,23 @@ extension GitHubPoller {
   /// trunk's when trunk read it.
   func shown(_ id: String, last: PullRequest?) -> PullRequest? {
     guard let read = prs[id] else { return nil }
-    return GitHub.shown(read.pr, keptComments(read.comments), trunk: trunk.result(id), last: last)
+    return GitHub.shown(read.pr, keptComments(read.comments), trunk: trunk.result(id), last: last, viewer: viewer)
+  }
+
+  /// Reads the viewer when the poller has none and a PR shows a removal from Trunk's queue. Only such a removal
+  /// needs the viewer's name. A failed read runs again at the next poll. Returns the failure.
+  func readViewer(stats: inout Stats) -> String? {
+    guard viewer == nil, prs.keys.contains(where: { shown($0, last: nil)?.queue == .removed }) else { return nil }
+    do {
+      let response = try client.request(GitHub.viewerQuery, .object([:]), stats: &stats)
+      guard let read = GitHub.parseViewer(response) else {
+        return "GitHub failed to read the viewer: \(GitHub.message(response))"
+      }
+      viewer = read
+      return nil
+    } catch {
+      return "viewer: \(error)"
+    }
   }
 
   /// The PRs that Trunk holds as the last reads show them. They poll GitHub

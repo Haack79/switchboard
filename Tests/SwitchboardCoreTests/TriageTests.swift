@@ -7,13 +7,15 @@ func stop(_ id: Int64, _ t: Int64, _ reply: String) -> Event {
   Event(id: id, session: "s1", t: t, kind: "Stop", data: ["last_assistant_message": .string(reply)])
 }
 
-func triageEvent(_ stop: Int64, title: String = "Pick a database", options: [JSON] = []) -> Event {
-  Event(
-    id: stop + 1, session: "s1", t: 100, kind: "triage",
-    data: [
-      "stop": .number(Double(stop)), "title": .string(title), "kind": "decision", "summary": "It asks which one.",
-      "options": .array(options),
-    ])
+func triageEvent(
+  _ stop: Int64, title: String = "Pick a database", options: [JSON] = [], seen: TriageSeen? = nil
+) -> Event {
+  var data: [String: JSON] = [
+    "stop": .number(Double(stop)), "title": .string(title), "kind": "decision", "summary": "It asks which one.",
+    "options": .array(options),
+  ]
+  if let seen { data["seen"] = try? JSON(encoding: seen) }
+  return Event(id: stop + 1, session: "s1", t: 100, kind: "triage", data: .object(data))
 }
 
 let postgres: JSON = ["label": "Postgres", "detail": "Already in use", "message": "Use Postgres.", "recommended": true]

@@ -2,6 +2,8 @@ import Foundation
 import SwitchboardCore
 import Testing
 
+@testable import SwitchboardService
+
 extension Instance {
   static let mcpStub = root.appendingPathComponent("Tests/IntegrationTests/Fixtures/mcp-stub").path
 
@@ -237,7 +239,8 @@ extension Instance {
     try sbd.tmux("kill-server")
     // Another program takes the port while sbd is down, as one can while the Mac restarts.
     let port = try #require(URLComponents(string: first.url)?.port)
-    let holder = try sbd.waitFor("the server to free its port", fetch: { listenOnLoopback(port) }, until: { _ in true })
+    let holder = try sbd.waitFor(
+      "the server to free its port", fetch: { try? LocalPort.listen(port) }, until: { _ in true })
     defer { close(holder) }
     try sbd.startSbd()
     let second = try sbd.waitForRunning("grafana")
@@ -355,28 +358,4 @@ extension Instance {
     #expect(try sbd.mcpServers().map(\.name) == ["changed", "kept"])
     try sbd.waitFor("the removed server to exit") { kill(pid_t(removed.pid!), 0) != 0 }
   }
-}
-
-/// A socket that listens on 127.0.0.1 at the port, or nil when another socket
-/// holds the port.
-private func listenOnLoopback(_ port: Int) -> Int32? {
-  let fd = socket(AF_INET, SOCK_STREAM, 0)
-  guard fd >= 0 else { return nil }
-  var on: Int32 = 1
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
-  var addr = sockaddr_in()
-  addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-  addr.sin_family = sa_family_t(AF_INET)
-  addr.sin_port = in_port_t(UInt16(exactly: port) ?? 0).bigEndian
-  addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-  let bound = withUnsafePointer(to: &addr) {
-    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-      bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-    }
-  }
-  guard bound, listen(fd, 1) == 0 else {
-    close(fd)
-    return nil
-  }
-  return fd
 }

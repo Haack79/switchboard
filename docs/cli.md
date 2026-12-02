@@ -77,6 +77,7 @@ sb repo add <path>           # adds the repository that holds the folder; a work
 sb triage                    # what needs you, in the order to go through it
 sb next                      # the first item
 sb audit                     # the sessions whose state, Inbox item, last reply, and Board line disagree
+sb audit --fresh             # the same after reading every PR, with each transcript's last reply compared
 sb choose <session> 1        # click an option, by number or label
 sb choose <session> 3 --text "Use v2"   # a reply option sends the text
 sb decide <session>          # the item's decisions, with your answers so far
@@ -91,6 +92,8 @@ sb summary set < card.json   # inside a session: write its Inbox card for this t
 sb summary help              # the card's format
 sb draft post <session> 1    # outside the sessions: post draft 1 to GitHub as you (--text to edit, --text - for stdin)
 sb draft check <session> 1   # read the comment that draft 1 replies to again, or look for a post that sbd lost track of
+sb argocd login              # logs sbd in to PostHog's ArgoCD in the browser; the login lasts 30 days
+sb argocd                    # whether sbd is logged in to ArgoCD, and as whom; exits 0 only when it is
 ```
 
 ## Naming a session
