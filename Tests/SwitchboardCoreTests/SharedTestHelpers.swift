@@ -130,3 +130,27 @@ func textBlock(_ text: String) -> JSON { ["type": "text", "text": .string(text)]
 
 /// The query without whitespace, so a check doesn't depend on its layout.
 func compact(_ query: String) -> String { query.filter { !$0.isWhitespace } }
+
+/// For each cut of `events`, saves a snapshot of the events before the cut, appends the rest, and refreshes the
+/// snapshot again. The body gets the cut, the second refresh, and a full replay of the stored events.
+func forEachSnapshotCut(
+  of session: Session, _ events: [Event],
+  _ body: (_ cut: Int, _ second: (snapshot: SessionSnapshot, outcome: SnapshotOutcome), _ full: SessionReplay) throws
+    -> Void
+) throws {
+  let dir = try tempFolder()
+  defer { try? FileManager.default.removeItem(atPath: dir) }
+  let store = try Store(path: "\(dir)/sb.db")
+  for cut in 1..<events.count {
+    try store.delete(session: SessionRemoval(id: session.id, name: session.name))
+    try store.save(session)
+    for e in events[..<cut] { try store.append(e) }
+    try Snapshots.refresh(store, session, build: "b1")
+    for e in events[cut...] { try store.append(e) }
+
+    let second = try Snapshots.refresh(store, session, build: "b1")
+
+    let full = SessionReplay.replaying(try store.events(session: session.id), session: session)
+    try body(cut, second, full)
+  }
+}

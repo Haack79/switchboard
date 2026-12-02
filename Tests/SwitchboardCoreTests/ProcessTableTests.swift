@@ -55,22 +55,16 @@ import Testing
 
   // MARK: command(of:)
 
-  @Test func commandKeepsTheWholeFourthColumn() {
+  @Test(arguments: [
+    Named("commandKeepsTheWholeFourthColumn", (7, "/usr/bin/login -pfl haacked")),
+    Named("commandKeepsAQuotedArgumentWithASpace", (60, "/bin/sh -c 'sleep 30'")),
+    Named("commandKeepsTwoSpacesInsideTheCommand", (42, "claude --resume  x")),
+  ])
+  func commandKeepsTheColumnAsWritten(_ process: Named<(Int, String)>) {
+    let (pid, command) = process.value
     let table = ProcessTable.parse(Self.psOutput)
 
-    #expect(table.command(of: 7) == "/usr/bin/login -pfl haacked")
-  }
-
-  @Test func commandKeepsAQuotedArgumentWithASpace() {
-    let table = ProcessTable.parse(Self.psOutput)
-
-    #expect(table.command(of: 60) == "/bin/sh -c 'sleep 30'")
-  }
-
-  @Test func commandKeepsTwoSpacesInsideTheCommand() {
-    let table = ProcessTable.parse(Self.psOutput)
-
-    #expect(table.command(of: 42) == "claude --resume  x")
+    #expect(table.command(of: pid) == command)
   }
 
   @Test func commandThatIsANumberIsKeptAsText() {

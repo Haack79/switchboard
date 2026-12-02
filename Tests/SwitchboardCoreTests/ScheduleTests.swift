@@ -543,24 +543,17 @@ extension ScheduleTests {
   /// `fireDueSchedules` skips a session exactly when `hold` returns a reason,
   /// and the Loops status shows the same reason as `held`.
   @Suite struct ScheduleHoldTests {
-    @Test func aSessionWithNoHoldIsFree() {
-      #expect(Schedule.hold(done: false, paused: false, removing: false) == nil)
-    }
-
-    @Test func aSessionMarkedDoneHolds() {
-      #expect(Schedule.hold(done: true, paused: false, removing: false) == "the session is marked done")
-    }
-
-    @Test func aPausedSessionHolds() {
-      #expect(Schedule.hold(done: false, paused: true, removing: false) == "the session is paused")
-    }
-
-    @Test func aSessionBeingRemovedHolds() {
-      #expect(Schedule.hold(done: false, paused: false, removing: true) == "the session is being removed")
-    }
-
-    @Test func aSessionMarkedDoneAndPausedGivesTheDoneReason() {
-      #expect(Schedule.hold(done: true, paused: true, removing: false) == "the session is marked done")
+    @Test(
+      arguments: [
+        Named("aSessionWithNoHoldIsFree", (false, false, false, nil)),
+        Named("aSessionMarkedDoneHolds", (true, false, false, "the session is marked done")),
+        Named("aPausedSessionHolds", (false, true, false, "the session is paused")),
+        Named("aSessionBeingRemovedHolds", (false, false, true, "the session is being removed")),
+        Named("aSessionMarkedDoneAndPausedGivesTheDoneReason", (true, true, false, "the session is marked done")),
+      ] as [Named<(Bool, Bool, Bool, String?)>])
+    func holdNamesTheReason(_ session: Named<(Bool, Bool, Bool, String?)>) {
+      let (done, paused, removing, reason) = session.value
+      #expect(Schedule.hold(done: done, paused: paused, removing: removing) == reason)
     }
 
     /// Every combination of the three facts, so the reason order is pinned

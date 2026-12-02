@@ -50,8 +50,14 @@ import Testing
     #expect(section.contains("`here: true`"), "\(section)")
   }
 
-  @Test func theOperatorPromptSaysThatTheCostRulesApply() {
-    #expect(Manager.operatorPrompt.contains("cost rules"), "\(Manager.operatorPrompt)")
+  @Test(arguments: [
+    Named("theOperatorPromptSaysThatTheCostRulesApply", "cost rules"),
+    Named("theOperatorPromptSaysToCheckTheOperatorBeforeItReArmsALoop", "`sb get \(Manager.operatorName)`"),
+    Named("theOperatorPromptSaysToKeepALoopAsASchedule", "`sb schedule \(Manager.operatorName) "),
+    Named("theOperatorPromptSaysThatTheAskFirstRulesApply", "ask-first rules in CLAUDE.md"),
+  ])
+  func theOperatorPromptSays(_ phrase: Named<String>) {
+    #expect(Manager.operatorPrompt.contains(phrase.value), "\(Manager.operatorPrompt)")
   }
 
   @Test func theChatGuideNamesTheScheduleTools() {
@@ -73,14 +79,6 @@ import Testing
   @Test(arguments: ["Operator check", "operator", "Ask the Operator"])
   func aPromptThatOnlyMentionsTheOperatorStillNamesTheConversation(_ prompt: String) {
     #expect(Manager.name(fromPrompt: prompt) != Manager.untitled)
-  }
-
-  @Test func theOperatorPromptSaysToCheckTheOperatorBeforeItReArmsALoop() {
-    #expect(Manager.operatorPrompt.contains("`sb get \(Manager.operatorName)`"), "\(Manager.operatorPrompt)")
-  }
-
-  @Test func theOperatorPromptSaysToKeepALoopAsASchedule() {
-    #expect(Manager.operatorPrompt.contains("`sb schedule \(Manager.operatorName) "), "\(Manager.operatorPrompt)")
   }
 
   @Test func theOperatorPromptSaysToReportWithTheReportToolAndNeedsYou() {
@@ -118,16 +116,17 @@ import Testing
     #expect(line.contains("decide from your own reading of the reply"), "\(line)")
   }
 
-  @Test func theOperatorPromptSaysThatTheAskFirstRulesApply() {
-    #expect(Manager.operatorPrompt.contains("ask-first rules in CLAUDE.md"), "\(Manager.operatorPrompt)")
-  }
-
   // MARK: Asking for an MCP server
 
-  @Test func theGuidesMCPSectionNamesTheRequestTool() throws {
+  @Test(arguments: [
+    Named("theGuidesMCPSectionNamesTheRequestTool", "`request_mcp_server`"),
+    Named("theGuideStillListsTheServersWithSbManagerMCP", "sb manager mcp $SB_SESSION_ID"),
+    Named("theGuideSaysNotToRunAddItself", "Do not run `sb manager mcp"),
+  ])
+  func theGuidesMCPSectionSays(_ phrase: Named<String>) throws {
     let section = try Self.guideSection("## MCP servers")
 
-    #expect(section.contains("`request_mcp_server`"), "\(section)")
+    #expect(section.contains(phrase.value), "\(section)")
   }
 
   @Test func theParagraphThatNamesTheRequestToolSaysToEndTheTurn() throws {
@@ -142,12 +141,6 @@ import Testing
   @Test func theGuideNoLongerAsksTheUserToRunAdd() {
     #expect(!Manager.guide.contains("sb manager mcp <id> add"), "\(Manager.guide)")
     #expect(!Manager.guide.contains("ask the user to run"), "\(Manager.guide)")
-  }
-
-  @Test func theGuideStillListsTheServersWithSbManagerMCP() throws {
-    let section = try Self.guideSection("## MCP servers")
-
-    #expect(section.contains("sb manager mcp $SB_SESSION_ID"), "\(section)")
   }
 
   /// config.json's `manager.mcp` can give a new conversation more servers, so the guide doesn't promise switchboard only.
@@ -169,12 +162,6 @@ import Testing
     let section = try Self.guideSection("## MCP servers")
 
     for word in ["`sb`", "`curl`", "another session"] { #expect(section.contains(word), "\(word) in \(section)") }
-  }
-
-  @Test func theGuideSaysNotToRunAddItself() throws {
-    let section = try Self.guideSection("## MCP servers")
-
-    #expect(section.contains("Do not run `sb manager mcp"), "\(section)")
   }
 
   @Test func theOperatorPromptSaysToReportANeededMCPServerWithNeedsYou() throws {
