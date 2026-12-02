@@ -35,17 +35,30 @@ struct SlackProbe {
   var now: Int64
 }
 
+/// The account that a Slack call runs on, sbd's own, and the call's environment.
+struct SlackCaller: Sendable {
+  var env: [String: String]
+  var account: ClaudeAccount
+}
+
+/// sbd's own account has no usage left for a Slack call.
+struct NoSlackBudget: Error {
+  var account: ClaudeAccount
+}
+
 /// sbd reads the Slack threads among the sessions' links through headless `claude -p` calls on the claude.ai Slack
 /// connector of sbd's own account, and keeps one `slack_threads` row per thread.
 extension Service {
   static let slackQueue = DispatchQueue(label: "sbd.slack")
+  /// The judges run one at a time on their own queue, so a scheduled poll on `slackQueue` doesn't delay them.
+  static let slackJudgeQueue = DispatchQueue(label: "sbd.slack-judge")
 
-  /// The threads that the open `reply` waits and the `reply` pause conditions of `waitHolders` name. sbd reads them
-  /// whether or not a link lists them, and keeps their rows.
-  func replyWaitThreads() -> [SlackThreadRef] {
-    waitHolders().flatMap(\.resolvableWaits).compactMap { wait in
-      wait.kind == .reply ? wait.replyThread.flatMap(SlackThreadRef.init(target:)) : nil
-    }
+  /// The threads that the open `reply` waits and the `reply` pause conditions of `waitHolders` name. sbd keeps
+  /// their rows whether or not a link lists them. With `answered` false, it leaves out the condition of a pause that
+  /// already has its answer, which sbd keeps but doesn't read until Keep Waiting drops the answer.
+  func replyWaitThreads(answered: Bool = true) -> [SlackThreadRef] {
+    waitHolders().flatMap { s in answered || s.pause?.answer == nil ? s.resolvableWaits : s.waits ?? [] }
+      .compactMap { wait in wait.kind == .reply ? wait.replyThread.flatMap(SlackThreadRef.init(target:)) : nil }
   }
 
   /// Whether sbd reads Slack threads: `slack.pollSeconds` is above 0.
@@ -107,7 +120,7 @@ extension Service {
   /// The keys of the threads that sbd still reads for any session. None while the poll is off.
   func watchedSlackKeys(now: Int64) -> Set<String> {
     guard slackPollOn else { return [] }
-    return Set(SlackWatch.threads(listedLinks(), now: now, replyWaits: replyWaitThreads()).map(\.key))
+    return Set(SlackWatch.threads(listedLinks(), now: now, replyWaits: replyWaitThreads(answered: false)).map(\.key))
   }
 
   /// The link with its Slack thread's status, when it is a Slack link with a row or a watch. `watched` is the
@@ -141,11 +154,14 @@ extension Service {
       for key in stale { slackThreads[key] = nil }
       saveSlackThreads([:], deleting: stale)
     }
-    let refs = SlackWatch.threads(links, now: now, replyWaits: replyWaits)
+    let refs = SlackWatch.threads(links, now: now, replyWaits: replyWaitThreads(answered: false))
     guard !refs.isEmpty else { return }
-    let (env, account) = slackAccount()
-    guard quota.hasBudget(account: account.folder) else {
-      let skip = "skipping the Slack poll: \(account.folder) has no usage left"
+    let slack: SlackCaller
+    switch budgetedSlackAccount() {
+    case .success(let found):
+      slack = found
+    case .failure(let none):
+      let skip = "skipping the Slack poll: \(none.account.folder) has no usage left"
       if slackPoll.skip != skip { logLine(skip) }
       slackPoll.skip = skip
       return
@@ -161,7 +177,7 @@ extension Service {
     slackPoll.running = true
     let model = config.slack.model
     Service.slackQueue.async { [self] in
-      let outcome = runSlackPoll(asks.map(\.ask), env: env, account: account, model: model, now: now)
+      let outcome = runSlackPoll(asks.map(\.ask), slack, model: model, now: now)
       queue.sync {
         slackPoll.running = false
         applySlackPoll(outcome, asks: asks, now: now)
@@ -169,10 +185,13 @@ extension Service {
     }
   }
 
-  /// The environment of a Slack call, and the account that it runs on: sbd's own.
-  private func slackAccount() -> (env: [String: String], account: ClaudeAccount) {
+  /// The environment of a Slack call and the account that it runs on, sbd's own, or the account when it has no
+  /// usage left. The account comes from the environment, so it builds the environment before the budget check.
+  private func budgetedSlackAccount() -> Result<SlackCaller, NoSlackBudget> {
     let env = headlessEnv(session: nil, account: nil)
-    return (env, ClaudeAccount(folder: env["CLAUDE_CONFIG_DIR"] ?? ClaudeAccount.defaultFolder))
+    let account = ClaudeAccount(folder: env["CLAUDE_CONFIG_DIR"] ?? ClaudeAccount.defaultFolder)
+    guard quota.hasBudget(account: account.folder) else { return .failure(NoSlackBudget(account: account)) }
+    return .success(SlackCaller(env: env, account: account))
   }
 
   /// How a refusal names the account: `~/.claude` or the account's folder.
@@ -180,55 +199,73 @@ extension Service {
     account.isDefault ? "~/.claude" : account.folder
   }
 
-  /// The Slack thread that the request sets a wait or a pause condition on, with its URL: the thread of a `reply`
-  /// `wait`, or the `until` of a `pause` that names one session. It returns nil for any other request, and for a
-  /// target that isn't a Slack thread, which the request itself refuses. It refuses what the request would refuse
-  /// about its target or scope first. Runs on the state queue.
-  private func slackThreadToProbe(_ request: Request) throws -> (ref: SlackThreadRef, url: String)? {
-    let target: String
-    switch request.op {
-    case "pause":
-      guard let text = request.args["until"]?.string,
-        let until = try? Pause.parseUntil(text, now: nowMs()), until.kind == Wait.Kind.reply.rawValue,
-        let link = until.target
-      else { return nil }
-      // A group pause refuses a Slack condition itself.
-      guard case .session = try pauseTarget(request.args) else { return nil }
-      target = link
-    case "wait":
-      guard let wait = try? JSONCoding.convert(request.args, to: WaitRequest.self),
-        wait.kind == Wait.Kind.reply.rawValue
-      else { return nil }
-      let id = try lookup(request.args)
-      target = try wait.target ?? replyTarget(of: id)
-    default:
-      return nil
+  /// The thread of a request that may set a wait or a pause condition on a Slack thread, read without the state
+  /// queue: the `until` link of a `pause` whose condition `surfacesAnswer`, or a `reply` `wait`, whose thread can
+  /// come from the session's links. `wait` is the `wait` request's arguments, which it decodes when nil.
+  private enum SlackProbeCandidate {
+    case pause(link: String)
+    case wait(WaitRequest)
+
+    init?(_ request: Request, wait: WaitRequest?) {
+      switch request.op {
+      case "pause":
+        // The condition's kind doesn't depend on the clock, so any `now` reads it.
+        guard let text = request.args["until"]?.string, let until = try? Pause.parseUntil(text, now: 0),
+          until.surfacesAnswer, let link = until.target
+        else { return nil }
+        self = .pause(link: link)
+      case "wait":
+        guard let wait = wait ?? (try? JSONCoding.convert(request.args, to: WaitRequest.self)),
+          wait.kind == Wait.Kind.reply.rawValue
+        else { return nil }
+        self = .wait(wait)
+      default:
+        return nil
+      }
     }
-    guard let url = try? ExternalLink.cleanURL(target),
-      let ref = LinkTarget.parse(url).flatMap(SlackThreadRef.init(target:))
-    else { return nil }
-    return (ref, url)
   }
 
-  /// Reads the thread that a `reply` `wait` or a Slack pause condition names, with the poll's own calls and checks,
-  /// so a thread that the poll could never read is refused when the wait or the condition is set. It refuses while
-  /// the poll is off or the account has no usage left. It returns nil for any other request. It runs on the request's
-  /// thread, outside the state queue and `slackQueue`, because the read can take minutes.
-  func probeSlackThread(for request: Request) throws -> SlackProbe? {
+  /// The Slack thread that the candidate's request sets a wait or a pause condition on, with its URL: the thread of
+  /// a `reply` `wait`, or the `until` of a `pause` that names one session. It returns nil for a group pause and
+  /// for a target that isn't a Slack thread, which the request itself refuses. It refuses what the request would
+  /// refuse about its target or scope first. It runs on the state queue.
+  private func slackThreadToProbe(_ candidate: SlackProbeCandidate, args: JSON) throws -> (
+    ref: SlackThreadRef, url: String
+  )? {
+    let target: String
+    switch candidate {
+    case .pause(let link):
+      // A group pause refuses a Slack condition itself.
+      guard case .session = try pauseTarget(args) else { return nil }
+      target = link
+    case .wait(let wait):
+      let id = try lookup(args)
+      target = try wait.target ?? replyTarget(of: id)
+    }
+    return SlackThreadRef.link(target).map { ($0.ref, $0.url) }
+  }
+
+  /// Reads the thread that a `reply` `wait` or a Slack pause condition names, with the poll's own calls and checks.
+  /// It refuses a thread that the poll could never read, so the request that sets the wait or the condition fails.
+  /// A thread with a row reads from the row's `oldest`, as the poll does. It refuses while the poll is off or the
+  /// account has no usage left. It returns nil for any other request. `wait` is the `wait` request's arguments when
+  /// the caller already decoded them. It runs on the request's thread, outside the state queue and `slackQueue`,
+  /// because the read can take minutes.
+  func probeSlackThread(for request: Request, wait: WaitRequest? = nil) throws -> SlackProbe? {
+    guard let candidate = SlackProbeCandidate(request, wait: wait) else { return nil }
     let setup = try queue.sync {
-      () throws -> (ref: SlackThreadRef, url: String, env: [String: String], account: ClaudeAccount, now: Int64)? in
-      guard let (ref, url) = try slackThreadToProbe(request) else { return nil }
+      () throws -> (ref: SlackThreadRef, url: String, ask: SlackPoll.Ask, slack: SlackCaller, now: Int64)? in
+      guard let (ref, url) = try slackThreadToProbe(candidate, args: request.args) else { return nil }
       try requireSlackPoll()
-      let (env, account) = slackAccount()
-      guard quota.hasBudget(account: account.folder) else {
-        throw APIError("can't check the Slack thread now: \(Self.label(account)) has no usage left; try again later")
-      }
-      return (ref, url, env, account, nowMs())
+      let slack = try budgetedSlackAccount().mapError {
+        APIError("can't check the Slack thread now: \(Self.label($0.account)) has no usage left; try again later")
+      }.get()
+      let ask = SlackPoll.Ask(channel: ref.channel, thread: ref.thread, oldest: slackThreads[ref.key]?.oldest)
+      return (ref, url, ask, slack, nowMs())
     }
     guard let setup else { return nil }
-    let ask = SlackPoll.Ask(channel: setup.ref.channel, thread: setup.ref.thread, oldest: nil)
-    let outcome = runSlackPoll([ask], env: setup.env, account: setup.account, model: config.slack.model, now: setup.now)
-    let connector = "the claude.ai Slack connector of \(Self.label(setup.account))"
+    let outcome = runSlackPoll([setup.ask], setup.slack, model: config.slack.model, now: setup.now)
+    let connector = "the claude.ai Slack connector of \(Self.label(setup.slack.account))"
     switch outcome {
     case .failure(let error):
       throw APIError("can't read Slack threads with \(connector): \(error.reason)")
@@ -238,7 +275,7 @@ extension Service {
           "can't read the Slack thread \(setup.url) with \(connector): \(error.reason). sbd would never see a reply")
       }
     }
-    return SlackProbe(ref: setup.ref, ask: ask, outcome: outcome, now: setup.now)
+    return SlackProbe(ref: setup.ref, ask: setup.ask, outcome: outcome, now: setup.now)
   }
 
   /// Refuses a `reply` wait or a Slack pause condition unless `probed`, the thread that `route` read before the
@@ -251,38 +288,31 @@ extension Service {
     }
   }
 
-  /// Stores the probe's read in its thread's row, so the first scheduled poll reads only what came after it. Runs on
-  /// the state queue.
+  /// Stores the probe's read in its thread's row, so the first scheduled poll reads only what came after it. It runs
+  /// on the state queue.
   func applySlackProbe(_ probe: SlackProbe) {
     applySlackPoll(probe.outcome, asks: [(key: probe.ref.key, ask: probe.ask)], now: probe.now)
   }
 
-  /// Learns the user's Slack id when this run doesn't know it yet, then reads the threads. Runs on `slackQueue` or on
-  /// a request's thread.
-  private func runSlackPoll(
-    _ asks: [SlackPoll.Ask], env: [String: String], account: ClaudeAccount, model: String, now: Int64
-  ) -> SlackPollOutcome {
-    slackSelfId(env: env, account: account, model: model).flatMap { selfId in
-      readSlackThreads(asks, selfId: selfId, env: env, account: account, model: model, now: now).map {
-        (selfId: selfId, reads: $0)
-      }
+  /// Learns the user's Slack id when this run doesn't know it yet, then reads the threads. It runs on `slackQueue`
+  /// or on a request's thread.
+  private func runSlackPoll(_ asks: [SlackPoll.Ask], _ slack: SlackCaller, model: String, now: Int64)
+    -> SlackPollOutcome
+  {
+    slackSelfId(slack, model: model).flatMap { selfId in
+      readSlackThreads(asks, selfId: selfId, slack, model: model, now: now).map { (selfId: selfId, reads: $0) }
     }
   }
 
   /// The user's Slack id, from a profile call when this run doesn't know it yet. A successful call caches the id.
-  func slackSelfId(env: [String: String], account: ClaudeAccount, model: String) -> Result<String, SlackPoll.ReadError>
-  {
-    if let known = slackAccounts.withLock({ $0[account.folder]?.selfId }) { return .success(known) }
+  func slackSelfId(_ slack: SlackCaller, model: String) -> Result<String, SlackPoll.ReadError> {
+    if let known = slackAccounts.withLock({ $0[slack.account.folder]?.selfId }) { return .success(known) }
     let profile = slackCall(
-      .slackSelf, allowed: SlackPoll.profileTool,
-      arguments: {
-        SlackPoll.arguments(
-          model: model, schema: SlackPoll.selfSchema, system: SlackPoll.selfSystem, allowed: SlackPoll.profileTool,
-          deny: $0)
-      }, input: SlackPoll.selfInput, timeout: 60, env: env, account: account, parse: SlackPoll.parseSelf)
+      .slackSelf, allowed: SlackPoll.profileTool, schema: SlackPoll.selfSchema, system: SlackPoll.selfSystem,
+      model: model, input: SlackPoll.selfInput, timeout: 60, slack, parse: SlackPoll.parseSelf)
     switch profile {
     case .success(let id):
-      slackAccounts.withLock { $0[account.folder, default: SlackAccountState()].selfId = id }
+      slackAccounts.withLock { $0[slack.account.folder, default: SlackAccountState()].selfId = id }
       return .success(id)
     case .failure(let error):
       return .failure(SlackPoll.ReadError("can't read your Slack profile: \(error)"))
@@ -292,66 +322,65 @@ extension Service {
   /// Reads the asked threads in one call. `selfId` is the user's Slack id, which a read excludes from the replies that
   /// aren't yours.
   func readSlackThreads(
-    _ asks: [SlackPoll.Ask], selfId: String, env: [String: String], account: ClaudeAccount, model: String, now: Int64
+    _ asks: [SlackPoll.Ask], selfId: String, _ slack: SlackCaller, model: String, now: Int64
   ) -> Result<[Result<SlackPoll.ThreadRead, SlackPoll.ReadError>], SlackPoll.ReadError> {
     slackCall(
-      .slackThreads, allowed: SlackPoll.readTool,
-      arguments: {
-        SlackPoll.arguments(
-          model: model, schema: SlackPoll.threadsSchema, system: SlackPoll.threadsSystem, allowed: SlackPoll.readTool,
-          deny: $0)
-      }, input: SlackPoll.threadsInput(asks), timeout: 60 + 20 * Double(asks.count), env: env, account: account,
-      parse: { try SlackPoll.parseThreads($0, asked: asks, you: selfId, now: now) }
-    ).mapError { SlackPoll.ReadError(oneLine("\($0)", max: 300)) }
+      .slackThreads, allowed: SlackPoll.readTool, schema: SlackPoll.threadsSchema, system: SlackPoll.threadsSystem,
+      model: model, input: SlackPoll.threadsInput(asks), timeout: 60 + 20 * Double(asks.count), slack,
+      parse: { try SlackPoll.parseThreads($0, asked: asks, you: selfId, now: now) })
   }
 
-  /// Starts the judge of the session's Slack condition on `slackQueue`, and applies its result to the session on the
-  /// state queue. It starts nothing and returns false while the account has no usage left. It runs on the state queue.
+  /// Starts the judge of the session's Slack condition on `slackJudgeQueue`, and applies its result to the session on
+  /// the state queue. The judge sets the session's `lastTry` when it starts. It starts nothing and returns false
+  /// while the account has no usage left. It runs on the state queue.
   func startSlackJudge(
     _ id: String, condition: String, candidate: SlackPoll.Header, ask: SlackJudge.Ask, now: Int64
   ) -> Bool {
-    let (env, account) = slackAccount()
-    guard quota.hasBudget(account: account.folder) else { return false }
+    guard case .success(let slack) = budgetedSlackAccount() else { return false }
     let model = config.slack.model
-    Service.slackQueue.async { [self] in
-      let result = slackSelfId(env: env, account: account, model: model).flatMap { selfId in
+    Service.slackJudgeQueue.async { [self] in
+      queue.sync { entries[id]?.slackJudge?.lastTry = nowMs() }
+      let result = slackSelfId(slack, model: model).flatMap { selfId in
         slackCall(
-          .slackJudge, allowed: SlackPoll.readTool, arguments: { SlackJudge.arguments(model: model, deny: $0) },
-          input: SlackJudge.input(ask), timeout: 80, env: env, account: account,
-          parse: { try SlackJudge.parse($0, ask: ask, you: selfId, now: now) }
-        ).mapError { SlackPoll.ReadError(oneLine("\($0)", max: 300)) }
+          .slackJudge, allowed: SlackPoll.readTool, schema: SlackJudge.schema, system: SlackJudge.system,
+          model: model, input: SlackJudge.input(ask, you: selfId), timeout: 80, slack,
+          parse: { try SlackJudge.parse($0, ask: ask, you: selfId, now: now) })
       }
       queue.sync { applySlackJudgment(id, condition: condition, candidate: candidate, ask: ask, result) }
     }
     return true
   }
 
-  /// One Slack call whose one tool is `allowed`, with the arguments that `arguments` builds from the deny entries.
-  /// When its init lists tools beyond its own, sbd adds deny entries for them to the account's state and retries
-  /// once. It doesn't hold the lock while claude runs, so Slack calls on other threads don't wait.
+  /// One Slack call whose one tool is `allowed`, with the deny entries that the account's state holds. When its init
+  /// lists tools beyond its own, sbd adds deny entries for them to the account's state and retries once. It doesn't
+  /// hold the lock while claude runs, so Slack calls on other threads don't wait. A failure comes back on one line.
   private func slackCall<T>(
-    _ kind: HeadlessKind, allowed: String, arguments: ([String]) -> [String], input: String, timeout: Double,
-    env: [String: String], account: ClaudeAccount, parse: (String) throws -> T
-  ) -> Result<T, any Error> {
-    let label = Self.label(account)
+    _ kind: HeadlessKind, allowed: String, schema: JSON, system: String, model: String, input: String,
+    timeout: Double, _ slack: SlackCaller, parse: (String) throws -> T
+  ) -> Result<T, SlackPoll.ReadError> {
+    let label = Self.label(slack.account)
+    let folder = slack.account.folder
     func attempt(deny: [String]) -> (Result<T, any Error>, extra: [String]) {
       let handler = SlackPoll.LineHandler(allowed: allowed, account: label)
       let call = headlessCall(
         kind, session: nil,
-        arguments: arguments(deny),
-        input: input, env: env, folder: home.path, timeout: timeout, onLine: handler.onLine, parse: parse)
+        arguments: SlackPoll.arguments(model: model, schema: schema, system: system, allowed: allowed, deny: deny),
+        input: input, env: slack.env, folder: home.path, timeout: timeout, onLine: handler.onLine, parse: parse)
       return (call.result, handler.extraTools)
     }
-    let first = attempt(deny: slackAccounts.withLock { $0[account.folder]?.deny ?? [] })
-    guard case .failure(let error) = first.0, error is Headless.Refused, !first.extra.isEmpty else { return first.0 }
-    let entries = SlackPoll.denyEntries(for: first.extra)
-    let deny = slackAccounts.withLock { accounts in
-      var state = accounts[account.folder] ?? SlackAccountState()
-      for entry in entries where !state.deny.contains(entry) { state.deny.append(entry) }
-      accounts[account.folder] = state
-      return state.deny
+    let first = attempt(deny: slackAccounts.withLock { $0[folder]?.deny ?? [] })
+    var result = first.0
+    if case .failure(let error) = result, error is Headless.Refused, !first.extra.isEmpty {
+      let entries = SlackPoll.denyEntries(for: first.extra)
+      let deny = slackAccounts.withLock { accounts in
+        var state = accounts[folder] ?? SlackAccountState()
+        for entry in entries where !state.deny.contains(entry) { state.deny.append(entry) }
+        accounts[folder] = state
+        return state.deny
+      }
+      result = attempt(deny: deny).0
     }
-    return attempt(deny: deny).0
+    return result.mapError { SlackPoll.ReadError(oneLine("\($0)", max: 300)) }
   }
 
   /// Updates each asked thread's row. A failed read sets the row's error and keeps what an earlier read found. A

@@ -70,7 +70,7 @@ extension Instance {
     taggedInputs("slack-inputs.log", "slack-threads").compactMap(\.array)
   }
 
-  /// The input of each `<slack-judge>` run, oldest first, as `{channel_id, message_ts, after, question}`.
+  /// The input of each `<slack-judge>` run, oldest first, as `{channel_id, message_ts, after, question, you}`.
   func slackJudgeAsks() -> [JSON] {
     taggedInputs("slack-judge-inputs.log", "slack-judge")
   }
@@ -78,9 +78,9 @@ extension Instance {
   /// Every `<slack-judge>` run, oldest first, each as its arguments.
   func slackJudgeRuns() -> [[String]] { slackRuns("slack-judge-calls.log") }
 
-  /// The `<slack-judge>` runs that claude let past its init message, oldest first. On a fresh sbd, a run whose init
-  /// lists Slack tools that sbd doesn't allow is refused and retried at once with those tools denied, so a refused run
-  /// is not a judgment.
+  /// The `<slack-judge>` runs that claude let past its init message, oldest first. On a fresh sbd, sbd refuses a run
+  /// whose init lists Slack tools that it doesn't allow, and it retries the run at once with those tools denied. A
+  /// refused run is not a judgment.
   func slackJudgments() -> [[String]] {
     slackJudgeRuns().filter { SlackThreadPollTests.disallowed($0).contains(SlackThreadPollTests.sendTool) }
   }

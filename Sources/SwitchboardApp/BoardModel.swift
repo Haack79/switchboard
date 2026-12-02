@@ -966,6 +966,10 @@ final class BoardModel: ObservableObject {
       UNNotificationRequest(identifier: "\(s.id)-\(s.since)", content: content, trigger: nil))
   }
 
+  /// The time that a request sends for `date`. The formatter writes whole seconds, the only form that
+  /// `Wait.parseTime` reads.
+  static func requestTime(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
   /// Runs a request off the main thread, then refreshes. `finally` runs
   /// whether the request succeeds or fails. `failed` takes sbd's refusal in
   /// place of the window's error banner.

@@ -3,8 +3,8 @@ import Testing
 
 @testable import SwitchboardCore
 
-/// The inputs of the Slack poll and judge tests. The tool and server names are spelled out, so a change to the constants in
-/// `SlackPoll` fails here.
+/// The inputs of the Slack poll and judge tests. The fixtures spell out the tool and server names, so a change to the
+/// constants in `SlackPoll` fails here.
 enum PollFx {
   static let structured = "StructuredOutput"
   static let read = "mcp__claude_ai_Slack__slack_read_thread"
@@ -2471,7 +2471,7 @@ extension SlackPollTests {
 // MARK: - A refused read keeps the connector's text
 
 extension SlackPollTests {
-  /// Stage 3 of the pause-until-slack-reply plan: a read whose only result is an error says why the connector
+  /// A read whose only result is an error says why the connector
   /// refused it, so that setting a Slack condition or a reply wait can fail with that reason.
   @Suite struct ParseThreadsRefusedRead {
     static let prefix = "the connector refused the read: "

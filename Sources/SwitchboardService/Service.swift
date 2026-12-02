@@ -642,11 +642,11 @@ public final class Service {
           return try scheduleRequest(request.op, request.args, origin: origin, caller: caller)
         })
     case "wait", "clear-wait", "resolve-wait":
+      let wait = request.op == "wait" ? try? JSONCoding.convert(request.args, to: WaitRequest.self) : nil
       // A reply wait's Slack read can take minutes, so it runs before the state queue block.
-      let probe = try probeSlackThread(for: request)
+      let probe = try probeSlackThread(for: request, wait: wait)
       // An action's check reads the client's panes, so it takes a new snapshot.
-      let arms =
-        request.op == "wait" && (try? JSONCoding.convert(request.args, to: WaitRequest.self))?.actionKind != nil
+      let arms = wait?.actionKind != nil
       let fresh = arms ? buildSnapshot() : nil
       return try .success(
         prepared(request, origin: origin) {
@@ -3163,13 +3163,14 @@ public final class Service {
     if s.pause != nil || !e.pending.isEmpty { out.heldMessages = e.pending.count }
     if let pause = s.pause {
       out.pause = pause
+      out.pauseDue = verdict.pauseDue
       // A replay tracks each event under the current session, so the tracked state can start before the pause.
       if !s.done { out.since = pause.since }
     }
     if s.kind == .work && s.docket == nil {
       out.board = BoardColumn.place(
         state: verdict.state, setAside: verdict.setAside, stateSince: out.since, waits: s.waits ?? [],
-        facts: facts, created: s.created, pause: s.pause, now: now)
+        facts: facts, created: s.created, pause: s.pause, pauseDue: verdict.pauseDue)
       if s.runsClaude { out.issues = Issues.shown(set: s.issue, pr: facts.pr, branch: e.branch) }
     }
     if s.kind.isUserConversation { addConversationFields(to: &out, e, facts) }

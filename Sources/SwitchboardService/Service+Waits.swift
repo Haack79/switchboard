@@ -276,7 +276,7 @@ extension Service {
   func resolveDueWaits(now: Int64) {
     for (session, wait) in waitsToResolve() {
       // A Slack pause condition never resumes the session. Its reply moves the session to Needs you instead.
-      if wait.kind == .reply, pauseCondition(session.id, wait.id) != nil {
+      if wait.kind.surfacesAnswer, pauseCondition(session.id, wait.id) != nil {
         considerSlackAnswer(session.id, wait, now: now)
         continue
       }

@@ -75,7 +75,7 @@ private func place(
 ) -> BoardPlacement {
   BoardColumn.place(
     state: state, setAside: setAside, stateSince: stateSince, waits: waits, facts: facts(events),
-    created: created, now: 100)
+    created: created)
 }
 
 /// The placement that sbd shows for a session with `waits` after `events`,
@@ -86,8 +86,7 @@ private func shownPlace(_ events: [Event], waits: [Wait] = []) -> BoardPlacement
   let f = facts(events)
   let v = Attention.shown(
     Attention.evaluate(s, f, now: 100), f, now: 100, acknowledgedMs: RecheckSettings().acknowledgedMs)
-  return BoardColumn.place(
-    state: v.state, setAside: v.setAside, stateSince: 50, waits: waits, facts: f, created: 0, now: 100)
+  return BoardColumn.place(state: v.state, setAside: v.setAside, stateSince: 50, waits: waits, facts: f, created: 0)
 }
 
 /// The `ack` event at `t` for the Inbox item in `state` that a session shows after `events`.
@@ -1297,7 +1296,7 @@ private func pausedPlace(_ pause: Pause, pr: PullRequest? = nil, waits: [Wait] =
   let events = try pr.map { [try prEvent(10, $0)] } ?? []
   return BoardColumn.place(
     state: .waiting, stateSince: pause.since, waits: waits, facts: facts(events), created: 0, pause: pause,
-    now: pause.since)
+    pauseDue: pause.due(now: pause.since))
 }
 
 /// The placement of a paused session at `now`, from the verdict that sbd gives it then, as `Service` places it.
@@ -1305,7 +1304,7 @@ private func pausedPlace(_ pause: Pause, now: Int64) -> (placement: BoardPlaceme
   let f = facts([])
   let v = Attention.evaluate(pausedSession(pause), f, now: now)
   let p = BoardColumn.place(
-    state: v.state, stateSince: pause.since, waits: [], facts: f, created: 0, pause: pause, now: now)
+    state: v.state, stateSince: pause.since, waits: [], facts: f, created: 0, pause: pause, pauseDue: v.pauseDue)
   return (p, v)
 }
 
@@ -1381,8 +1380,7 @@ extension BoardColumnTests {
       #expect(try pausedPlace(pauseOf(), pr: pr).column == column, "\(label)")
     }
 
-    /// The card and the verdict read the same rule, `Pause.due(now:)`, so their lines agree before and after the
-    /// reminder.
+    /// The card takes the verdict's `pauseDue`, so their lines agree before and after the reminder.
     @Test(arguments: ReminderCardShape.allCases, [-1, 0, Attention.dayMs] as [Int64])
     func theCardLineIsTheVerdictReason(_ shape: ReminderCardShape, _ offset: Int64) {
       let (p, v) = pausedPlace(shape.pause, now: ReminderCardShape.remindAt + offset)

@@ -62,7 +62,7 @@ extension Instance {
     #expect(line.contains("reminds you at \(Wait.formatTime(at))"), "\(line)")
   }
 
-  /// D22 of the plan: the wire key is `remindAfter`, apart from the CLI flag.
+  /// D22 of the plan: the wire key is `remindAfter`, which differs from the CLI flag `--remind-after`.
   @Test func thePauseRequestReadsRemindAfter() throws {
     let sbd = try Instance()
     let s = try sbd.liveIdle()
@@ -101,6 +101,7 @@ extension Instance {
     let due = try sbd.reachReminder(s.id, after: 5 * dayMs)
 
     #expect(due.reason == "Reminder: still paused after 5d: paused by you: waiting on the deploy")
+    #expect(due.pauseDue == .reminder)
     try sbd.expectStillPaused(s.id, after: mark)
     #expect(try sbd.heldCount(s.id) == 1)
     #expect(try sbd.triage().contains { $0.id == s.id })
@@ -113,7 +114,9 @@ extension Instance {
 
     try sbd.advanceAndTick(5 * dayMs - hourMs)
 
-    #expect(try sbd.get(s.id).state == .waiting)
+    let waiting = try sbd.get(s.id)
+    #expect(waiting.state == .waiting)
+    #expect(waiting.pauseDue == nil)
     #expect(try !sbd.triage().contains { $0.id == s.id })
     try sbd.expectStillPaused(s.id, after: mark)
   }
@@ -280,28 +283,17 @@ extension Instance {
 
   // MARK: Refusals
 
-  enum BadReminder: String, CaseIterable, Sendable { case unreadable, pastTime, timeConditionFirst, timeConditionAtIt }
-
-  /// sbd refuses the reminder before it pauses anything, so claude keeps running.
-  @Test(arguments: BadReminder.allCases)
-  func aReminderThatCantBeUsedIsRefusedAndLeavesTheSessionRunning(_ bad: BadReminder) throws {
+  /// sbd refuses the reminder before it pauses anything, so claude keeps running. `PauseCoreTests.ParseReminder`
+  /// covers each reminder that `Pause.parseReminder` refuses. This case checks that sbd passes it the condition.
+  @Test func aReminderThatCantBeUsedIsRefusedAndLeavesTheSessionRunning() throws {
     let sbd = try Instance()
     let s = try sbd.liveIdle()
     let pid = try #require(s.claudePid)
-    let args: [String]
-    switch bad {
-    case .unreadable: args = ["--remind-after", "soon"]
-    case .pastTime: args = ["--remind-after", "2020-01-01 09:00"]
-    case .timeConditionFirst: args = ["--until", "2h", "--remind-after", "3h"]
-    case .timeConditionAtIt: args = ["--until", "3h", "--remind-after", "3h"]
-    }
 
-    let r = try sbd.run(["pause", s.id] + args)
+    let r = try sbd.run(["pause", s.id, "--until", "2h", "--remind-after", "3h"])
 
     #expect(r.status != 0, "\(r.stdout)")
-    if bad == .timeConditionFirst || bad == .timeConditionAtIt {
-      #expect(r.stderr.contains("before the reminder"), "\(r.stderr)")
-    }
+    #expect(r.stderr.contains("before the reminder"), "\(r.stderr)")
     #expect(try sbd.pauseField(s.id) == nil)
     #expect(try !sbd.events(s.id).contains { $0.kind == "paused" })
     #expect(sbd.runs(pid))

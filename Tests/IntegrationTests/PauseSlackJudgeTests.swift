@@ -29,7 +29,7 @@ extension Instance {
   }
 }
 
-/// Stage 4 of the plan: a candidate reply moves a session that waits on a Slack thread to Needs you only when a
+/// A candidate reply moves a session that waits on a Slack thread to Needs you only when a
 /// Haiku judge says that it answers the question. The stub's judge refuses a reply that says "get back to you".
 ///
 /// On a fresh sbd, sbd refuses every Slack call once at init and retries it, so a count of judgments counts only the
@@ -38,7 +38,8 @@ extension Instance {
   // MARK: Not an answer (requirement 3)
 
   /// The user's case: "Good question, I'll get back to you" is not an answer, so the session stays paused and
-  /// Waiting with its held message, and the cursor moves to that reply.
+  /// Waiting with its held message, and the cursor moves to that reply. A `pause-judged` event records the reply's
+  /// ts and the judge's reason (D16 of the plan).
   @Test func aPromiseToAnswerLaterKeepsTheSessionWaiting() throws {
     let sbd = try Instance(config: SlackFixtures.config)
     let s = try sbd.pausedOnSlack()
@@ -50,20 +51,12 @@ extension Instance {
     try sbd.pollThenTick()
     try sbd.waitForJudged(s.id, first)
 
+    let events = try sbd.pauseEvents(s.id, "pause-judged")
+    #expect(events.count == 1, "\(events.map(\.data))")
+    #expect(events.first?.data.text.contains(first) == true, "\(events.map(\.data))")
     try sbd.staysWaiting(s.id, after: mark, held: 1)
     #expect(sbd.slackJudgments().count == 1, "\(sbd.slackJudgeRuns())")
     #expect(try !sbd.triage().contains { $0.id == s.id })
-  }
-
-  /// D16 of the plan: a "not an answer" records the reply's ts and the judge's reason.
-  @Test func aPromiseToAnswerLaterRecordsAPauseJudgedEvent() throws {
-    let sbd = try Instance(config: SlackFixtures.config)
-    let (s, first) = try sbd.judgedPromise()
-
-    let events = try sbd.pauseEvents(s.id, "pause-judged")
-
-    #expect(events.count == 1, "\(events.map(\.data))")
-    #expect(events.first?.data.text.contains(first) == true, "\(events.map(\.data))")
   }
 
   /// Requirement 3 and Risk 5: sbd remembers the judged reply, so later scans of an unchanged thread run no judge.
@@ -172,8 +165,13 @@ extension Instance {
     #expect(due.reason.contains(ReplyWaitTests.replyLink(other)), "\(due.reason)")
     #expect(try sbd.pauseField(s.id)?["answer"]?["judged"] == false)
     try sbd.expectStillPaused(s.id, after: mark)
-    try sbd.pollThenTick()
-    try stays("no judge call after the session surfaced") { sbd.slackJudgeRuns().count == 3 }
+    // A pause with an answer leaves its thread out of the scan, so no read comes to wait for.
+    let read = try #require(try sbd.slackThreadRow())["read"]
+    _ = try sbd.advanceToPoll()
+    try sbd.advanceClock(1000)
+    try stays("no read and no judge call after the session surfaced") {
+      try sbd.slackThreadRow()?["read"] == read && sbd.slackJudgeRuns().count == 3
+    }
   }
 
   /// Risk 1 end to end: the judge's answer names your own reply, which is a failed judgment. The session stays
@@ -292,6 +290,7 @@ extension Instance {
     #expect(ask["question"]?.string == slackReason, "\(ask)")
     #expect(ask["channel_id"]?.string == SlackExample.channel, "\(ask)")
     #expect(ask["message_ts"]?.string == SlackExample.rootTs, "\(ask)")
+    #expect(ask["you"]?.string == SlackFixtures.selfId, "\(ask)")
     let after = try #require(ask["after"]?.string, "\(ask)")
     #expect(after < first, "the floor \(after) isn't before the reply \(first)")
   }

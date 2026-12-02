@@ -503,7 +503,7 @@ struct SessionRow: View {
           Text(session.name).fontWeight(.medium).lineLimit(1)
           if let pause = session.pause {
             Image(systemName: "pause.circle").font(.caption).foregroundStyle(.secondary)
-              .help(pause.line(now: nowMs())).accessibilityLabel("Paused")
+              .help(pause.line(due: session.pauseDue)).accessibilityLabel("Paused")
           }
           Spacer()
           if session.hasNewReply { NewReplyMark() }
@@ -1224,7 +1224,7 @@ struct BoardCard: View {
             if let pr = s.pr { QueueBadge(pr: pr) }
             if let holder = s.holderBadge { HolderBadge(holder: holder) }
             if let until = s.snoozedUntil { SnoozeMark(until: until) }
-            if let pause = s.pause { PausedBadge(pause: pause) }
+            if let pause = s.pause { PausedBadge(pause: pause, due: s.pauseDue) }
             Text(statusLine)
               .font(.caption2).foregroundStyle(.secondary)
           }

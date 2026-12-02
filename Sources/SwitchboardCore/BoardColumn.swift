@@ -39,22 +39,22 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
   /// `Attention.shown` moved an Inbox verdict to Waiting because the user set
   /// it aside. It decides only a Waiting card's holder. `stateSince` is when the session
   /// entered `state`. A session that no `pr` event has placed counts its PR
-  /// column from `created`. A paused card that lands in Waiting shows the pause's line at `now`.
-  /// It waits on you when you paused it or when the pause is due.
+  /// column from `created`. A paused card that lands in Waiting shows the pause's line for `pauseDue`, the verdict's
+  /// value. It waits on you when you paused it or when the pause is due.
   public static func place(
     state: AttentionState, setAside: Bool = false, stateSince: Int64, waits: [Wait], facts: SessionFacts,
-    created: Int64, pause: Pause? = nil, now: Int64
+    created: Int64, pause: Pause? = nil, pauseDue: PauseDue? = nil
   ) -> BoardPlacement {
     var placement = column(
       state: state, setAside: setAside, stateSince: stateSince, waits: waits, facts: facts, created: created,
-      pause: pause, now: now)
+      pause: pause, pauseDue: pauseDue)
     placement.back = facts.boardBack
     return placement
   }
 
   private static func column(
     state: AttentionState, setAside: Bool, stateSince: Int64, waits: [Wait], facts: SessionFacts, created: Int64,
-    pause: Pause?, now: Int64
+    pause: Pause?, pauseDue: PauseDue?
   ) -> BoardPlacement {
     let pr = facts.pr
     let column = prColumn(pr)
@@ -77,9 +77,9 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
       return BoardPlacement(column: .inReview, since: prSince, line: line, reviewers: names.isEmpty ? nil : names)
     }
     if let pause {
-      let yours = pause.by == .you || pause.due(now: now) != nil
+      let yours = pause.by == .you || pauseDue != nil
       return BoardPlacement(
-        column: .waiting, since: stateSince, line: pause.line(now: now), holder: yours ? .you : .session)
+        column: .waiting, since: stateSince, line: pause.line(due: pauseDue), holder: yours ? .you : .session)
     }
     let oldest = waits.min { $0.created < $1.created }
     let on = waitingOn(oldest, facts)

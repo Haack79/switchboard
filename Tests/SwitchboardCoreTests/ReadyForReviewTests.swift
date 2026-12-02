@@ -430,7 +430,7 @@ extension ReadyForReviewTests {
     @Test func boardShowsTheChangeRequestAndNotTheQueue() throws {
       let f = try Self.facts()
 
-      let p = BoardColumn.place(state: verdict(f).state, stateSince: now, waits: [], facts: f, created: 0, now: now)
+      let p = BoardColumn.place(state: verdict(f).state, stateSince: now, waits: [], facts: f, created: 0)
 
       #expect(p.column == .waiting)
       #expect(p.line == "changes requested by posthog-security-review-bot")
@@ -440,7 +440,7 @@ extension ReadyForReviewTests {
       var f = try Self.facts()
       f.pr?.verdicts = []
 
-      let p = BoardColumn.place(state: verdict(f).state, stateSince: now, waits: [], facts: f, created: 0, now: now)
+      let p = BoardColumn.place(state: verdict(f).state, stateSince: now, waits: [], facts: f, created: 0)
 
       #expect(p.column == .inReview)
       #expect(p.line == "waits on @PostHog/team-feature-flags")

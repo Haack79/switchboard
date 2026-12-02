@@ -40,9 +40,10 @@ struct PauseMenuItems: View {
 /// "Paused" in a capsule, with who paused the session and why as its help.
 struct PausedBadge: View {
   let pause: Pause
+  let due: PauseDue?
 
   var body: some View {
-    let line = pause.line(now: nowMs())
+    let line = pause.line(due: due)
     Text("Paused")
       .capsuleBadge()
       .help(line)
@@ -56,23 +57,20 @@ struct PauseBanner: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
 
-  static func text(_ pause: Pause, now: Int64) -> String { pause.line(now: now) }
-
   var body: some View {
     if let pause = session.pause {
-      let now = nowMs()
       HStack(spacing: 8) {
         Image(systemName: "pause.circle").foregroundStyle(.secondary).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-          Text(Self.text(pause, now: now)).lineLimit(2).textSelection(.enabled)
+          Text(pause.line(due: session.pauseDue)).lineLimit(2).textSelection(.enabled)
           if let held = session.heldMessages, held > 0 {
             Text(held == 1 ? "1 message waits for the resume" : "\(held) messages wait for the resume")
               .font(.caption).foregroundStyle(.secondary)
           }
         }
         Spacer()
-        if pause.due(now: now) != nil {
-          PauseDueActions(session: session)
+        if let due = session.pauseDue {
+          PauseDueActions(session: session, due: due)
         } else {
           Button("Resume") { model.resume(session.id) }
             .accessibilityLabel("Resume \(session.name)")
@@ -97,6 +95,7 @@ struct PauseBanner: View {
 struct PauseDueActions: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
+  let due: PauseDue
 
   enum Action: Hashable {
     case resume, remindAgain, clearReminder, keepWaiting
@@ -107,16 +106,6 @@ struct PauseDueActions: View {
     case .reminder: [.resume, .remindAgain, .clearReminder]
     case .answer: [.resume, .keepWaiting]
     }
-  }
-
-  /// The buttons for the session at `now`, or none when it isn't paused or its pause isn't due.
-  static func actions(for session: SessionSummary, now: Int64) -> [Action] {
-    session.pause?.due(now: now).map(actions) ?? []
-  }
-
-  /// Remind Me Again's first item, "In <interval>", or nil when the user gave the reminder as a time.
-  static func remindAgainTitle(_ pause: Pause) -> String? {
-    pause.remindAfter.map { "In \(Pause.interval($0))" }
   }
 
   static func label(_ action: Action, session name: String) -> String {
@@ -131,7 +120,7 @@ struct PauseDueActions: View {
   var body: some View {
     if let pause = session.pause {
       HStack(spacing: 8) {
-        ForEach(Self.actions(for: session, now: nowMs()), id: \.self) { action in
+        ForEach(Self.actions(due), id: \.self) { action in
           button(action, pause).accessibilityLabel(Self.label(action, session: session.name))
         }
       }
@@ -144,8 +133,9 @@ struct PauseDueActions: View {
       Button("Resume") { model.resume(session.id) }.help(PauseBanner.resumeHelp)
     case .remindAgain:
       Menu("Remind Me Again") {
-        if let title = Self.remindAgainTitle(pause), let after = pause.remindAfter {
-          Button(title) { model.remindAgain(session.id, after: after) }
+        // A reminder that the user gave as a time has no interval to repeat.
+        if let after = pause.remindAfter {
+          Button("In \(Pause.interval(after))") { model.remindAgain(session.id, after: after) }
           Divider()
         }
         TimePresetItems(

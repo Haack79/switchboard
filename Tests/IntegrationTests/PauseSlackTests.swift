@@ -58,9 +58,8 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
 /// when someone other than you or a bot replies. The session never resumes on its own. Reply waits get the same
 /// set-time check.
 ///
-/// Stage 3 of the plan surfaces the first qualifying reply without a relevance judge. On a fresh sbd, sbd refuses
-/// every Slack call once at init and retries it, so the tests wait on the stored row, the events, and the summary,
-/// never on raw run counts.
+/// On a fresh sbd, sbd refuses every Slack call once at init and retries it, so the tests wait on the stored row, the
+/// events, and the summary, never on raw run counts.
 @Suite(.blocking(timeLimit: .seconds(240))) struct PauseSlackTests {
   // MARK: Setting the condition
 
@@ -108,7 +107,8 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
   // MARK: The reply decision
 
   /// The feature's case: someone else answers after the pause. The session needs you with the answer's link, claude
-  /// stays stopped, and the held message stays held.
+  /// stays stopped, and the held message stays held. The pause stores the answer, and a `pause-answer` event
+  /// records it (D16 of the plan).
   @Test func aReplyFromSomeoneElseMovesTheSessionToNeedsYouWithTheLink() throws {
     let sbd = try Instance(config: SlackFixtures.config)
     let s = try sbd.pausedOnSlack()
@@ -121,19 +121,10 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
 
     let due = try sbd.waitForAnswer(s.id)
     #expect(due.reason == answerLine(other))
+    #expect(due.pauseDue == .answer)
     try sbd.expectStillPaused(s.id, after: mark)
     #expect(try sbd.heldCount(s.id) == 1)
     #expect(try sbd.triage().contains { $0.id == s.id })
-  }
-
-  @Test func theAnswerIsStoredOnThePause() throws {
-    let sbd = try Instance(config: SlackFixtures.config)
-    let s = try sbd.pausedOnSlack()
-    let other = SlackFixtures.ts(try sbd.conditionCreated(s.id) + 60_000)
-    try sbd.writeSlackThread([SlackReply(ts: other, user: SlackFixtures.other, name: "Other")])
-
-    try sbd.pollThenTick()
-    try sbd.waitForAnswer(s.id)
 
     let answer = try #require(try sbd.pauseField(s.id)?["answer"])
     #expect(answer["ts"]?.string == other, "\(answer)")
@@ -141,18 +132,6 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
     #expect(answer["name"]?.string == "Other", "\(answer)")
     #expect(answer["link"]?.string == ReplyWaitTests.replyLink(other), "\(answer)")
     #expect(answer["judged"] == true, "\(answer)")
-  }
-
-  /// D16 of the plan.
-  @Test func theAnswerRecordsAPauseAnswerEvent() throws {
-    let sbd = try Instance(config: SlackFixtures.config)
-    let s = try sbd.pausedOnSlack()
-    let mark = try sbd.lastEventId(s.id)
-    let other = SlackFixtures.ts(try sbd.conditionCreated(s.id) + 60_000)
-    try sbd.writeSlackThread([SlackReply(ts: other, user: SlackFixtures.other, name: "Other")])
-
-    try sbd.pollThenTick()
-    try sbd.waitForAnswer(s.id)
 
     let events = try sbd.pauseEvents(s.id, "pause-answer", after: mark)
     #expect(events.count == 1)
@@ -226,7 +205,7 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
     #expect(try sbd.get(s.id).state == .needsYou)
   }
 
-  /// Risk 2 of the plan: `resolve-wait` with the condition's id is refused, so it can't resume the session either.
+  /// Risk 2 of the plan: sbd refuses `resolve-wait` with the condition's id, so it can't resume the session either.
   @Test func resolvingTheSlackConditionByItsIdIsRefused() throws {
     let sbd = try Instance(config: SlackFixtures.config)
     let s = try sbd.pausedOnSlack()
@@ -261,7 +240,8 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
   // MARK: Keep Waiting
 
   /// D14 of the plan: Keep Waiting drops the answer and keeps the pause. The answered reply doesn't surface the
-  /// session again, and a later reply does.
+  /// session again, and a later reply does. The `pause-keep-waiting` request that the app sends drops that answer
+  /// too.
   @Test func keepWaitingReturnsTheSessionToWaitingUntilALaterReply() throws {
     let sbd = try Instance(config: SlackFixtures.config)
     let s = try sbd.pausedOnSlack()
@@ -288,15 +268,6 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
 
     #expect(try sbd.waitForAnswer(s.id).reason == answerLine(second, name: "Carol"))
     try sbd.expectStillPaused(s.id, after: mark)
-  }
-
-  @Test func theKeepWaitingRequestDropsTheAnswer() throws {
-    let sbd = try Instance(config: SlackFixtures.config)
-    let s = try sbd.pausedOnSlack()
-    let other = SlackFixtures.ts(try sbd.conditionCreated(s.id) + 60_000)
-    try sbd.writeSlackThread([SlackReply(ts: other, user: SlackFixtures.other, name: "Other")])
-    try sbd.pollThenTick()
-    try sbd.waitForAnswer(s.id)
 
     _ = try sbd.client.call("pause-keep-waiting", ["session": .string(s.id)])
 
@@ -304,28 +275,21 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
     #expect(try sbd.slackCondition(s.id)["kind"] == "reply")
   }
 
+  /// `sb pause --keep-waiting` and the `pause-keep-waiting` request each refuse a session that isn't paused.
   @Test func keepWaitingOnASessionThatIsNotPausedIsRefusedAndPausesNothing() throws {
     let sbd = try Instance(config: SlackFixtures.config)
     let s = try sbd.liveIdle()
     let pid = try #require(s.claudePid)
 
     let r = try sbd.run(["pause", s.id, "--keep-waiting"])
-
-    #expect(r.status != 0, "\(r.stdout)")
-    #expect(try sbd.pauseField(s.id) == nil)
-    #expect(try !sbd.events(s.id).contains { $0.kind == "paused" })
-    #expect(sbd.runs(pid))
-  }
-
-  @Test func theKeepWaitingRequestRefusesASessionThatIsNotPaused() throws {
-    let sbd = try Instance(config: SlackFixtures.config)
-    let s = try sbd.liveIdle()
-
     let text = failure(sbd, "pause-keep-waiting", ["session": .string(s.id)])
 
+    #expect(r.status != 0, "\(r.stdout)")
     #expect(text != "no error")
     #expect(!text.contains("unknown request"), "sbd has no pause-keep-waiting op: \(text)")
     #expect(try sbd.pauseField(s.id) == nil)
+    #expect(try !sbd.events(s.id).contains { $0.kind == "paused" })
+    #expect(sbd.runs(pid))
   }
 
   /// `--keep-waiting` changes only the answer, so it refuses any other `pause` flag and leaves the pause as it was.
@@ -417,8 +381,8 @@ func answerLine(_ ts: String, name: String = "Other") -> String {
   }
 
   /// Requirement 2: when the connector can't read the thread, setting the condition or the wait fails at once with
-  /// the reason, and nothing is paused or stored. Today's code already refuses every Slack `--until` as "isn't a
-  /// PR", so each case checks the refusal's text.
+  /// the reason, and sbd pauses and stores nothing. Each case checks the refusal's text, so a refusal for another
+  /// reason, such as "isn't a PR", fails the test.
   @Test(arguments: Setting.allCases, ProbeFailure.allCases)
   func aThreadThatCantBeReadIsRefusedAtSetTime(_ setting: Setting, _ failure: ProbeFailure) throws {
     let sbd = try Self.instance(for: failure)

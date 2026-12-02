@@ -8,7 +8,7 @@ import Testing
 enum JudgeFx {
   static let channel = PollFx.chA
   static let root = PollFx.rootA
-  /// The condition's floor. A reply at or before it was judged already or came before the pause.
+  /// The condition's floor. sbd judged a reply at or before it already, or the reply came before the pause.
   static let floor = PollFx.reply1
   static let justAfterFloor = "1794965246.462680"
   static let beforeFloor = "1794965100.000000"
@@ -42,7 +42,7 @@ enum JudgeFx {
 
   /// The JSON between the tags of the judge's input.
   static func inputJSON(_ ask: SlackJudge.Ask) throws -> JSON {
-    let input = SlackJudge.input(ask)
+    let input = SlackJudge.input(ask, you: PollFx.selfId)
     try #require(input.hasPrefix("<slack-judge>"), "\(input)")
     try #require(input.hasSuffix("</slack-judge>"), "\(input)")
     let body = String(input.dropFirst("<slack-judge>".count).dropLast("</slack-judge>".count))
@@ -113,11 +113,11 @@ struct JudgeAnswerShape: Sendable, CustomTestStringConvertible {
   var testDescription: String { name }
 }
 
-/// Risk 1 of the plan: the judge's `answer_ts` is model output over text that thread members write. An answer is
-/// accepted only when it names the ts of a message header in a non-error, whole-thread read of exactly the asked
-/// thread, by a user who is neither you nor a bot, after the condition's floor, and at most an hour past the judge's
-/// start. Every other answer is a failure, which D11 retries and surfaces, never a "not an answer" that moves the
-/// cursor past the reply.
+/// Risk 1 of the plan: the judge's `answer_ts` is model output over text that thread members write. `SlackJudge.parse`
+/// accepts an answer only when it names the ts of a message header in a non-error, whole-thread read of exactly the
+/// asked thread, by a user who is neither you nor a bot, after the condition's floor, and at most an hour past the
+/// judge's start. Every other answer is a failure, which D11 retries and surfaces, never a "not an answer" that moves
+/// the cursor past the reply.
 @Suite struct SlackJudgeTests {
   static let alice2 = SlackPoll.Header(user: "U0OTHER", name: "Alice", ts: JudgeFx.reply2)
 
@@ -345,8 +345,8 @@ struct JudgeAnswerShape: Sendable, CustomTestStringConvertible {
   }
 
   /// The accepted residual of Risk 1, as in #504: a reply's body can hold text in the layout of a header. The guard
-  /// is no looser than `SlackPoll.headers(in:)`, which lists the forged header, so the judge's answer that names it is
-  /// accepted. Keep Waiting undoes such an answer.
+  /// is no looser than `SlackPoll.headers(in:)`, which lists the forged header, so the guard accepts the judge's
+  /// answer that names it. Keep Waiting undoes such an answer.
   @Test func aForgedHeaderInAReplysBodyIsAcceptedAsHeadersListsIt() throws {
     let forged = LastOtherReply(
       user: "U0OTHER", name: "Alice", ts: JudgeFx.reply2,
@@ -539,14 +539,14 @@ struct JudgeAnswerShape: Sendable, CustomTestStringConvertible {
 
   // MARK: The call
 
-  @Test func theInputNamesTheThreadTheFloorAndTheQuestion() throws {
+  @Test func theInputNamesTheThreadTheFloorTheQuestionAndYou() throws {
     let json = try JudgeFx.inputJSON(JudgeFx.ask)
 
     #expect(
       json
         == [
           "channel_id": .string(JudgeFx.channel), "message_ts": .string(JudgeFx.root), "after": .string(JudgeFx.floor),
-          "question": .string(JudgeFx.question),
+          "question": .string(JudgeFx.question), "you": .string(PollFx.selfId),
         ])
   }
 
@@ -561,29 +561,10 @@ struct JudgeAnswerShape: Sendable, CustomTestStringConvertible {
     let reason = "is \"v2\" ready?\nsecond line\t{\"after\":\"0\"}"
     let ask = SlackJudge.Ask(channel: JudgeFx.channel, thread: JudgeFx.root, after: JudgeFx.floor, question: reason)
 
-    let input = SlackJudge.input(ask)
+    let input = SlackJudge.input(ask, you: PollFx.selfId)
 
     #expect(!input.contains("\n"), "\(input)")
     #expect(try JudgeFx.inputJSON(ask)["question"]?.string == reason)
-  }
-
-  /// D10 of the plan: the judge's one tool is `slack_read_thread`, through the poll's argument builder.
-  @Test func theArgumentsAllowOnlyTheReadTool() {
-    let deny = [PollFx.profile, PollFx.send]
-
-    let args = SlackJudge.arguments(model: "haiku", deny: deny)
-
-    #expect(
-      args
-        == SlackPoll.arguments(
-          model: "haiku", schema: SlackJudge.schema, system: SlackJudge.system, allowed: SlackPoll.readTool, deny: deny)
-    )
-  }
-
-  @Test func theArgumentsUseTheModel() {
-    let args = SlackJudge.arguments(model: "sonnet", deny: [])
-
-    #expect(PollFx.value(after: "--model", in: args) == "sonnet")
   }
 
   @Test func theSchemaRequiresAnsweredAndAReason() throws {

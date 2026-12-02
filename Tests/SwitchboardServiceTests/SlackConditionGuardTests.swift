@@ -49,8 +49,8 @@ private func refusal(_ body: () throws -> Void) -> String {
 }
 
 /// D8 and D2 of the pause-until-slack-reply plan, checked below `route`. Only `route` probes a Slack thread, and it
-/// passes the probed thread on. So a reply wait or a Slack pause condition that reaches `setWait` or `pauseRequest`
-/// any other way is refused, and a met Slack condition never reaches `unpause`.
+/// passes the probed thread on. So `setWait` and `pauseRequest` refuse a reply wait or a Slack pause condition
+/// that reaches them any other way, and a met Slack condition never reaches `unpause`.
 @Suite(.timeLimit(.minutes(1))) struct SlackConditionGuardTests {
   /// `armSessionWait` and `Service+Merge.swift` call `waitRequest` in-process with no probed thread.
   @Test func aReplyWaitWithoutAProbedThreadIsRefused() throws {

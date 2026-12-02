@@ -1239,11 +1239,10 @@ case "pause" where a.switches.contains("--keep-waiting"):
 case "pause" where a.values["--remind-again"] != nil || a.switches.contains("--clear-reminder"):
   pauseReminderCommand(a)
 case "pause":
-  // The request names the flag `remindAfter`, apart from the CLI's spelling.
+  // `flags` would send `--remind-after` as `remind-after`, but the request names it `remindAfter`.
   targetCommand(
     "pause", a, flags: ["until", "reason", "message"],
-    extra: a.values["--remind-after"].map { ["remindAfter": .string($0)] } ?? [:],
-    timeout: a.values["--until"].flatMap(SlackPoll.probeTimeout(until:)) ?? 60)
+    extra: a.values["--remind-after"].map { ["remindAfter": .string($0)] } ?? [:])
 case "resume":
   targetCommand("resume", a, flags: ["message", "prompt"])
 case "done":

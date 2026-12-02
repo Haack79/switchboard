@@ -465,8 +465,8 @@ private func answerLine(name: String = "Other", pausedBy: String = "paused by yo
 }
 
 extension PauseCoreTests {
-  /// D1 of the plan: a Slack message link is a `reply` condition, and any other https link that isn't a PR is
-  /// still refused.
+  /// D1 of the plan: a Slack message link is a `reply` condition, and `parseUntil` refuses any other https link
+  /// that isn't a PR.
   @Suite struct ParseUntilSlack {
     func condition(_ text: String) throws -> Wait {
       try Pause.parseUntil(text, now: parseNow).makeWait(id: "w1", waiter: "s1", now: parseNow) { ref in
@@ -508,7 +508,7 @@ extension PauseCoreTests {
       #expect(throws: (any Error).self, "\(text) was accepted") { try condition(text) }
     }
 
-    /// The refusal lists the forms, which now name a Slack thread link.
+    /// The refusal lists the forms, which include a Slack thread link.
     @Test func theRefusalOfAnotherLinkNamesTheSlackForm() {
       do {
         _ = try condition("https://example.com/x")
@@ -701,7 +701,7 @@ extension PauseCoreTests {
 }
 
 extension PauseCoreTests {
-  /// D3 of the plan: the answer is stored on the session row under its wire keys. An older row has none.
+  /// D3 of the plan: sbd stores the answer on the session row under its wire keys. An older row has none.
   @Suite struct AnswerStorage {
     @Test func anAnswerRoundTripsUnderItsWireKeys() throws {
       let pause = try answered(pauseOf(reason: slackReason, until: slackCondition))
@@ -781,12 +781,55 @@ extension PauseCoreTests {
       #expect(v.reason == pause.line(now: 10))
     }
 
-    /// The judge's reason of a judged answer is kept on the answer, not shown in the line of D5.
+    /// A judged answer keeps the judge's reason. The line of D5 doesn't show it.
     @Test func aJudgedAnswersNoteKeepsTheAnswerLine() throws {
       let pause = try answered(
         pauseOf(reason: slackReason, until: slackCondition), answerJSON(note: "It names the v2 endpoint."))
 
       #expect(pause.line(now: 0) == answerLine())
+    }
+  }
+}
+
+extension PauseCoreTests {
+  /// The interval that Remind Me Again's first item names, "In <interval>".
+  @Suite struct Interval {
+    @Test(arguments: [(Int64(432_000_000), "5d"), (129_600_000, "36h"), (5_400_000, "90m"), (90_000, "90s")])
+    func anIntervalReadsInTheLargestWholeUnit(_ ms: Int64, _ text: String) {
+      #expect(Pause.interval(ms) == text)
+    }
+  }
+
+  /// `Pause.parseReminder` refuses a reminder that can't be used, and sbd refuses the pause before it pauses anything.
+  @Suite struct ParseReminder {
+    static let hourMs: Int64 = 3_600_000
+
+    @Test(arguments: ["soon", "2020-01-01 09:00"])
+    func anUnreadableOrPastReminderIsRefused(_ text: String) {
+      #expect(throws: (any Error).self) {
+        try Pause.parseReminder(text, flag: "--remind-after", until: nil, now: reminderAt)
+      }
+    }
+
+    /// A time condition that resumes the session at or before the reminder leaves the reminder nothing to do.
+    @Test(arguments: [2 * hourMs, 3 * hourMs])
+    func aTimeConditionAtOrBeforeTheReminderIsRefused(_ resumesIn: Int64) {
+      let until = Wait(id: "w9", kind: .date, until: reminderAt + resumesIn, created: reminderAt)
+
+      let error = #expect(throws: APIError.self) {
+        try Pause.parseReminder("3h", flag: "--remind-after", until: until, now: reminderAt)
+      }
+
+      #expect(error?.description.contains("before the reminder") == true, "\(String(describing: error))")
+    }
+
+    @Test func aTimeConditionAfterTheReminderIsAccepted() throws {
+      let until = Wait(id: "w9", kind: .date, until: reminderAt + 3 * Self.hourMs, created: reminderAt)
+
+      let reminder = try Pause.parseReminder("2h", flag: "--remind-after", until: until, now: reminderAt)
+
+      #expect(reminder.at == reminderAt + 2 * Self.hourMs)
+      #expect(reminder.after == 2 * Self.hourMs)
     }
   }
 }

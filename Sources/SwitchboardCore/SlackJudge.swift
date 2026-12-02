@@ -22,7 +22,7 @@ public enum SlackJudge {
     var readInput: [String: JSON] { ["channel_id": .string(channel), "message_ts": .string(thread)] }
   }
 
-  /// What the judge decided: the header of the reply that answers, or nil when none does, the ts of the newest reply
+  /// What the judge decided: the header of the reply that answers (nil when none does), the ts of the newest reply
   /// that is neither yours nor a bot's after the floor, and the judge's reason on one line.
   public struct Judgment: Equatable, Sendable {
     public var answer: SlackPoll.Header?
@@ -33,10 +33,12 @@ public enum SlackJudge {
   /// The longest reason that a judgment keeps.
   public static let reasonLimit = 200
 
-  public static func input(_ ask: Ask) -> String {
+  /// `you` is your Slack id. The judge skips your replies.
+  public static func input(_ ask: Ask, you: String) -> String {
     var o = ask.readInput
     o["after"] = .string(ask.after)
     o["question"] = ask.question.map(JSON.string) ?? .null
+    o["you"] = .string(you)
     return "<slack-judge>\(JSON.object(o).text)</slack-judge>"
   }
 
@@ -46,34 +48,31 @@ public enum SlackJudge {
     "type": "object", "required": ["answered", "reason"], "additionalProperties": false,
     "properties": [
       "answered": [
-        "type": "boolean", "description": "True when a reply after the input's after answers the question.",
+        "type": "boolean",
+        "description":
+          "True only when a reply after the input's after clearly answers the question. False when unsure.",
       ],
       "answer_ts": [
         "type": "string", "pattern": #"^[0-9]{10}\.[0-9]{6}$"#,
-        "description": "The Message TS value of the reply that answers, copied exactly. Only when answered is true.",
+        "description":
+          "The Message TS value of the earliest reply that answers, copied exactly. Leave out when answered is false.",
       ],
       "reason": ["type": "string", "description": "One plain sentence that says why."],
     ],
   ]
 
-  /// The arguments of the judge's call, whose one tool is the poll's read tool.
-  public static func arguments(model: String, deny: [String]) -> [String] {
-    SlackPoll.arguments(model: model, schema: schema, system: system, allowed: SlackPoll.readTool, deny: deny)
-  }
-
   /// The judge's decision. It counts only the `slack_read_thread` calls whose input is exactly the asked channel and
-  /// thread and whose result is not an error and holds the whole thread, and it throws when there is none. Their
-  /// message headers decide: a qualifying reply is one by a user who is neither `you` nor a bot id, after the
-  /// root and after `ask.after`, and at most an hour after `now`, as the poll's `lastOther` rule reads it. An
-  /// answer is accepted only when its `answer_ts` is the ts of exactly one qualifying reply, whose header gives the
-  /// user and the name. Any other answer throws, and so does a call that failed as a whole.
+  /// thread and whose result is not an error and holds the whole thread. It throws when there is none. Their message
+  /// headers decide: a qualifying reply is one by a user who is neither `you` nor a bot id, after the root and after
+  /// `ask.after`, and at most an hour after `now`, as the poll's `lastOther` rule reads it. It accepts an answer only
+  /// when its `answer_ts` is the ts of exactly one qualifying reply, whose header gives the user and the name. Any
+  /// other answer throws, and so does a call that failed as a whole.
   public static func parse(_ output: String, ask: Ask, you: String, now: Int64) throws -> Judgment {
     let stream = SlackPoll.Stream(output)
     let answer = try stream.answer()
     guard let answered = answer["answered"]?.bool else { throw SlackPoll.ReadError("the judge gave no answered") }
     guard let reason = answer["reason"]?.string else { throw SlackPoll.ReadError("the judge gave no reason") }
-    let results = stream.calls.filter { $0.name == SlackPoll.readTool && $0.input == ask.readInput }
-      .compactMap(\.raw).filter(SlackPoll.isWholeThread).map(SlackPoll.Stream.text)
+    let results = SlackPoll.Stream.wholeThreads(stream.reads(ask.readInput))
     guard !results.isEmpty else { throw SlackPoll.ReadError("the judge didn't read the whole thread as asked") }
     guard let root = SlackPoll.tsValue(ask.thread), let after = SlackPoll.tsValue(ask.after) else {
       throw SlackPoll.ReadError("the thread's ts or the floor is not a Slack ts")
@@ -93,10 +92,5 @@ public enum SlackJudge {
       throw SlackPoll.ReadError("two replies in the thread's read claim the judge's answer_ts")
     }
     return Judgment(answer: header, newest: newest, reason: clipped)
-  }
-
-  /// A Slack ts for a time in microseconds since the epoch.
-  public static func ts(micros: Int64) -> String {
-    String(format: "%010lld.%06lld", micros / 1_000_000, micros % 1_000_000)
   }
 }

@@ -7,10 +7,9 @@ extension BoardModel {
   func snooze(_ id: String, until: Date) {
     guard snoozing.insert(id).inserted else { return }
     stepInboxPast(id)
-    // The formatter writes whole seconds, the only form that `Wait.parseTime` reads.
-    let time = ISO8601DateFormatter().string(from: until)
     perform(
-      "snooze", ["session": .string(id), "until": .string(time)], finally: { self.snoozing.remove(id) })
+      "snooze", ["session": .string(id), "until": .string(Self.requestTime(until))],
+      finally: { self.snoozing.remove(id) })
   }
 
   /// Ends the session's snooze, which puts its item back in the Inbox.

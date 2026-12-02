@@ -72,8 +72,8 @@ struct TriageDetail: View {
             if session.removal?.state == .failed {
               FailedRemovalActions(session: session)
               reply
-            } else if !PauseDueActions.actions(for: session, now: nowMs()).isEmpty {
-              PauseDueActions(session: session)
+            } else if let due = session.pauseDue {
+              PauseDueActions(session: session, due: due)
               reply
             } else if let item = session.triage {
               if item.source == .report {

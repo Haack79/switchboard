@@ -5,15 +5,14 @@ extension BoardModel {
   /// Pauses one session with no reason, condition, or message.
   func pause(_ id: String) { perform("pause", ["session": .string(id)]) }
 
-  /// Pauses one session until `until`, when sbd resumes it. sbd reads only whole seconds, so the formatter writes
-  /// no fractions.
+  /// Pauses one session until `until`, when sbd resumes it.
   func pause(_ id: String, until: Date) {
-    perform("pause", ["session": .string(id), "until": .string(ISO8601DateFormatter().string(from: until))])
+    perform("pause", ["session": .string(id), "until": .string(Self.requestTime(until))])
   }
 
-  /// Moves the reminder of a paused session to `at`, in whole seconds as `pause(_:until:)` sends it.
+  /// Moves the reminder of a paused session to `at`.
   func remindAgain(_ id: String, at: Date) {
-    perform("pause-reminder", ["session": .string(id), "at": .string(ISO8601DateFormatter().string(from: at))])
+    perform("pause-reminder", ["session": .string(id), "at": .string(Self.requestTime(at))])
   }
 
   /// Moves the reminder of a paused session to `after` ms from now. It sends the interval as a duration, so sbd

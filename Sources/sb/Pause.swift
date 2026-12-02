@@ -3,14 +3,12 @@ import SwitchboardCore
 
 /// `sb pause <session|group> [--until WHEN] [--reason R] [--message M] [--remind-after WHEN] [--json]`, or
 /// `sb resume <session|group> [--message M | --prompt M] [--json]`, with `--group G` in place of the ref. Each `--k`
-/// in `flags` that is given goes to sbd as `k`, and `extra` goes as it is. sbd reads WHEN on its own clock, and
-/// refuses `--message` with `--prompt`. `timeout` is how long sb waits for sbd's answer, in seconds.
+/// in `flags` that is given goes to sbd as `k`, and `extra` goes as it is. sbd reads WHEN on its own clock. It
+/// refuses `--message` with `--prompt`.
 ///
 /// It sends the ref as `session`, which sbd reads as a group when no session matches it, or `--group` as `group`.
 /// A group prints one line per session, such as `paused  s4k2p  flag-cache`.
-func targetCommand(
-  _ op: String, _ a: Args, flags: [String], extra: [String: JSON] = [:], timeout: TimeInterval = 60
-) {
+func targetCommand(_ op: String, _ a: Args, flags: [String], extra: [String: JSON] = [:]) {
   var args = whoAsks().merging(extra) { $1 }
   for flag in flags {
     if let value = a.values["--\(flag)"] { args[flag] = .string(value) }
@@ -21,7 +19,7 @@ func targetCommand(
   } else {
     args["session"] = .string(a.session(op))
   }
-  let result = call(op, args, timeout: timeout)
+  let result = call(op, args, timeout: SlackPoll.setTimeout(op: op, args: args) ?? 60)
   if a.json { return printJSON(result) }
   guard result["sessions"] != nil else { return printSession(summary(result)) }
   for row in decode(result, as: PauseReport.self).sessions {

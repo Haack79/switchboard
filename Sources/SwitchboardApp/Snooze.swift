@@ -44,7 +44,7 @@ struct SnoozeMenuItems: View {
 }
 
 /// The sheet of Pick a Time…, which snoozes, pauses, or reminds about the session at a date and time that the user
-/// picks. `verb` is the confirm button's title, `heading` replaces "<verb> <name> until", and `close` clears the
+/// picks. `verb` is the confirm button's title. `heading` replaces "<verb> <name> until". `close` clears the
 /// model's record of the open sheet.
 struct UntilPicker: View {
   @EnvironmentObject var model: BoardModel

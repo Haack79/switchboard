@@ -199,10 +199,7 @@ public struct Wait: Codable, Equatable, Sendable {
   public var judged: String?
 
   /// The Slack thread that `url` names, or nil when the URL doesn't parse to a Slack thread.
-  public var replyThread: LinkTarget? {
-    guard let target = url.flatMap(LinkTarget.parse), SlackThreadRef(target: target) != nil else { return nil }
-    return target
-  }
+  public var replyThread: LinkTarget? { url.flatMap(SlackThreadRef.link)?.target }
 
   /// The session that the action acts on: the subject, or else the session that the wait watches.
   public var actionSubject: SessionTarget? { subject ?? session }
@@ -535,7 +532,7 @@ public struct Wait: Codable, Equatable, Sendable {
   /// The ts after which a reply in this `reply` wait's thread is new, as `newReply` decides: the later of `judged`
   /// and the last microsecond of the millisecond `countsAfter`.
   public var replyFloor: String {
-    SlackJudge.ts(micros: max(countsAfter * 1000 + 999, judged.flatMap(SlackPoll.tsValue) ?? 0))
+    SlackPoll.ts(micros: max(countsAfter * 1000 + 999, judged.flatMap(SlackPoll.tsValue) ?? 0))
   }
 
   /// Moves `judged` to the latest of itself and the ts values, so the cursor never moves back.
@@ -614,6 +611,16 @@ public struct Wait: Codable, Equatable, Sendable {
       localFormats.lazy.compactMap { formatter($0, zone).date(from: text) }.first
       ?? localFormats.lazy.compactMap { skippedTime(text, $0, zone) }.first
     return (ISO8601DateFormatter().date(from: text) ?? local).map { Int64($0.timeIntervalSince1970 * 1000) }
+  }
+
+  /// The time that `parseTime` reads from `text`, or nil when it reads none. It refuses a time that has passed or
+  /// that is past 2^53 ms, and its refusal calls the time `name`.
+  public static func parseFutureTime(_ text: String, now: Int64, name: String) throws -> Int64? {
+    guard let time = parseTime(text, now: now) else { return nil }
+    guard time > now else { throw APIError("\(name) has passed") }
+    // An event stores the time as a JSON number. A JSON number is a Double, which holds every integer only up to 2^53.
+    guard time <= 1 << 53 else { throw APIError("\(name) is too far away") }
+    return time
   }
 
   /// The strict zone formatter refuses a time that `zone` skips. GMT skips no
