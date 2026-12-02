@@ -7,6 +7,11 @@ import Testing
 
 private let toolStep = TranscriptStep(kind: .tool, tool: "Bash", summary: "`touch x`", id: "c1")
 
+/// The session's last reply as the transcript holds it.
+private let replyText = "Done. Ship it?"
+private let replyStep = TranscriptStep(kind: .text, text: replyText)
+private let noteStep = TranscriptStep(kind: .text, text: "I'll touch x.")
+
 private func itemContext(
   ref: String?, anchor: ItemContext.Anchor = .tool, anchored: Bool = true, more: Bool = false,
   steps: [TranscriptStep] = [TranscriptStep(kind: .text, text: "I'll touch x."), toolStep]
@@ -338,6 +343,235 @@ private func startedFollowup(_ id: String) -> SessionSummary {
     let expected: [CardDetails.Part] = shows ? [.lastReply, .recentEvents] : [.lastReply]
     #expect(parts == expected)
   }
+
+  // MARK: The reply that the Summary shows
+
+  /// The parts of a card with no PR, waits, or recent events, whose Summary shows `replyText`.
+  private func partsShowingTheReply(_ context: ItemContext) -> [CardDetails.Part] {
+    CardDetails.parts(
+      details: TriageDetails(), callouts: [], context: context, reply: replyText,
+      session: workSession(withPRAndWait: false), showsRecentEvents: false, shownReply: replyText)
+  }
+
+  @Test func theFinalStepIsDroppedWhenItIsTheReplyTheSummaryShows() {
+    let steps = [noteStep, toolStep, replyStep]
+
+    #expect(CardDetails.shownSteps(steps, shownReply: replyText) == [noteStep, toolStep])
+  }
+
+  @Test func aContextWhoseOnlyStepIsTheShownReplyHasNoStepsLeft() {
+    #expect(CardDetails.shownSteps([replyStep], shownReply: replyText).isEmpty)
+  }
+
+  /// sbd trims each step. The hook's reply can carry whitespace and newlines around it.
+  @Test(arguments: ["\tDone. Ship it?\n\n", "\nDone. Ship it?  "])
+  func theFinalStepMatchesTheReplyWithItsWhitespaceTrimmed(_ reply: String) {
+    #expect(CardDetails.shownSteps([toolStep, replyStep], shownReply: reply) == [toolStep])
+  }
+
+  /// A reply line with two text blocks is two steps. The reply joins them with a blank line.
+  @Test func theFinalTextStepsOfAReplyWithTwoBlocksAreDropped() {
+    let steps = [
+      noteStep, toolStep, TranscriptStep(kind: .text, text: "Done."), TranscriptStep(kind: .text, text: "Ship it?"),
+    ]
+
+    #expect(CardDetails.shownSteps(steps, shownReply: "Done.\n\nShip it?") == [noteStep, toolStep])
+  }
+
+  /// Only an assistant text step can repeat the reply. A tool call stays even when it carries the same text.
+  @Test func aFinalToolStepWithTheReplysTextStays() {
+    let call = TranscriptStep(kind: .tool, text: replyText, tool: "Bash", summary: "`echo`", id: "c2")
+    let steps = [noteStep, call]
+
+    #expect(CardDetails.shownSteps(steps, shownReply: replyText) == steps)
+  }
+
+  /// An earlier note that says the same thing is not the reply the Summary shows.
+  @Test func anEarlierStepEqualToTheReplyStays() {
+    let steps = [replyStep, toolStep]
+
+    #expect(CardDetails.shownSteps(steps, shownReply: replyText) == steps)
+  }
+
+  @Test func twoEqualFinalStepsLoseOnlyTheLast() {
+    #expect(CardDetails.shownSteps([toolStep, replyStep, replyStep], shownReply: replyText) == [toolStep, replyStep])
+  }
+
+  /// The step goes only when the Summary shows its whole text. Part of it, or a longer text, keeps the step.
+  @Test(arguments: [
+    "Done.", "Ship it?", "done. ship it?", "Done.  Ship it?", "Done. Ship it? Then merge.", "Done.\nShip it?",
+  ])
+  func aFinalStepThatDiffersFromTheShownReplyStays(_ shown: String) {
+    let steps = [toolStep, replyStep]
+
+    #expect(CardDetails.shownSteps(steps, shownReply: shown) == steps)
+  }
+
+  @Test func withoutAShownReplyEveryStepStays() {
+    let steps = [noteStep, toolStep, replyStep]
+
+    #expect(CardDetails.shownSteps(steps, shownReply: nil) == steps)
+  }
+
+  /// An empty reply shows nothing in the Summary. It can't stand in for an empty or missing final text.
+  @Test(arguments: ["", "  \n"], [nil, "", " \n"] as [String?])
+  func anEmptyShownReplyDropsNoStep(_ shown: String, _ finalText: String?) {
+    let steps = [toolStep, TranscriptStep(kind: .text, text: finalText)]
+
+    #expect(CardDetails.shownSteps(steps, shownReply: shown) == steps)
+  }
+
+  @Test func noStepsStayNoSteps() {
+    #expect(CardDetails.shownSteps([], shownReply: replyText).isEmpty)
+  }
+
+  /// The original steps were not empty. "Last reply" must not take the dropped step's place.
+  @Test(arguments: [ItemContext.Anchor.reply, .end])
+  func aContextWhoseOnlyStepIsTheShownReplyShowsNoTranscriptAndNoLastReply(_ anchor: ItemContext.Anchor) {
+    let context = itemContext(ref: "summary:1", anchor: anchor, steps: [replyStep])
+
+    let parts = partsShowingTheReply(context)
+
+    #expect(parts.isEmpty)
+  }
+
+  @Test func aContextWhoseAnchorWasNotFoundAndWhoseOnlyStepIsTheShownReplyShowsNothing() {
+    let context = itemContext(ref: "summary:1", anchor: .reply, anchored: false, steps: [replyStep])
+
+    let parts = partsShowingTheReply(context)
+
+    #expect(parts.isEmpty)
+  }
+
+  @Test func anUnanchoredContextWhoseOnlyStepIsTheShownReplyShowsNoLatestStepsAndNoLastReply() {
+    let context = itemContext(ref: "rule:Wait for CI", anchor: .unanchored, anchored: false, steps: [replyStep])
+
+    let parts = partsShowingTheReply(context)
+
+    #expect(parts.isEmpty)
+  }
+
+  @Test func everyOtherPartKeepsTodaysOrderWhenTheOnlyStepIsDropped() {
+    let context = itemContext(ref: "summary:1", anchor: .reply, steps: [replyStep])
+
+    let parts = CardDetails.parts(
+      details: TriageDetails(toolInput: bashCall, targets: ["b (s2)"]), callouts: [Callout(kind: .info, title: "i")],
+      context: context, reply: replyText, session: workSession(), showsRecentEvents: true, shownReply: replyText)
+
+    #expect(parts == [.toolInput, .targets, .callouts, .pullRequest, .waits, .recentEvents])
+  }
+
+  @Test func stepsBeforeTheShownReplyKeepTheTranscript() {
+    let context = itemContext(ref: "summary:1", anchor: .reply, steps: [toolStep, replyStep])
+
+    let parts = partsShowingTheReply(context)
+
+    #expect(parts == [.transcript])
+  }
+
+  @Test func aContextWithOlderStepsKeepsItsTranscriptWhenItsOnlyStepIsDropped() {
+    let context = itemContext(ref: "summary:1", anchor: .reply, more: true, steps: [replyStep])
+
+    let parts = partsShowingTheReply(context)
+
+    #expect(parts == [.transcript])
+  }
+
+  @Test func unanchoredStepsBeforeTheShownReplyKeepTheLatestSteps() {
+    let context = itemContext(
+      ref: "rule:Wait for CI", anchor: .unanchored, anchored: false, steps: [toolStep, replyStep])
+
+    let parts = partsShowingTheReply(context)
+
+    #expect(parts == [.latestSteps])
+  }
+
+  @Test func aShownReplyThatDiffersFromTheOnlyStepKeepsTheTranscript() {
+    let context = itemContext(ref: "summary:1", anchor: .reply, steps: [replyStep])
+
+    let parts = CardDetails.parts(
+      details: TriageDetails(), callouts: [], context: context, reply: replyText,
+      session: workSession(withPRAndWait: false), showsRecentEvents: false, shownReply: "Something else.")
+
+    #expect(parts == [.transcript])
+  }
+
+  /// A Summary that shows no reply leaves the transcript as it was.
+  @Test func withoutAShownReplyTheReplyStepKeepsTheTranscript() {
+    let context = itemContext(ref: "summary:1", anchor: .reply, steps: [replyStep])
+
+    let parts = CardDetails.parts(
+      details: TriageDetails(), callouts: [], context: context, reply: replyText,
+      session: workSession(withPRAndWait: false), showsRecentEvents: false)
+
+    #expect(parts == [.transcript])
+  }
+}
+
+/// A reply on more than one line, so a Summary that shows only its first line does not show all of it.
+private let multiLineReply = "Done.\n\nShip it?"
+
+@MainActor
+@Suite struct DecisionCardShownReplyTests {
+  private func summary(_ presentation: ReplyPresentation, _ text: String = replyText) -> DecisionCard.SummaryReply {
+    DecisionCard.SummaryReply(presentation: presentation, text: text)
+  }
+
+  @Test(arguments: [DecisionCard.SummaryLayout.firstLine, .columns, .stack])
+  func aSummaryWithoutTheReplyShowsNone(_ layout: DecisionCard.SummaryLayout) {
+    #expect(DecisionCard.shownReply(summary(.none), layout: layout) == nil)
+  }
+
+  /// The disclosure offers the whole reply whether it is open or closed. The decision never reads its state.
+  @Test(arguments: [ReplyPresentation.collapsed, .expanded], [DecisionCard.SummaryLayout.firstLine, .columns, .stack])
+  func aReplyInTheDisclosureOrLatestReplyIsShown(
+    _ presentation: ReplyPresentation, _ layout: DecisionCard.SummaryLayout
+  ) {
+    #expect(DecisionCard.shownReply(summary(presentation), layout: layout) == replyText)
+  }
+
+  @Test(arguments: [DecisionCard.SummaryLayout.columns, .stack])
+  func aReplyThatReplacesTheSummaryIsShown(_ layout: DecisionCard.SummaryLayout) {
+    #expect(DecisionCard.shownReply(summary(.replacesSummary), layout: layout) == replyText)
+  }
+
+  /// A first-line layout shows only the reply's first line. The rest of it shows only in Details.
+  @Test func aReplyThatReplacesTheSummaryInAFirstLineLayoutIsNotShown() {
+    #expect(DecisionCard.shownReply(summary(.replacesSummary), layout: .firstLine) == nil)
+  }
+
+  /// The reply text shows on the card at least once: whole in the Summary, or as the transcript's final step.
+  @Test(arguments: [ReplyPresentation.replacesSummary, .expanded, .collapsed, .none], [true, false])
+  func theReplyShowsOnTheCardAtLeastOnce(_ presentation: ReplyPresentation, _ listOpen: Bool) {
+    let reply = summary(presentation, multiLineReply)
+    let final = TranscriptStep(kind: .text, text: multiLineReply)
+    let layout = DecisionCard.summaryLayout(
+      summary: DecisionCard.summaryText(item(), reply: reply), callouts: [], listOpen: listOpen)
+
+    let kept = CardDetails.shownSteps([toolStep, final], shownReply: DecisionCard.shownReply(reply, layout: layout))
+
+    let summaryShowsAll: Bool =
+      switch presentation {
+      case .expanded, .collapsed: true
+      case .replacesSummary: layout != .firstLine
+      case .none: false
+      }
+    #expect(kept.last == final || summaryShowsAll)
+  }
+
+  /// The hook's reply carries whitespace around the transcript's text. The step still goes.
+  @Test(arguments: [ReplyPresentation.expanded, .collapsed])
+  func aSummaryReplyReadFromTheHookDropsTheTranscriptsEqualStep(_ presentation: ReplyPresentation) {
+    let kept = CardDetails.shownSteps(
+      [toolStep, replyStep],
+      shownReply: DecisionCard.shownReply(summary(presentation, replyText + "  "), layout: .stack))
+
+    #expect(kept == [toolStep])
+  }
+
+  private func item() -> TriageItem {
+    TriageItem(title: "t", kind: .info, summary: "What the model said", source: .summary)
+  }
 }
 
 @MainActor
@@ -484,7 +718,7 @@ private let toolInputs: [TriageDetails.ToolInput?] = [nil, .init(tool: "Bash", t
     model.itemContexts[session.id] = itemContext(ref: ref, steps: textSteps(count))
     let details = TriageDetails(openByDefault: true, toolInput: toolInput)
     return fittingHeight(
-      inDetailPane(CardDetails(session: session, ref: ref, details: details)).environmentObject(model))
+      inDetailPane(CardDetails(session: session, ref: ref, details: details, shownReply: nil)).environmentObject(model))
   }
 
   /// The steps list has no height cap. A cap of 260 pt without a tool input, or 160 pt under one, held 40 and 80
