@@ -932,5 +932,6 @@ extension Service {
   public func startPollers() {
     github?.start()
     usageReader?.start()
+    selfDriving?.start()
   }
 }

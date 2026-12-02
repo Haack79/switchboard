@@ -140,7 +140,7 @@ enum ShellSelfTest {
       guard let window else { return "no window" }
       return navKeys.map { menuItem(running: $0.binding, in: window) }.joined(separator: "; ")
     case "menu-shortcuts":
-      let found = menuShortcutMismatches()
+      let found = menuShortcutMismatches(model)
       return found.isEmpty ? "none" : found.joined(separator: "; ")
     case "question":
       let target = rest == "sheet" ? window?.attachedSheet : window
@@ -275,8 +275,10 @@ enum ShellSelfTest {
     (.command, .command), (.option, .option), (.shift, .shift), (.control, .control),
   ]
 
-  private static func menuShortcutMismatches() -> [String] {
-    let entries = AppShortcut.available.filter { $0.kind == .menu || $0.kind == .menuAlternate }
+  private static func menuShortcutMismatches(_ model: BoardModel) -> [String] {
+    let entries = AppShortcut.available(showing: model.shownMainViews).filter {
+      $0.kind == .menu || $0.kind == .menuAlternate
+    }
     var found: [String] = []
     var carried: Set<AppShortcut> = []
     let menus = (NSApp.mainMenu?.items ?? []).compactMap { $0.submenu.map { refreshedMenu($0.title) ?? $0 } }

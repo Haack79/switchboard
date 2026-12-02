@@ -333,6 +333,7 @@ public final class Service {
   var remembered: [String: ClaudeSession] = [:]
   var github: GitHubPoller?
   var usageReader: UsageReader?
+  var selfDriving: SelfDrivingPoller?
   /// Why the Trunk poller couldn't read trunk, such as a missing login.
   var trunkProblem: String?
   /// The account that `sb account use` chose, or nil before the first use.
@@ -487,6 +488,7 @@ public final class Service {
     let reader = UsageReader(service: self, settings: config.usage)
     usageReader = reader
     quota = reader
+    selfDriving = SelfDrivingPoller(settings: config.selfDriving)
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
       loading = false
@@ -691,6 +693,9 @@ public final class Service {
       return .success(try JSON(encoding: planFollowup(request.args)))
     case "issues-refresh", "issues-start", "issues-clone":
       return .success(try issueWorkRequest(request.op, request.args))
+    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run":
+      // They wait on PostHog, so they run off the state queue.
+      return .success(try selfDrivingWorkRequest(request.op, request.args))
     case "poll":
       if request.args["stats"]?.bool == true { return .success(github?.usageReport() ?? [:]) }
       // A poll waits on GitHub, so it runs off the state queue.
@@ -1002,6 +1007,8 @@ public final class Service {
       return try planRequest(op, args)
     case "issues", "issues-source-add", "issues-source-rm", "issues-settings", "issues-dismiss":
       return try issuesRequest(op, args)
+    case "selfdriving", "selfdriving-settings":
+      return try selfDrivingRequest(op, args)
     case "plan-proposals", "plan-reject":
       return try planProposalRequest(op, args)
     case "plan-artifact-reject", "plan-artifact-report":
@@ -3230,6 +3237,12 @@ public final class Service {
       hooks[event] = [["matcher": "", "hooks": [handler]]]
     }
     return ["hooks": .object(hooks)]
+  }
+
+  /// A refresh request's `maxAgeSeconds` in ms, 0 when it names none. A client can send any whole number. The
+  /// clamp keeps the multiplication from overflowing, which would trap.
+  static func maxAgeMs(_ args: JSON) -> Int64 {
+    max(0, min(Int64(args["maxAgeSeconds"]?.int ?? 0), Int64.max / 1000)) * 1000
   }
 }
 

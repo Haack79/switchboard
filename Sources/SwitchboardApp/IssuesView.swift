@@ -51,7 +51,7 @@ struct IssuesView: View {
         }
       }
     } else {
-      IssueSkeleton()
+      ListSkeleton(title: "An open issue's title", caption: "owner/name#1234 · 2d", label: "Loading issues")
     }
   }
 }
@@ -396,24 +396,5 @@ private struct IssuesNothingMatches: View {
     }
     .padding()
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-}
-
-/// Rows of placeholder text while the first read of the issues runs.
-private struct IssueSkeleton: View {
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      ForEach(0..<6, id: \.self) { _ in
-        VStack(alignment: .leading, spacing: 4) {
-          Text("An open issue's title").fontWeight(.medium)
-          Text("owner/name#1234 · 2d").font(.caption)
-        }
-      }
-    }
-    .redacted(reason: .placeholder)
-    .padding(.horizontal, Design.listInset)
-    .padding(.vertical, 16)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .accessibilityLabel("Loading issues")
   }
 }

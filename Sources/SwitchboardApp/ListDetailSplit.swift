@@ -82,6 +82,30 @@ struct ListDetailSplit<ListContent: View, Detail: View>: View {
   private func store(_ width: CGFloat) { stored = Double(width) }
 }
 
+/// Rows of placeholder text while a list's first read runs. Each row shows `title` over `caption`, redacted.
+struct ListSkeleton: View {
+  let title: String
+  let caption: String
+  /// What VoiceOver reads for the skeleton.
+  let label: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Spacing.medium) {
+      ForEach(0..<6, id: \.self) { _ in
+        VStack(alignment: .leading, spacing: Spacing.xSmall) {
+          Text(title).fontWeight(.medium)
+          Text(caption).font(.caption)
+        }
+      }
+    }
+    .redacted(reason: .placeholder)
+    .padding(.horizontal, Design.listInset)
+    .padding(.vertical, Spacing.large)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .accessibilityLabel(label)
+  }
+}
+
 /// A list section's title and its count, above the section's rows. A section that collapses shows a chevron. The
 /// count sits at the trailing edge, as in the sidebar's section headers, and a zero count does not show.
 struct ListSectionHeader: View {

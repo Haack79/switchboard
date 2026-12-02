@@ -63,7 +63,7 @@ extension Service {
       // The Issues view sends it as it opens. Presets edited in config.json then show without a restart.
       reloadIssueSettings()
       // A refresh waits for a running poll. The reply includes that poll's issues. A recent poll needs no refresh.
-      let age = Int64(args["maxAgeSeconds"]?.int ?? 0) * 1000
+      let age = Self.maxAgeMs(args)
       if GitHub.elapsed(since: queue.sync(execute: { issueCache.polledAt }), age, now: nowMs()) {
         github?.refreshIssues(olderThan: age)
       }
