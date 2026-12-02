@@ -159,11 +159,12 @@ public enum Dependencies {
   /// each of its PRs a deploy ref, with the line's `service:` and `deploy…
   /// to` environments. A repeat keeps the first ref and its first service,
   /// takes the union of the environments, and becomes a deploy ref when any
-  /// of its lines is one.
+  /// of its lines is one. Lines in HTML comments and fenced code blocks do
+  /// not count, because PR templates put examples there.
   public static func refs(inBody body: String, repo: String) -> [DependencyRef] {
     guard body.range(of: "depends on", options: .caseInsensitive) != nil else { return [] }
     var refs: [DependencyRef] = []
-    for raw in body.split(whereSeparator: \.isNewline) {
+    for raw in Issues.withoutCommentsOrCode(body).split(whereSeparator: \.isNewline) {
       let text = String(raw)
       let whole = NSRange(text.startIndex..., in: text)
       guard dependsOnLine.firstMatch(in: text, range: whole) != nil else { continue }

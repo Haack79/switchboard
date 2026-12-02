@@ -90,6 +90,103 @@ private func refs(_ body: String) -> [String] {
   @Test func hashRefUsesTheRepoItWasGiven() {
     #expect(names(Dependencies.refs(inBody: "Depends on #9", repo: "PostHog/charts")) == ["PostHog/charts#9"])
   }
+
+  /// GitHub hides an HTML comment and shows a fenced block as code, so a
+  /// `Depends on` line in either names no PR.
+  @Test(arguments: [
+    "<!-- If this PR needs another one merged first, add a line like: Depends on #123 -->",
+    "<!--\nIf this PR needs another one merged first, add a line like:\n\nDepends on #123\n-->",
+    "```markdown\nDepends on PostHog/charts#789 (deployed to dev)\n```",
+    "~~~\nDepends on #123\n~~~",
+  ])
+  func lineInACommentOrFenceGivesNothing(_ body: String) {
+    #expect(refs(body).isEmpty)
+  }
+
+  @Test(arguments: [
+    "<!-- Example: Depends on #1 --> Depends on #2",
+    "```\nDepends on #1\n```\nDepends on #2",
+    "<!--\n```\nDepends on #1\n-->\nDepends on #2",
+  ])
+  func lineAfterAClosedCommentOrFenceCounts(_ body: String) {
+    #expect(refs(body) == ["acme/widgets#2"])
+  }
+
+  /// A comment hides only its own part of a visible line.
+  @Test(arguments: [
+    ("Depends on #2 <!-- and #3 once it opens -->", ["acme/widgets#2"]),
+    ("Depends on: <!-- #123 -->", []),
+    ("Depends on #2 <!-- a --> and <!-- #3 -->", ["acme/widgets#2"]),
+    ("Depends on #2 <!--\nnote\n--> (deployed)", ["acme/widgets#2"]),
+    ("<!--\nexample\n--> Depends on #2", ["acme/widgets#2"]),
+    ("Depends on #2 <!-- note\nmore -->", ["acme/widgets#2"]),
+  ])
+  func commentOnAVisibleLineHidesOnlyItsOwnText(_ body: String, _ expected: [String]) {
+    #expect(refs(body) == expected)
+  }
+
+  /// GitHub shows a fence's contents as code, so a `<!--` inside a fence
+  /// opens no comment and the line after the fence is visible text. A PR that
+  /// edits a PR template and quotes part of it in a fence writes this.
+  @Test func commentOpenerInsideAFenceDoesNotHideTheLineAfterIt() {
+    #expect(refs("```html\n<!-- start of the banner\n```\nDepends on #2") == ["acme/widgets#2"])
+  }
+
+  /// GitHub shows a `<!--` after text as plain text when no `-->` comes
+  /// before the next blank line.
+  @Test(arguments: [
+    "Strips `<!--` openers.\n\nDepends on #5\n\n<!-- template note -->",
+    "Strips `<!--` openers.\n\nDepends on #5",
+  ])
+  func unclosedOpenerInProseDoesNotHideTheLinesAfterIt(_ body: String) {
+    #expect(refs(body) == ["acme/widgets#5"])
+  }
+
+  /// Only a fence or a comment opener at the start of a line hides the lines
+  /// after it. An indented fence may belong to a list item, and a `<!--`
+  /// after text may sit in inline code, so neither hides a real dependency.
+  @Test(arguments: [
+    "- ```text\n  example\n  ```\n\nDepends on #5",
+    "- ```text\n  example\n  ```\n\nDepends on #5\n\n```\ncode\n```",
+    "- ```\nDepends on #5",
+    "This handles `<!--` markers.\nDepends on #5\nThe closing marker is `-->`.",
+    "Mentions <!-- here.\n```text\n-->\n```\nDepends on #5",
+    "- item\n  <!-- open\n\nDepends on #5",
+    "  ```text\nexample\n```\nDepends on #5",
+    "  ```\n<!--\n```\nDepends on #5",
+  ])
+  func onlyALineStartOpenerHidesTheLinesAfterIt(_ body: String) {
+    #expect(refs(body) == ["acme/widgets#5"])
+  }
+
+  @Test func commentedDeployExampleDoesNotMakeTheRealLineADeployRef() {
+    #expect(refs("<!-- Depends on #5 (deployed, service: feature-flags) -->\nDepends on #5") == ["acme/widgets#5"])
+  }
+
+  /// A PR template that explains `Depends on` with an example in a comment
+  /// and in a fenced block. GitHub stores a body typed in its web editor with
+  /// CRLF line ends.
+  @Test(arguments: ["\n", "\r\n"])
+  func prTemplateExampleIsSkippedAndTheRealLineCounts(_ newline: String) {
+    let body = [
+      "## Problem", "", "The cache misses on every cold start.", "", "## Changes", "", "Adds a warm-up pass.", "",
+      "## Dependencies", "", "<!--", "If this PR needs another PR merged or deployed first, add one line per PR:", "",
+      "Depends on #123", "Depends on PostHog/charts#456 (deployed to prod, service: feature-flags)", "-->", "",
+      "Depends on PostHog/posthog#41", "", "## How did you test this?", "", "```", "Depends on #123", "```",
+    ].joined(separator: newline)
+
+    #expect(refs(body) == ["PostHog/posthog#41"])
+  }
+
+  @Test(arguments: ["\n", "\r\n"])
+  func prTemplateWithOnlyItsExampleGivesNothing(_ newline: String) {
+    let body = [
+      "## Summary", "", "Adds the cache.", "", "<!-- Does this PR wait on another? Add a line like: -->",
+      "<!-- Depends on #123 -->", "<!-- Depends on PostHog/posthog#456 (deployed) -->",
+    ].joined(separator: newline)
+
+    #expect(refs(body).isEmpty)
+  }
 }
 
 /// The one ref that `body` names.
