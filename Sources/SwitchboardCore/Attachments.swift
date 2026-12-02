@@ -111,10 +111,14 @@ public enum Attachments {
     return out as Data
   }
 
-  /// The text, then a line of the paths. A space in a path is escaped, as a
-  /// terminal escapes a dropped file's path.
+  /// The path with a backslash before each space, as a terminal escapes a dropped file's path.
+  public static func escapedPath(_ path: String) -> String {
+    path.replacingOccurrences(of: " ", with: "\\ ")
+  }
+
+  /// The text, then a line of the escaped paths.
   public static func message(text: String, paths: [String]) -> String {
-    let line = paths.map { $0.replacingOccurrences(of: " ", with: "\\ ") }.joined(separator: " ")
+    let line = paths.map(escapedPath).joined(separator: " ")
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if line.isEmpty { return text }
     return text.isEmpty ? line : "\(text)\n\(line)"

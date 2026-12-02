@@ -156,10 +156,10 @@ import os
 
   // MARK: FileDropTarget.DropView
 
-  func drag(_ objects: [NSPasteboardWriting]) -> DropSelfTest.DraggingInfo {
+  func drag(_ objects: [NSPasteboardWriting]) -> DragSimulator.DraggingInfo {
     let board = pasteboard()
     board.writeObjects(objects)
-    return DropSelfTest.DraggingInfo(window: nil, location: .zero, pasteboard: board)
+    return DragSimulator.DraggingInfo(window: nil, location: .zero, pasteboard: board)
   }
 
   @Test func dropViewRegistersFileURLsTextAndFilePromises() {
@@ -197,7 +197,7 @@ import os
   }
 
   /// A drag of promised files of the type, as the screenshot thumbnail offers its file.
-  func promiseDrag(_ names: [String], type: String = "public.png") -> (DropSelfTest.DraggingInfo, [Promise]) {
+  func promiseDrag(_ names: [String], type: String = "public.png") -> (DragSimulator.DraggingInfo, [Promise]) {
     let promises = names.map { Promise($0) }
     return (drag(promises.map { NSFilePromiseProvider(fileType: type, delegate: $0) }), promises)
   }
@@ -490,7 +490,7 @@ import os
     try #require(window.makeFirstResponder(field))
     let board = pasteboard()
     board.writeObjects(["at this" as NSString])
-    let info = DropSelfTest.DraggingInfo(window: window, location: NSPoint(x: 280, y: 22), pasteboard: board)
+    let info = DragSimulator.DraggingInfo(window: window, location: NSPoint(x: 280, y: 22), pasteboard: board)
 
     #expect(view.draggingEntered(info) == .copy)
     #expect(view.performDragOperation(info))
@@ -510,7 +510,7 @@ import os
     try #require(window.makeFirstResponder(field))
     let board = pasteboard()
     board.writeObjects(["hello " as NSString])
-    let info = DropSelfTest.DraggingInfo(window: window, location: NSPoint(x: 2, y: 22), pasteboard: board)
+    let info = DragSimulator.DraggingInfo(window: window, location: NSPoint(x: 2, y: 22), pasteboard: board)
 
     #expect(view.performDragOperation(info))
     #expect((field.currentEditor() as? NSTextView)?.string == "hello world")
@@ -538,7 +538,7 @@ import os
     let board = pasteboard()
     board.writeObjects(["-" as NSString])
 
-    #expect(view.performDragOperation(DropSelfTest.DraggingInfo(window: window, location: point, pasteboard: board)))
+    #expect(view.performDragOperation(DragSimulator.DraggingInfo(window: window, location: point, pasteboard: board)))
     #expect(
       editor.string
         == ("hello world" as NSString).replacingCharacters(in: NSRange(location: index, length: 0), with: "-"))
@@ -560,7 +560,7 @@ import os
     editor.setSelectedRange(selected)
     let board = pasteboard()
     board.writeObjects([(text as NSString).substring(with: selected) as NSString])
-    let info = DropSelfTest.DraggingInfo(
+    let info = DragSimulator.DraggingInfo(
       window: window, location: NSPoint(x: x, y: 22), pasteboard: board, source: editor)
     _ = view.draggingEntered(info)
     let handled = view.performDragOperation(info)

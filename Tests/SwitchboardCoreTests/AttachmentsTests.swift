@@ -379,6 +379,14 @@ func scratchFolder() throws -> String {
         == "look\n/Users/me/My\\ Home/sessions/s1/attachments/1-a.png")
   }
 
+  @Test func escapedPathPutsABackslashBeforeEachSpace() {
+    #expect(Attachments.escapedPath("/a b/c.png") == "/a\\ b/c.png")
+  }
+
+  @Test func escapedPathLeavesAPathWithoutSpaces() {
+    #expect(Attachments.escapedPath("/tmp/sbt.abc/1-a.png") == "/tmp/sbt.abc/1-a.png")
+  }
+
   @Test func trimsTheText() {
     #expect(Attachments.message(text: "  look \n\n", paths: ["/f/1-a.png"]) == "look\n/f/1-a.png")
   }
