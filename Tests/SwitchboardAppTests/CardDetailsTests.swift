@@ -521,7 +521,7 @@ private let multiLineReply = "Done.\n\nShip it?"
     #expect(DecisionCard.shownReply(summary(.none)) == nil)
   }
 
-  /// The disclosure offers the whole reply whether it is open or closed. The decision never reads its state.
+  /// The decision never reads whether the "Read full reply" disclosure is open.
   @Test(arguments: [ReplyPresentation.collapsed, .expanded, .replacesSummary])
   func aReplyOnTheCardIsShown(_ presentation: ReplyPresentation) {
     #expect(DecisionCard.shownReply(summary(presentation)) == replyText)
