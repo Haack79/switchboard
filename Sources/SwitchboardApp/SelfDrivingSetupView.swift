@@ -1,15 +1,16 @@
+import AppKit
 import SwiftUI
 import SwitchboardCore
 
-/// Settings ▸ Self-driving: whether the view shows, the PostHog project, the reviewers whose reports it lists, the
-/// flags filter's tags, and how to add the key.
+/// Settings ▸ Self-driving: the PostHog key, the project and reviewers whose reports the view lists, the flags filter's
+/// tags, and whether the view shows. The key saves on its own. The rest saves with Save.
 struct SelfDrivingSetupView: View {
-  /// The fields' text as the pane last loaded or saved it.
+  /// The settings as the pane last loaded or saved them.
   struct Fields: Equatable {
     var enabled = false
-    var projectId = ""
-    /// One reviewer's user UUID per line.
-    var reviewers = ""
+    var projectId = 0
+    /// User UUIDs, in the stored spelling.
+    var reviewers: [String] = []
     /// Separated by commas, as `IssueSetupView.text` writes them.
     var tags = ""
 
@@ -17,8 +18,8 @@ struct SelfDrivingSetupView: View {
 
     init(_ list: SelfDrivingList) {
       enabled = list.enabled
-      projectId = "\(list.projectId)"
-      reviewers = list.reviewers.joined(separator: "\n")
+      projectId = list.projectId
+      reviewers = list.reviewers
       tags = IssueSetupView.text(list.tags)
     }
   }
@@ -31,46 +32,91 @@ struct SelfDrivingSetupView: View {
   @State private var saveError: String?
 
   var body: some View {
+    let setup = model.selfDrivingSetup
     VStack(alignment: .leading, spacing: 14) {
-      Toggle("Show the Self-driving view", isOn: $fields.enabled)
-      GroupBox("PostHog") {
-        VStack(alignment: .leading, spacing: 6) {
-          TextField("Project ID", text: $fields.projectId)
-          Text("Reviewers' user UUIDs, one per line").font(.caption).foregroundStyle(.secondary)
-          TextEditor(text: $fields.reviewers)
-            .font(.system(.body, design: .monospaced))
-            .frame(height: 64)
-            .accessibilityLabel("Reviewers")
+      GroupBox("PostHog API Key") { SelfDrivingKeyField(setup: setup).padding(Spacing.xSmall) }
+      GroupBox("Reports") {
+        VStack(alignment: .leading, spacing: 8) {
+          projectPicker(setup)
+          if let error = setup?.projectsError { caption(error) }
+          Text("Reviewers").font(.subheadline)
+          SelfDrivingReviewerPicker(
+            rows: SelfDrivingSetup.reviewerRows(stored: loaded?.reviewers ?? [], members: setup?.members ?? []),
+            selected: $fields.reviewers)
+          if let error = setup?.membersError { caption(error) }
+          if setup?.membersLimited == true { caption(SelfDriving.membersLimitedHint) }
           TextField("Tags", text: $fields.tags, prompt: Text("Tags, separated by commas"))
-          Text(
-            "The view lists the reports that PostHog suggests for these reviewers. Its flags filter keeps the reports with one of these tags."
+          caption(
+            "The view lists the reports that PostHog suggests to these reviewers. Its flags filter keeps the reports with one of these tags."
           )
-          .font(.caption).foregroundStyle(.secondary)
         }
         .padding(Spacing.xSmall)
       }
+      Toggle("Show the Self-driving view", isOn: $fields.enabled)
+      ForEach(Self.problems(saved: model.selfDrivingList, setup: setup), id: \.self) { line in
+        Label(line, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+      }
       HStack {
-        if let problem = projectProblem ?? saveError {
-          Text(problem).font(.caption).foregroundStyle(.red)
-        }
+        if let saveError { Text(saveError).font(.caption).foregroundStyle(.red) }
         Spacer()
         Button("Save") { save() }
-          .disabled(fields == loaded || projectProblem != nil)
+          .disabled(fields == loaded || fields.projectId <= 0)
           .keyboardShortcut(.defaultAction)
       }
       .announcesRefusal(saveError)
-      GroupBox("API Key") { SelfDrivingKeySetup(list: model.selfDrivingList).padding(Spacing.xSmall) }
     }
     .padding(20)
     .frame(width: 600)
-    .onAppear { reload() }
+    .onAppear {
+      reload()
+      model.loadSelfDrivingSetup()
+    }
     // The Settings window keeps the pane between opens, so a change through `sb self-driving` shows in it.
     .onChange(of: model.selfDrivingList.map(Fields.init)) { reload() }
   }
 
-  /// The rule that the project ID field breaks, shown before Save. sbd refuses an ID of 0 or less itself.
-  private var projectProblem: String? {
-    Int(fields.projectId.trimmingCharacters(in: .whitespaces)) == nil ? "The project ID is a whole number" : nil
+  /// The key's projects, plus the saved project when the list lacks it, so the picker never changes it on its own.
+  private func projectPicker(_ setup: SelfDrivingSetup?) -> some View {
+    let projects = setup?.projects ?? []
+    return Picker("Project", selection: $fields.projectId) {
+      if fields.projectId <= 0 { Text("Pick a project").tag(fields.projectId) }
+      ForEach(projects) { Text($0.name).tag($0.id) }
+      if fields.projectId > 0, !projects.contains(where: { $0.id == fields.projectId }) {
+        Text(
+          setup == nil ? "Project \(fields.projectId)" : "Project \(fields.projectId) (not one of this key's projects)"
+        )
+        .tag(fields.projectId)
+      }
+    }
+  }
+
+  private func caption(_ text: String) -> some View {
+    Text(text).secondaryCaption().fixedSize(horizontal: false, vertical: true)
+  }
+
+  /// Why the view stays hidden, or what the saved settings and the key disagree on.
+  static func problems(saved: SelfDrivingList?, setup: SelfDrivingSetup?) -> [String] {
+    guard let saved else { return [] }
+    var lines: [String] = []
+    if saved.enabled && !saved.shown {
+      if saved.projectId <= 0 { lines.append("Pick a project and save. The view stays hidden until then.") }
+      if saved.reviewers.isEmpty {
+        lines.append("Pick at least one reviewer and save. The view stays hidden until then.")
+      }
+    }
+    guard let setup else { return lines }
+    if saved.enabled, setup.keyError != nil { lines.append("Add a working key above.") }
+    if Self.listedProjects(setup), !setup.projects.contains(where: { $0.id == saved.projectId }) {
+      lines.append("The saved project \(saved.projectId) isn't one of this key's projects. Pick a project.")
+    }
+    return lines
+  }
+
+  /// Whether PostHog listed the key's projects, even when it listed none.
+  private static func listedProjects(_ setup: SelfDrivingSetup) -> Bool {
+    let keyWorks = setup.keyError == nil || setup.keyError?.code == .scope
+    return keyWorks && setup.organizationId != nil && setup.projectsError == nil
+      && !setup.missingScopes.contains("project:read")
   }
 
   /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save.
@@ -81,11 +127,11 @@ struct SelfDrivingSetupView: View {
   }
 
   private func save() {
-    guard let projectId = Int(fields.projectId.trimmingCharacters(in: .whitespaces)) else { return }
+    guard fields.projectId > 0 else { return }
     let saved = fields
     saveError = nil
     model.saveSelfDrivingSettings(
-      enabled: saved.enabled, projectId: projectId, reviewers: Self.lines(saved.reviewers),
+      enabled: saved.enabled, projectId: saved.projectId, reviewers: saved.reviewers,
       tags: IssueSetupView.list(saved.tags, loaded: model.selfDrivingList?.tags)
     ) { error in
       guard let error else { return }
@@ -95,11 +141,156 @@ struct SelfDrivingSetupView: View {
     }
     loaded = saved
   }
+}
 
-  /// The non-empty lines of a field, trimmed.
-  static func lines(_ text: String) -> [String] {
-    text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter {
-      !$0.isEmpty
+/// The key's state, the masked field that takes a new key, and the link that makes one in PostHog. The view checks a
+/// pasted key half a second after the field stops changing. Return and Save Key save it at once.
+struct SelfDrivingKeyField: View {
+  @EnvironmentObject var model: BoardModel
+  let setup: SelfDrivingSetup?
+  @State private var text = ""
+  /// sbd's answer for the text in the field.
+  @State private var answer: SelfDrivingKeyResult?
+  @State private var checking = false
+  @State private var pending: Task<Void, Never>?
+
+  private var key: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(Self.status(setup)).font(.headline).fixedSize(horizontal: false, vertical: true)
+      HStack {
+        SecureField("Paste a personal API key", text: $text)
+          .onSubmit { if !checking { send(save: true) } }
+          .accessibilityLabel("PostHog API key")
+        if checking { ProgressView().controlSize(.small).accessibilityLabel("Checking the key") }
+        Button("Save Key") { send(save: true) }.disabled(!SelfDriving.isKeyShaped(key) || checking)
+      }
+      if let message = Self.message(answer) {
+        Text(message).font(.caption).foregroundStyle(answer?.setup.keyError == nil ? Color.secondary : Color.red)
+          .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      }
+      HStack {
+        Button("Create Key…") {
+          let appURL = model.selfDrivingList?.appURL ?? SelfDrivingSettings().appURL
+          if let url = URL(string: SelfDriving.keyURL(appURL: appURL)) { NSWorkspace.shared.open(url) }
+        }
+        Button("Check Again") { model.loadSelfDrivingSetup() }.disabled(model.selfDrivingSetupLoading)
+        if model.selfDrivingSetupLoading { ProgressView().controlSize(.small).accessibilityLabel("Reading PostHog") }
+      }
+      Text(
+        "The key needs these scopes: \(SelfDriving.keyScopes). Create Key… selects them and more, and you can turn off the others. \(SelfDriving.scopeDelay) sbd keeps the key in your login Keychain."
+      )
+      .secondaryCaption().fixedSize(horizontal: false, vertical: true)
+    }
+    .onChange(of: text) { schedule() }
+  }
+
+  /// Checks the text once it has stopped changing for half a second and looks like a key.
+  private func schedule() {
+    pending?.cancel()
+    // A save empties the field. The save's answer stays on screen.
+    guard !text.isEmpty else { return }
+    answer = nil
+    guard SelfDriving.isKeyShaped(key) else { return }
+    pending = Task {
+      try? await Task.sleep(for: .milliseconds(500))
+      guard !Task.isCancelled else { return }
+      send(save: Self.savesPaste(stored: setup))
+    }
+  }
+
+  private func send(save: Bool) {
+    pending?.cancel()
+    let key = key
+    guard SelfDriving.isKeyShaped(key) else { return }
+    checking = true
+    model.checkSelfDrivingKey(key, save: save) { result in
+      // The user may have changed the text while sbd checked the earlier one.
+      guard self.key == key else { return }
+      checking = false
+      answer = result
+      if result.saved { text = "" }
+    }
+  }
+
+  /// Whether a paste saves at once. It does unless a working key is stored, so a paste never replaces one silently.
+  static func savesPaste(stored setup: SelfDrivingSetup?) -> Bool {
+    guard let setup else { return false }
+    return setup.keyError != nil
+  }
+
+  /// What the stored key's last check says.
+  static func status(_ setup: SelfDrivingSetup?) -> String {
+    guard let setup else { return "Checking the saved key…" }
+    guard let error = setup.keyError else {
+      return "A working key is saved in the login Keychain\(setup.keyLabel.map { " (\($0))" } ?? "")."
+    }
+    return error.code == .noKey ? "No key yet. Create one in PostHog, then paste it here." : error.message
+  }
+
+  /// What the field's last answer says, or nil before one.
+  static func message(_ answer: SelfDrivingKeyResult?) -> String? {
+    guard let answer else { return nil }
+    if answer.saved { return "Saved the key." }
+    return answer.setup.keyError?.message ?? "The key works. Press Save Key to replace the saved key."
+  }
+}
+
+/// A searchable checkbox list of reviewers. A reviewer that the member list lacks shows as unknown and stays checked
+/// until the user unchecks it.
+struct SelfDrivingReviewerPicker: View {
+  let rows: [SelfDrivingSetup.ReviewerRow]
+  @Binding var selected: [String]
+  @State private var search = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      TextField("Search", text: $search, prompt: Text("Search by name or email"))
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 4) {
+          ForEach(rows.filter(matches)) { row in
+            Toggle(isOn: binding(row.uuid)) { Self.label(row) }.toggleStyle(.checkbox)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Spacing.xSmall)
+      }
+      .frame(height: 140)
+      .background(RoundedRectangle(cornerRadius: Radius.small).fill(.quaternary.opacity(0.5)))
+      .overlay {
+        if rows.isEmpty { Text("Add a key to list the reviewers").foregroundStyle(.secondary) }
+      }
+    }
+  }
+
+  private func matches(_ row: SelfDrivingSetup.ReviewerRow) -> Bool {
+    let query = search.trimmingCharacters(in: .whitespaces)
+    return query.isEmpty || [row.name, row.email, row.uuid].contains { $0.localizedCaseInsensitiveContains(query) }
+  }
+
+  private func binding(_ uuid: String) -> Binding<Bool> {
+    Binding(
+      get: { selected.contains { $0.caseInsensitiveCompare(uuid) == .orderedSame } },
+      set: { selected = Self.toggled(selected, uuid, on: $0) })
+  }
+
+  /// The reviewers with `uuid` checked or unchecked. A check keeps the list's order and appends. UUIDs match without
+  /// regard to case.
+  static func toggled(_ reviewers: [String], _ uuid: String, on: Bool) -> [String] {
+    let rest = reviewers.filter { $0.caseInsensitiveCompare(uuid) != .orderedSame }
+    return on ? rest + [reviewers.first { $0.caseInsensitiveCompare(uuid) == .orderedSame } ?? uuid] : rest
+  }
+
+  @ViewBuilder
+  private static func label(_ row: SelfDrivingSetup.ReviewerRow) -> some View {
+    if row.unknown {
+      Text("Unknown person (\(row.uuid))").foregroundStyle(.secondary)
+    } else {
+      HStack(spacing: Spacing.xSmall) {
+        Text((row.name.isEmpty ? row.email : row.name) + (row.isKeyOwner ? " (you)" : ""))
+        if !row.name.isEmpty { Text(row.email).foregroundStyle(.secondary) }
+      }
     }
   }
 }

@@ -706,7 +706,7 @@ public final class Service {
       return .success(try JSON(encoding: planFollowup(request.args)))
     case "issues-refresh", "issues-start", "issues-clone":
       return .success(try issueWorkRequest(request.op, request.args))
-    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run":
+    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-setup", "selfdriving-key":
       // They wait on PostHog, so they run off the state queue.
       return .success(try selfDrivingWorkRequest(request.op, request.args))
     case "poll":

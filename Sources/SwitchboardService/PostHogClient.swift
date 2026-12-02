@@ -2,8 +2,8 @@ import Foundation
 import SwitchboardCore
 
 /// A client for PostHog's MCP endpoint. Each operation opens a fresh MCP session (initialize, then
-/// `notifications/initialized`) and makes exactly one `tools/call` of `exec`. Nothing is retried, so a failed run
-/// is never sent twice. Every request of one operation shares one `PostHogHTTP` deadline.
+/// `notifications/initialized`) and makes exactly one `tools/call` of `exec`. The client retries nothing, so it never
+/// sends a failed run twice. Every request of one operation shares one `PostHogHTTP` deadline.
 struct PostHogClient {
   typealias Transport = PostHogHTTP.Transport
 
@@ -15,7 +15,7 @@ struct PostHogClient {
 
   init(
     url: URL, projectId: Int, key: String,
-    transport: @escaping Transport = { try httpRequest($0, limit: $0.timeoutInterval) }, deadline: TimeInterval = 30
+    transport: @escaping Transport = PostHogHTTP.live, deadline: TimeInterval = 30
   ) {
     self.url = url
     self.projectId = projectId
@@ -107,6 +107,35 @@ private struct MCPOperation {
 
 /// The PostHog key in the login Keychain.
 enum PostHogKey {
+  /// Saves the key as the `switchboard-posthog` item through `<security>`, then reads it back. An existing item
+  /// keeps its account, so `-U` updates it instead of adding a second item. No error holds the key.
+  static func save(_ key: String, security: String) throws {
+    let service = SelfDriving.keychainService
+    func failure(_ text: String) -> SelfDrivingError {
+      SelfDrivingError(code: .other, message: oneLine(PostHogMCP.redact(text, key: key), max: 300))
+    }
+    let account: String
+    do {
+      account = try Keychain.account(service: service, security: security) ?? NSUserName()
+    } catch {
+      throw failure("sbd couldn't read the login Keychain's \(service) item: \(error)")
+    }
+    guard SelfDriving.isSafeAccount(account) else {
+      throw failure(
+        "The Keychain's \(service) item belongs to the account '\(account)', which sbd can't pass to security safely. Delete it with security delete-generic-password -s \(service), then save the key again."
+      )
+    }
+    var written: Error?
+    do {
+      try Keychain.setGenericPassword(service: service, account: account, password: key, security: security)
+    } catch {
+      written = error
+    }
+    guard (try? read(security: security)) == key else {
+      throw failure("sbd couldn't save the key to the login Keychain\(written.map { ": \($0)" } ?? "")")
+    }
+  }
+
   /// Runs `<security> find-generic-password -s switchboard-posthog -w` and returns the trimmed key. No error holds
   /// what the program printed to stdout.
   static func read(security: String) throws -> String {

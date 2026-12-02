@@ -1,0 +1,95 @@
+import Foundation
+import SwitchboardCore
+
+/// A client for the PostHog REST API at `appURL`, which setup reads the key's facts, projects, and members from. Every
+/// request of one client shares one `PostHogHTTP` deadline. It builds every URL from `appURL`, a fixed path, and
+/// numeric paging values. It never follows a `next` link, so the key goes to no other host.
+struct PostHogRESTClient {
+  static let pageSize = 200
+  static let maxPages = 20
+
+  let appURL: URL
+  let http: PostHogHTTP
+
+  init(
+    appURL: URL, key: String,
+    transport: @escaping PostHogHTTP.Transport = PostHogHTTP.live, deadline: TimeInterval = 30
+  ) {
+    self.appURL = appURL
+    http = PostHogHTTP(key: key, transport: transport, deadline: deadline)
+  }
+
+  /// What PostHog says about the key. This request needs no scope.
+  func currentKey() throws -> PostHogKeyFacts {
+    let value = try get("/api/personal_api_keys/@current/")
+    guard value.object != nil else {
+      throw SelfDrivingError(code: .other, message: "PostHog's answer about the key isn't a JSON object")
+    }
+    return PostHogKeyFacts(posthog: value)
+  }
+
+  /// The organization's projects, and whether the list stopped at the page limit.
+  func projects(organization: String) throws -> (rows: [PostHogProject], cut: Bool) {
+    let (rows, cut) = try pages("/api/organizations/\(try Self.organizationPath(organization))/projects/")
+    return (rows.compactMap(PostHogREST.project), cut)
+  }
+
+  /// The organization's members, and whether the list stopped at the page limit.
+  func members(organization: String, owner: String?) throws -> (rows: [PostHogMember], cut: Bool) {
+    let (rows, cut) = try pages("/api/organizations/\(try Self.organizationPath(organization))/members/")
+    return (rows.compactMap { PostHogREST.member($0, owner: owner) }, cut)
+  }
+
+  /// The organization id, which goes into a path only when it is a UUID.
+  private static func organizationPath(_ id: String) throws -> String {
+    guard UUID(uuidString: id) != nil else {
+      throw SelfDrivingError(code: .other, message: "PostHog sent an organization id that isn't a UUID")
+    }
+    return id.lowercased()
+  }
+
+  private func pages(_ path: String) throws -> (rows: [JSON], cut: Bool) {
+    var rows: [JSON] = []
+    for page in 0..<Self.maxPages {
+      let (found, more) = try PostHogREST.page(
+        try get(path, query: ["limit": Self.pageSize, "offset": page * Self.pageSize]))
+      rows += found
+      if !more { return (rows, false) }
+    }
+    return (rows, true)
+  }
+
+  private func get(_ path: String, query: [String: Int] = [:]) throws -> JSON {
+    var parts = URLComponents()
+    parts.scheme = appURL.scheme
+    parts.host = appURL.host
+    parts.port = appURL.port
+    parts.path = appURL.path.trimmingSuffix("/") + path
+    if !query.isEmpty {
+      parts.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0, value: "\($1)") }
+    }
+    guard let url = parts.url else {
+      throw SelfDrivingError(code: .other, message: "sbd couldn't build a PostHog URL for \(path)")
+    }
+    var request = URLRequest(url: url)
+    request.setValue("Bearer \(http.key)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    let (status, _, body) = try http.send(request)
+    guard (200..<300).contains(status) else {
+      throw PostHogREST.classify(status: status, body: body, host: appURL.host ?? appURL.absoluteString)
+    }
+    guard let value = JSON.parse(body) else {
+      throw SelfDrivingError(
+        code: .other, message: "PostHog's answer to \(path) isn't JSON: \(oneLine(body, max: 300))")
+    }
+    return value
+  }
+}
+
+extension String {
+  fileprivate func trimmingSuffix(_ suffix: String) -> String {
+    var s = self
+    while s.hasSuffix(suffix) { s.removeLast(suffix.count) }
+    return s
+  }
+}

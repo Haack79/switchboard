@@ -604,7 +604,12 @@ let usage = """
     self-driving show <id>        read one report from PostHog: its state and
                                   summary
     self-driving refresh          read the list from PostHog now
-    self-driving settings [--enable] [--project N] [--reviewer UUID]...
+    self-driving setup [--json]   check the saved key and list the projects and
+                                  reviewers it can read
+    self-driving key [--check]    check a key that it reads from stdin, or
+                                  prompts for, and save it to the login
+                                  Keychain. --check only checks it
+    self-driving settings [--enable | --disable] [--project N] [--reviewer UUID]...
                          [--tag T]...
                                   show or set the project, the reviewers
                                   (user UUIDs) whose reports it lists, and the tags of the flags

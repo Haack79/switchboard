@@ -15,9 +15,25 @@ func selfDriving(_ a: Args) {
     let result = call("selfdriving-report", ["id": .string(words[0])], timeout: 60)
     if a.json { return printJSON(result) }
     printReport(decode(result, as: InboxReportDetail.self))
+  case "setup":
+    let result = call("selfdriving-setup", timeout: 60)
+    if a.json { return printJSON(result) }
+    printSetup(decode(result, as: SelfDrivingSetup.self))
+  case "key":
+    let check = a.switches.contains("--check")
+    let result = call("selfdriving-key", ["key": .string(readKey()), "save": .bool(!check)], timeout: 90)
+    if a.json { return printJSON(result) }
+    let answer = decode(result, as: SelfDrivingKeyResult.self)
+    if answer.saved { print("Saved the key to the login Keychain as \(SelfDriving.keychainService).") }
+    printSetup(answer.setup)
+    // A key that PostHog refused, or that sbd couldn't save, fails the command.
+    if !answer.saved && (!check || answer.setup.keyError.map { $0.code != .scope } ?? false) { exit(1) }
   case "settings":
     var args: [String: JSON] = [:]
-    if a.switches.contains("--enable") { args["enabled"] = true }
+    let enable = a.switches.contains("--enable")
+    let disable = a.switches.contains("--disable")
+    if enable && disable { die("pass --enable or --disable, not both") }
+    if enable || disable { args["enabled"] = .bool(enable) }
     if let project = a.values["--project"] {
       guard let id = Int(project) else { die("--project takes a PostHog project id, such as 2") }
       args["projectId"] = .number(Double(id))
@@ -33,7 +49,7 @@ func selfDriving(_ a: Args) {
     print("reviewers: \(list.reviewers.isEmpty ? "none" : list.reviewers.joined(separator: ", "))")
     print("tags: \(list.tags.joined(separator: ", "))")
   default:
-    die("usage: sb self-driving [--json] | show <id> [--json] | refresh | settings")
+    die("usage: sb self-driving [--json] | show <id> [--json] | refresh | setup [--json] | key [--check] | settings")
   }
 }
 
@@ -64,12 +80,53 @@ private func printSelfDrivingError(_ error: SelfDrivingError, appURL: String) {
     warn(
       """
       Make a personal API key at \(SelfDriving.keyURL(appURL: appURL)) with the scopes \(SelfDriving.keyScopes). \
-      \(SelfDriving.scopeDelay) Then add the key to the login Keychain, which prompts for it:
+      \(SelfDriving.scopeDelay) Then save it in Settings ▸ Self-driving, or with this command, which prompts for it:
         \(SelfDriving.keyCommand)
       """)
   case .other:
     break
   }
+}
+
+/// The key's state, then the projects and reviewers that `settings --project` and `--reviewer` take.
+private func printSetup(_ setup: SelfDrivingSetup) {
+  if let error = setup.keyError {
+    print("key: \(error.message)")
+  } else {
+    print("key: works\(setup.keyLabel.map { " (\($0))" } ?? "")")
+  }
+  if let organization = setup.organizationId { print("organization: \(organization)") }
+  if let error = setup.projectsError { warn(error) }
+  if !setup.projects.isEmpty {
+    print("projects:")
+    for p in setup.projects { print("  \(p.id)  \(p.name)") }
+  }
+  if let error = setup.membersError { warn(error) }
+  if setup.membersLimited { warn(SelfDriving.membersLimitedHint) }
+  if !setup.members.isEmpty {
+    print("reviewers you can pick:")
+    for m in setup.members {
+      print("  \(m.uuid)  \(m.name.isEmpty ? "-" : m.name)  \(m.email)\(m.isKeyOwner ? "  (you)" : "")")
+    }
+  }
+}
+
+/// The key from stdin. A terminal gets a prompt without echo, so the key stays off the screen and out of shell history.
+private func readKey() -> String {
+  var text: String
+  if isatty(STDIN_FILENO) != 0 {
+    var buffer = [CChar](repeating: 0, count: 512)
+    guard readpassphrase("PostHog personal API key: ", &buffer, buffer.count, RPP_ECHO_OFF) != nil else {
+      die("couldn't read the key")
+    }
+    text = String(cString: buffer)
+    buffer.withUnsafeMutableBufferPointer { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+  } else {
+    text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+  }
+  text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard !text.isEmpty else { die("no key: paste a PostHog personal API key, or pipe it to sb self-driving key") }
+  return text
 }
 
 private func printReport(_ d: InboxReportDetail) {

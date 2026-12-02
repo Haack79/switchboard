@@ -1,10 +1,11 @@
 import Foundation
 import SwitchboardCore
 
-/// PostHog's MCP endpoint on 127.0.0.1 for one test. It answers `initialize` with a new `Mcp-Session-Id`, the
-/// `notifications/initialized` notification with 202, and a `tools/call` of `exec` with the output of the inner tool
-/// that `call --json <tool> <args>` names. It records every request with its headers and body. Each connection gets
-/// its own thread, so a held run call does not hold the other requests.
+/// PostHog's MCP endpoint and the REST routes that self-driving setup reads, on 127.0.0.1 for one test. It answers
+/// `initialize` with a new `Mcp-Session-Id`, the `notifications/initialized` notification with 202, and a `tools/call`
+/// of `exec` with the output of the inner tool that `call --json <tool> <args>` names. A GET of a REST route answers as
+/// PostHog's REST API does. Its list routes page by `limit` and `offset`. It records every request with its headers and
+/// body. Each connection gets its own thread, so a held run call does not hold the other requests.
 final class FakePostHog: @unchecked Sendable {
   struct Request {
     var method: String
@@ -23,6 +24,26 @@ final class FakePostHog: @unchecked Sendable {
     /// The session of the operation that sent this request: the one it carries, or the one its initialize got.
     var operation: String? { session ?? answeredSession }
 
+    /// The path without its query.
+    var pathOnly: String { String(path.split(separator: "?", maxSplits: 1).first ?? "") }
+    /// The query's values by name.
+    var query: [String: String] {
+      guard let q = path.split(separator: "?", maxSplits: 1).dropFirst().first else { return [:] }
+      var values: [String: String] = [:]
+      for pair in q.split(separator: "&") {
+        let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        values[String(kv[0])] = kv.count > 1 ? String(kv[1]).removingPercentEncoding ?? String(kv[1]) : ""
+      }
+      return values
+    }
+    /// The REST route of a GET, or nil for any other request.
+    var route: Route? { method == "GET" ? Route(path: pathOnly) : nil }
+    /// The organization id in the path of a list route.
+    var organization: String? {
+      guard route == .projects || route == .members else { return nil }
+      return String(pathOnly.split(separator: "/")[2])
+    }
+
     var tool: String? { call?.tool }
     var args: JSON? { call?.args }
 
@@ -38,6 +59,67 @@ final class FakePostHog: @unchecked Sendable {
     var status: Int
     var body: String
   }
+
+  /// A REST route of PostHog's API that self-driving setup reads.
+  enum Route: String, CaseIterable, Sendable {
+    case currentKey, projects, members
+
+    init?(path: String) {
+      if path == "/api/personal_api_keys/@current/" {
+        self = .currentKey
+        return
+      }
+      let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+      guard parts.count == 6, parts[0] == "", parts[1] == "api", parts[2] == "organizations", parts[5] == "" else {
+        return nil
+      }
+      switch parts[4] {
+      case "projects": self = .projects
+      case "members": self = .members
+      default: return nil
+      }
+    }
+  }
+
+  /// The organization that the key's `current_organization_id` names.
+  static let orgId = "0190f3a2-6b1c-7d4e-8f00-1a2b3c4d5e6f"
+  static let otherOrgId = "0190f3a2-6b1c-7d4e-8f00-00000000000b"
+  /// The key owner, Ada Lovelace.
+  static let ownerUUID = "0193aaaa-0000-7000-8000-000000000001"
+  static let ownerDistinctId = "ada-distinct-id"
+  /// Grace Hopper, a member who isn't the key owner.
+  static let memberUUID = "01991b99-37a2-0000-f5df-b09b03210908"
+  /// Barbara Liskov, another member.
+  static let otherMemberUUID = "0179f65d-1090-0000-2a9c-4e8901b967bb"
+  static let requiredScopes = PostHogScopes.required
+
+  /// A row of `/api/organizations/{id}/members/`.
+  static func memberRow(_ uuid: String, first: String, last: String, email: String, distinct: String? = nil) -> JSON {
+    [
+      "id": .string(UUID().uuidString.lowercased()), "level": 1, "joined_at": "2026-01-01T00:00:00Z",
+      "user": [
+        "uuid": .string(uuid), "distinct_id": .string(distinct ?? "distinct-\(uuid)"), "first_name": .string(first),
+        "last_name": .string(last), "email": .string(email),
+      ],
+    ]
+  }
+
+  /// The members in PostHog's order, which is not sorted by name.
+  static let defaultMembers: [JSON] = [
+    memberRow(memberUUID, first: "Grace", last: "Hopper", email: "grace@example.com"),
+    memberRow(ownerUUID, first: "Ada", last: "Lovelace", email: "ada@example.com", distinct: ownerDistinctId),
+    memberRow(otherMemberUUID, first: "Barbara", last: "Liskov", email: "barbara@example.com"),
+  ]
+
+  static let defaultProjects: [JSON] = [["id": 7, "name": "Flags"], ["id": 2, "name": "Default project"]]
+
+  /// `/api/personal_api_keys/@current/` for a key with the four scopes and no scoped teams or organizations.
+  static let defaultCurrentKey: JSON = [
+    "id": "0193bbbb-0000-7000-8000-000000000001", "label": "Switchboard test", "mask_value": "phx_...d0",
+    "scopes": .array(requiredScopes.map(JSON.string)), "scoped_teams": [], "scoped_organizations": [],
+    "user_distinct_id": .string(ownerDistinctId), "current_organization_id": .string(orgId), "current_team_id": 2,
+    "created_at": "2026-12-01T10:00:00Z", "last_used_at": .null,
+  ]
 
   static let listTool = "inbox-reports-list"
   static let retrieveTool = "inbox-reports-retrieve"
@@ -70,6 +152,16 @@ final class FakePostHog: @unchecked Sendable {
   private let gate = DispatchSemaphore(value: 0)
   private var droppingRuns = false
   private var sse = false
+  private var currentKey = FakePostHog.defaultCurrentKey
+  private var projectRows = FakePostHog.defaultProjects
+  /// Answers the projects route with a bare array, which ignores `limit` and `offset`.
+  private var projectsBare = false
+  private var memberRows = FakePostHog.defaultMembers
+  /// When set, every members page holds one new member and this `next`.
+  private var membersForever: String?
+  /// When set, the first members page carries this `next` in place of the one the fake builds.
+  private var membersFirstNext: JSON?
+  private var routeFailures: [Route: Reply] = [:]
 
   /// It answers the list with list-results.json, a retrieve of any id with report-unclaimed.json under that id, and a
   /// run with run.json, until a test sets other replies.
@@ -121,12 +213,21 @@ final class FakePostHog: @unchecked Sendable {
   /// The URL for config.json's `selfDriving.url`.
   var url: String { "http://127.0.0.1:\(port)/mcp" }
 
+  /// The URL for config.json's `selfDriving.appURL`, where the REST routes answer.
+  var appURL: String { "http://127.0.0.1:\(port)" }
+
   var requests: [Request] { lock.withLock { log } }
 
   /// The tools/call requests of the inner tool.
   func calls(of tool: String) -> [Request] { requests.filter { $0.rpc == "tools/call" && $0.tool == tool } }
 
   var runCalls: [Request] { calls(of: FakePostHog.runTool) }
+
+  /// The GETs of the REST route.
+  func restCalls(_ route: Route) -> [Request] { requests.filter { $0.route == route } }
+
+  /// Every GET, whatever its path.
+  var gets: [Request] { requests.filter { $0.method == "GET" } }
 
   /// Every request of the operation whose session is `session`, its initialize included.
   func operation(_ session: String?) -> [Request] { requests.filter { $0.operation == session } }
@@ -165,7 +266,41 @@ final class FakePostHog: @unchecked Sendable {
       failure = nil
       toolFailures = [:]
       toolErrors = [:]
+      routeFailures = [:]
     }
+  }
+
+  // MARK: REST replies
+
+  /// Answers `@current` with the default key's fields, changed by `changes`. A null value stays null.
+  func replyCurrentKey(_ changes: [String: JSON]) {
+    lock.withLock {
+      var fields = FakePostHog.defaultCurrentKey.object ?? [:]
+      for (name, value) in changes { fields[name] = value }
+      currentKey = .object(fields)
+    }
+  }
+
+  /// Answers the projects route with these rows, paged, or as a bare array.
+  func replyProjects(_ rows: [JSON], bare: Bool = false) {
+    lock.withLock {
+      projectRows = rows
+      projectsBare = bare
+    }
+  }
+
+  /// Answers the members route with these rows, paged by `limit` and `offset`.
+  func replyMembers(_ rows: [JSON]) { lock.withLock { memberRows = rows } }
+
+  /// Answers every members page with one new member and this `next`, so the list never ends.
+  func replyMembersForever(next: String) { lock.withLock { membersForever = next } }
+
+  /// Puts this `next` on the first members page, whatever the rows hold.
+  func replyMembersFirstNext(_ next: JSON) { lock.withLock { membersFirstNext = next } }
+
+  /// Answers every later GET of the route with this status and body.
+  func fail(_ route: Route, status: Int, body: String) {
+    lock.withLock { routeFailures[route] = Reply(status: status, body: body) }
   }
 
   /// Records each later tools/call of the inner tool and answers it only after `release`.
@@ -195,6 +330,12 @@ final class FakePostHog: @unchecked Sendable {
     var sessionHeader: String?
     let (answer, hold, drop) = lock.withLock { () -> (Reply?, Bool, Bool) in
       if let failure { return (failure, false, false) }
+      if request.method == "GET" {
+        guard let route = request.route else {
+          return (Reply(status: 404, body: #"{"type":"invalid_request","detail":"Not found."}"#), false, false)
+        }
+        return (restReply(route, request), false, false)
+      }
       switch request.rpc {
       case "initialize":
         sessions += 1
@@ -243,6 +384,39 @@ final class FakePostHog: @unchecked Sendable {
     write(client, answer.status, body: body, session: sessionHeader)
   }
 
+  /// The REST answer. The caller holds the lock.
+  private func restReply(_ route: Route, _ request: Request) -> Reply {
+    if let reply = routeFailures[route] { return reply }
+    switch route {
+    case .currentKey:
+      return Reply(status: 200, body: currentKey.text)
+    case .projects:
+      if projectsBare { return Reply(status: 200, body: JSON.array(projectRows).text) }
+      return page(projectRows, request, firstNext: nil)
+    case .members:
+      if let next = membersForever {
+        let offset = Int(request.query["offset"] ?? "") ?? 0
+        let uuid = String(format: "0193dddd-0000-7000-8000-%012d", offset)
+        let row = FakePostHog.memberRow(uuid, first: "Member", last: "\(offset)", email: "m\(offset)@example.com")
+        return Reply(status: 200, body: JSON.object(["next": .string(next), "results": [row]]).text)
+      }
+      return page(memberRows, request, firstNext: membersFirstNext)
+    }
+  }
+
+  /// One page of `rows` by the request's `limit` and `offset`, with a `next` that names the following page.
+  private func page(_ rows: [JSON], _ request: Request, firstNext: JSON?) -> Reply {
+    let limit = max(1, Int(request.query["limit"] ?? "") ?? 100)
+    let offset = max(0, Int(request.query["offset"] ?? "") ?? 0)
+    let slice = offset < rows.count ? Array(rows[offset..<min(rows.count, offset + limit)]) : []
+    var next: JSON =
+      offset + limit < rows.count
+      ? .string("\(appURL)\(request.pathOnly)?limit=\(limit)&offset=\(offset + limit)") : .null
+    if offset == 0, let firstNext { next = firstNext }
+    let body: JSON = ["count": .number(Double(rows.count)), "next": next, "previous": .null, "results": .array(slice)]
+    return Reply(status: 200, body: body.text)
+  }
+
   private func message(_ id: JSON, result: JSON) -> String {
     JSON.object(["jsonrpc": "2.0", "id": id, "result": result]).text
   }
@@ -286,39 +460,5 @@ final class FakePostHog: @unchecked Sendable {
     if let session { head += "Mcp-Session-Id: \(session)\r\n" }
     head += "Content-Length: \(text.utf8.count)\r\nConnection: close\r\n"
     try? UnixSocket.write(client, Data((head + "\r\n" + text).utf8))
-  }
-}
-
-/// A stub of /usr/bin/security for config.json's `selfDriving.security`, so no test reads the login Keychain. It
-/// appends its arguments to a log beside it, then prints a key or fails as the test sets.
-struct FakeSecurity {
-  let path: String
-  private let callsFile: String
-
-  init(in dir: String, key: String) throws {
-    path = "\(dir)/security-stub"
-    callsFile = "\(dir)/security-calls.log"
-    try answer(key: key)
-  }
-
-  /// Prints the key and a newline, as `security find-generic-password -w` does.
-  func answer(key: String) throws {
-    try write("printf '%s\\n' '\(key)'\nexit 0")
-  }
-
-  /// Exits with the status after it prints the text to stdout and stderr.
-  func fail(status: Int32, stdout: String = "", stderr: String = "") throws {
-    try write("printf '%s' '\(stdout)'\nprintf '%s' '\(stderr)' >&2\nexit \(status)")
-  }
-
-  /// The arguments of each run, one line per run.
-  var calls: [String] {
-    ((try? String(contentsOfFile: callsFile, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
-  }
-
-  private func write(_ body: String) throws {
-    let script = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\(callsFile)'\n\(body)\n"
-    try script.write(toFile: path, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
   }
 }

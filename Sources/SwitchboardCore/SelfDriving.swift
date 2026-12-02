@@ -177,6 +177,15 @@ public struct SelfDrivingError: Error, Codable, Equatable, Sendable, CustomStrin
     self.scopes = scopes
   }
 
+  /// The `scope` error for a key that lacks the scopes, named as PostHog's key page names them.
+  public static func missingScopes(_ scopes: [String]) -> SelfDrivingError {
+    SelfDrivingError(
+      code: .scope,
+      message:
+        "The PostHog key is missing \(scopes.map(PostHogScopes.label).joined(separator: ", ")). Add them to the key in PostHog. The key needs \(SelfDriving.keyScopes). \(SelfDriving.scopeDelay)",
+      scopes: scopes)
+  }
+
   /// The error itself when it is a `SelfDrivingError`, else an `other` error with its text.
   public init(wrapping error: Error) {
     if let error = error as? SelfDrivingError {
@@ -230,22 +239,45 @@ public enum SelfDriving {
   /// The Keychain item that holds the PostHog key.
   public static let keychainService = "switchboard-posthog"
 
-  /// The command that adds the key to the login Keychain. `-w` without a value makes `security` prompt for the key.
-  /// The key stays out of shell history.
-  public static let keyCommand = "security add-generic-password -U -s \(keychainService) -a \"$USER\" -w"
-
   /// The scopes that the key needs, as PostHog's key page names them.
-  public static let keyScopes = "Inbox: Read and Write, Task: Write"
+  public static let keyScopes = PostHogScopes.required.map(PostHogScopes.label).joined(separator: ", ")
+
+  /// The command that saves a key. It prompts for the key without echo.
+  public static let keyCommand = "sb self-driving key"
 
   /// How long PostHog takes to apply a scope that the user adds to a key.
   public static let scopeDelay = "A new scope can take about 2 minutes to work."
 
+  /// How to add a reviewer whom the member list doesn't show.
+  public static let reviewerFlagHint = "add reviewers with sb self-driving settings --reviewer <user UUID>"
+
+  /// What the pane and `sb self-driving setup` say when PostHog lists only the key's owner.
+  public static let membersLimitedHint =
+    "Your organization shows non-admins only themselves. Ask an admin, or \(reviewerFlagHint)."
+
   /// What sbd and sb say while the settings hide the view.
   public static let offHint =
-    "Self-driving is off. Turn it on with: sb self-driving settings --enable --project <id> --reviewer <user UUID>"
+    "Self-driving is off. Set it up in Settings ▸ Self-driving, or run sb self-driving setup to list projects and reviewers, then sb self-driving settings --enable --project <id> --reviewer <user UUID>"
 
-  /// The page where the user makes a personal API key.
-  public static func keyURL(appURL: String) -> String { "\(appURL)/settings/user-api-keys" }
+  /// The page where the user makes a personal API key. PostHog takes no list of scopes in the URL. No preset holds
+  /// exactly `PostHogScopes.required`. The `agent_cli` preset holds them and more, which the user can turn off.
+  public static func keyURL(appURL: String) -> String { "\(appURL)/settings/user-api-keys?preset=agent_cli" }
+
+  /// Whether the text could be a personal API key: 8 to 200 ASCII letters, digits, underscores, and hyphens. sbd
+  /// refuses anything else before it sends or saves it, which also keeps `security -i`'s command line unambiguous.
+  public static func isKeyShaped(_ key: String) -> Bool {
+    (8...200).contains(key.utf8.count) && key.utf8.allSatisfy(isWordByte)
+  }
+
+  /// Whether sbd can pass the Keychain account to `security -i` as one word: 1 to 64 letters, digits, dots,
+  /// underscores, and hyphens.
+  public static func isSafeAccount(_ account: String) -> Bool {
+    (1...64).contains(account.utf8.count) && account.utf8.allSatisfy { isWordByte($0) || $0 == 0x2E }
+  }
+
+  private static func isWordByte(_ b: UInt8) -> Bool {
+    (0x30...0x39).contains(b) || (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b) || b == 0x5F || b == 0x2D
+  }
 
   public static func inboxURL(appURL: String, projectId: Int) -> String { "\(appURL)/project/\(projectId)/inbox" }
 
