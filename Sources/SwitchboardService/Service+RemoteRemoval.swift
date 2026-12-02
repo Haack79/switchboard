@@ -294,9 +294,7 @@ extension Service {
     let key = GitHub.branchKey(
       branch: branch, config: GitHub.gitConfig(listed.stdout), gitlabHosts: config.gitlab.hostSet
     ) { remote in
-      site.machine.text("\(common)/refs/remotes/\(remote)/HEAD").flatMap {
-        GitHub.branch(head: $0, under: "refs/remotes/\(remote)/")
-      }
+      GitHub.defaultBranch(of: remote, common: common, read: site.machine.text)
     }
     guard let key, let identity = key.branchIdentity, Dependencies.sameRepo(identity.repo, pr.repo),
       identity.branch == pr.head, key.gitlabHost == pr.gitlabHost

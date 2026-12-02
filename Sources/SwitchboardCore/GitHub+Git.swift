@@ -46,6 +46,12 @@ extension GitHub {
     return parts.joined(separator: "/")
   }
 
+  /// The default branch of `remote`, which the remote's `HEAD` symbolic ref in the repo's common dir names. git
+  /// never packs a symbolic ref, so `read` reads its loose file. Nil when the remote has no such ref.
+  public static func defaultBranch(of remote: String, common: String, read: (String) -> String?) -> String? {
+    read("\(common)/refs/remotes/\(remote)/HEAD").flatMap { branch(head: $0, under: "refs/remotes/\(remote)/") }
+  }
+
   /// The branch that a HEAD file names, or nil for a detached HEAD. A
   /// remote's HEAD file names a branch under refs/remotes/<remote>/.
   public static func branch(head: String, under refs: String = "refs/heads/") -> String? {
@@ -189,33 +195,48 @@ extension GitHub {
   public static func branchKey(
     branch: String, config: [String: String], gitlabHosts: Set<String> = [], remoteHead: (String) -> String?
   ) -> PRKey? {
-    let b = "branch.\(branch)"
-    var push = config["\(b).pushremote"] ?? config["remote.pushdefault"] ?? config["\(b).remote"] ?? "origin"
-    var upstream = upstreamName(of: branch, config: config) ?? branch
-    // "." means that the branch tracks a local branch.
-    if push == "." {
-      push = "origin"
-      upstream = branch
-    }
+    let tracksLocal = rawPushRemote(branch: branch, config: config) == "."
+    let push = pushRemote(branch: branch, config: config)
+    let upstream = tracksLocal ? branch : upstreamName(of: branch, config: config) ?? branch
     guard let pushURL = config["remote.\(push).url"], remoteHead(push) != upstream else { return nil }
-    // gh asks the remote that `gh repo set-default` marked, then upstream,
-    // then origin. A branch pushed to a fork has its PR in that repo.
-    let remotes = config.keys.compactMap { key -> String? in
-      guard key.hasPrefix("remote."), key.hasSuffix(".url") else { return nil }
-      return String(key.dropFirst("remote.".count).dropLast(".url".count))
-    }
-    let base =
-      remotes.first { config["remote.\($0).gh-resolved"] == "base" }
-      ?? ["upstream", "origin"].first(where: remotes.contains)
-    let baseURL = base.flatMap { config["remote.\($0).url"] }
-    if let pushRemote = GitLab.remote(remoteURL: pushURL, extraHosts: gitlabHosts) {
-      let baseRemote = baseURL.flatMap { GitLab.remote(remoteURL: $0, extraHosts: gitlabHosts) }
+    // A branch pushed to a fork has its PR in the base remote's repo.
+    let baseURL = baseRemote(config: config).flatMap { config["remote.\($0).url"] }
+    if let gitlabPush = GitLab.remote(remoteURL: pushURL, extraHosts: gitlabHosts) {
+      let gitlabBase = baseURL.flatMap { GitLab.remote(remoteURL: $0, extraHosts: gitlabHosts) }
       return .gitlabBranch(
-        host: baseRemote?.host ?? pushRemote.host, project: baseRemote?.project ?? pushRemote.project,
-        branch: upstream, source: pushRemote.project)
+        host: gitlabBase?.host ?? gitlabPush.host, project: gitlabBase?.project ?? gitlabPush.project,
+        branch: upstream, source: gitlabPush.project)
     }
     guard let head = repo(remoteURL: pushURL) else { return nil }
     let baseRepo = baseURL.flatMap(repo(remoteURL:)) ?? head
     return .branch(repo: baseRepo, branch: upstream, owner: String(head.split(separator: "/")[0]))
+  }
+
+  /// The remote that git pushes `branch` to. A branch that tracks a local branch pushes to origin.
+  public static func pushRemote(branch: String, config: [String: String]) -> String {
+    let push = rawPushRemote(branch: branch, config: config)
+    return push == "." ? "origin" : push
+  }
+
+  /// The push remote as git's config names it. "." means that the branch tracks a local branch.
+  private static func rawPushRemote(branch: String, config: [String: String]) -> String {
+    let b = "branch.\(branch)"
+    return config["\(b).pushremote"] ?? config["remote.pushdefault"] ?? config["\(b).remote"] ?? "origin"
+  }
+
+  /// The remote that holds the repo of `branch`'s PR, as `branchKey` picks it: `baseRemote`, else the push remote.
+  public static func prRemote(branch: String, config: [String: String]) -> String {
+    baseRemote(config: config) ?? pushRemote(branch: branch, config: config)
+  }
+
+  /// The remote whose repo gh opens PRs in: the remote that `gh repo set-default` marked, then upstream, then origin.
+  /// Nil when the config names none of them.
+  public static func baseRemote(config: [String: String]) -> String? {
+    let remotes = config.keys.compactMap { key -> String? in
+      guard key.hasPrefix("remote."), key.hasSuffix(".url") else { return nil }
+      return String(key.dropFirst("remote.".count).dropLast(".url".count))
+    }
+    return remotes.first { config["remote.\($0).gh-resolved"] == "base" }
+      ?? ["upstream", "origin"].first(where: remotes.contains)
   }
 }
