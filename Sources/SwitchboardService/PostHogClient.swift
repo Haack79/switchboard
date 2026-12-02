@@ -107,9 +107,14 @@ private struct MCPOperation {
 
 /// The PostHog key in the login Keychain.
 enum PostHogKey {
+  /// Serializes saves, because a second save between the first one's write and read-back would fail the first.
+  private static let saving = NSLock()
+
   /// Saves the key as the `switchboard-posthog` item through `<security>`, then reads it back. An existing item
   /// keeps its account, so `-U` updates it instead of adding a second item. No error holds the key.
   static func save(_ key: String, security: String) throws {
+    saving.lock()
+    defer { saving.unlock() }
     let service = SelfDriving.keychainService
     func failure(_ text: String) -> SelfDrivingError {
       SelfDrivingError(code: .other, message: oneLine(PostHogMCP.redact(text, key: key), max: 300))

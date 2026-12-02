@@ -62,7 +62,7 @@ final class FakePostHog: @unchecked Sendable {
 
   /// A REST route of PostHog's API that self-driving setup reads.
   enum Route: String, CaseIterable, Sendable {
-    case currentKey, projects, members
+    case currentKey, projects, members, project
 
     init?(path: String) {
       if path == "/api/personal_api_keys/@current/" {
@@ -70,6 +70,10 @@ final class FakePostHog: @unchecked Sendable {
         return
       }
       let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+      if parts.count == 5, parts[1] == "api", parts[2] == "projects", Int(parts[3]) != nil, parts[4] == "" {
+        self = .project
+        return
+      }
       guard parts.count == 6, parts[0] == "", parts[1] == "api", parts[2] == "organizations", parts[5] == "" else {
         return nil
       }
@@ -387,7 +391,24 @@ final class FakePostHog: @unchecked Sendable {
   /// The REST answer. The caller holds the lock.
   private func restReply(_ route: Route, _ request: Request) -> Reply {
     if let reply = routeFailures[route] { return reply }
+    // PostHog answers a key that is limited to projects only on project routes.
+    let scopedTeams = currentKey["scoped_teams"]?.array?.compactMap(\.int) ?? []
+    if !scopedTeams.isEmpty, route == .projects || route == .members {
+      return Reply(
+        status: 403, body: #"{"detail":"API keys with scoped projects are only supported on project-based endpoints."}"#
+      )
+    }
     switch route {
+    case .project:
+      let id = Int(request.pathOnly.split(separator: "/")[2]) ?? 0
+      if !scopedTeams.isEmpty && !scopedTeams.contains(id) {
+        return Reply(
+          status: 403, body: #"{"detail":"API key does not have access to the requested project: ID \#(id)."}"#)
+      }
+      guard let row = projectRows.first(where: { $0["id"]?.int == id }) else {
+        return Reply(status: 404, body: #"{"detail":"Not found."}"#)
+      }
+      return Reply(status: 200, body: row.text)
     case .currentKey:
       return Reply(status: 200, body: currentKey.text)
     case .projects:

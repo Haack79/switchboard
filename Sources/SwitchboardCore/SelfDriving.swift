@@ -242,9 +242,6 @@ public enum SelfDriving {
   /// The scopes that the key needs, as PostHog's key page names them.
   public static let keyScopes = PostHogScopes.required.map(PostHogScopes.label).joined(separator: ", ")
 
-  /// The command that saves a key. It prompts for the key without echo.
-  public static let keyCommand = "sb self-driving key"
-
   /// How long PostHog takes to apply a scope that the user adds to a key.
   public static let scopeDelay = "A new scope can take about 2 minutes to work."
 

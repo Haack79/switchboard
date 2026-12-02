@@ -20,6 +20,7 @@ func selfDriving(_ a: Args) {
     if a.json { return printJSON(result) }
     printSetup(decode(result, as: SelfDrivingSetup.self))
   case "key":
+    guard words.isEmpty else { die("usage: sb self-driving key [--check], with the key on stdin") }
     let check = a.switches.contains("--check")
     let result = call("selfdriving-key", ["key": .string(readKey()), "save": .bool(!check)], timeout: 90)
     if a.json { return printJSON(result) }
@@ -81,7 +82,7 @@ private func printSelfDrivingError(_ error: SelfDrivingError, appURL: String) {
       """
       Make a personal API key at \(SelfDriving.keyURL(appURL: appURL)) with the scopes \(SelfDriving.keyScopes). \
       \(SelfDriving.scopeDelay) Then save it in Settings ▸ Self-driving, or with this command, which prompts for it:
-        \(SelfDriving.keyCommand)
+        sb self-driving key
       """)
   case .other:
     break

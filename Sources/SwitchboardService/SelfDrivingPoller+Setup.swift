@@ -13,7 +13,11 @@ extension SelfDrivingPoller {
     } catch {
       return SelfDrivingSetup(keyError: SelfDrivingError(wrapping: error))
     }
-    return Self.setup(key: key, appURL: s.appURL).setup
+    do {
+      return try Self.setup(key: key, appURL: s.appURL)
+    } catch {
+      return SelfDrivingSetup(keyError: SelfDrivingError(wrapping: error))
+    }
   }
 
   /// Checks a pasted key, and saves it when `save` is true and PostHog knows it. A key that is short on scopes still
@@ -25,10 +29,11 @@ extension SelfDrivingPoller {
       return refused(
         SelfDrivingError(code: .refused, message: "That doesn't look like a PostHog personal API key."), s)
     }
-    var (setup, known) = Self.setup(key: key, appURL: s.appURL)
-    guard known else {
-      return refused(
-        setup.keyError ?? SelfDrivingError(code: .other, message: "PostHog didn't say whether it knows the key"), s)
+    var setup: SelfDrivingSetup
+    do {
+      setup = try Self.setup(key: key, appURL: s.appURL)
+    } catch {
+      return refused(SelfDrivingError(wrapping: error), s)
     }
     guard save else { return SelfDrivingKeyResult(saved: false, setup: setup) }
     do {
@@ -50,20 +55,11 @@ extension SelfDrivingPoller {
     return SelfDrivingKeyResult(saved: false, setup: SelfDrivingSetup(keyError: error))
   }
 
-  /// What the key can see. `known` is true when PostHog answered for the key, which is the only answer that lets sbd
-  /// save it.
-  static func setup(
-    key: String, appURL: String,
-    transport: @escaping PostHogHTTP.Transport = PostHogHTTP.live
-  ) -> (setup: SelfDrivingSetup, known: Bool) {
-    let client: PostHogRESTClient
-    let facts: PostHogKeyFacts
-    do {
-      client = PostHogRESTClient(appURL: try httpURL(appURL, setting: "appURL"), key: key, transport: transport)
-      facts = try client.currentKey()
-    } catch {
-      return (SelfDrivingSetup(keyError: SelfDrivingError(wrapping: error)), false)
-    }
+  /// What the key can see. It throws when PostHog doesn't answer for the key, which is the only case in which sbd
+  /// must not save it.
+  static func setup(key: String, appURL: String) throws -> SelfDrivingSetup {
+    let client = PostHogRESTClient(appURL: try httpURL(appURL, setting: "appURL"), key: key)
+    let facts = try client.currentKey()
     let missing = PostHogScopes.missing(held: facts.scopes)
     var setup = SelfDrivingSetup(
       keyError: missing.isEmpty ? nil : .missingScopes(missing), keyLabel: facts.label)
@@ -72,14 +68,15 @@ extension SelfDrivingPoller {
         "The key is limited to other organizations than the one you last opened in PostHog. Open one of them in PostHog, then check again."
       setup.projectsError = reason
       setup.membersError = reason
-      return (setup, true)
+      return setup
     }
     setup.organizationId = organization
     let projects = list("projects", needs: "project:read", missing: missing) {
-      try client.projects(organization: organization)
+      guard !facts.scopedTeams.isEmpty else { return try client.projects(organization: organization) }
+      let ids = facts.scopedTeams.prefix(PostHogRESTClient.maxPages)
+      return (try ids.compactMap { try client.project(id: $0) }, facts.scopedTeams.count > ids.count)
     }
-    setup.projects =
-      facts.scopedTeams.isEmpty ? projects.rows : projects.rows.filter { facts.scopedTeams.contains($0.id) }
+    setup.projects = projects.rows
     setup.projectsError = projects.error
     let members = list("reviewers", needs: "organization_member:read", missing: missing) {
       try client.members(organization: organization, owner: facts.userDistinctId)
@@ -91,7 +88,7 @@ extension SelfDrivingPoller {
       setup.membersError =
         "This key is limited to projects, and PostHog lists organization members only for keys with organization access. Use a key with access to the whole organization, or \(SelfDriving.reviewerFlagHint)."
     }
-    return (setup, true)
+    return setup
   }
 
   /// One list that setup reads, unless the key lacks the scope that it needs. `refused` is true when PostHog

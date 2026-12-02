@@ -1,7 +1,7 @@
 import Foundation
 import SwitchboardCore
 
-/// Reads of the login Keychain through `security`.
+/// Reads and writes of the login Keychain through `security`.
 enum Keychain {
   enum Read {
     /// What `security` printed to stdout, untrimmed.

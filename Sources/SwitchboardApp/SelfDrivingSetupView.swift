@@ -83,7 +83,8 @@ struct SelfDrivingSetupView: View {
       ForEach(projects) { Text($0.name).tag($0.id) }
       if fields.projectId > 0, !projects.contains(where: { $0.id == fields.projectId }) {
         Text(
-          setup == nil ? "Project \(fields.projectId)" : "Project \(fields.projectId) (not one of this key's projects)"
+          setup.map(Self.listedProjects) == true
+            ? "Project \(fields.projectId) (not in this organization)" : "Project \(fields.projectId)"
         )
         .tag(fields.projectId)
       }
@@ -151,7 +152,9 @@ struct SelfDrivingKeyField: View {
   @State private var text = ""
   /// sbd's answer for the text in the field.
   @State private var answer: SelfDrivingKeyResult?
-  @State private var checking = false
+  /// The key that sbd is checking, or nil when no check is in flight.
+  @State private var checkingKey: String?
+  private var checking: Bool { checkingKey != nil }
   @State private var pending: Task<Void, Never>?
 
   private var key: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -204,11 +207,13 @@ struct SelfDrivingKeyField: View {
     pending?.cancel()
     let key = key
     guard SelfDriving.isKeyShaped(key) else { return }
-    checking = true
+    checkingKey = key
     model.checkSelfDrivingKey(key, save: save) { result in
-      // The user may have changed the text while sbd checked the earlier one.
+      // A later send started its own check, and only its answer stops the spinner.
+      guard checkingKey == key else { return }
+      checkingKey = nil
+      // The user may have changed the text while sbd checked this key.
       guard self.key == key else { return }
-      checking = false
       answer = result
       if result.saved { text = "" }
     }

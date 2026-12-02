@@ -441,7 +441,12 @@ private struct KeySetupHarness {
     let s = try KeySetupHarness()
     s.fake.replyCurrentKey(["scoped_teams": [7]])
 
-    #expect(try s.setup().projects.map(\.id) == [7])
+    let setup = try s.setup()
+
+    #expect(setup.projects.map(\.id) == [7])
+    #expect(setup.projectsError == nil)
+    #expect(s.fake.restCalls(.projects).isEmpty)
+    #expect(s.fake.restCalls(.project).map(\.pathOnly) == ["/api/projects/7/"])
   }
 
   @Test func aKeyScopedToProjectsWhoseMembersAre403SaysWhy() throws {
@@ -645,7 +650,7 @@ private struct KeySetupHarness {
   @Test func keyRefusesAKeyGivenAsAnArgument() throws {
     let s = try KeySetupHarness()
 
-    let r = try s.sb(["self-driving", "key", pastedKey], stdin: "")
+    let r = try s.sb(["self-driving", "key", pastedKey], stdin: "\(pastedKey)\n")
 
     #expect(r.status != 0)
     #expect(s.fake.requests.isEmpty)
@@ -659,6 +664,7 @@ private struct KeySetupHarness {
     let r = try s.sb(["self-driving", "key"], stdin: "\(pastedKey)\n")
 
     #expect((r.stdout + r.stderr).contains("doesn't know this key"), "\(r.stdout)\(r.stderr)")
+    #expect(r.status != 0)
     #expect(s.security.writes.isEmpty)
   }
 
