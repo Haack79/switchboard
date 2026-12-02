@@ -16,7 +16,8 @@ extension Instance {
 
 /// `sb cleanup` of a session on a host whose PR merged. sbd runs the local checks on the host, removes the worktree
 /// and the branch there, and keeps the session in Done. Each refusal here checks that nothing was removed on the
-/// box, no `cleanup` was recorded, and this Mac ran nothing for the session.
+/// box, no `cleanup` was recorded, and this Mac ran nothing for the session. A `ci` wait that the box's `sb` sets
+/// on the same PR resolves through the same poller.
 @Suite(.blocking(timeLimit: .seconds(180))) struct RemoteCleanupTests {
   /// A remote session in a worktree on the branch of PR 122953, after a commit. GitHub reports the PR in `state`
   /// with that commit as its head, and the poller has read it. With `url`, the box repo pushes to another GitHub
@@ -57,6 +58,31 @@ extension Instance {
     #expect(FileManager.default.fileExists(atPath: s.cwd))
     #expect(try sbd.boxHasBranch(s.repo, Instance.mergedBranch))
     #expect(try sbd.cleanups(s.id) == 0)
+    #expect(try sbd.macCalls(for: s).isEmpty)
+  }
+
+  // MARK: A ci wait from the box
+
+  /// The box's `sb` runs `sb wait` with no session. sbd takes the session from `SB_SESSION_ID`. The poller resolves
+  /// the wait. Its message reaches the box's claude.
+  @Test func aCIWaitSetFromTheBoxResumesTheSessionOnceTheChecksPass() throws {
+    let github = try FakeGitHub()
+    let (sbd, s, _) = try finishedOnBox(github, state: "OPEN")
+    github.checks(122953, "PENDING")
+
+    let wait = try sbd.boxSb(["wait", "--kind", "ci", "--note", "then merge"], env: inside(s.id))
+    #expect(wait.status == 0, "\(text(wait))")
+    #expect(try sbd.get(s.id).waits.count == 1)
+    #expect(try sbd.poll()["resolved"]?.int == 0)
+    github.checks(122953, "SUCCESS")
+    #expect(try sbd.poll()["resolved"]?.int == 0)
+    #expect(try sbd.poll()["resolved"]?.int == 1)
+
+    let message = "CI on the session's PR: the checks passed. Your note: then merge."
+    try sbd.waitFor(s.id, "the resumed turn on the box", timeout: 30) {
+      $0.lastReply == "Done: Switchboard: \(message)"
+    }
+    #expect(try sbd.get(s.id).waits.isEmpty)
     #expect(try sbd.macCalls(for: s).isEmpty)
   }
 
