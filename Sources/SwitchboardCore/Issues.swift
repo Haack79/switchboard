@@ -93,9 +93,7 @@ public enum Issues {
   /// nil when the body names none.
   public static func closingRefs(inBody body: String, repo: String) -> [IssueRef]? {
     guard closingRef.hasMatch(body) else { return nil }
-    let text = withoutCode(
-      htmlComment.stringByReplacingMatches(
-        in: body, range: NSRange(body.startIndex..., in: body), withTemplate: " "))
+    let text = withoutCommentsOrCode(body)
     var refs: [IssueRef] = []
     var seen: Set<String> = []
     for match in closingRef.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
@@ -110,30 +108,54 @@ public enum Issues {
     return refs.isEmpty ? nil : refs
   }
 
-  /// The body without its fenced code blocks, by CommonMark's fence rules,
-  /// which GitHub follows. A fence that never closes hides the rest of the
+  /// The body without its HTML comments and fenced code blocks, which GitHub
+  /// does not show as prose. Fences follow CommonMark's rules, which GitHub
+  /// follows. A fence or comment that never closes hides the rest of the
   /// body. A backtick fence's info string can't contain a backtick, so a line
   /// that starts with inline code opens no fence. Only a run of the same
   /// character, at least as long as the opening run and with nothing after
-  /// it, closes a fence.
-  static func withoutCode(_ body: String) -> String {
+  /// it, closes a fence. A comment marker inside a fence is code. A fence
+  /// marker inside a comment is part of the comment. Each comment becomes a
+  /// space. Text after a comment that spans lines joins the line that opened
+  /// it.
+  static func withoutCommentsOrCode(_ body: String) -> String {
     var fence: (char: Character, count: Int)?
-    var kept: [Substring] = []
+    var inComment = false
+    var text = ""
     for line in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-      let trimmed = line.drop(while: { $0 == " " })
-      let char = trimmed.first
-      let run = trimmed.prefix { $0 == char }
-      let rest = trimmed.dropFirst(run.count)
-      let marker = (char == "`" || char == "~") && run.count >= 3
-      if let open = fence {
-        if marker, char == open.char, run.count >= open.count, rest.allSatisfy(\.isWhitespace) { fence = nil }
-      } else if marker, let char, !(char == "`" && rest.contains("`")) {
-        fence = (char, run.count)
+      var rest = line
+      if inComment {
+        guard let end = rest.firstRange(of: "-->") else { continue }
+        rest = rest[end.upperBound...]
+        inComment = false
       } else {
-        kept.append(line)
+        let trimmed = line.drop(while: { $0 == " " })
+        let char = trimmed.first
+        let run = trimmed.prefix { $0 == char }
+        let after = trimmed.dropFirst(run.count)
+        let marker = (char == "`" || char == "~") && run.count >= 3
+        if let open = fence {
+          if marker, char == open.char, run.count >= open.count, after.allSatisfy(\.isWhitespace) { fence = nil }
+          continue
+        }
+        if marker, let char, !(char == "`" && after.contains("`")) {
+          fence = (char, run.count)
+          continue
+        }
+        text += "\n"
       }
+      while let start = rest.firstRange(of: "<!--") {
+        text += rest[..<start.lowerBound]
+        text += " "
+        guard let end = rest[start.upperBound...].firstRange(of: "-->") else {
+          inComment = true
+          break
+        }
+        rest = rest[end.upperBound...]
+      }
+      if !inComment { text += rest }
     }
-    return kept.joined(separator: "\n")
+    return String(text.dropFirst())
   }
 
   /// The issue number at the start of the branch's last `/` part, as in
