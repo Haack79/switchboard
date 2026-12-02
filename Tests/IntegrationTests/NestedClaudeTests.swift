@@ -64,6 +64,45 @@ import Testing
     return try sbd.get(s.id)
   }
 
+  /// Lets the child send its hooks, then checks that the session reads as it did `before`.
+  func expectChildChangesNothing(_ sbd: Instance, _ before: SessionSummary, child: String) throws {
+    // `sb hook` returns after sbd handles the request, so sbd has handled every hook once `nested-sent` exists.
+    sbd.hold("nested-go")
+    try waitForFile(sbd, "nested-sent")
+
+    let after = try sbd.get(before.id)
+    #expect(after.claudeSessionId == before.claudeSessionId)
+    #expect(after.live)
+    #expect(after.claudePid == before.claudePid)
+    #expect(after.state == before.state, "\(after.state): \(after.reason)")
+    #expect(after.reason == before.reason)
+    let events = try sbd.events(before.id)
+    let childEvents = events.filter { $0.data["session_id"]?.string == child }
+    #expect(childEvents.isEmpty, "\(childEvents.map(\.kind))")
+    // sbd records the child's event of the session's own conversation, which shows that the child's hooks reach sbd.
+    #expect(events.contains { $0.data["notification_type"]?.string == "nested_control" })
+  }
+
+  /// A shell that opens after the last snapshot is a shell pane too, before any tick reads it.
+  @Test func aChildClaudeInAShellOpenedSinceTheLastSnapshotChangesNothing() throws {
+    let sbd = try Instance()
+    let s = try sbd.idleSession(name: "nested")
+    let t = try sbd.client.terminals(s.id)
+    _ = try sbd.sb("shell", s.id, "--close")
+    try sbd.waitFor("the shell's tmux session to end") { try !sbd.hasTmuxSession(t.shell) }
+    _ = try sbd.sb("shell", s.id, "--open")
+    try ShellPaneTests().waitForShell(sbd, t)
+    let child = UUID().uuidString.lowercased()
+    try writeChild(sbd, child: child, own: s.claudeSessionId)
+    defer {
+      sbd.hold("nested-go")
+      sbd.hold("nested-release")
+    }
+    let before = try startChild(sbd, s, from: .shell)
+
+    try expectChildChangesNothing(sbd, before, child: child)
+  }
+
   @Test(arguments: Pane.allCases) func aChildClaudeChangesNothingAndThePanesClaudeStillMovesTheConversation(
     _ pane: Pane
   ) throws {
@@ -82,21 +121,7 @@ import Testing
     let before = try startChild(sbd, s, from: pane)
     try #require(before.live)
 
-    // `sb hook` returns after sbd handles the request, so sbd has handled every hook once `nested-sent` exists.
-    sbd.hold("nested-go")
-    try waitForFile(sbd, "nested-sent")
-
-    let after = try sbd.get(s.id)
-    #expect(after.claudeSessionId == before.claudeSessionId)
-    #expect(after.live)
-    #expect(after.claudePid == before.claudePid)
-    #expect(after.state == before.state, "\(after.state): \(after.reason)")
-    #expect(after.reason == before.reason)
-    let events = try sbd.events(s.id)
-    let childEvents = events.filter { $0.data["session_id"]?.string == child }
-    #expect(childEvents.isEmpty, "\(childEvents.map(\.kind))")
-    // sbd records the child's event of the session's own conversation, which shows that the child's hooks reach sbd.
-    #expect(events.contains { $0.data["notification_type"]?.string == "nested_control" })
+    try expectChildChangesNothing(sbd, before, child: child)
 
     sbd.hold("nested-release")
     if pane == .claude {
