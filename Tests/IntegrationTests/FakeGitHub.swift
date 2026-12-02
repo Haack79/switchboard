@@ -132,11 +132,10 @@ final class FakeGitHub {
   private var eventSubscriptions: [EventSubscription] = []
   /// The answer to the next request to an event-subscriptions path.
   private var failingEventRequest: Reply?
-  /// Guards `streams` and `keepAlives`, and serializes every write to a stream so that two writers' chunks never
+  /// Guards `streams` and serializes every write to a stream so that two writers' chunks never
   /// interleave. A holder of `lock` may take `streamLock`. A holder of `streamLock` never takes `lock`.
   private let streamLock = NSLock()
   private var streams: [EventStream] = []
-  private var keepAlives = true
 
   /// An issue that the issues query reads.
   struct FakeIssue {
@@ -1259,11 +1258,6 @@ final class FakeGitHub {
     }
   }
 
-  /// Stops the keep-alive comments, so an open stream sends no bytes until an event.
-  func stopKeepAlives() {
-    streamLock.withLock { keepAlives = false }
-  }
-
   /// Deletes PR `number`'s subscriptions, as their 24 hours running out does. Their open streams get
   /// github.stream.end with `subscription_ended` and the reason `expired`.
   func expire(_ number: Int) {
@@ -1450,7 +1444,7 @@ final class FakeGitHub {
   private func keepStreamsAlive() {
     streamLock.withLock {
       pruneStreams()
-      if keepAlives { writeStreams(FakeGitHub.chunk(": keep-alive\n\n")) { _ in true } }
+      writeStreams(FakeGitHub.chunk(": keep-alive\n\n")) { _ in true }
     }
   }
 }

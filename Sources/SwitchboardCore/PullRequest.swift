@@ -462,11 +462,6 @@ public struct Rereview: Codable, Equatable, Sendable {
   public var reviewers: [String]
   /// The author's newest reply, in milliseconds since the epoch.
   public var repliedAt: Int64
-
-  public init(reviewers: [String], repliedAt: Int64) {
-    self.reviewers = reviewers
-    self.repliedAt = repliedAt
-  }
 }
 
 /// What `sb ls` and the GUI show of a session's PR. The app asks for every

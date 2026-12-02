@@ -1,8 +1,8 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 private let now: Int64 = 1_800_000_000_000
 private let minute: Int64 = 60_000

@@ -17,13 +17,6 @@ public struct EndHint: Codable, Equatable, Sendable {
   /// The context size, for the context reason only.
   public var tokens: Int?
 
-  public init(reason: Reason, key: String, text: String, tokens: Int? = nil) {
-    self.reason = reason
-    self.key = key
-    self.text = text
-    self.tokens = tokens
-  }
-
   /// The hint that the conversation shows, or nil. `spawned` maps each session that the conversation spawned to its
   /// state, or to nil once sbd no longer holds it. The done hint needs at least one spawned session, each of them
   /// Done or gone, and no waits, pause condition, or schedules of the conversation's own. The context hint needs

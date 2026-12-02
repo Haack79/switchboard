@@ -236,13 +236,6 @@ public struct HeadlessUsage: Codable, Equatable, Sendable {
   public var cacheRead = 0
   public var cacheWrite = 0
 
-  public init(input: Int = 0, output: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0) {
-    self.input = input
-    self.output = output
-    self.cacheRead = cacheRead
-    self.cacheWrite = cacheWrite
-  }
-
   public static func + (a: HeadlessUsage, b: HeadlessUsage) -> HeadlessUsage {
     HeadlessUsage(
       input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead,

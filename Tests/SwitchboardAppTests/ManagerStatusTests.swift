@@ -1,7 +1,7 @@
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 @MainActor
 @Suite struct ManagerStatusTests {

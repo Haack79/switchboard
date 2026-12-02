@@ -1,9 +1,9 @@
 import AppKit
-import SwitchboardCore
 import Testing
 import os
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// A Manager conversation as sbd lists it: read and idle unless the arguments say otherwise. `archived` is the
 /// flag that sbd sets from its clock.

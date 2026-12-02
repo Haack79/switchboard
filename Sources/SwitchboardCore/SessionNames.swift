@@ -12,12 +12,6 @@ public struct RemovedSession: Codable, Equatable, Sendable {
   public var name: String
   /// When sbd removed the session, in ms since the epoch.
   public var removed: Int64
-
-  public init(id: String, name: String, removed: Int64) {
-    self.id = id
-    self.name = name
-    self.removed = removed
-  }
 }
 
 /// The names of live and removed sessions, and the matcher that finds their
@@ -32,12 +26,6 @@ public struct SessionNames: Equatable, Sendable {
     public var id: String
     public var name: String
     public var removed: Bool
-
-    public init(id: String, name: String, removed: Bool) {
-      self.id = id
-      self.name = name
-      self.removed = removed
-    }
   }
 
   private typealias Span = InlineMentions.Span

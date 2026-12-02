@@ -1,6 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
+
+@testable import SwitchboardCore
 
 /// A card as a session writes it with `sb summary set`, with one draft.
 private let draftCard = #"""

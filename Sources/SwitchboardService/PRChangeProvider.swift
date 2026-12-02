@@ -27,7 +27,6 @@ protocol PRChangeProvider: AnyObject {
   /// The PRs that sbd wants signals for, most important first. The provider subscribes and unsubscribes to match. A
   /// provider that covers whole repos ignores the list or uses it as a filter.
   func setInterest(_ prs: [PRRef])
-  func stop()
   /// Tries again at once what made the provider unavailable, as `sb sources --recheck` asks.
   func recheck()
   var status: ProviderStatus { get }

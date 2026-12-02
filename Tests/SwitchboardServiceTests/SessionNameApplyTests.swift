@@ -1,7 +1,7 @@
 import Foundation
-import SwitchboardCore
 import Testing
 
+@testable import SwitchboardCore
 @testable import SwitchboardService
 
 /// The name that `sb new --worktree` gives a session it names after its auto branch.

@@ -1,8 +1,8 @@
 import AppKit
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// A work session in `repository`, whose folder is shared by every session of that repository, placed in
 /// `column` when it is not nil.

@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 private func command(_ name: String, _ source: SlashCommand.Source = .listing) -> SlashCommand {
   SlashCommand(name: name, description: nil, source: source)

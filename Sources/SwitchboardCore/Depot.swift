@@ -47,11 +47,6 @@ public struct DepotRun: Codable, Equatable, Sendable {
     public var name: String
     /// The job's page on depot.dev.
     public var url: String?
-
-    public init(name: String, url: String? = nil) {
-      self.name = name
-      self.url = url
-    }
   }
 
   public var id: String

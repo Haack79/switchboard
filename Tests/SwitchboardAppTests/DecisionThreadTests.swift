@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
-import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
+@testable import SwitchboardCore
 
 /// An exchange as sbd reports it in `decisions.exchanges`.
 func decisionExchange(

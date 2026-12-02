@@ -269,12 +269,6 @@ public struct IssueMark: Codable, Equatable, Sendable {
   public var number: Int
   public var pr: Int
 
-  public init(repo: String, number: Int, pr: Int) {
-    self.repo = repo
-    self.number = number
-    self.pr = pr
-  }
-
   public var id: String { InboxIssue.id(repo, number) }
 
   /// The marks that removing `session` stores: one for each of its issues that is still in `open`, when its PR
@@ -466,12 +460,6 @@ public struct IssueSourcePoll: Codable, Equatable, Sendable {
   public var fullAt: Int64
   /// True when the last full read reached the poll's page limit with open issues left unread.
   public var truncated: Bool?
-
-  public init(since: String, fullAt: Int64, truncated: Bool? = nil) {
-    self.since = since
-    self.fullAt = fullAt
-    self.truncated = truncated
-  }
 }
 
 /// sbd's issues.json.
