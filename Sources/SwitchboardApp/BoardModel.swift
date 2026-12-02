@@ -1332,6 +1332,7 @@ final class BoardModel: ObservableObject {
 
   /// Sends `op` unless a request for `key` is still in flight. `pending` holds `key` until sbd answers. A second
   /// press does nothing until then.
+  /// Pass `then:` and `failed:` by label. An unlabeled trailing closure binds to `failed:`.
   func performOnce<Key: Hashable>(
     _ key: Key, in pending: ReferenceWritableKeyPath<BoardModel, Set<Key>>, _ op: String, _ args: [String: JSON],
     on queue: DispatchQueue? = nil, then: ((JSON) -> Void)? = nil, failed: ((Error) -> Void)? = nil
