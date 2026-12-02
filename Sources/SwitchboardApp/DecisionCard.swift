@@ -55,8 +55,11 @@ struct DecisionCard: View {
       }
       DraftsSection(session: session, item: item, drafts: Self.sectionDrafts(item, held: held))
       // A new item starts with its own open or closed Details.
-      CardDetails(session: session, ref: item.ref, details: item.details, callouts: list == nil ? [] : item.callouts)
-        .id(item.ref)
+      CardDetails(
+        session: session, ref: item.ref, details: item.details, callouts: list == nil ? [] : item.callouts,
+        shownReply: Self.shownReply(reply)
+      )
+      .id(item.ref)
       VStack(alignment: .leading, spacing: 8) {
         SectionTitle(text: "Action")
         if let list {
@@ -94,6 +97,11 @@ struct DecisionCard: View {
     let hook = session.lastReply ?? ""
     let text = reply.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? hook
     return SummaryReply(presentation: Triage.replyPresentation(item: item, reply: hook, listOpen: listOpen), text: text)
+  }
+
+  /// The reply text that the Summary shows whole or behind its "Read full reply" button, or nil.
+  static func shownReply(_ reply: SummaryReply) -> String? {
+    reply.presentation == .none ? nil : reply.text
   }
 
   /// The Summary's text: the reply when it replaces the item's summary, and the item's summary otherwise.
@@ -399,6 +407,8 @@ struct CardDetails: View {
   let details: TriageDetails
   /// The item's callouts, when the step view takes their place on the card.
   let callouts: [Callout]
+  /// The reply that the Summary shows. The transcript leaves out the final steps that make up the same text.
+  let shownReply: String?
   @State private var open: Bool
   @State private var latestStepsOpen = false
   /// How many steps before the item to read.
@@ -409,11 +419,14 @@ struct CardDetails: View {
   /// A debug setting with no menu item: `defaults write <bundle id> showsRecentEvents -bool true`.
   @AppStorage("showsRecentEvents") private var showsRecentEvents = false
 
-  init(session: SessionSummary, ref: String, details: TriageDetails, callouts: [Callout] = []) {
+  init(
+    session: SessionSummary, ref: String, details: TriageDetails, callouts: [Callout] = [], shownReply: String?
+  ) {
     self.session = session
     self.ref = ref
     self.details = details
     self.callouts = callouts
+    self.shownReply = shownReply
     _open = State(initialValue: details.openByDefault || Snapshot.opensDetails)
   }
 
@@ -433,6 +446,22 @@ struct CardDetails: View {
     return reply
   }
 
+  /// The steps that the transcript shows: all of them, less the final text steps that make up the Summary's reply.
+  /// sbd keeps each text block of a line as its own trimmed step. The reply joins a line's blocks with a blank line,
+  /// as `TranscriptLine.text` does.
+  static func shownSteps(_ steps: [TranscriptStep], shownReply: String?) -> [TranscriptStep] {
+    guard let reply = shownReply?.trimmed, !reply.isEmpty else { return steps }
+    var texts: [String] = []
+    for step in steps.reversed() {
+      guard step.kind == .text, let text = step.text else { break }
+      texts.insert(text, at: 0)
+      let joined = texts.joined(separator: "\n\n")
+      if joined == reply { return Array(steps.dropLast(texts.count)) }
+      if !reply.hasSuffix(joined) { break }
+    }
+    return steps
+  }
+
   enum Part: Hashable {
     /// `latestSteps` is the transcript of an unanchored context, last and in a closed group.
     case toolInput, targets, callouts, transcript, pullRequest, waits, lastReply, recentEvents, latestSteps
@@ -443,15 +472,18 @@ struct CardDetails: View {
   /// The parts that Details shows, in order. `context` must already belong to the item.
   /// The steps of an item that didn't come from the conversation can be about anything, so they go last.
   /// `showsRecentEvents` is true only when the setting is on and the loaded events are not empty.
+  /// A transcript whose only step is the Summary's reply shows nothing. No last reply takes its place.
   static func parts(
     details: TriageDetails, callouts: [Callout], context: ItemContext?, reply: String?, session: SessionSummary,
-    showsRecentEvents: Bool
+    showsRecentEvents: Bool, shownReply: String? = nil
   ) -> [Part] {
     var parts: [Part] = []
     if details.toolInput != nil { parts.append(.toolInput) }
     if !details.targets.isEmpty { parts.append(.targets) }
     if !callouts.isEmpty { parts.append(.callouts) }
-    let steps = context.map { !$0.steps.isEmpty } ?? false
+    // A context with older steps keeps its transcript. Its "Show more" button can still load them.
+    let steps =
+      context.map { !$0.steps.isEmpty && ($0.more || !shownSteps($0.steps, shownReply: shownReply).isEmpty) } ?? false
     let unanchored = context?.anchor == .unanchored
     if steps, !unanchored { parts.append(.transcript) }
     if session.pr != nil { parts.append(.pullRequest) }
@@ -468,7 +500,7 @@ struct CardDetails: View {
     let events = showsRecentEvents ? model.recentEvents[session.id] ?? [] : []
     let parts = Self.parts(
       details: details, callouts: callouts, context: context, reply: reply, session: session,
-      showsRecentEvents: !events.isEmpty)
+      showsRecentEvents: !events.isEmpty, shownReply: shownReply)
     DisclosureGroup(isExpanded: $open) {
       VStack(alignment: .leading, spacing: 12) {
         ForEach(parts, id: \.self) { part in
@@ -575,7 +607,8 @@ struct CardDetails: View {
           }
           .buttonStyle(.link).font(.caption)
         }
-        ForEach(Array(context.steps.enumerated()), id: \.offset) { index, step in
+        ForEach(Array(Self.shownSteps(context.steps, shownReply: shownReply).enumerated()), id: \.offset) {
+          index, step in
           StepRow(step: step, isAnchor: index == context.anchorIndex)
         }
       }
