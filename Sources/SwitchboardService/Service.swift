@@ -1064,20 +1064,20 @@ public final class Service {
   /// `stamp` is set for an event that a host's shim made. Such an event is recorded with its id and its own
   /// time. The result is nil, and nothing is recorded, when the id is already recorded. It throws, and
   /// records nothing, when the store can't keep the event.
-  /// `peer` holds the `sb hook` process that sent the event and its parents, nearest first. The result is nil, and nothing is recorded,
-  /// for an event of another conversation that a claude other than the Claude pane's own sent, as `isOtherClaude`
-  /// decides. Such a claude inherited `SB_SESSION_ID`, so its events would move the session to its conversation.
-  func hook(_ args: JSON, stamp: HostEventStamp? = nil, peer: ProcessTable? = nil) throws -> (
+  /// `ancestry` holds the `sb hook` process that sent the event and its parents, nearest first. The result is nil,
+  /// and nothing is recorded, for an event of another conversation that a claude other than the Claude pane's own
+  /// sent, as `isOtherClaude` decides. Such a claude inherited `SB_SESSION_ID`, so its events would move the session to its conversation.
+  func hook(_ args: JSON, stamp: HostEventStamp? = nil, ancestry: ProcessTable? = nil) throws -> (
     event: Event, answer: JSON
   )? {
     guard let id = args["session"]?.string, let session = entries[id]?.session, var payload = args["payload"] else {
       return nil
     }
     let kind = payload["hook_event_name"]?.string ?? "unknown"
-    if let peer, let sender = peer.all.first?.pid, let conversation = payload["session_id"]?.string,
+    if let ancestry, let peer = ancestry.all.first?.pid, let conversation = payload["session_id"]?.string,
       conversation != session.claudeSessionId,
       Service.isOtherClaude(
-        peer: sender, in: peer, program: claudeProgram(for: session),
+        peer: peer, in: ancestry, program: claudeProgram(for: session),
         shellPane: livePanePids(id, panes: [.shell]).first)
     {
       if kind == "SessionStart" {
