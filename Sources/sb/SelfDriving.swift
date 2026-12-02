@@ -31,7 +31,8 @@ func selfDriving(_ a: Args) {
       printSetup(answer.setup)
     }
     // A key that PostHog refused, or that sbd couldn't save, fails the command.
-    if !answer.saved && (!check || answer.setup.keyError.map { $0.code != .scope } ?? false) { exit(1) }
+    let refused = answer.setup.keyError.map { $0.code != .scope } ?? false
+    if !answer.saved && (!check || refused) { exit(1) }
   case "settings":
     var args: [String: JSON] = [:]
     let enable = a.switches.contains("--enable")

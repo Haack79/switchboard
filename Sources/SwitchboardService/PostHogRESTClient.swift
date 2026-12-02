@@ -34,10 +34,21 @@ struct PostHogRESTClient {
     return (rows.compactMap(PostHogREST.project), cut)
   }
 
-  /// The projects with these ids, one request each, and whether the list stopped at `maxPages` ids.
+  /// The projects with these ids, one request each, and whether the list is short of the ids.
+  /// An id that PostHog can't return, such as a deleted project, is skipped. The call throws only when every id fails.
   func projects(ids: [Int]) throws -> (rows: [PostHogProject], cut: Bool) {
     let read = ids.prefix(Self.maxPages)
-    return (try read.compactMap { PostHogREST.project(try get("/api/projects/\($0)/")) }, ids.count > read.count)
+    var rows: [PostHogProject] = []
+    var firstError: Error?
+    for id in read {
+      do {
+        if let project = PostHogREST.project(try get("/api/projects/\(id)/")) { rows.append(project) }
+      } catch {
+        firstError = firstError ?? error
+      }
+    }
+    if rows.isEmpty, let firstError { throw firstError }
+    return (rows, ids.count > read.count || firstError != nil)
   }
 
   /// The organization's members, and whether the list stopped at the page limit.

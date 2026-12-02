@@ -66,6 +66,9 @@ struct SelfDrivingSetupView: View {
       }
       .announcesRefusal(saveError)
     }
+    .onChange(of: Self.problems(saved: model.selfDrivingList, setup: setup)) { _, lines in
+      if !lines.isEmpty { AccessibilityNotification.Announcement(lines.joined(separator: " ")).post() }
+    }
     .padding(20)
     .frame(width: 600)
     .onAppear {
@@ -198,13 +201,17 @@ struct SelfDrivingKeyField: View {
       .secondaryCaption().fixedSize(horizontal: false, vertical: true)
     }
     .onChange(of: text) { schedule() }
+    .announcesRefusal(Self.message(answer))
   }
 
   /// Checks the text once it has stopped changing for half a second and looks like a key.
   private func schedule() {
     pending?.cancel()
     // A save empties the field. The save's answer stays on screen.
-    guard !text.isEmpty else { return }
+    guard !text.isEmpty else {
+      if answer?.saved != true { answer = nil }
+      return
+    }
     answer = nil
     guard SelfDriving.isKeyShaped(key) else { return }
     pending = Task {

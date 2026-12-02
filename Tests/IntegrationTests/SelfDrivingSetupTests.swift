@@ -615,7 +615,8 @@ private struct KeySetupHarness {
     let setup = try s.setup()
 
     #expect(s.fake.restCalls(.members).count == 20)
-    #expect(setup.membersError != nil)
+    #expect(!setup.members.isEmpty)
+    #expect(setup.membersError == "The key can read more reviewers than the list shows.")
     #expect(!s.fake.gets.contains { $0.pathOnly.hasPrefix("/api/evil") })
   }
 

@@ -184,7 +184,7 @@ private func block(account line: String) -> String {
           security: stub.path)
       })
 
-    #expect(texts(error).contains { $0.contains("1") })
+    #expect("\(error)".contains("status 1"), "\(error)")
     for text in texts(error) {
       #expect(!text.contains(pasted), "\(text)")
     }
