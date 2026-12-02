@@ -55,7 +55,7 @@ struct SwitchboardApp: App {
           .disabled(model.presentingSheet)
       }
       CommandGroup(after: .sidebar) {
-        ForEach(MainView.allCases, id: \.self) { view in
+        ForEach(model.shownMainViews, id: \.self) { view in
           Button("Show \(view.title)") { model.track(view.activityCommand) { model.show(view) } }
             .shortcut(view.shortcut)
         }

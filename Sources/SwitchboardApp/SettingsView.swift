@@ -15,6 +15,9 @@ struct SettingsView: View {
       IssueSetupView()
         .tabItem { Label("Issues", systemImage: "smallcircle.filled.circle") }
         .tag(SettingsTab.issues)
+      SelfDrivingSetupView()
+        .tabItem { Label("Self-driving", systemImage: MainView.selfDriving.symbol) }
+        .tag(SettingsTab.selfDriving)
       AdvancedSettings()
         .tabItem { Label("Advanced", systemImage: "gearshape.2") }
         .tag(SettingsTab.advanced)
