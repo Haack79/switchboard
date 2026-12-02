@@ -2,6 +2,10 @@ import Foundation
 import SwitchboardCore
 
 extension SessionSite {
+  func requireReady() throws { _ = try terminals() }
+
+  func sessionFolder(_ id: String) throws -> String { "\(try sbFolder())/sessions/\(id)" }
+
   /// The visible screen of the pane, as `TerminalHost.screen` gives it. A site that names a host returns only
   /// a screen that the host's tmux answered with. It throws when the capture got no answer or its output is
   /// not in the answered form, so the empty output of a command that its timeout ended never reads as an empty
@@ -120,8 +124,6 @@ final class MacSite: SessionSite {
 
   func terminals() -> TerminalHost { tmuxServer }
 
-  func requireReady() {}
-
   func sbFolder() -> String { home.path }
 
   func userHome() -> String { "~".expandingTilde }
@@ -129,8 +131,6 @@ final class MacSite: SessionSite {
   func git() -> String { gitPath }
 
   func worktreeRoot() throws -> String { config.worktreeRoot.expandingTilde }
-
-  func sessionFolder(_ id: String) throws -> String { home.sessionFolder(id) }
 
   func confirmed<T>(_ what: String, _ body: (any Machine) throws -> T) throws -> T { try body(machine) }
 
@@ -245,12 +245,10 @@ final class UnlistedSite: SessionSite {
   }
 
   func terminals() throws -> TerminalHost { throw failure }
-  func requireReady() throws { throw failure }
   func sbFolder() throws -> String { throw failure }
   func userHome() throws -> String { throw failure }
   func git() throws -> String { throw failure }
   func worktreeRoot() throws -> String { throw failure }
-  func sessionFolder(_ id: String) throws -> String { throw failure }
   func confirmed<T>(_ what: String, _ body: (any Machine) throws -> T) throws -> T { throw failure }
   func readSnapshot(claudeProgram: String) throws -> Service.Snapshot { throw failure }
   func processes() throws -> ProcessTable { throw failure }
@@ -275,12 +273,10 @@ final class CheckedSite: SessionSite {
 
   var hostName: String? { base.hostName }
   func terminals() throws -> TerminalHost { try base.terminals() }
-  func requireReady() throws { try base.requireReady() }
   func sbFolder() throws -> String { try base.sbFolder() }
   func userHome() throws -> String { try base.userHome() }
   func git() throws -> String { try base.git() }
   func worktreeRoot() throws -> String { try base.worktreeRoot() }
-  func sessionFolder(_ id: String) throws -> String { try base.sessionFolder(id) }
   func confirmed<T>(_ what: String, _ body: (any Machine) throws -> T) throws -> T { try base.confirmed(what, body) }
   func scoped<T>(_ what: String, _ body: (SiteScope) throws -> T) throws -> T { try base.scoped(what, body) }
   func readSnapshot(claudeProgram: String) throws -> Service.Snapshot {

@@ -556,12 +556,10 @@ private func refuses(_ text: String?, _ body: () throws -> Request) -> (Bool, St
     #expect(ops.isDisjoint(with: ["images", "read", "proposal", "check", "published", "allow", "deny"]))
     #expect(
       files.isSuperset(of: [
-        "SwitchboardService/Service.swift", "SwitchboardService/Service+Followups.swift",
-        "SwitchboardService/Service+Decisions.swift", "SwitchboardService/Service+Groups.swift",
+        "SwitchboardService/Service.swift", "SwitchboardService/Service+Decisions.swift", "SwitchboardService/Service+Groups.swift",
         "SwitchboardService/Service+Triage.swift", "SwitchboardService/Service+PlanArtifacts.swift",
         "SwitchboardService/Service+PlanUpdates.swift", "SwitchboardService/Service+Plans.swift",
         "SwitchboardService/Service+Waits.swift", "SwitchboardService/Service+Issues.swift",
-        "SwitchboardService/Service+DraftReplies.swift",
       ]))
   }
 

@@ -82,7 +82,7 @@ extension Service {
         if method.enqueues {
           try waitForQueue(id, pr)
         } else {
-          _ = try send(id, "PR #\(pr.number) merged; finish the post-merge steps", by: .sbd, trigger: .merge)
+          _ = try deliver(id, "PR #\(pr.number) merged; finish the post-merge steps", by: .sbd, trigger: .merge)
         }
       }
       return attempt

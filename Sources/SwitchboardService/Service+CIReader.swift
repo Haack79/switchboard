@@ -215,7 +215,7 @@ extension Service {
       + "and push. sbd runs the merge when the PR is Ready to merge."
     setCICheck(read.holder, read.wait, CICheck(head: read.head, since: nowMs(), step: .judged))
     do {
-      _ = try send(read.subject, text, by: .sbd, trigger: .wait)
+      _ = try deliver(read.subject, text, by: .sbd, trigger: .wait)
     } catch {
       logLine("can't send the CI reader's summary of wait \(read.wait) to \(read.subject): \(error)")
       askAboutCI(
@@ -241,7 +241,7 @@ extension Service {
     // The step is stored before the send, so a restart after the send never sends it twice.
     setCICheck(holder, waitId, check)
     do {
-      _ = try send(holder, text, by: .sbd, trigger: .wait)
+      _ = try deliver(holder, text, by: .sbd, trigger: .wait)
     } catch {
       logLine("can't ask about the failed checks of wait \(waitId) of \(holder): \(error)")
       check.unsent = text

@@ -236,7 +236,9 @@ extension Service {
           let before = entries[id]
           do {
             let result = try store.transaction {
-              try body(id, message) { try send(id, message, by: by, launchesWithPrompt: false, trigger: .decision) }
+              try body(id, message) {
+                try deliver(id, message, by: by, launchesWithPrompt: false, trigger: .decision).delivery
+              }
             }
             sendingAboutDecisions.remove(id)
             return result

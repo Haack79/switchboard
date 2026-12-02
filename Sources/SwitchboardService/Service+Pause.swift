@@ -222,10 +222,8 @@ extension Service {
       let prompt = e.facts.lastLaunchPrompt, !prompt.isEmpty,
       !e.pending.contains(where: { $0.text == prompt })
     else { return }
-    do {
+    logFailure("can't hold the launch prompt of paused \(id)") {
       try queueFirst(id, prompt, by: .you, from: nil, extra: ["held": true])
-    } catch {
-      logLine("can't hold the launch prompt of paused \(id): \(error)")
     }
   }
 
@@ -307,7 +305,7 @@ extension Service {
     let text = pause.resumeText(outcome: outcome, override: message)
     let author = MessageAuthor(by)
     if claudeState(id) == .stopped, entries[id]!.pending.isEmpty {
-      _ = try send(id, text, by: author, trigger: trigger, from: from)
+      _ = try deliver(id, text, by: author, trigger: trigger, from: from)
       return
     }
     try queueFirst(id, text, by: author, from: from)
@@ -333,10 +331,8 @@ extension Service {
   /// none to set.
   func setClaudeDeadMessage(_ id: String, _ message: String) {
     guard paneRow(id, .claude) != nil else { return }
-    do {
+    logFailure("can't set the dead message of \(id)") {
       try site(of: id).terminals().setDeadMessage(paneName(id, .claude), message)
-    } catch {
-      logLine("can't set the dead message of \(id): \(error)")
     }
   }
 }
