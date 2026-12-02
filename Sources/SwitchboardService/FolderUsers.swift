@@ -75,9 +75,14 @@ extension Processes {
   /// Whether the process is the background master that ssh starts for
   /// ControlPersist. That master renames itself `ssh: <socket> [mux]`.
   private static func isSSHMultiplexer(_ pid: pid_t, program: String?) -> Bool {
-    guard let program, (program as NSString).lastPathComponent == "ssh",
-      let name = ProcessTable.argv(of: pid).first
-    else { return false }
+    guard let program, (program as NSString).lastPathComponent == "ssh" else { return false }
+    return isSSHMaster(ProcessTable.argv(of: pid))
+  }
+
+  /// Whether argv is that of the background master that ssh starts for ControlPersist. That master renames itself
+  /// `ssh: <socket> [mux]`. Other connections to its host go through it.
+  static func isSSHMaster(_ argv: [String]) -> Bool {
+    guard let name = argv.first else { return false }
     return name.hasPrefix("ssh: ") && name.hasSuffix(" [mux]")
   }
 }
