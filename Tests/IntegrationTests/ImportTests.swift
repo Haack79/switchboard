@@ -20,18 +20,6 @@ private func agent(
   return .object(row)
 }
 
-/// A line of the main conversation. `role` is user or assistant.
-private func transcriptLine(_ role: String, _ text: String, at ms: Int64) -> JSON {
-  let content: JSON = role == "assistant" ? [["type": "text", "text": .string(text)]] : .string(text)
-  let time = ISO8601DateFormatter()
-  time.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-  return [
-    "type": .string(role), "isSidechain": false,
-    "timestamp": .string(time.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))),
-    "message": ["role": .string(role), "content": content],
-  ]
-}
-
 /// The time in whole seconds, so that a transcript's ISO 8601 timestamp gives
 /// back the same milliseconds.
 private func secondsNow() -> Int64 { nowMs() / 1000 * 1000 }

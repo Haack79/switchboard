@@ -99,7 +99,8 @@ extension Service {
     let argv = ScheduleRun.headlessArguments(
       claude: claude, kind: session.kind, model: model,
       permissionMode: PermissionMode.forLaunch(session, resume: false, lastReported: nil),
-      mcpArgs: launchMCPArgs(id, session), claudeArgs: config.claudeArgs, prompt: schedule.prompt)
+      mcpArgs: launchMCPArgs(id, session), claudeArgs: session.launchSettings.args(current: config.claudeArgs),
+      prompt: schedule.prompt)
     return (argv, env)
   }
 
