@@ -69,7 +69,7 @@ import Testing
         "upstream-only": OrgFilter.localKey, "ssh-443": "posthog",
       ])
     #expect(gitlabProject["gitlab"] == "acme/x")
-    #expect(gitlabProject["posthog"] == nil)
+    #expect(gitlabProject["posthog"] == .some(nil))
     #expect(posthog["repository"] == .string("PostHog/posthog"))
     #expect(posthog["repositoryRead"] == .bool(true))
     #expect(plain["repositoryRead"] == .bool(true))
