@@ -69,18 +69,14 @@ struct SessionHeader: View {
       .layoutPriority(1)
     case .issue:
       IssueBadge(session: session).fixedSize()
-    case .branch:
+    case .branch, .folder:
       HStack(spacing: 3) {
-        Image(systemName: "arrow.triangle.branch").imageScale(.small).accessibilityHidden(true)
+        if item.kind == .branch {
+          Image(systemName: "arrow.triangle.branch").imageScale(.small).accessibilityHidden(true)
+        }
         Text(item.text).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
       }
       .help(item.help)
-    case .folder:
-      Text(item.text)
-        .lineLimit(1)
-        .truncationMode(.middle)
-        .help(item.help)
-        .textSelection(.enabled)
     case .commits:
       Text(item.text).monospacedDigit().lineLimit(1).fixedSize().help(item.help).textSelection(.enabled)
     }

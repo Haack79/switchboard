@@ -562,10 +562,7 @@ final class GitHubPoller {
       let config = configs[repo] ?? [:]
       b.baseRemote = GitHub.baseRemote(config: config)
       key = GitHub.branchKey(branch: branch, config: config) { remote in
-        // A remote's HEAD is a symbolic ref, which git never packs.
-        read("\(common)/refs/remotes/\(remote)/HEAD").flatMap {
-          GitHub.branch(head: $0, under: "refs/remotes/\(remote)/")
-        }
+        GitHub.defaultBranch(of: remote, common: common, read: read)
       }
       let reflogData = b.gitDir.flatMap { machine.read("\($0)/logs/HEAD", from: 0, count: nil) }
       b.reflogSize = reflogData.map { UInt64($0.count) }
@@ -591,9 +588,7 @@ final class GitHubPoller {
     guard s.kind == .work, let target = DivergenceBase(s.facts.pr), let gitDir = b.gitDir, let common = b.commonDir,
       let head = b.head, let remote = b.baseRemote,
       let base = target.prBranch
-        ?? machine.text("\(common)/refs/remotes/\(remote)/HEAD").flatMap({
-          GitHub.branch(head: $0, under: "refs/remotes/\(remote)/")
-        })
+        ?? GitHub.defaultBranch(of: remote, common: common, read: machine.text)
     else {
       d = DivergenceRead()
       return

@@ -38,6 +38,12 @@ extension GitHub {
     return parts.joined(separator: "/")
   }
 
+  /// The default branch of `remote`, which the remote's `HEAD` symbolic ref in the repo's common dir names. git
+  /// never packs a symbolic ref, so `read` reads its loose file. Nil when the remote has no such ref.
+  public static func defaultBranch(of remote: String, common: String, read: (String) -> String?) -> String? {
+    read("\(common)/refs/remotes/\(remote)/HEAD").flatMap { branch(head: $0, under: "refs/remotes/\(remote)/") }
+  }
+
   /// The branch that a HEAD file names, or nil for a detached HEAD. A
   /// remote's HEAD file names a branch under refs/remotes/<remote>/.
   public static func branch(head: String, under refs: String = "refs/heads/") -> String? {
