@@ -38,16 +38,6 @@ private func make(
   ).makeSchedule(id: id, now: now, group: gate ? (id: "g1", name: "flags") : nil)
 }
 
-/// The message of the error that the body throws, or "no error". A request that does not decode counts as an error.
-private func message(_ body: () throws -> Any) -> String {
-  do {
-    _ = try body()
-    return "no error"
-  } catch {
-    return "\(error)"
-  }
-}
-
 private func keys(_ value: some Encodable) throws -> Set<String> {
   Set(try #require(JSON.parse(try JSONCoding.encode(value))?.object).keys)
 }

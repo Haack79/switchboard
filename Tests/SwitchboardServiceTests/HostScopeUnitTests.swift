@@ -364,18 +364,9 @@ private func settle(_ service: Service) {
 /// A checkout on branch main with one commit, whose origin is github.com/o/n, as a host's `repos` needs.
 private func makeCheckout(_ path: String) throws {
   try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-  let p = Process()
-  p.executableURL = URL(fileURLWithPath: "/bin/sh")
-  p.arguments = [
-    "-c",
+  let p = gitShell(
     "git init -q -b main . && git commit -q --allow-empty -m first && git remote add origin https://github.com/o/n.git",
-  ]
-  p.currentDirectoryURL = URL(fileURLWithPath: path)
-  p.environment = [
-    "PATH": "/usr/bin:/bin", "HOME": path, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
-    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com",
-  ]
+    in: path)
   p.standardOutput = FileHandle.nullDevice
   p.standardError = FileHandle.nullDevice
   try p.run()

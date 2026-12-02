@@ -21,12 +21,25 @@ import Testing
     SSEEvent(id: "e2", event: "github.stream.end", data: #"{"outcome":"reconnect"}"#),
   ]
 
-  @Test func anEventHasItsIdEventAndData() {
-    #expect(Self.parse("id: 1\nevent: ping\ndata: {}\n\n") == [SSEEvent(id: "1", event: "ping", data: "{}")])
-  }
-
-  @Test func aBlockWithoutIdOrEventHasNilForBoth() {
-    #expect(Self.parse("data: x\n\n") == [SSEEvent(id: nil, event: nil, data: "x")])
+  @Test(arguments: [
+    Named(
+      "anEventHasItsIdEventAndData", ("id: 1\nevent: ping\ndata: {}\n\n", SSEEvent(id: "1", event: "ping", data: "{}"))),
+    Named("aBlockWithoutIdOrEventHasNilForBoth", ("data: x\n\n", SSEEvent(id: nil, event: nil, data: "x"))),
+    Named("dataLinesJoinWithALineFeed", ("data: a\ndata: b\ndata: c\n\n", SSEEvent(data: "a\nb\nc"))),
+    Named("aCommentInsideABlockDoesNotEndIt", ("data: a\n: note\ndata: b\n\n", SSEEvent(data: "a\nb"))),
+    Named(
+      "aFieldWithoutASpaceAfterTheColonKeepsItsWholeValue",
+      ("id:7\nevent:ping\ndata:value\n\n", SSEEvent(id: "7", event: "ping", data: "value"))),
+    Named("onlyTheFirstSpaceAfterTheColonIsRemoved", ("data:  two\n\n", SSEEvent(data: " two"))),
+    Named("aColonInTheValueStaysInTheValue", ("data: {\"a\":\"b:c\"}\n\n", SSEEvent(data: #"{"a":"b:c"}"#))),
+    Named("unknownFieldsAreIgnored", ("retry: 1000\nfoo: bar\ndata: x\nbaz\n\n", SSEEvent(data: "x"))),
+    Named("oneStreamMayMixLineEndings", ("data: a\r\ndata: b\rdata: c\n\r\n", SSEEvent(data: "a\nb\nc"))),
+    // A CR ends a line at once, so a block that a bare CR ends gives its event without waiting for the next byte.
+    Named("aBareCRAtTheEndOfAChunkEndsTheBlockAtOnce", ("data: a\r\r", SSEEvent(data: "a"))),
+  ])
+  func aBlockGivesOneEvent(_ stream: Named<(String, SSEEvent)>) {
+    let (text, event) = stream.value
+    #expect(Self.parse(text) == [event])
   }
 
   /// The id belongs to its own block. A later block without an id line has none.
@@ -37,14 +50,6 @@ import Testing
       ])
   }
 
-  @Test func dataLinesJoinWithALineFeed() {
-    #expect(Self.parse("data: a\ndata: b\ndata: c\n\n") == [SSEEvent(data: "a\nb\nc")])
-  }
-
-  @Test func aCommentInsideABlockDoesNotEndIt() {
-    #expect(Self.parse("data: a\n: note\ndata: b\n\n") == [SSEEvent(data: "a\nb")])
-  }
-
   @Test func keepAliveCommentsAloneGiveNoEvent() {
     #expect(Self.parse(": keep-alive\n\n: keep-alive\n\n:\n\n").isEmpty)
   }
@@ -53,36 +58,11 @@ import Testing
     #expect(Self.parse("id: 1\nevent: ping\n\n").isEmpty)
   }
 
-  @Test func aFieldWithoutASpaceAfterTheColonKeepsItsWholeValue() {
-    #expect(Self.parse("id:7\nevent:ping\ndata:value\n\n") == [SSEEvent(id: "7", event: "ping", data: "value")])
-  }
-
-  @Test func onlyTheFirstSpaceAfterTheColonIsRemoved() {
-    #expect(Self.parse("data:  two\n\n") == [SSEEvent(data: " two")])
-  }
-
-  @Test func aColonInTheValueStaysInTheValue() {
-    #expect(Self.parse("data: {\"a\":\"b:c\"}\n\n") == [SSEEvent(data: #"{"a":"b:c"}"#)])
-  }
-
-  @Test func unknownFieldsAreIgnored() {
-    #expect(Self.parse("retry: 1000\nfoo: bar\ndata: x\nbaz\n\n") == [SSEEvent(data: "x")])
-  }
-
   @Test(arguments: ["\n", "\r", "\r\n"])
   func eachLineEndingEndsALine(_ end: String) {
     let text = ["id: 1", "event: ping", "data: a", "data: b", "", "data: c", ""].map { $0 + end }.joined()
 
     #expect(Self.parse(text) == [SSEEvent(id: "1", event: "ping", data: "a\nb"), SSEEvent(data: "c")])
-  }
-
-  @Test func oneStreamMayMixLineEndings() {
-    #expect(Self.parse("data: a\r\ndata: b\rdata: c\n\r\n") == [SSEEvent(data: "a\nb\nc")])
-  }
-
-  /// A CR ends a line at once, so a block that a bare CR ends gives its event without waiting for the next byte.
-  @Test func aBareCRAtTheEndOfAChunkEndsTheBlockAtOnce() {
-    #expect(Self.parse("data: a\r\r") == [SSEEvent(data: "a")])
   }
 
   /// An LF in the next chunk belongs to the CR that ended the last one, so it isn't a blank line.

@@ -26,13 +26,6 @@ private let posthog = "PostHog/posthog"
     SessionGroup(id: id, name: name, notes: [], created: created)
   }
 
-  func suggest(
-    _ candidates: [Candidate], groups: [SessionGroup] = [], declined: Set<String> = [],
-    limit: Int = GroupSuggestions.defaultLimit
-  ) -> [GroupSuggestion] {
-    GroupSuggestions.make(candidates: candidates, groups: groups, declined: declined, limit: limit)
-  }
-
   /// Flags is older than Cache.
   var flagsAndCache: [SessionGroup] { [group("g1", "Flags", created: 1), group("g2", "Cache", created: 2)] }
 

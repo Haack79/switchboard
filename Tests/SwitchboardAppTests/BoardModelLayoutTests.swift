@@ -16,10 +16,6 @@ private func laid(
   return s
 }
 
-private func laneGroup(_ id: String, _ sessions: [String]) -> GroupSummary {
-  GroupSummary(SessionGroup(id: id, name: id, created: 0), sessions: sessions)
-}
-
 private func ids(_ cells: [[SessionSummary]]) -> [[String]] { cells.map { $0.map(\.id) } }
 
 /// One card in each column of one repo, plus a Done session and a session whose PR merged.
@@ -139,7 +135,7 @@ private let gridShapes: [(String, BoardLanes, OrgFilter, Set<String>)] = [
 
   @Test func repoLanesHaveNoGroup() {
     let model = appliedModel([laid("a", .waiting, group: "g1")])
-    model.groups = [laneGroup("g1", ["a"])]
+    model.groups = [group("g1", ["a"])]
 
     let lanes = model.boardLayout(lanes: .repo).lanes
 
@@ -153,7 +149,7 @@ private let gridShapes: [(String, BoardLanes, OrgFilter, Set<String>)] = [
     let model = appliedModel([
       laid("a", .waiting, group: "g2"), laid("b", .inReview, group: "g1"), laid("u", .approved),
     ])
-    model.groups = [laneGroup("g2", ["a"]), laneGroup("g1", ["b"])]
+    model.groups = [group("g2", ["a"]), group("g1", ["b"])]
 
     let layout = model.boardLayout(lanes: .group)
 
@@ -163,7 +159,7 @@ private let gridShapes: [(String, BoardLanes, OrgFilter, Set<String>)] = [
 
   @Test func aGroupLanesCardsSitInTheirColumns() throws {
     let model = appliedModel([laid("a", .waiting, group: "g1"), laid("b", .merging, group: "g1")])
-    model.groups = [laneGroup("g1", ["a", "b"])]
+    model.groups = [group("g1", ["a", "b"])]
 
     let lane = try #require(model.boardLayout(lanes: .group).lanes.first)
 
@@ -173,7 +169,7 @@ private let gridShapes: [(String, BoardLanes, OrgFilter, Set<String>)] = [
   /// An empty group keeps its lane, so the user can drag a card into it.
   @Test func anEmptyGroupKeepsItsLane() {
     let model = appliedModel([laid("u", .waiting)])
-    model.groups = [laneGroup("empty", [])]
+    model.groups = [group("empty", [])]
 
     let layout = model.boardLayout(lanes: .group)
 
@@ -187,7 +183,7 @@ private let gridShapes: [(String, BoardLanes, OrgFilter, Set<String>)] = [
     var manager = needsItem("m", manager: true, state: .working)
     manager.board = BoardPlacement(column: .inProgress, since: 0)
     let model = appliedModel([manager, chatItem("chat", group: "g1"), laid("a", .waiting)])
-    model.groups = [laneGroup("g1", [])]
+    model.groups = [group("g1", [])]
 
     let layout = model.boardLayout(lanes: lanes)
 
@@ -228,7 +224,7 @@ private let gridShapes: [(String, BoardLanes, OrgFilter, Set<String>)] = [
         laid("hk2", .merging, repository: "haacked/switchboard"),
         laid("done", nil, repository: "PostHog/posthog", state: .done, group: "g1"),
       ]), followups: nil)
-    model.groups = [laneGroup("g1", ["ph1", "ph2", "done"]), laneGroup("g2", ["hk1"])]
+    model.groups = [group("g1", ["ph1", "ph2", "done"]), group("g2", ["hk1"])]
 
     let layout = model.boardLayout(lanes: lanes)
 

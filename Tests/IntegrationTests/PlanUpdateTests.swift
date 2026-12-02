@@ -21,8 +21,6 @@ private let contentsPath = FakeGitHub.contentsPath(rfcs, rfcPath)
 private let start = "<!-- sb:status -->"
 private let end = "<!-- /sb:status -->"
 
-private func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
-
 private let breakerLink = "[posthog#122953](\(url(posthog, 122953)))"
 private let breakerRow = "| 1 | Breaker counts | In review (\(breakerLink)) |"
 private let doneStatus = "Done (\(breakerLink))"
@@ -81,10 +79,6 @@ private func servePull(_ github: FakeGitHub) {
     "base": ["ref": "main", "repo": ["full_name": .string(rfcs)]],
   ]
   github.route("repos/\(rfcs)/pulls/\(rfcPR)", etag: "\"pull-open\"", pull.text)
-}
-
-private func requests(_ github: FakeGitHub, _ method: String, to path: String) -> [FakeGitHub.RESTRequest] {
-  github.restRequests(to: path).filter { $0.method == method }
 }
 
 /// The spec names these commands. Each is spelled here once.

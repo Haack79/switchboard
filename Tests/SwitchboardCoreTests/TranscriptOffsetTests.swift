@@ -191,16 +191,10 @@ import Testing
 
 /// A machine that holds one file in memory. With `slices`, a read returns a slice of the file's data instead of
 /// a copy.
-private struct OneFileMachine: Machine {
+private struct OneFileMachine: InertMachine {
   let path: String
   let bytes: Data
   let slices: Bool
-
-  func run(
-    _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
-  ) throws -> CommandResult {
-    CommandResult(status: 0, stdout: "", stderr: "")
-  }
 
   func read(_ path: String, from offset: UInt64, count: Int?) -> Data? {
     guard path == self.path else { return nil }
@@ -212,8 +206,4 @@ private struct OneFileMachine: Machine {
   func size(_ path: String) -> UInt64? { path == self.path ? UInt64(bytes.count) : nil }
   func exists(_ path: String) -> Bool { path == self.path }
   func isFolder(_ path: String) -> Bool { self.path.hasPrefix(path + "/") }
-  func modified(_ path: String) -> Date? { nil }
-  func list(_ folder: String) -> [String] { [] }
-  func createFolder(_ path: String) throws {}
-  func signal(_ pid: Int, _ signal: Int32) {}
 }

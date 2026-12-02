@@ -144,12 +144,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   }
 
   @Test func lsShowsTheTrashPathWhileTheFolderSitsThere() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, _, a) = try sessionInTheTrash()
 
     let listed = try #require(JSON.parse(try sbd.sb("ls", "--json"))?.array)
 
@@ -197,12 +192,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// sbd dies after the rename and before the trash check. The restarted sbd finds the folder at the trash path,
   /// checks it there, and finishes the removal.
   @Test func killingSbdAfterTheRenameFinishesTheRemovalAfterTheRestart() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, repo, a) = try sessionInTheTrash()
 
     sbd.killSbd()
     try sbd.release(holdTrashCheck)
@@ -217,12 +207,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// The file lands in the trash folder while sbd is down, so only the check that the restart runs on the trash
   /// path can find it.
   @Test func aChangeMadeInTheTrashWhileSbdIsDownFailsTheResumedRemoval() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, repo, a) = try sessionInTheTrash()
     sbd.killSbd()
     try sbd.release(holdTrashCheck)
     try "late".write(toFile: "\(sbd.trashFolder(a.id))/notes.txt", atomically: true, encoding: .utf8)
@@ -289,12 +274,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// Nothing shows that the folder in the trash is safe to delete, so the removal fails and the folder stays, through
   /// another restart's purge too.
   @Test func aFolderInTheTrashWhoseRecordIsGoneFailsTheRemovalAndStays() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, repo, a) = try sessionInTheTrash()
     sbd.killSbd()
     try sbd.release(holdTrashCheck)
     try sbd.git(repo, "worktree", "prune")
@@ -319,12 +299,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// A folder at `cwd` and one in the trash leave sbd unable to tell which is the worktree, so the resumed removal
   /// fails and touches neither.
   @Test func aFolderAtCwdAndOneInTheTrashFailTheResumedRemoval() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, repo, a) = try sessionInTheTrash()
     sbd.killSbd()
     try sbd.release(holdTrashCheck)
     try FileManager.default.createDirectory(atPath: a.cwd, withIntermediateDirectories: false)
@@ -343,12 +318,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// The trash folder was swapped for a clean clone while sbd was down. Its lossless check passes, but it is not the
   /// worktree that git lists at `cwd`, so dropping that record would act on a folder that no check saw.
   @Test func aTrashFolderThatIsNotTheWorktreeFailsTheResumedRemoval() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, repo, a) = try sessionInTheTrash()
     sbd.killSbd()
     try sbd.release(holdTrashCheck)
     let moved = "\(sbd.home.path)/moved-worktree"
@@ -367,12 +337,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// A folder that appears at `cwd` after the rename would be what `git worktree remove <cwd>` deletes, so the
   /// removal fails before it, and git keeps the record.
   @Test func aFolderThatAppearsAtCwdAfterTheRenameKeepsTheRecord() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, repo, a) = try sessionInTheTrash()
     try FileManager.default.createDirectory(atPath: a.cwd, withIntermediateDirectories: false)
     try "new".write(toFile: "\(a.cwd)/new.txt", atomically: true, encoding: .utf8)
 
@@ -433,12 +398,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// rm would forget the session and leave the folder to the purge, so it refuses. Keep refuses while `cwd` is taken,
   /// and moves the folder back once it is free.
   @Test func keepMovesTheFolderBackFromTheTrash() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, repo, a) = try sessionInTheTrash()
     let trash = sbd.trashFolder(a.id)
     try "late".write(toFile: "\(trash)/notes.txt", atomically: true, encoding: .utf8)
     try FileManager.default.createDirectory(atPath: a.cwd, withIntermediateDirectories: false)
@@ -551,12 +511,7 @@ private func isTrashPath(_ path: String, of id: String, in sbd: Instance) -> Boo
   /// The resumed removal waits at `hold-removal`, so it can't finish and empty its trash folder itself. The stray
   /// folder shows that the purge ran.
   @Test func aTrashFolderThatAHeldRemovalNamesIsNotPurgedOnLoad() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, _, a) = try sessionInTheTrash()
     sbd.killSbd()
     try sbd.release(holdTrashCheck)
     sbd.hold(holdRemoval)

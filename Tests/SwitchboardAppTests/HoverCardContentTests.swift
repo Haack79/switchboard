@@ -527,18 +527,23 @@ private func everything() -> SessionSummary {
       #expect(content(s).summary == "A reply.")
     }
 
-    @Test func noTriageItemAndNoReasonFallBackToTheReply() {
+    @Test(arguments: [
+      Named("noTriageItemAndNoReasonFallBackToTheReply", ("A reply.", "A reply.")),
+      Named("replyAfterLongLeadingWhitespaceStillShows", (String(repeating: "\n", count: 500) + "Done.", "Done.")),
+      Named(
+        "multiLineReplyIsJoinedIntoOneLine",
+        ("First line\n\n  Second line  \nThird line\n", "First line Second line Third line")),
+      Named(
+        "replyOver160CharactersIsCutTo160WithAnEllipsis",
+        (String(repeating: "A", count: 200), String(repeating: "A", count: 159) + "…")),
+      Named("replyThatStartsWithAMarkdownHeadingKeepsIt", ("## Result\nAll green", "## Result All green")),
+    ])
+    func theReplyGivesTheSummary(_ reply: Named<(String, String)>) {
+      let (lastReply, expected) = reply.value
       var s = bare()
-      s.lastReply = "A reply."
+      s.lastReply = lastReply
 
-      #expect(content(s).summary == "A reply.")
-    }
-
-    @Test func replyAfterLongLeadingWhitespaceStillShows() {
-      var s = bare()
-      s.lastReply = String(repeating: "\n", count: 500) + "Done."
-
-      #expect(content(s).summary == "Done.")
+      #expect(content(s).summary == expected)
     }
 
     @Test(arguments: ["", "  \n\n\t "])
@@ -547,13 +552,6 @@ private func everything() -> SessionSummary {
       s.lastReply = reply
 
       #expect(content(s).summary == nil)
-    }
-
-    @Test func multiLineReplyIsJoinedIntoOneLine() {
-      var s = bare()
-      s.lastReply = "First line\n\n  Second line  \nThird line\n"
-
-      #expect(content(s).summary == "First line Second line Third line")
     }
 
     @Test func multiLineSummaryIsJoinedIntoOneLine() {
@@ -567,13 +565,6 @@ private func everything() -> SessionSummary {
       let s = bare(reason: "Waits on CI\n\nand on review")
 
       #expect(content(s).summary == "Waits on CI and on review")
-    }
-
-    @Test func replyOver160CharactersIsCutTo160WithAnEllipsis() {
-      var s = bare()
-      s.lastReply = String(repeating: "A", count: 200)
-
-      #expect(content(s).summary == String(repeating: "A", count: 159) + "…")
     }
 
     @Test func replyOfSeveralKBWithNoEarlyLineBreakIsCutTo160() throws {
@@ -598,13 +589,6 @@ private func everything() -> SessionSummary {
       let s = bare(state: .waiting, reason: String(repeating: "C", count: 300))
 
       #expect(content(s).summary == String(repeating: "C", count: 159) + "…")
-    }
-
-    @Test func replyThatStartsWithAMarkdownHeadingKeepsIt() {
-      var s = bare()
-      s.lastReply = "## Result\nAll green"
-
-      #expect(content(s).summary == "## Result All green")
     }
 
     @Test(arguments: AttentionState.allCases)
@@ -806,22 +790,25 @@ private func named(_ s: SessionSummary, _ names: SessionNames = names) -> HoverC
 
 extension HoverCardContentTests {
   @Suite struct Names {
-    @Test func aSummaryThatNamesASessionIdShowsTheSessionsName() {
+    @Test(arguments: [
+      Named(
+        "aSummaryThatNamesASessionIdShowsTheSessionsName",
+        ("Waiting on \(mentionedID) to merge its PR.", "Waiting on \(mentionedName) to merge its PR.")),
+      Named(
+        "aSummaryThatNamesARemovedSessionShowsItsName",
+        ("Waiting on \(removedID) to merge its PR.", "Waiting on \(removedName) to merge its PR.")),
+      Named(
+        "anUnknownIdInTheSummaryStaysAsWritten",
+        ("Waiting on sgxxxx to merge its PR.", "Waiting on sgxxxx to merge its PR.")),
+    ])
+    func aSummaryShowsTheNameOfEachKnownId(_ text: Named<(String, String)>) {
+      let (written, expected) = text.value
       var s = bare(state: .needsYou)
-      s.triage = summary("Waiting on \(mentionedID) to merge its PR.")
+      s.triage = summary(written)
 
       let c = named(s)
 
-      #expect(c.summary == "Waiting on \(mentionedName) to merge its PR.")
-    }
-
-    @Test func aSummaryThatNamesARemovedSessionShowsItsName() {
-      var s = bare(state: .needsYou)
-      s.triage = summary("Waiting on \(removedID) to merge its PR.")
-
-      let c = named(s)
-
-      #expect(c.summary == "Waiting on \(removedName) to merge its PR.")
+      #expect(c.summary == expected)
     }
 
     @Test func aReasonThatNamesASessionIdShowsTheSessionsName() {
@@ -850,15 +837,6 @@ extension HoverCardContentTests {
 
       #expect(c.accessibilityText.contains(mentionedName))
       #expect(!c.accessibilityText.contains(mentionedID))
-    }
-
-    @Test func anUnknownIdInTheSummaryStaysAsWritten() {
-      var s = bare(state: .needsYou)
-      s.triage = summary("Waiting on sgxxxx to merge its PR.")
-
-      let c = named(s)
-
-      #expect(c.summary == "Waiting on sgxxxx to merge its PR.")
     }
 
     @Test func anEmptyDirectoryLeavesTheSummaryAsWritten() {

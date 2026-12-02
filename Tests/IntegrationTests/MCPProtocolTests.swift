@@ -132,8 +132,6 @@ import Testing
 
   // MARK: The Manager's registration
 
-  func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
-
   /// The --mcp-config that the Manager's claude got at its launch.
   func managerConfig(_ sbd: Instance) throws -> JSON {
     let m = try decode(SessionSummary.self, sbd.sb("manager", "--json"))

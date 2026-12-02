@@ -6,12 +6,10 @@ import Testing
 /// turn's latest API call from the transcript and records it as a `context` event. The stub's `context <n>` prompt
 /// writes an assistant line whose usage gives n tokens.
 @Suite(.blocking(timeLimit: .seconds(120))) struct ConversationContextTests {
-  let conv = ManagerConversationsTests()
-
   /// A conversation whose turn for `context <tokens>` has ended and whose summary shows that size.
   @discardableResult
   func contextConversation(_ sbd: Instance, _ tokens: Int) throws -> SessionSummary {
-    let c = try conv.newConversation(sbd)
+    let c = try newConversation(sbd)
     try sbd.waitFor(c.id, "the stub") { $0.live }
     return try sendContext(sbd, c.id, tokens)
   }
@@ -25,7 +23,7 @@ import Testing
 
   /// The conversation's row in `sb manager ls --json`.
   func listed(_ sbd: Instance, _ id: String) throws -> SessionSummary {
-    try #require(try conv.conversations(sbd).first { $0.id == id })
+    try #require(try conversations(sbd).first { $0.id == id })
   }
 
   @discardableResult
@@ -45,7 +43,7 @@ import Testing
 
   @Test func aConversationsTurnShowsItsContextInManagerLs() throws {
     let sbd = try Instance()
-    let c = try conv.newConversation(sbd)
+    let c = try newConversation(sbd)
     try sbd.waitFor(c.id, "the stub") { $0.live }
 
     try sbd.sb("send", c.id, "context 250000")
@@ -70,7 +68,7 @@ import Testing
   /// read gives the earlier turn's value.
   @Test func aContextEventIsRecordedOnlyWhenTheValueChanges() throws {
     let sbd = try Instance()
-    let c = try conv.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     try sendContext(sbd, c.id, 250_000)
     try sbd.sb("send", c.id, "again")
     try sbd.waitFor(c.id, "the reply to again") { $0.lastReply == "Done: again" }
@@ -88,8 +86,6 @@ import Testing
   enum OtherKind: String, CaseIterable, CustomTestStringConvertible {
     case work, chat, `operator`
 
-    var testDescription: String { rawValue }
-
     /// A session of this kind whose turn for `context 250000` has ended.
     func session(_ sbd: Instance) throws -> SessionSummary {
       let prompt = "context 250000"
@@ -98,8 +94,8 @@ import Testing
       case .work:
         id = try sbd.new(prompt: prompt).id
       case .chat:
-        _ = try ChatTests().addGroup(sbd, "Flags")
-        id = try #require(try ChatTests().send(sbd, "Flags", prompt)["id"]?.string)
+        _ = try addGroup(sbd, "Flags")
+        id = try #require(try send(sbd, "Flags", prompt)["id"]?.string)
       case .operator:
         let op = try OperatorTests().openOperator(sbd)
         try sbd.waitFor(op.id, "the operator's claude") { $0.live }

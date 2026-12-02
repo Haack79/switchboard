@@ -5,8 +5,10 @@ import Testing
 @testable import SwitchboardApp
 
 @MainActor
+private func theme(_ mode: Mode) -> TerminalTheme { TerminalTheme(appearance: mode.appearance) }
+
+@MainActor
 @Suite struct TerminalThemeColors {
-  func theme(_ mode: Mode) -> TerminalTheme { TerminalTheme(appearance: mode.appearance) }
   func background(_ mode: Mode) -> RGB { RGB(theme(mode).background) }
   func foreground(_ mode: Mode) -> RGB { RGB(theme(mode).foreground) }
   func selection(_ mode: Mode) -> RGB { RGB(theme(mode).selection, over: background(mode)) }
@@ -80,7 +82,6 @@ import Testing
 @MainActor
 @Suite struct ThemedTerminalViewAppearance {
   func makeView() -> ThemedTerminalView { ThemedTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200)) }
-  func theme(_ mode: Mode) -> TerminalTheme { TerminalTheme(appearance: mode.appearance) }
 
   // The layer fills the view around the cells. A mismatch would show as a seam.
   @Test(arguments: Mode.allCases)

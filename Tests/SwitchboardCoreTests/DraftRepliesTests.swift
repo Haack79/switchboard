@@ -441,7 +441,6 @@ private func stateName(_ post: DraftPost) throws -> String? {
 /// One attempt event, in the order a test lists them.
 enum AttemptStep: String, Sendable, CustomTestStringConvertible {
   case posting, posted, failed, unknown
-  var testDescription: String { rawValue }
 }
 
 /// The events of `steps`, numbered after the resolution, which is event 4.
@@ -555,22 +554,18 @@ extension DraftRepliesTests {
     #expect(message.contains(loginRefusal), "\(message)")
   }
 
-  @Test func plainErrorOf404SaysTheThreadIsGone() {
-    let message = DraftReplies.plainError("gh: Not Found (HTTP 404)\n")
+  @Test(arguments: [
+    Named("plainErrorOf404SaysTheThreadIsGone", ("gh: Not Found (HTTP 404)\n", "the thread is gone from GitHub")),
+    Named("plainErrorOf422GivesGitHubsMessage", ("gh: Validation Failed (HTTP 422)\n", "Validation Failed")),
+    Named(
+      "plainErrorOfAnyOtherFailureGivesGhsText",
+      ("gh: Resource not accessible by integration (HTTP 403)\n", "Resource not accessible by integration")),
+  ])
+  func plainErrorSaysWhatFailed(_ failure: Named<(String, String)>) {
+    let (stderr, says) = failure.value
+    let message = DraftReplies.plainError(stderr)
 
-    #expect(message.contains("the thread is gone from GitHub"), "\(message)")
-  }
-
-  @Test func plainErrorOf422GivesGitHubsMessage() {
-    let message = DraftReplies.plainError("gh: Validation Failed (HTTP 422)\n")
-
-    #expect(message.contains("Validation Failed"), "\(message)")
-  }
-
-  @Test func plainErrorOfAnyOtherFailureGivesGhsText() {
-    let message = DraftReplies.plainError("gh: Resource not accessible by integration (HTTP 403)\n")
-
-    #expect(message.contains("Resource not accessible by integration"), "\(message)")
+    #expect(message.contains(says), "\(message)")
   }
 
   // MARK: matchingReply
@@ -1004,8 +999,6 @@ enum ThreadDraftCase: String, CaseIterable, Sendable, CustomTestStringConvertibl
   /// The thread is the 11th open one, which the panel doesn't show.
   case beyondTheShownThreads
   case aThreadWhoseURLDoesNotParse
-
-  var testDescription: String { rawValue }
 
   var matches: Bool {
     switch self {

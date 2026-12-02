@@ -8,8 +8,6 @@ private let end = "<!-- /sb:status -->"
 
 private func pr(_ repo: String, _ number: Int) -> PlanLink { PlanLink(repo: repo, number: number) }
 
-private func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
-
 @Suite struct PlanSourceParsing {
   @Test(arguments: ["/Users/me/notes/plan.md", "/tmp/flag evaluations.md", "/tmp/notes#1.md"])
   func absolutePathIsAFile(_ doc: String) throws {

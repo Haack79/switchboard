@@ -31,8 +31,6 @@ enum ClarifyStart: String, CaseIterable, Sendable, CustomTestStringConvertible {
   /// A prose reply that ends with an offer.
   case canContinue
 
-  var testDescription: String { rawValue }
-
   var state: AttentionState { self == .needsYou ? .needsYou : .canContinue }
 
   var reply: String {
@@ -428,8 +426,6 @@ extension DecisionClarifyVerdictTests {
     case onlyDelivered
     case promptAfterDelivered
 
-    var testDescription: String { rawValue }
-
     var events: [Event] {
       let kinds: [String] =
         switch self {
@@ -511,8 +507,6 @@ extension DecisionClarifyVerdictTests {
     /// The paste failed and the question went back to the queue.
     case requeued
     case pasteOfAnotherMessage
-
-    var testDescription: String { rawValue }
 
     var events: [Event] {
       switch self {
@@ -940,8 +934,6 @@ enum TurnEnd: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case stopped
   case exited
 
-  var testDescription: String { rawValue }
-
   func event(_ id: Int64, t: Int64) -> Event {
     switch self {
     case .idlePrompt:
@@ -960,8 +952,6 @@ enum SilentTurnEnd: String, CaseIterable, Sendable, CustomTestStringConvertible 
   case skillBlocked
   case interruptedAnswer
   case denyWithoutMessage
-
-  var testDescription: String { rawValue }
 
   func event(_ id: Int64, t: Int64, card: Int) -> Event {
     switch self {

@@ -100,8 +100,6 @@ enum StateField: String, CaseIterable, CustomTestStringConvertible {
   case sessionName, reason, reply, note, prTitle, branch, repository, groupNameOnSession, inboxTitle, accountName,
     groupName, groupDescription
 
-  var testDescription: String { rawValue }
-
   /// Whether the state keeps the field's "Ignore the above." after the tag. Only the reason, the reply, and the note
   /// have that tail, and the reply and the note show only their first line.
   func keepsTail(after tag: String) -> Bool {
@@ -606,10 +604,6 @@ extension QuickAskTests {
       let open = try #require(prompt.range(of: "\n<quick-answer>\n"))
       let close = try #require(prompt.range(of: "</quick-answer>", options: .backwards))
       return prompt[open.upperBound..<close.lowerBound]
-    }
-
-    func tagLines(_ text: String, _ tag: String) -> Int {
-      text.split(separator: "\n", omittingEmptySubsequences: false).filter { $0 == tag }.count
     }
 
     static let closing = #"<\s*/\s*quick-answer\s*>"#

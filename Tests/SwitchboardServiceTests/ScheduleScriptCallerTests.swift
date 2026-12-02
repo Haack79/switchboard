@@ -14,19 +14,6 @@ private let created: Int64 = 1_800_000_000_000
 /// A pid that is in no ancestry of the test process. No test signals it.
 private let unrelatedPane = 4242
 
-private func session(_ id: String, _ kind: SessionKind) -> Session {
-  var s = makeSession(id, name: "\(kind.rawValue) \(id)")
-  switch kind {
-  case .manager: s.manager = true
-  case .operator:
-    s.manager = true
-    s.isOperator = true
-  case .chat: s.chat = "Flags"
-  case .work: break
-  }
-  return s
-}
-
 /// A script schedule of the session, stored in `jobs` as sbd stores one.
 private func script(_ id: String) throws -> Schedule {
   try ScheduleRequest(every: "30m", prompt: "git fetch", by: nil, runner: "script").makeSchedule(id: id, now: created)

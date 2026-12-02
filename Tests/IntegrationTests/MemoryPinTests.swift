@@ -11,12 +11,6 @@ import Testing
 
   func pinned(_ base: String) -> String { ClaudeFolder.memoryDirectory(base) }
 
-  func instance() throws -> Instance {
-    let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset)
-    try sbd.sb("account", "use", "A")
-    return sbd
-  }
-
   /// A session in `path` that answered one prompt.
   func start(_ sbd: Instance, in path: String, account: String? = nil) throws -> SessionSummary {
     let extra = account.map { ["--account", $0] } ?? []

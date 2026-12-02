@@ -1079,8 +1079,6 @@ enum PausedShape: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case firstPrompt, runningTurn, openCard, deferredCard, openPermission, openQuestion, questionReply, offer
   case openWait, overdueWait, notifyOutcome, readyToMerge, openPR, requestHold, unreadHost, stale
 
-  var testDescription: String { rawValue }
-
   static let conflictReason = "merge main in; #42 conflicts with main"
 
   var now: Int64 { self == .stale ? Attention.staleAfterMs + 10 : 10_500 }

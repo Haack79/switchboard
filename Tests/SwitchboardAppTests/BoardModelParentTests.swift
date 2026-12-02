@@ -26,8 +26,6 @@ private let plannerTombstone = RemovedSession(id: "p1", name: "planner", removed
 enum ParentMenuShape: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case workParent, managerParent, docketChild, startedFollowup, unstartedFollowup, removedParent, selfParent, noParent
 
-  var testDescription: String { rawValue }
-
   /// Whether the menu offers "Unlink from planner".
   var shown: Bool {
     switch self {

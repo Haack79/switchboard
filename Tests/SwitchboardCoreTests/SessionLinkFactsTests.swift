@@ -432,20 +432,8 @@ private let openNow: Int64 = 1_800_000_000_000
   }
 
   @Test func theSnapshotAndTheTailBuildWhatAFullReplayBuildsAtEveryCut() throws {
-    let dir = try tempFolder()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let store = try Store(path: "\(dir)/sb.db")
     let events = history()
-    for cut in 1..<events.count {
-      try store.delete(session: SessionRemoval(id: session.id, name: session.name))
-      try store.save(session)
-      for e in events[..<cut] { try store.append(e) }
-      try Snapshots.refresh(store, session, build: "b1")
-      for e in events[cut...] { try store.append(e) }
-
-      let second = try Snapshots.refresh(store, session, build: "b1")
-
-      let full = SessionReplay.replaying(try store.events(session: session.id), session: session)
+    try forEachSnapshotCut(of: session, events) { cut, second, full in
       #expect(second.outcome == .snapshot(tail: events.count - cut), "cut \(cut)")
       #expect(second.snapshot.replay == full, "cut \(cut)")
       #expect(second.snapshot.replay.facts.links == full.facts.links, "cut \(cut)")
@@ -608,20 +596,8 @@ extension SessionLinkFactsTests {
     }
 
     @Test func theSnapshotAndTheTailBuildWhatAFullReplayBuildsAtEveryCut() throws {
-      let dir = try tempFolder()
-      defer { try? FileManager.default.removeItem(atPath: dir) }
-      let store = try Store(path: "\(dir)/sb.db")
       let events = history()
-      for cut in 1..<events.count {
-        try store.delete(session: SessionRemoval(id: session.id, name: session.name))
-        try store.save(session)
-        for e in events[..<cut] { try store.append(e) }
-        try Snapshots.refresh(store, session, build: "b1")
-        for e in events[cut...] { try store.append(e) }
-
-        let second = try Snapshots.refresh(store, session, build: "b1")
-
-        let full = SessionReplay.replaying(try store.events(session: session.id), session: session)
+      try forEachSnapshotCut(of: session, events) { cut, second, full in
         #expect(second.snapshot.replay.facts.linkOpened == full.facts.linkOpened, "cut \(cut)")
         #expect(second.snapshot.replay.facts.lastAcknowledged == full.facts.lastAcknowledged, "cut \(cut)")
         #expect(second.snapshot.replay.facts.linkOpened == [Self.key: 1300], "cut \(cut)")

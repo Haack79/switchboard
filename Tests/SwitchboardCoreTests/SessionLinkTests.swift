@@ -539,17 +539,6 @@ import Testing
     #expect(!SessionLink.markdown(name: "line one\nline two", id: "seb4ec").contains("\n"))
   }
 
-  /// The one paragraph that cmark reads from `markdown`.
-  private func paragraph(_ markdown: String) throws -> MarkdownText {
-    let blocks = MarkdownBlock.parse(markdown)
-    try #require(blocks.count == 1, "\(markdown) parses to \(blocks)")
-    guard case .paragraph(let text) = blocks[0] else {
-      Issue.record("\(markdown) parses to \(blocks[0]), not a paragraph")
-      return MarkdownText()
-    }
-    return text
-  }
-
   /// Each name holds characters that cmark would read as code, emphasis, HTML, an entity, a link, or a line break.
   @Test(
     arguments: [

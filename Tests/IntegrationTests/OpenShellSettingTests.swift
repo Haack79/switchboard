@@ -14,12 +14,6 @@ import Testing
     try #require(JSON.parse(try sbd.sb(["open-shell", "--json"], env: env)))
   }
 
-  func configText(_ sbd: Instance) throws -> String {
-    try String(contentsOfFile: sbd.home.config, encoding: .utf8)
-  }
-
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// Each request that creates a work session and launches claude in it.
   enum Creation: String, CaseIterable, Sendable {
     case sbNew, newOp, spawn

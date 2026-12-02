@@ -505,9 +505,6 @@ private func withSite(
   try body(bench)
 }
 
-/// Whether the error is `HostUnread` for mini.
-private func isUnread(_ error: any Error) -> Bool { (error as? HostUnread)?.hostName == "mini" }
-
 /// Puts a link to `target` at `path`, after it moves what is at `path` to `keeping`. It creates `target` and the
 /// folder that holds `path` when they are missing.
 func replaceWithLink(_ path: String, to target: String, keeping: String) throws {
@@ -521,6 +518,22 @@ func replaceWithLink(_ path: String, to target: String, keeping: String) throws 
 /// The paths inside the folder, sorted.
 func paths(inside folder: String) throws -> [String] {
   try FileManager.default.subpathsOfDirectory(atPath: folder).sorted()
+}
+
+/// Makes the host's next command get no answer, in the way that `shape` names: "a dropped link", "a connection whose
+/// setup has not run", or "script-status <status>".
+private func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: SourceLocation = #_sourceLocation) throws
+{
+  switch shape {
+  case "a dropped link":
+    let master = try #require(b.bench.masters().last, sourceLocation: sourceLocation)
+    b.bench.drop(master)
+    try b.bench.waitFor(.unreachable)
+  case "a connection whose setup has not run":
+    try b.reconnect()
+  default:
+    try b.set("script-status", String(shape.split(separator: " ")[1]))
+  }
 }
 
 // MARK: Setup
@@ -2460,14 +2473,6 @@ private func session(_ id: String, host: String?) -> Session {
 /// These tests assume that both members run `/bin/sh -c` on the host, so that the bench's `script-status` file ends
 /// them.
 @Suite struct RemoteSiteProcessTests {
-  /// Puts this Mac's lsof on the box's PATH, which holds only `box-bin`, /usr/bin, and /bin. macOS keeps lsof in
-  /// /usr/sbin.
-  private func addLsof(_ b: SiteBench) throws {
-    let path = "\(b.home)/box-bin/lsof"
-    try Data("#!/bin/sh\nexec /usr/sbin/lsof \"$@\"\n".utf8).write(to: URL(fileURLWithPath: path))
-    chmod(path, 0o755)
-  }
-
   private func exitedPid() throws -> Int {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/true")
@@ -2549,16 +2554,7 @@ private func session(_ id: String, host: String?) -> Session {
     try withSite(scripts: shape.hasPrefix("script")) { b in
       try b.ready()
       let running = try b.tree()
-      switch shape {
-      case "a dropped link":
-        let master = try #require(b.bench.masters().last)
-        b.bench.drop(master)
-        try b.bench.waitFor(.unreachable)
-      case "a connection whose setup has not run":
-        try b.reconnect()
-      default:
-        try b.set("script-status", String(shape.split(separator: " ")[1]))
-      }
+      try leaveUnanswered(shape, b)
 
       #expect { try b.site.alive([running.child]) } throws: { isUnread($0) }
     }
@@ -2640,16 +2636,7 @@ private func session(_ id: String, host: String?) -> Session {
       try b.ready()
       try addLsof(b)
       let folder = try folder(b)
-      switch shape {
-      case "a dropped link":
-        let master = try #require(b.bench.masters().last)
-        b.bench.drop(master)
-        try b.bench.waitFor(.unreachable)
-      case "a connection whose setup has not run":
-        try b.reconnect()
-      default:
-        try b.set("script-status", String(shape.split(separator: " ")[1]))
-      }
+      try leaveUnanswered(shape, b)
 
       #expect { try b.site.folderUsers(folder) } throws: { isUnread($0) }
     }

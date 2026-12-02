@@ -5,13 +5,6 @@ import Testing
 /// A PR-kind wait's `wait-resolved` event records, as `changedAt` in ms, the
 /// GitHub time of the change that resolved it when sbd knows one.
 @Suite(.blocking(timeLimit: .seconds(120))) struct WaitResolvedAtTests {
-  /// A session on the branch of PostHog/charts#18303, whose PR the poller has read.
-  func chartsSession(_ sbd: Instance) throws -> SessionSummary {
-    let s = try sbd.session(in: PollerWaitTests.charts, branch: PollerWaitTests.branch)
-    try sbd.poll()
-    return s
-  }
-
   /// The ms of a GitHub timestamp, which `stamp` writes in whole seconds.
   func ms(_ timestamp: String) throws -> Double {
     let date = try #require(ISO8601DateFormatter().date(from: timestamp))

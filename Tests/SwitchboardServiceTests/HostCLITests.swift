@@ -754,28 +754,19 @@ extension HostCLIRunner {
     }
   }
 
-  /// The real sandbox-exec exits 71 when the profile denies the exec of the program.
-  @Test(.timeLimit(.minutes(1)))
-  func aProfileThatDeniesTheProgramsExecFailsTheRequest() throws {
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      // The real sandbox-exec exits 71 when the profile denies the exec of the program.
+      Named("aProfileThatDeniesTheProgramsExecFailsTheRequest", "(version 1)(deny default)"),
+      // The real sandbox-exec exits 65 for a profile that it can't read, and the program never runs.
+      Named("aProfileThatSandboxExecCantReadFailsTheRequest", "(version 1)(allow default"),
+    ])
+  func aProfileThatSandboxExecRefusesFailsTheRequest(_ profile: Named<String>) throws {
     try withStandIn { _, program in
       #expect {
         try HostCLIRunner(program: program).run(
-          host: "mini", profile: "(version 1)(deny default)", argv: ["quick"], environment: [:], cwd: "/",
-          stdin: Data(), cancelled: { false }
-        ) { $0 }
-      } throws: { error in
-        "\(error)".contains("sbd can't run sb for mini without its sandbox")
-      }
-    }
-  }
-
-  /// The real sandbox-exec exits 65 for a profile that it can't read, and the program never runs.
-  @Test(.timeLimit(.minutes(1)))
-  func aProfileThatSandboxExecCantReadFailsTheRequest() throws {
-    try withStandIn { _, program in
-      #expect {
-        try HostCLIRunner(program: program).run(
-          host: "mini", profile: "(version 1)(allow default", argv: ["quick"], environment: [:], cwd: "/",
+          host: "mini", profile: profile.value, argv: ["quick"], environment: [:], cwd: "/",
           stdin: Data(), cancelled: { false }
         ) { $0 }
       } throws: { error in

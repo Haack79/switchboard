@@ -31,11 +31,7 @@ extension Instance {
     let (_, origin) = try sbd.makeBoxRepoWithOrigin()
     let s = try sbd.startBoxWorktree(branch: Instance.mergedBranch)
     try sbd.commit(s.cwd, "a.txt")
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(122953) {
-      $0["state"] = .string(state)
-      $0["headRefOid"] = .string(tip)
-    }
+    try setPRAtTip(github, sbd, s.cwd, state: state)
     try sbd.poll(all: true)
     try sbd.waitFor(s.id, "the PR's state") { $0.pr?.number == 122953 && $0.pr?.state.rawValue == state }
     return (sbd, s, origin)
@@ -125,8 +121,6 @@ extension Instance {
     case locked = "a lock"
     case hiddenChange = "a change that skip-worktree hides"
 
-    var testDescription: String { rawValue }
-
     var texts: [String] {
       switch self {
       case .untrackedFile: ["uncommitted"]
@@ -215,24 +209,7 @@ extension Instance {
   /// PR is no proof that the work merged.
   @Test func aPRThatOnlyTheBoxesTranscriptNamesDoesNotLetCleanupRun() throws {
     let github = try FakeGitHub()
-    let sbd = try Instance.remoteForRemoval(host: Instance.listsPostHog, config: Instance.gitHubConfig(github))
-    let (repo, origin) = try sbd.makeBoxRepoWithOrigin(url: "https://github.com/haacked/elsewhere.git")
-    // A transcript's PR counts only in a repo that a remote names.
-    try sbd.git(repo, "remote", "add", "mirror", "https://github.com/PostHog/posthog.git")
-    let s = try sbd.startBoxWorktree(branch: Instance.mergedBranch)
-    try sbd.commit(s.cwd, "a.txt")
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(122953) {
-      $0["state"] = "MERGED"
-      $0["headRefOid"] = .string(tip)
-    }
-    let transcript = try #require(sbd.boxTranscripts(s.claudeSessionId).first)
-    let handle = try #require(FileHandle(forWritingAtPath: transcript))
-    handle.seekToEndOfFile()
-    handle.write(Data((#"{"type":"pr-link","prNumber":122953,"prRepository":"PostHog/posthog"}"# + "\n").utf8))
-    try handle.close()
-    try sbd.poll(all: true)
-    try sbd.waitFor(s.id, "the PR that the box's transcript names") { $0.pr?.number == 122953 }
+    let (sbd, s, origin) = try mergedPRThatOnlyTheTranscriptNames(github)
 
     try expectRefusal(sbd, s, origin: origin)
 

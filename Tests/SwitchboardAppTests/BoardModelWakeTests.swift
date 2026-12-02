@@ -56,11 +56,7 @@ import Testing
 
   @Test func aWakeAfterTheAnswerSendsAgain() async {
     let model = offlineModel()
-    let requests = Counter()
-    model.send = { _, _ in
-      requests.increment()
-      return .null
-    }
+    let requests = countingSends(model)
     model.wake("a")
     await settle { requests.value == 1 && model.waking.isEmpty }
 

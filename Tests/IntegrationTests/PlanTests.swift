@@ -23,8 +23,6 @@ private let start = "<!-- sb:status -->"
 private let end = "<!-- /sb:status -->"
 private let header = "| Session | State | Wait | PR |"
 
-private func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
-
 private let breakerRow = "| 1 | Breaker counts | In review ([posthog#122953](\(url(posthog, 122953)))) |"
 private let docsRow = "| 2 | Docs | Not started |"
 
@@ -76,10 +74,6 @@ private func servePull(_ github: FakeGitHub, state: String = "open", headRepo: S
     "base": ["ref": "main", "repo": ["full_name": .string(rfcs)]],
   ]
   github.route("repos/\(rfcs)/pulls/\(rfcPR)", etag: "\"pull-\(state)\"", pull.text)
-}
-
-private func requests(_ github: FakeGitHub, _ method: String, to path: String) -> [FakeGitHub.RESTRequest] {
-  github.restRequests(to: path).filter { $0.method == method }
 }
 
 extension Instance {

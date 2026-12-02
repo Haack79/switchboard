@@ -7,63 +7,6 @@ import Testing
 /// every request that carries a `caller`. A chat or conversation with no `chat-read` event predates read state,
 /// and sbd marks its replies read when it starts.
 @Suite(.blocking(timeLimit: .seconds(120))) struct ChatReadTests {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  // MARK: Helpers from ChatTests
-
-  func addGroup(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> GroupSummary {
-    try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
-  }
-
-  /// Opens the group's chat, and creates it the first time.
-  func chat(_ sbd: Instance, _ group: String) throws -> SessionSummary {
-    try decode(SessionSummary.self, sbd.sb("chat", group, "--json"))
-  }
-
-  /// Sends a turn to the group's chat, as a script does. It returns the whole JSON reply.
-  func send(_ sbd: Instance, _ group: String, _ text: String) throws -> JSON {
-    try decode(JSON.self, sbd.sb("chat", group, "--send", text, "--json"))
-  }
-
-  /// The group's chat after its turn for `text` ended.
-  @discardableResult
-  func replied(_ sbd: Instance, _ group: String, _ text: String) throws -> SessionSummary {
-    let id = try #require(try send(sbd, group, text)["id"]?.string)
-    return try sbd.waitFor(id, "the reply to \(text)") { $0.lastReply == "Done: \(text)" }
-  }
-
-  func ls(_ sbd: Instance) throws -> [SessionSummary] { try decode([SessionSummary].self, sbd.sb("ls", "--json")) }
-
-  // MARK: Helpers from ManagerConversationsTests
-
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
-  func newConversation(_ sbd: Instance, name: String? = nil, _ text: String? = nil) throws -> SessionSummary {
-    var args = ["manager", "new", "--json"]
-    if let name { args += ["--name", name] }
-    if let text { args.append(text) }
-    return try decode(SessionSummary.self, sbd.sb(args))
-  }
-
-  /// Sends `text` to the session and waits for the turn's reply.
-  @discardableResult
-  func turn(_ sbd: Instance, _ id: String, _ text: String) throws -> SessionSummary {
-    try sbd.sb("send", id, text)
-    return try sbd.waitFor(id, "the reply to \(text)", timeout: 30) { $0.lastReply == "Done: \(text)" }
-  }
-
-  /// A conversation whose first turn, for `text`, has ended.
-  func idleConversation(_ sbd: Instance, name: String? = nil, _ text: String = "hello") throws -> SessionSummary {
-    let c = try newConversation(sbd, name: name)
-    try sbd.waitFor(c.id, "the stub") { $0.live }
-    return try turn(sbd, c.id, text)
-  }
-
-  func conversations(_ sbd: Instance) throws -> [SessionSummary] {
-    try decode([SessionSummary].self, sbd.sb("manager", "ls", "--json"))
-  }
-
   // MARK: Read state
 
   /// The `replies` of each `chat-read` event of the session, oldest first. A read without a count is nil.
@@ -463,7 +406,6 @@ import Testing
     case managerNew = "sb manager new"
     case managerNewText = "sb manager new <text>"
     case bareManager = "sb manager"
-    var testDescription: String { rawValue }
   }
 
   /// Starts a session the `how` way and returns it once it has replied twice.

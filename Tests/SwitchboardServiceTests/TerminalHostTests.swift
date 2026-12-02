@@ -98,7 +98,7 @@ import Testing
 }
 
 /// Records each command instead of running it. A command with the argument `failing` exits 1.
-private final class RecordingMachine: Machine, @unchecked Sendable {
+private final class RecordingMachine: InertMachine, @unchecked Sendable {
   private let lock = NSLock()
   private var recorded: [(executable: String, args: [String], env: [String: String]?, input: Data?)] = []
 
@@ -114,15 +114,6 @@ private final class RecordingMachine: Machine, @unchecked Sendable {
       ? CommandResult(status: 1, stdout: "", stderr: "no such command\n")
       : CommandResult(status: 0, stdout: "out", stderr: "")
   }
-
-  func read(_ path: String, from offset: UInt64, count: Int?) -> Data? { nil }
-  func size(_ path: String) -> UInt64? { nil }
-  func exists(_ path: String) -> Bool { false }
-  func isFolder(_ path: String) -> Bool { false }
-  func modified(_ path: String) -> Date? { nil }
-  func list(_ folder: String) -> [String] { [] }
-  func createFolder(_ path: String) throws {}
-  func signal(_ pid: Int, _ signal: Int32) {}
 }
 
 @Suite struct TerminalHostMachineTests {

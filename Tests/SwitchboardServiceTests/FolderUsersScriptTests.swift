@@ -318,18 +318,6 @@ private func withBench(folderName: String = "w", _ body: (Bench) throws -> Void)
     return p
   }
 
-  private func waitForArgs(_ p: Process, prefix: String) throws {
-    let deadline = Date().addingTimeInterval(10)
-    while Date() < deadline {
-      try #require(p.isRunning, "\(p.processIdentifier) exited before its arguments started with \(prefix)")
-      let r = try runCommand("/bin/ps", ["-o", "args=", "-p", String(p.processIdentifier)])
-      if r.stdout.hasPrefix(prefix) { return }
-      Thread.sleep(forTimeInterval: 0.05)
-    }
-    Issue.record("\(p.processIdentifier)'s arguments never started with \(prefix)")
-    throw CancellationError()
-  }
-
   private func uses(_ users: [FolderUser], of pids: [Int32]) -> [String] {
     users.filter { pids.contains(Int32($0.pid)) }.sorted { $0.pid < $1.pid }.map { "\($0.pid) \($0.use.rawValue)" }
   }

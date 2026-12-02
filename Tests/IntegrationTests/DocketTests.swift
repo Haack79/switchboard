@@ -259,9 +259,9 @@ private func docketLog(_ sbd: Instance, _ id: String) throws -> [String] {
   /// The digest lines that the parent's next prompt brings.
   private func digestLines(_ sbd: Instance, _ parent: SessionSummary, prompt text: String) throws -> [String] {
     let digests = DigestTests()
-    let before = digests.contexts(sbd, parent).count
+    let before = contexts(sbd, parent).count
     try digests.prompt(sbd, parent, text)
-    let given = digests.contexts(sbd, parent).dropFirst(before)
+    let given = contexts(sbd, parent).dropFirst(before)
     return given.joined(separator: "\n").split(separator: "\n").map(String.init).filter { $0.hasPrefix("- ") }
   }
 

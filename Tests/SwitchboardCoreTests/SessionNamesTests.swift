@@ -65,16 +65,6 @@ private func expectedPlain(_ marked: String, live: [String: String] = liveNames)
   expectedPieces(marked, live: live).map(\.run.text).joined()
 }
 
-private func paragraph(_ markdown: String) throws -> MarkdownText {
-  let blocks = MarkdownBlock.parse(markdown)
-  try #require(blocks.count == 1, "\(markdown) parses to \(blocks)")
-  guard case .paragraph(let text) = blocks[0] else {
-    Issue.record("\(markdown) parses to \(blocks[0]), not a paragraph")
-    return MarkdownText()
-  }
-  return text
-}
-
 /// Unstyled text that the matcher must leave exactly as written.
 private let unchangedPlain: [String] = [
   "",

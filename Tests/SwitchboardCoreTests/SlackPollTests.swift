@@ -1249,9 +1249,18 @@ extension SlackPollTests {
       #expect(try PollFx.outcomeOfB(b).failed)
     }
 
-    @Test func noOkFails() throws {
+    @Test(
+      arguments: [
+        Named("noOkFails", ("ok", nil)),
+        Named("aNegativeCountFails", ("reply_count", -1)),
+        Named("aCountOverTenThousandFails", ("reply_count", 10001)),
+        Named("aFractionalCountFails", ("reply_count", 1.5)),
+        Named("aCountGivenAsTextFails", ("reply_count", "1")),
+      ] as [Named<(String, JSON?)>])
+    func anAnswerFieldWithABadValueFails(_ field: Named<(String, JSON?)>) throws {
+      let (key, value) = field.value
       var b = PollFx.goodB()
-      b.setAnswer("ok", nil)
+      b.setAnswer(key, value)
 
       #expect(try PollFx.outcomeOfB(b).failed)
     }
@@ -1259,34 +1268,6 @@ extension SlackPollTests {
     @Test func noAnswerForAnAskedThreadFails() throws {
       var b = PollFx.goodB()
       b.answer = nil
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aNegativeCountFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", -1)
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aCountOverTenThousandFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", 10001)
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aFractionalCountFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", 1.5)
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aCountGivenAsTextFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", "1")
 
       #expect(try PollFx.outcomeOfB(b).failed)
     }
@@ -1854,26 +1835,18 @@ extension SlackPollTests {
       #expect(SlackPoll.headers(in: text) == [SlackPoll.Header(user: "U0EVE", name: "Eve (U0OTHER)", ts: Self.reply1)])
     }
 
-    @Test func aFromLineWithoutATrailingIdIsNotAHeader() {
-      let text = "From: Alice <alice@example.com>\nMessage TS: \(Self.reply1)\n"
-
-      #expect(SlackPoll.headers(in: text).isEmpty)
-    }
-
-    @Test func aLineOtherThanTimeBeforeTheMessageTsLineIsNotAHeader() {
-      let text = "From: Alice (U0OTHER)\nLooks good.\nMessage TS: \(Self.reply1)\n"
-
-      #expect(SlackPoll.headers(in: text).isEmpty)
-    }
-
-    @Test func aBlankLineBeforeTheMessageTsLineIsNotAHeader() {
-      let text = "From: Alice (U0OTHER)\n\nMessage TS: \(Self.reply1)\n"
-
-      #expect(SlackPoll.headers(in: text).isEmpty)
-    }
-
-    @Test func aFromLineAtTheEndOfTheTextIsNotAHeader() {
-      #expect(SlackPoll.headers(in: "Please review.\nFrom: Alice (U0OTHER)").isEmpty)
+    @Test(arguments: [
+      Named(
+        "aFromLineWithoutATrailingIdIsNotAHeader", "From: Alice <alice@example.com>\nMessage TS: \(PollFx.reply1)\n"),
+      Named(
+        "aLineOtherThanTimeBeforeTheMessageTsLineIsNotAHeader",
+        "From: Alice (U0OTHER)\nLooks good.\nMessage TS: \(PollFx.reply1)\n"),
+      Named("aBlankLineBeforeTheMessageTsLineIsNotAHeader", "From: Alice (U0OTHER)\n\nMessage TS: \(PollFx.reply1)\n"),
+      Named("aFromLineAtTheEndOfTheTextIsNotAHeader", "Please review.\nFrom: Alice (U0OTHER)"),
+      Named("anEmptyTextHasNoHeaders", ""),
+    ])
+    func aTextWithoutAWellFormedHeaderHasNone(_ text: Named<String>) {
+      #expect(SlackPoll.headers(in: text.value).isEmpty)
     }
 
     @Test(arguments: ["12345", "1794965246.46", "1794965246", "soon", "", "\(PollFx.reply1) (edited)"])
@@ -1911,9 +1884,6 @@ extension SlackPollTests {
       #expect(SlackPoll.headers(in: text) == [SlackPoll.Header(user: "B0BOT1234", name: "Deploy Bot", ts: Self.reply1)])
     }
 
-    @Test func anEmptyTextHasNoHeaders() {
-      #expect(SlackPoll.headers(in: "").isEmpty)
-    }
   }
 
   /// Risk 2a: `hasHeader` and `headers(in:)` agree with the old `hasHeader` body for every valid author id, a user

@@ -12,8 +12,6 @@ import Testing
 
   static let triagePrompt = "Ask with AskUserQuestion."
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// Runs `sb operator --json`, which opens the operator and creates it when none exists.
   func openOperator(_ sbd: Instance) throws -> SessionSummary {
     try decode(SessionSummary.self, sbd.sb("operator", "--json"))
@@ -129,7 +127,7 @@ import Testing
   func aManagerConversationLaunchesWithItsOwnPromptAndWithChrome(_ triageSet: Bool, _ launch: Launch) throws {
     let sbd = try Instance(config: ["triage": ["systemPrompt": .string(triageSet ? Self.triagePrompt : "")]])
 
-    let c = try conversationHelpers.idleConversation(sbd)
+    let c = try idleConversation(sbd)
     if launch == .resume { try resume(sbd, c) { _ = try sbd.sb("manager", c.id, "--json") } }
 
     #expect(try appendedPrompts(sbd, c.id) == [Manager.conversationPrompt])
@@ -172,7 +170,7 @@ import Testing
 
   /// A conversation whose turn ended, and then an operator whose turn ended later.
   func conversationThenNewerOperator(_ sbd: Instance) throws -> (conversation: SessionSummary, op: SessionSummary) {
-    let conversation = try conversationHelpers.idleConversation(sbd, name: "Cache work", "hello")
+    let conversation = try idleConversation(sbd, name: "Cache work", "hello")
     let op = try idleOperator(sbd, "later")
     let newer = try sbd.get(op.id).lastActivity
     let older = try sbd.get(conversation.id).lastActivity
@@ -184,7 +182,7 @@ import Testing
     let sbd = try Instance()
     let (conversation, _) = try conversationThenNewerOperator(sbd)
 
-    let listed = try conversationHelpers.conversations(sbd)
+    let listed = try conversations(sbd)
 
     #expect(listed.map(\.id) == [conversation.id])
   }
@@ -238,7 +236,7 @@ import Testing
     let work = try sbd.new(prompt: "hello", name: "work")
     try sbd.waitFor(work.id, "the work session's reply") { $0.lastReply == "Done: hello" }
 
-    let conversation = try conversationHelpers.newConversation(sbd)
+    let conversation = try newConversation(sbd)
 
     let text = try conversationHelpers.startDigest(sbd, conversation)
     #expect(text.contains(work.id), "\(text)")
@@ -251,7 +249,7 @@ import Testing
     let sbd = try Instance()
     let work = try sbd.new(prompt: "hello", name: "work")
     try sbd.waitFor(work.id, "the work session's reply") { $0.lastReply == "Done: hello" }
-    let conversation = try conversationHelpers.idleConversation(sbd, name: "Cache work", "hello")
+    let conversation = try idleConversation(sbd, name: "Cache work", "hello")
 
     let op = try openOperator(sbd)
 
@@ -299,7 +297,7 @@ import Testing
 
   @Test func operatorLogShowsTheOperatorsMessages() throws {
     let sbd = try Instance()
-    _ = try conversationHelpers.idleConversation(sbd, name: "Cache work", "other")
+    _ = try idleConversation(sbd, name: "Cache work", "other")
     let op = try idleOperator(sbd, "hello")
 
     let log = try decode([ChatMessage].self, sbd.sb("operator", "--log", "--json"))
@@ -739,7 +737,7 @@ import Testing
     let sbd = try Instance()
     let op = try openOperator(sbd)
 
-    let created = try conversationHelpers.newConversation(sbd, "\(Manager.operatorName)\nThen check the queue")
+    let created = try newConversation(sbd, "\(Manager.operatorName)\nThen check the queue")
 
     #expect(created.name == Manager.untitled)
     #expect(try waitForAReply(sbd, created.id).name == Manager.untitled)
@@ -749,7 +747,7 @@ import Testing
   @Test func anUntitledConversationWhoseFirstPromptIsTheOperatorsNameStaysUntitled() throws {
     let sbd = try Instance()
     let op = try openOperator(sbd)
-    let c = try conversationHelpers.newConversation(sbd)
+    let c = try newConversation(sbd)
     try sbd.waitFor(c.id, "the stub") { $0.live }
 
     try sbd.sb("send", c.id, Manager.operatorName)
