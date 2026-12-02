@@ -20,7 +20,9 @@ func selfDriving(_ a: Args) {
     if a.json { return printJSON(result) }
     printSetup(decode(result, as: SelfDrivingSetup.self))
   case "key":
-    guard words.isEmpty else { die("usage: sb self-driving key [--check], with the key on stdin") }
+    guard words.isEmpty, a.allValues.isEmpty, a.switches.isSubset(of: ["--check", "--json"]) else {
+      die("usage: sb self-driving key [--check] [--json], with the key on stdin")
+    }
     let check = a.switches.contains("--check")
     let result = call("selfdriving-key", ["key": .string(readKey()), "save": .bool(!check)], timeout: 90)
     let answer = decode(result, as: SelfDrivingKeyResult.self)

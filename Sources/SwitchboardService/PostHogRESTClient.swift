@@ -19,11 +19,12 @@ struct PostHogRESTClient {
     http = PostHogHTTP(key: key, transport: transport, deadline: deadline)
   }
 
-  /// What PostHog says about the key. This request needs no scope.
+  /// What PostHog says about the key. This request needs no scope. An answer without a list of scopes doesn't show
+  /// that PostHog knows the key, so it throws.
   func currentKey() throws -> PostHogKeyFacts {
     let value = try get("/api/personal_api_keys/@current/")
-    guard value.object != nil else {
-      throw SelfDrivingError(code: .other, message: "PostHog's answer about the key isn't a JSON object")
+    guard value["scopes"]?.strings != nil else {
+      throw SelfDrivingError(code: .other, message: "PostHog's answer about the key has no list of scopes")
     }
     return PostHogKeyFacts(posthog: value)
   }
@@ -34,8 +35,8 @@ struct PostHogRESTClient {
     return (rows.compactMap(PostHogREST.project), cut)
   }
 
-  /// The projects with these ids, one request each, and whether the list is short of the ids.
-  /// An id that PostHog can't return, such as a deleted project, is skipped. The call throws only when every id fails.
+  /// The projects with these ids, one request each, and whether the list stopped at `maxPages` ids. An id that PostHog
+  /// doesn't return as a project, such as a deleted project, is left out. The call throws only when every request fails.
   func projects(ids: [Int]) throws -> (rows: [PostHogProject], cut: Bool) {
     let read = ids.prefix(Self.maxPages)
     var rows: [PostHogProject] = []
@@ -48,7 +49,7 @@ struct PostHogRESTClient {
       }
     }
     if rows.isEmpty, let firstError { throw firstError }
-    return (rows, ids.count > read.count || firstError != nil)
+    return (rows, ids.count > read.count)
   }
 
   /// The organization's members, and whether the list stopped at the page limit.
@@ -92,14 +93,27 @@ struct PostHogRESTClient {
     request.setValue("Bearer \(http.key)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     let (status, _, body) = try http.send(request)
-    guard (200..<300).contains(status) else {
-      throw PostHogREST.classify(status: status, body: body, host: appURL.host ?? appURL.absoluteString)
+    guard status == 200 else {
+      var error = PostHogREST.classify(status: status, body: body, host: appURL.host ?? appURL.absoluteString)
+      error.message = PostHogMCP.redact(error.message, key: http.key)
+      throw error
     }
     guard let value = JSON.parse(body) else {
       throw SelfDrivingError(
         code: .other, message: "PostHog's answer to \(path) isn't JSON: \(oneLine(body, max: 300))")
     }
-    return value
+    return redacted(value)
+  }
+
+  /// The value without the key in any string. `PostHogHTTP` redacts the raw body, but a JSON escape can spell the key
+  /// in a way that only decoding shows.
+  private func redacted(_ value: JSON) -> JSON {
+    switch value {
+    case .string(let s): .string(PostHogMCP.redact(s, key: http.key))
+    case .array(let a): .array(a.map(redacted))
+    case .object(let o): .object(o.mapValues(redacted))
+    case .null, .bool, .number: value
+    }
   }
 }
 

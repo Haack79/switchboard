@@ -338,6 +338,19 @@ private struct KeySetupHarness {
     #expect(s.security.writes.isEmpty)
   }
 
+  /// A client that puts the key in `save` gets an error without it.
+  @Test func aSaveThatIsNotABoolLeavesItsValueOutOfTheError() throws {
+    let s = try KeySetupHarness()
+
+    do {
+      _ = try s.sbd.client.call(
+        "selfdriving-key", ["key": .string(pastedKey), "save": .string(pastedKey)], timeout: 30)
+      Issue.record("sbd took a save that isn't a bool")
+    } catch {
+      #expect(!"\(error)".contains(pastedKey), "\(error)")
+    }
+  }
+
   // MARK: Risk 3: the Keychain item
 
   @Test(arguments: [NSUserName(), "phil.haack-2", "switchboard"])
@@ -472,6 +485,18 @@ private struct KeySetupHarness {
     #expect(setup.projectsError == nil)
     #expect(s.fake.restCalls(.projects).isEmpty)
     #expect(s.fake.restCalls(.project).map(\.pathOnly) == ["/api/projects/7/"])
+  }
+
+  /// A deleted project, or one that answers without an id, is left out, and setup names it instead of saying that the
+  /// list stopped at its limit.
+  @Test func aKeyScopedToAProjectThatPostHogDoesNotReturnNamesIt() throws {
+    let s = try KeySetupHarness()
+    s.fake.replyCurrentKey(["scoped_teams": [7, 99]])
+
+    let setup = try s.setup()
+
+    #expect(setup.projects.map(\.id) == [7])
+    #expect(setup.projectsError == "PostHog didn't return project 99, which the key names.")
   }
 
   @Test func aKeyScopedToProjectsSaysWhyItListsNoMembers() throws {
@@ -690,6 +715,18 @@ private struct KeySetupHarness {
     let s = try KeySetupHarness()
 
     let r = try s.sb(["self-driving", "key", pastedKey], stdin: "\(pastedKey)\n")
+
+    #expect(r.status != 0)
+    #expect(s.fake.requests.isEmpty)
+    #expect(s.security.writes.isEmpty)
+  }
+
+  /// A misspelled --check would otherwise save the key.
+  @Test(arguments: [["--check-only"], ["--chek"], ["--project", "2"]])
+  func keyRefusesAFlagItDoesNotTake(_ flags: [String]) throws {
+    let s = try KeySetupHarness()
+
+    let r = try s.sb(["self-driving", "key"] + flags, stdin: "\(pastedKey)\n")
 
     #expect(r.status != 0)
     #expect(s.fake.requests.isEmpty)

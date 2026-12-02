@@ -246,7 +246,8 @@ public enum SelfDriving {
   public static let scopeDelay = "A new scope can take about 2 minutes to work."
 
   /// How to add a reviewer whom the member list doesn't show.
-  public static let reviewerFlagHint = "add reviewers with sb self-driving settings --reviewer <user UUID>"
+  public static let reviewerFlagHint =
+    "set the reviewers with sb self-driving settings and one --reviewer <user UUID> for each reviewer"
 
   /// What the pane and `sb self-driving setup` say when PostHog lists only the key's owner.
   public static let membersLimitedHint =

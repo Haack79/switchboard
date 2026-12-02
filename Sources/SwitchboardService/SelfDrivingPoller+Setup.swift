@@ -78,7 +78,7 @@ extension SelfDrivingPoller {
         ? try client.projects(organization: organization) : try client.projects(ids: facts.scopedTeams)
     }
     setup.projects = projects.rows
-    setup.projectsError = projects.error
+    setup.projectsError = projects.error ?? unreturned(facts.scopedTeams, projects.rows)
     guard facts.scopedTeams.isEmpty else {
       setup.membersError =
         "This key is limited to projects, and PostHog lists organization members only for keys with organization access. Use a key with access to the whole organization, or \(SelfDriving.reviewerFlagHint)."
@@ -91,6 +91,14 @@ extension SelfDrivingPoller {
     setup.membersLimited = members.rows.count == 1 && members.rows[0].isKeyOwner
     setup.membersError = members.error
     return setup
+  }
+
+  /// The message for the projects that the key names and PostHog didn't return, such as a deleted project, or nil.
+  static func unreturned(_ ids: [Int], _ rows: [PostHogProject]) -> String? {
+    let missing = ids.prefix(PostHogRESTClient.maxPages).filter { id in !rows.contains { $0.id == id } }
+    guard !missing.isEmpty else { return nil }
+    let list = missing.map(String.init).joined(separator: ", ")
+    return "PostHog didn't return \(missing.count == 1 ? "project" : "projects") \(list), which the key names."
   }
 
   /// One list that setup reads, unless the key lacks the scope that it needs.

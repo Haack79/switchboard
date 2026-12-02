@@ -177,10 +177,10 @@ struct SelfDrivingKeyField: View {
       Text(Self.status(setup)).font(.headline).fixedSize(horizontal: false, vertical: true)
       HStack {
         SecureField("Paste a personal API key", text: $text)
-          .onSubmit { if !checking { send(save: true) } }
+          .onSubmit { send(save: true) }
           .accessibilityLabel("PostHog API key")
         if checking { ProgressView().controlSize(.small).accessibilityLabel("Checking the key") }
-        Button("Save Key") { send(save: true) }.disabled(!SelfDriving.isKeyShaped(key) || checking)
+        Button("Save Key") { send(save: true) }.disabled(!SelfDriving.isKeyShaped(key))
       }
       if let message = Self.message(answer) {
         Text(message).font(.caption).foregroundStyle(answer?.setup.keyError == nil ? Color.secondary : Color.red)
@@ -191,6 +191,8 @@ struct SelfDrivingKeyField: View {
           let appURL = model.selfDrivingList?.appURL ?? SelfDrivingSettings().appURL
           if let url = URL(string: SelfDriving.keyURL(appURL: appURL)) { NSWorkspace.shared.open(url) }
         }
+        // Before sbd's first answer the pane doesn't know the region's appURL.
+        .disabled(model.selfDrivingList == nil)
         Button("Check Again") { model.loadSelfDrivingSetup() }.disabled(model.selfDrivingSetupLoading)
         if model.selfDrivingSetupLoading { ProgressView().controlSize(.small).accessibilityLabel("Reading PostHog") }
       }
@@ -225,19 +227,21 @@ struct SelfDrivingKeyField: View {
     pending?.cancel()
     let key = key
     guard SelfDriving.isKeyShaped(key) else { return }
-    guard checks.start(key) else { return }
+    guard checks.start(key, save: save) else { return }
     model.checkSelfDrivingKey(key, save: save) { result in
+      let end = checks.end(current: self.key)
       // The text changed while sbd checked the earlier key, so the new text gets its own check.
-      guard checks.end(current: self.key) else { return schedule() }
+      guard end.current else { return schedule() }
       answer = result
-      if result.saved { text = "" }
+      if result.saved { text = "" } else if end.saveQueued && !save { send(save: true) }
     }
   }
 
-  /// Whether a paste saves at once. It does unless a working key is stored, so a paste never replaces one silently.
+  /// Whether a paste saves at once. It does only when no key is stored or PostHog refused the stored one. A stored key
+  /// whose check failed for another reason may still work, so a paste never replaces it silently.
   static func savesPaste(stored setup: SelfDrivingSetup?) -> Bool {
-    guard let setup else { return false }
-    return setup.keyError != nil
+    guard let code = setup?.keyError?.code else { return false }
+    return code == .noKey || code == .refused
   }
 
   /// What the stored key's last check says.
@@ -320,17 +324,26 @@ struct SelfDrivingReviewerPicker: View {
 struct SelfDrivingKeyChecks: Equatable {
   /// The key that sbd is checking, or nil when no check runs.
   private(set) var running: String?
+  /// Whether the user asked to save while the check ran.
+  private(set) var saveQueued = false
 
-  /// Starts a check of `key`. It returns false while another check runs.
-  mutating func start(_ key: String) -> Bool {
-    guard running == nil else { return false }
+  /// Starts a check of `key`. It returns false while another check runs, and then a `save` waits for that check.
+  mutating func start(_ key: String, save: Bool = false) -> Bool {
+    guard running == nil else {
+      saveQueued = saveQueued || save
+      return false
+    }
     running = key
     return true
   }
 
-  /// Ends the running check. It returns true when the field still holds the checked key, so the answer belongs to it.
-  mutating func end(current: String) -> Bool {
-    defer { running = nil }
-    return running == current
+  /// Ends the running check. `current` is true when the field still holds the checked key, so the answer belongs to it.
+  /// `saveQueued` is true when the user asked to save during the check.
+  mutating func end(current: String) -> (current: Bool, saveQueued: Bool) {
+    defer {
+      running = nil
+      saveQueued = false
+    }
+    return (running == current, saveQueued)
   }
 }

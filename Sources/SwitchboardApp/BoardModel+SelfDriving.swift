@@ -154,7 +154,9 @@ extension BoardModel {
   }
 
   /// Sends a pasted key to sbd, which checks it and saves it when `save` is true. A saved key's answer replaces
-  /// `selfDrivingSetup`. `done` gets the answer, or sbd's refusal as an unsaved answer.
+  /// `selfDrivingSetup`. A save that failed for a reason other than a refused key rereads the setup, because the
+  /// write can land before its read-back fails.
+  /// `done` gets the answer, or sbd's refusal as an unsaved answer.
   func checkSelfDrivingKey(_ key: String, save: Bool, done: @escaping (SelfDrivingKeyResult) -> Void) {
     let send = send
     selfDrivingWork.async {
@@ -163,7 +165,11 @@ extension BoardModel {
         SelfDrivingKeyResult(saved: false, setup: SelfDrivingSetup(keyError: $0))
       }
       Task { @MainActor in
-        if answer.saved { self.replaceSelfDrivingSetup(answer.setup) }
+        if answer.saved {
+          self.replaceSelfDrivingSetup(answer.setup)
+        } else if save, answer.setup.keyError?.code != .refused {
+          self.loadSelfDrivingSetup()
+        }
         done(answer)
       }
     }

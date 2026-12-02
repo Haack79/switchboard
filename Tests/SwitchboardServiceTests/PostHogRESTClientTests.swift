@@ -296,6 +296,43 @@ private let evilNexts: [String] = [
     #expect(error.message.contains("us.posthog.com"))
   }
 
+  /// Only a 200 with a list of scopes shows that PostHog knows the key, so nothing else lets sbd save it.
+  @Test(
+    arguments: [
+      Named("accepted", (202, #"{"detail":"pending"}"#)),
+      Named("empty", (200, "{}")),
+      Named("scopesNotAList", (200, #"{"scopes":"*"}"#)),
+    ] as [Named<(Int, String)>])
+  func anAnswerThatDoesNotDescribeAKeyIsOther(_ c: Named<(Int, String)>) throws {
+    let t = RESTRecordingTransport()
+    t.override = { _ in (c.value.0, [:], Data(c.value.1.utf8)) }
+
+    let error = try #require(thrown { _ = try client(t).currentKey() } as? SelfDrivingError)
+
+    #expect(error.code == .other)
+  }
+
+  /// A JSON escape spells the key in a way that redacting the raw body misses.
+  @Test func aKeyThatAJSONEscapeSpellsIsRedactedFromARefusal() throws {
+    let t = RESTRecordingTransport()
+    let escaped = "\\" + "u0070" + restKey.dropFirst()
+    t.override = { _ in (403, [:], Data(("{\"detail\":\"bad key " + escaped + "\"}").utf8)) }
+
+    let error = try #require(thrown { _ = try client(t).currentKey() } as? SelfDrivingError)
+
+    #expect(!error.message.contains(restKey), "\(error.message)")
+  }
+
+  @Test func aKeyThatAJSONEscapeSpellsIsRedactedFromAnAnswer() throws {
+    let t = RESTRecordingTransport()
+    let escaped = "\\" + "u0070" + restKey.dropFirst()
+    t.override = { _ in (200, [:], Data(("{\"label\":\"" + escaped + "\",\"scopes\":[]}").utf8)) }
+
+    let facts = try client(t).currentKey()
+
+    #expect(facts.label?.contains(restKey) == false, "\(facts.label ?? "nil")")
+  }
+
   @Test func aConnectionFailureIsOther() throws {
     let t = RESTRecordingTransport()
     t.override = { _ in throw URLError(.cannotConnectToHost) }

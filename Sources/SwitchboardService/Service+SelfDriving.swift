@@ -50,7 +50,8 @@ extension Service {
       return try JSON(encoding: poller.setup())
     case "selfdriving-key":
       guard let key = args["key"]?.string else { throw APIError("selfdriving-key needs the key") }
-      if let save = args["save"], save.bool == nil { throw APIError("save is true or false, not \(save.text)") }
+      // The error leaves out the value, because a client that misplaces the key would see it echoed.
+      if let save = args["save"], save.bool == nil { throw APIError("save is true or false") }
       return try JSON(encoding: poller.checkKey(key, save: args["save"]?.bool ?? false))
     default:
       throw APIError("unknown request \(op)")
