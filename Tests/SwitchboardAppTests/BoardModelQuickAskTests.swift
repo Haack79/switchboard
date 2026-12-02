@@ -79,10 +79,6 @@ private func workSession(_ id: String) -> SessionSummary {
   return s
 }
 
-/// Lets main-actor work that a finished call queued run. A result that should be dropped shows no change to wait
-/// for, so these tests wait a fixed time.
-@MainActor private func pause() async { try? await Task.sleep(nanoseconds: 200_000_000) }
-
 /// The quick ask panel: ⇧⌘K opens it, Return asks sbd, closing it discards the answer and cancels a running ask,
 /// and Continue as chat starts a Manager conversation.
 @MainActor

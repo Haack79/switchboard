@@ -50,12 +50,6 @@ private func keyed(_ commands: [SlashCommand]?) -> [String: SlashCommand]? {
   commands.map { Dictionary($0.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first }) }
 }
 
-private func write(_ text: String, to path: String) throws {
-  try FileManager.default.createDirectory(
-    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-  try text.write(toFile: path, atomically: true, encoding: .utf8)
-}
-
 private func append(_ text: String, to path: String) throws {
   let handle = try #require(FileHandle(forWritingAtPath: path))
   defer { try? handle.close() }
@@ -122,7 +116,7 @@ private func own(_ rows: [SlashCommand]) -> [SlashCommand] { rows.filter { $0.so
 private let builtInNames = Set(SlashCommand.builtIns.map(\.name))
 
 /// Forwards to this Mac and counts the bytes that `read` returns.
-private final class CountingMachine: Machine, @unchecked Sendable {
+private final class CountingMachine: ForwardingMachine, @unchecked Sendable {
   private let local = LocalMachine()
   private let lock = NSLock()
   private var count = 0
@@ -132,30 +126,16 @@ private final class CountingMachine: Machine, @unchecked Sendable {
     set { lock.withLock { count = newValue } }
   }
 
-  func run(
-    _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
-  ) throws -> CommandResult {
-    try local.run(executable, args, env: env, input: input, timeout: timeout)
-  }
-
   func read(_ path: String, from offset: UInt64, count: Int?) -> Data? {
     let data = local.read(path, from: offset, count: count)
     lock.withLock { self.count += data?.count ?? 0 }
     return data
   }
-
-  func size(_ path: String) -> UInt64? { local.size(path) }
-  func exists(_ path: String) -> Bool { local.exists(path) }
-  func isFolder(_ path: String) -> Bool { local.isFolder(path) }
-  func modified(_ path: String) -> Date? { local.modified(path) }
-  func list(_ folder: String) -> [String] { local.list(folder) }
-  func createFolder(_ path: String) throws { try local.createFolder(path) }
-  func signal(_ pid: Int, _ signal: Int32) { local.signal(pid, signal) }
 }
 
 /// Forwards to this Mac, but reports `staleSize` as every file's size while
 /// it is set, as a size read before the file grew does.
-private final class StaleSizeMachine: Machine, @unchecked Sendable {
+private final class StaleSizeMachine: ForwardingMachine, @unchecked Sendable {
   private let local = LocalMachine()
   private let lock = NSLock()
   private var stale: UInt64?
@@ -167,26 +147,13 @@ private final class StaleSizeMachine: Machine, @unchecked Sendable {
     set { lock.withLock { stale = newValue } }
   }
 
-  func run(
-    _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
-  ) throws -> CommandResult {
-    try local.run(executable, args, env: env, input: input, timeout: timeout)
-  }
-
-  func read(_ path: String, from offset: UInt64, count: Int?) -> Data? { local.read(path, from: offset, count: count) }
   func size(_ path: String) -> UInt64? { staleSize ?? local.size(path) }
-  func exists(_ path: String) -> Bool { local.exists(path) }
-  func isFolder(_ path: String) -> Bool { local.isFolder(path) }
-  func modified(_ path: String) -> Date? { local.modified(path) }
-  func list(_ folder: String) -> [String] { local.list(folder) }
-  func createFolder(_ path: String) throws { try local.createFolder(path) }
-  func signal(_ pid: Int, _ signal: Int32) { local.signal(pid, signal) }
 }
 
 /// Forwards to this Mac, but returns nil for each read whose offset and count
 /// `failsRead` accepts, and for every size while `failsSize` is true, as a
 /// dropped SSH connection does.
-private final class FailingMachine: Machine, @unchecked Sendable {
+private final class FailingMachine: ForwardingMachine, @unchecked Sendable {
   private let local = LocalMachine()
   private let lock = NSLock()
   private var readRule: (@Sendable (UInt64, Int?) -> Bool)?
@@ -205,24 +172,12 @@ private final class FailingMachine: Machine, @unchecked Sendable {
     }
   }
 
-  func run(
-    _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
-  ) throws -> CommandResult {
-    try local.run(executable, args, env: env, input: input, timeout: timeout)
-  }
-
   func read(_ path: String, from offset: UInt64, count: Int?) -> Data? {
     if let rule = lock.withLock({ readRule }), rule(offset, count) { return nil }
     return local.read(path, from: offset, count: count)
   }
 
   func size(_ path: String) -> UInt64? { lock.withLock { sizeRule } ? nil : local.size(path) }
-  func exists(_ path: String) -> Bool { local.exists(path) }
-  func isFolder(_ path: String) -> Bool { local.isFolder(path) }
-  func modified(_ path: String) -> Date? { local.modified(path) }
-  func list(_ folder: String) -> [String] { local.list(folder) }
-  func createFolder(_ path: String) throws { try local.createFolder(path) }
-  func signal(_ pid: Int, _ signal: Int32) { local.signal(pid, signal) }
 }
 
 @Suite struct SkillListingItemTests {

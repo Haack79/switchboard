@@ -95,8 +95,6 @@ private func withConversation(_ body: (ConversationBench) throws -> Void) throws
     /// A `/resume` in the pane opens another conversation, so the Claude session id and the start time both change.
     case resumeOfAnotherConversation
     case removal
-
-    var testDescription: String { rawValue }
   }
 
   @Test(.timeLimit(.minutes(1)))

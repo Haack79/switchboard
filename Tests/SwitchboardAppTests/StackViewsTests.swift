@@ -62,16 +62,14 @@ private func helpLines(_ stack: PRStack) -> [String] {
 
 /// The chip after the PR link: its "N of M" text and its help.
 @Suite struct StackChipText {
-  @Test func showsThePositionOfTheCountForAChain() throws {
-    #expect(StackChip.text(for: try stack(2, chain(1...4))) == "2 of 4")
-  }
-
-  @Test func showsTheBottomPRAsOne() throws {
-    #expect(StackChip.text(for: try stack(1, chain(1...3))) == "1 of 3")
-  }
-
-  @Test func showsTheTopPRAsTheCount() throws {
-    #expect(StackChip.text(for: try stack(4, chain(1...4))) == "4 of 4")
+  @Test(arguments: [
+    Named("showsThePositionOfTheCountForAChain", (2, 4, "2 of 4")),
+    Named("showsTheBottomPRAsOne", (1, 3, "1 of 3")),
+    Named("showsTheTopPRAsTheCount", (4, 4, "4 of 4")),
+  ])
+  func showsThePositionAndTheCountOfAChain(_ chip: Named<(Int, Int, String)>) throws {
+    let (current, count, text) = chip.value
+    #expect(StackChip.text(for: try stack(current, chain(1...count))) == text)
   }
 
   /// Position counts the PR's own chain from the bottom. The total counts every row, the branch included.
@@ -312,8 +310,14 @@ private func helpLines(_ stack: PRStack) -> [String] {
 /// A row's glyph takes the reference card's tone for its PR's state: green while open, gray for a draft, purple once
 /// merged, and red once closed.
 @Suite struct StackRowStyle {
-  @Test func tonesAMergedRowPurple() throws {
-    #expect(try row(1, in: rows(try stack(2, mixed()))).tone == .purple)
+  @Test(arguments: [
+    Named("tonesAMergedRowPurple", (1, ReferenceCardContent.Tone.purple)),
+    Named("tonesAnOpenRowGreen", (3, .green)),
+    Named("tonesADraftRowGray", (4, .gray)),
+  ])
+  func tonesARowOfTheMixedStackByItsState(_ style: Named<(Int, ReferenceCardContent.Tone)>) throws {
+    let (number, tone) = style.value
+    #expect(try row(number, in: rows(try stack(2, mixed()))).tone == tone)
   }
 
   @Test func tonesAClosedRowInTheMiddleRed() throws {
@@ -332,14 +336,6 @@ private func helpLines(_ stack: PRStack) -> [String] {
     ]
 
     #expect(try row(2, in: rows(try stack(1, nodes))).tone == .red)
-  }
-
-  @Test func tonesAnOpenRowGreen() throws {
-    #expect(try row(3, in: rows(try stack(2, mixed()))).tone == .green)
-  }
-
-  @Test func tonesADraftRowGray() throws {
-    #expect(try row(4, in: rows(try stack(2, mixed()))).tone == .gray)
   }
 
   @Test func givesOpenDraftMergedAndClosedRowsFourDifferentGlyphs() throws {

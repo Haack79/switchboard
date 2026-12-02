@@ -3,8 +3,6 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct ManagerTests {
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   func manager(_ sbd: Instance) throws -> SessionSummary { try decode(sbd.sb("manager", "--json")) }
 
   /// Starts a session from inside `parent`, as a command that Claude runs there would.
@@ -110,10 +108,6 @@ import Testing
     let text = Manager.guide
     #expect(text.contains("`sb host ls`"))
     #expect(text.contains("`sb spawn --host "))
-  }
-
-  func triaged(_ sbd: Instance) throws -> [String] {
-    try sbd.client.call("triage", as: [SessionSummary].self).map(\.id)
   }
 
   @Test func theManagersReplyThatReadsAsNeedsYouStaysOutOfTheInbox() throws {

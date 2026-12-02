@@ -33,7 +33,6 @@ private func withPanes(claude: PaneRow, shell: PaneRow, _ body: (Service) throws
   try body(service)
 }
 
-private func live(_ pid: Int) -> PaneRow { PaneRow(pid: pid, dead: false, clients: 0) }
 private func dead(_ pid: Int) -> PaneRow { PaneRow(pid: pid, dead: true, clients: 0) }
 
 /// sbd refuses `sb rm --worktree`, `sb cleanup`, and `sb rm --done --worktree` from a process below one of the

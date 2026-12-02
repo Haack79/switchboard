@@ -32,16 +32,6 @@ private func comebackEvents(_ sbd: Instance, _ id: String) throws -> Int {
   try sbd.events(id).filter { ["started", "resumed", "UserPromptSubmit"].contains($0.kind) }.count
 }
 
-private func paneExists(_ t: Terminals, _ target: String) throws -> Bool {
-  try runCommand(t.tmux, ["-S", t.socket, "has-session", "-t", "=\(target)"]).status == 0
-}
-
-/// Whether the process has exec'd sleep.
-private func runsSleep(_ pid: pid_t) -> Bool {
-  guard let r = try? runCommand("/bin/ps", ["-o", "comm=", "-p", String(pid)]) else { return false }
-  return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("sleep")
-}
-
 /// A `sleep 100` that works in the folder, outside every pane. While it runs, a removal's pane stop waits up to
 /// 5 s for it to exit and then fails. Fixtures/reap can't find it, so a test calls `end` in a `defer`.
 private final class FolderHold {
@@ -211,7 +201,7 @@ private final class FolderHold {
     let r = try sbd.scriptResult("queue")
 
     #expect(r.status == 0, Comment(rawValue: r.stderr))
-    let response = try #require(JSON.parse(r.stdout), Comment(rawValue: "stdout: \(r.stdout)\nstderr: \(r.stderr)"))
+    let response = try parse(r)
     let result = try #require(response["result"], Comment(rawValue: response.text))
     #expect(queued(result).isEmpty, Comment(rawValue: result.text))
     let reason = try #require(skipped(result, a.id)?["reason"]?.string, Comment(rawValue: result.text))
@@ -573,12 +563,7 @@ private final class FolderHold {
   /// The trash check fails, and the move back finds a folder at `cwd`, so the worktree's folder stays in the trash.
   /// The prompt must not clear the removal, because the purge would then delete the folder. sbd logs why it kept it.
   @Test func aPromptToASessionWhoseFolderIsInTheTrashKeepsTheRemoval() throws {
-    let sbd = try Instance()
-    let repo = try sbd.repoWithOrigin()
-    let a = try sbd.worktreeSession(repo, branch: "haacked/a")
-    sbd.hold(holdTrashCheck)
-    #expect(queued(try sbd.queueRemoval([a.id], scope: "work")) == [a.id])
-    try sbd.waitForFolderInTrash(a)
+    let (sbd, _, a) = try sessionInTheTrash()
     let trash = sbd.trashFolder(a.id)
     try "late".write(toFile: "\(trash)/notes.txt", atomically: true, encoding: .utf8)
     try FileManager.default.createDirectory(atPath: a.cwd, withIntermediateDirectories: false)

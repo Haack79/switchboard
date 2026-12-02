@@ -307,9 +307,6 @@ struct DocketVerdictCase: Sendable, CustomTestStringConvertible {
   /// A replay that starts from a snapshot and reads the tail gives the same
   /// facts as a full replay, at every cut of a docket row's log.
   @Test func theSnapshotAndTheTailBuildWhatAFullReplayBuilds() throws {
-    let dir = try tempFolder()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let store = try Store(path: "\(dir)/sb.db")
     let row = docketRow()
     let events = [
       reviewEvent(docketReview("preparing"), 1000),
@@ -319,15 +316,8 @@ struct DocketVerdictCase: Sendable, CustomTestStringConvertible {
       reviewEvent(docketReview("drafted", prState: "MERGED"), 5000),
       closedEvent(6000),
     ]
-    for cut in 1..<events.count {
-      try store.delete(session: SessionRemoval(id: row.id, name: row.name))
-      try store.save(row)
-      for e in events[..<cut] { try store.append(e) }
-      try Snapshots.refresh(store, row, build: "b1")
-      for e in events[cut...] { try store.append(e) }
-
-      let fromSnapshot = try Snapshots.refresh(store, row, build: "b1").snapshot.replay
-      let full = SessionReplay.replaying(try store.events(session: row.id), session: row)
+    try forEachSnapshotCut(of: row, events) { cut, second, full in
+      let fromSnapshot = second.snapshot.replay
 
       #expect(fromSnapshot == full, "cut \(cut)")
       #expect(fromSnapshot.facts.docket.closed, "cut \(cut)")

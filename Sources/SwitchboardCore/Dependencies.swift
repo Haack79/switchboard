@@ -1,7 +1,20 @@
 import Foundation
 
+/// A PR or issue that `repo#number` names.
+public protocol RepoNumbered {
+  var repo: String { get }
+  var number: Int { get }
+}
+
+extension RepoNumbered {
+  /// Whether `other#n` is this one. GitHub ignores the case of a repository name.
+  public func same(repo other: String, number n: Int) -> Bool {
+    number == n && Dependencies.sameRepo(repo, other)
+  }
+}
+
 /// A PR that a `Depends on` line in a PR body names.
-public struct DependencyRef: Codable, Equatable, Hashable, Sendable {
+public struct DependencyRef: Codable, Equatable, Hashable, Sendable, RepoNumbered {
   /// owner/name.
   public var repo: String
   public var number: Int
@@ -23,15 +36,11 @@ public struct DependencyRef: Codable, Equatable, Hashable, Sendable {
     self.service = service
     self.environments = environments
   }
-
-  public func same(repo other: String, number n: Int) -> Bool {
-    number == n && Dependencies.sameRepo(repo, other)
-  }
 }
 
 /// A PR that a session's open PR waits on. Its fields follow the `depends`
 /// objects of `~/.dotfiles/bin/claude-sessions`.
-public struct Dependency: Codable, Equatable, Sendable {
+public struct Dependency: Codable, Equatable, Sendable, RepoNumbered {
   public enum Via: String, Codable, Sendable {
     /// The session's PR targets the branch that this PR merges from.
     case stack
@@ -94,10 +103,6 @@ public struct Dependency: Codable, Equatable, Sendable {
   /// The PR still holds the session: it is open, unread, or not yet deployed.
   public var holds: Bool { !resolved && !closed }
 
-  public func same(repo other: String, number n: Int) -> Bool {
-    number == n && Dependencies.sameRepo(repo, other)
-  }
-
   /// `#N` for a PR in `repo`, and `owner/name#N` for one in another repo.
   public func label(from repo: String) -> String {
     Wait.PullRequest(repository: Dependencies.sameRepo(self.repo, repo) ? nil : self.repo, number: number).text
@@ -154,11 +159,12 @@ public enum Dependencies {
   /// each of its PRs a deploy ref, with the line's `service:` and `deploy…
   /// to` environments. A repeat keeps the first ref and its first service,
   /// takes the union of the environments, and becomes a deploy ref when any
-  /// of its lines is one.
+  /// of its lines is one. Lines in HTML comments and fenced code blocks do
+  /// not count, because PR templates put examples there.
   public static func refs(inBody body: String, repo: String) -> [DependencyRef] {
     guard body.range(of: "depends on", options: .caseInsensitive) != nil else { return [] }
     var refs: [DependencyRef] = []
-    for raw in body.split(whereSeparator: \.isNewline) {
+    for raw in Issues.withoutCommentsOrCode(body).split(whereSeparator: \.isNewline) {
       let text = String(raw)
       let whole = NSRange(text.startIndex..., in: text)
       guard dependsOnLine.firstMatch(in: text, range: whole) != nil else { continue }

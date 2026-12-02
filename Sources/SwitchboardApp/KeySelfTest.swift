@@ -99,19 +99,13 @@ enum KeySelfTest {
 
   private static func find(_ target: String, in view: NSView) -> NSView? {
     guard target == prompt else { return TerminalSelfTest.textField(placeholder: target, in: view) }
-    if let text = view as? NSTextView, !text.isFieldEditor, text.isEditable { return text }
-    return view.subviews.lazy.compactMap { find(target, in: $0) }.first
+    return view.firstDescendant(NSTextView.self) { !$0.isFieldEditor && $0.isEditable }
   }
 
   private static func press(_ view: NSView, modifiers: NSEvent.ModifierFlags) {
     guard let window = view.window else { return }
     for type in [NSEvent.EventType.keyDown, .keyUp] {
-      guard
-        let event = NSEvent.keyEvent(
-          with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-          isARepeat: false, keyCode: 36)
-      else { continue }
+      guard let event = NSEvent.key(type, "\r", code: 36, flags: modifiers, in: window) else { continue }
       NSApp.postEvent(event, atStart: false)
     }
   }

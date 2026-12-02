@@ -149,8 +149,7 @@ private struct ReportRow: View {
           .foregroundStyle(report.isSuggestedReviewer ? .primary : .secondary)
           .lineLimit(2)
         Text(report.repoAndAge.joined(separator: " · "))
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
           .lineLimit(1)
       }
       Spacer(minLength: 0)

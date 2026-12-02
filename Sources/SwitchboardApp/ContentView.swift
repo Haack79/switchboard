@@ -1,10 +1,15 @@
 import SwiftUI
 import SwitchboardCore
 
-extension BoardModel {
-  /// True while `key` holds a value. Dismissing the sheet or dialog sets `key` to nil.
-  fileprivate func isPresent<T>(_ key: ReferenceWritableKeyPath<BoardModel, T?>) -> Binding<Bool> {
-    Binding(get: { self[keyPath: key] != nil }, set: { if !$0 { self[keyPath: key] = nil } })
+extension View {
+  /// Shows `content` in a sheet while `key` holds a value. Dismissing the sheet sets `key` to nil.
+  fileprivate func sheet<T, Content: View>(
+    _ model: BoardModel, presenting key: ReferenceWritableKeyPath<BoardModel, T?>,
+    @ViewBuilder content: @escaping (T) -> Content
+  ) -> some View {
+    sheet(isPresented: model.isPresent(key)) {
+      if let value = model[keyPath: key] { content(value).environmentObject(model) }
+    }
   }
 }
 
@@ -155,52 +160,28 @@ struct ContentView: View {
     .sheet(isPresented: isShowingDoneRemoval) {
       DoneRemovalSheet().environmentObject(model).inlineLinks(model)
     }
-    .sheet(isPresented: model.isPresent(\.pickingSnoozeTime)) {
-      if let id = model.pickingSnoozeTime {
-        UntilPicker(
-          session: id, verb: "Snooze", apply: { model.snooze(id, until: $0) },
-          close: { model.pickingSnoozeTime = nil }
-        ).environmentObject(model)
-      }
+    .sheet(model, presenting: \.pickingSnoozeTime) { id in
+      UntilPicker(
+        session: id, verb: "Snooze", apply: { model.snooze(id, until: $0) }, close: { model.pickingSnoozeTime = nil })
     }
-    .sheet(isPresented: model.isPresent(\.pickingPauseTime)) {
-      if let id = model.pickingPauseTime {
-        UntilPicker(
-          session: id, verb: "Pause", apply: { model.pause(id, until: $0) },
-          close: { model.pickingPauseTime = nil }
-        ).environmentObject(model)
-      }
+    .sheet(model, presenting: \.pickingPauseTime) { id in
+      UntilPicker(
+        session: id, verb: "Pause", apply: { model.pause(id, until: $0) }, close: { model.pickingPauseTime = nil })
     }
-    .sheet(isPresented: model.isPresent(\.editingNotes)) {
-      if let id = model.editingNotes {
-        NotesSheet(id: id) { model.editingNotes = nil }.environmentObject(model)
-      }
+    .sheet(model, presenting: \.pickingReminderTime) { id in
+      UntilPicker(
+        session: id, verb: "Remind Me", apply: { model.remindAgain(id, at: $0) },
+        close: { model.pickingReminderTime = nil }, heading: "Remind me about \(model.sessionNames.name(id)) at")
     }
-    .sheet(isPresented: model.isPresent(\.shortcutsOverlay)) {
-      if let request = model.shortcutsOverlay {
-        ShortcutsOverlay(request: request).environmentObject(model)
-      }
+    .sheet(model, presenting: \.editingNotes) { id in NotesSheet(id: id) { model.editingNotes = nil } }
+    .sheet(model, presenting: \.shortcutsOverlay) { ShortcutsOverlay(request: $0) }
+    .sheet(model, presenting: \.renaming) { id in RenameSheet(id: id) { model.renaming = nil } }
+    .sheet(model, presenting: \.loopEditor) { request in
+      LoopEditor(
+        request: request, schedule: model.editedSchedule(request),
+        choices: LoopEditor.sessionChoices(model.sessions, operatorID: model.operatorSession?.id))
     }
-    .sheet(isPresented: model.isPresent(\.renaming)) {
-      if let id = model.renaming {
-        RenameSheet(id: id) { model.renaming = nil }.environmentObject(model)
-      }
-    }
-    .sheet(isPresented: model.isPresent(\.loopEditor)) {
-      if let request = model.loopEditor {
-        LoopEditor(
-          request: request, schedule: model.editedSchedule(request),
-          choices: LoopEditor.sessionChoices(model.sessions, operatorID: model.operatorSession?.id)
-        )
-        .environmentObject(model)
-      }
-    }
-    .sheet(isPresented: model.isPresent(\.loopOutput)) {
-      if let output = model.loopOutput {
-        LoopOutputSheet(output: output, schedule: model.schedule(output.schedule))
-          .environmentObject(model)
-      }
-    }
+    .sheet(model, presenting: \.loopOutput) { LoopOutputSheet(output: $0, schedule: model.schedule($0.schedule)) }
     .inlineLinks(model)
   }
 }
@@ -383,16 +364,12 @@ struct DeleteButton: View {
 
   var body: some View {
     let summary = BoardModel.deletePlan(session).summary
-    Button {
+    CardIconButton(
+      systemImage: "trash", label: "Delete \(session.name): \(summary)", help: "Delete \(summary)…",
+      disabled: model.deleting.contains(session.id)
+    ) {
       model.confirmingDelete = session
-    } label: {
-      Image(systemName: "trash")
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(.secondary)
-    .disabled(model.deleting.contains(session.id))
-    .accessibilityLabel("Delete \(session.name): \(summary)")
-    .help("Delete \(summary)…")
   }
 }
 
@@ -497,7 +474,7 @@ struct SessionRow: View {
           Text(session.name).fontWeight(.medium).lineLimit(1)
           if let pause = session.pause {
             Image(systemName: "pause.circle").font(.caption).foregroundStyle(.secondary)
-              .help(pause.line).accessibilityLabel("Paused")
+              .help(pause.line(due: session.pauseDue)).accessibilityLabel("Paused")
           }
           Spacer()
           if session.hasNewReply { NewReplyMark() }
@@ -904,7 +881,13 @@ private struct DoneFooter: View {
   let activate: () -> Void
   @State private var expanded = false
 
-  private static let grid = [GridItem(.adaptive(minimum: BoardView.columnWidth), alignment: .top)]
+  private static let columns = [GridItem(.adaptive(minimum: BoardView.columnWidth), alignment: .top)]
+
+  private func grid(_ cards: [SessionSummary]) -> some View {
+    LazyVGrid(columns: Self.columns, spacing: 8) {
+      ForEach(cards) { s in BoardCard(session: s, boardActive: boardActive, activate: activate) }
+    }
+  }
 
   var body: some View {
     if !sessions.isEmpty {
@@ -913,19 +896,12 @@ private struct DoneFooter: View {
       let inInbox = sessions.filter { AttentionState.inbox.contains($0.state) }
       let collapsed = sessions.filter { !AttentionState.inbox.contains($0.state) }
       Divider()
-      if !inInbox.isEmpty {
-        LazyVGrid(columns: Self.grid, spacing: 8) {
-          ForEach(inInbox) { s in BoardCard(session: s, boardActive: boardActive, activate: activate) }
-        }
-      }
+      if !inInbox.isEmpty { grid(inInbox) }
       // Every Done session is outside the Inbox states, so Delete All has
       // nothing to delete when the collapsed list is empty.
       if !collapsed.isEmpty {
         DisclosureGroup(isExpanded: $expanded) {
-          LazyVGrid(columns: Self.grid, spacing: 8) {
-            ForEach(collapsed) { s in BoardCard(session: s, boardActive: boardActive, activate: activate) }
-          }
-          .padding(.top, 8)
+          grid(collapsed).padding(.top, 8)
         } label: {
           HStack {
             HStack {
@@ -1221,7 +1197,7 @@ struct BoardCard: View {
             if let pr = s.pr { QueueBadge(pr: pr) }
             if let holder = s.holderBadge { HolderBadge(holder: holder) }
             if let until = s.snoozedUntil { SnoozeMark(until: until) }
-            if let pause = s.pause { PausedBadge(pause: pause) }
+            if let pause = s.pause { PausedBadge(pause: pause, due: s.pauseDue) }
             Text(statusLine)
               .font(.caption2).foregroundStyle(.secondary)
           }

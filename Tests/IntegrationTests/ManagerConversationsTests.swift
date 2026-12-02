@@ -17,33 +17,6 @@ import Testing
     "mcpServers": ["grafana": Instance.stubServer("grafana"), "posthog-db": Instance.stubServer("posthog-db")]
   ]
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
-  /// Starts a conversation with `sb manager new`.
-  func newConversation(_ sbd: Instance, name: String? = nil, _ text: String? = nil) throws -> SessionSummary {
-    var args = ["manager", "new", "--json"]
-    if let name { args += ["--name", name] }
-    if let text { args.append(text) }
-    return try decode(SessionSummary.self, sbd.sb(args))
-  }
-
-  /// A conversation whose first turn, for `text`, has ended. It sends `text`
-  /// with `sb send`, so only `firstPromptStartsTheConversation` depends on the
-  /// text that `sb manager new` takes.
-  func idleConversation(_ sbd: Instance, name: String? = nil, _ text: String = "hello") throws -> SessionSummary {
-    let c = try newConversation(sbd, name: name)
-    try sbd.waitFor(c.id, "the stub") { $0.live }
-    try sbd.sb("send", c.id, text)
-    return try sbd.waitFor(c.id, "the reply to \(text)", timeout: 30) { $0.lastReply == "Done: \(text)" }
-  }
-
-  func conversations(_ sbd: Instance) throws -> [SessionSummary] {
-    try decode([SessionSummary].self, sbd.sb("manager", "ls", "--json"))
-  }
-
   /// Each launch of the session's claude, as the stub recorded its arguments, oldest first.
   func launches(_ sbd: Instance, _ s: SessionSummary) -> [String] {
     sbd.stubArgs().filter { $0.contains(s.claudeSessionId) }

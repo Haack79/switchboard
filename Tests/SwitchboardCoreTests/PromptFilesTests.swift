@@ -43,6 +43,13 @@ import Testing
     #expect(SlackPoll.threadsSystem.contains("call \(SlackPoll.readTool) once"))
     #expect(SlackPoll.selfSystem == Prompts.text(.slackSelf))
     #expect(SlackPoll.selfSystem.contains("Call \(SlackPoll.profileTool) once"))
+    #expect(SlackJudge.system == Prompts.text(.slackJudge))
+    #expect(SlackJudge.system.contains(SlackPoll.readTool))
+  }
+
+  /// D10 of the plan: a promise to answer later is not an answer, so the prompt names it.
+  @Test func theSlackJudgePromptSaysAPromiseToAnswerLaterIsNotAnAnswer() {
+    #expect(SlackJudge.system.lowercased().contains("get back to you"), "\(SlackJudge.system)")
   }
 
   @Test func aMissingFileIsAnErrorThatNamesIt() throws {

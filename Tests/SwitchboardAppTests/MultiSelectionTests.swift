@@ -375,12 +375,7 @@ private func boardSessions() -> BoardModel {
       (["hk"], []),
     ] as [(Set<String>, Set<String>)])
   func aFilterChangeKeepsTheShownPartOfABoardSelectionOnTheBoard(_ ids: Set<String>, _ kept: Set<String>) {
-    let model = orgFilterModel(OrgFilter())
-    model.apply(
-      .success([
-        orgSession("ph1", "PostHog/posthog"), orgSession("hk", "haacked/switchboard"),
-        orgSession("ph2", "PostHog/posthog-js"),
-      ]), followups: nil)
+    let model = twoOrgs()
     model.show(.board)
     model.multiSelection = ids
 
@@ -475,12 +470,7 @@ private func boardSessions() -> BoardModel {
 
   /// A session that the org filter hides can't be in the selection.
   @Test func aSessionThatTheOrgFilterHidesLeavesTheMultiSelection() {
-    let model = orgFilterModel(OrgFilter())
-    model.apply(
-      .success([
-        orgSession("ph1", "PostHog/posthog"), orgSession("hk", "haacked/switchboard"),
-        orgSession("ph2", "PostHog/posthog-js"),
-      ]), followups: nil)
+    let model = twoOrgs()
     model.selection = "ph1"
     model.multiSelection = ["ph1", "hk", "ph2"]
 

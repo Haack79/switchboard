@@ -12,24 +12,9 @@ import Testing
 
   static let rfc = "https://example.com/rfcs/flag-evaluations"
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   func addGroup(_ sbd: Instance, _ name: String, description: String? = nil) throws -> GroupSummary {
     let flag = description.map { ["--description", $0] } ?? []
     return try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + flag))
-  }
-
-  /// A work session that launched in the group and whose first turn ended.
-  func member(_ sbd: Instance, _ group: GroupSummary, name: String = "alpha") throws -> SessionSummary {
-    let s = try sbd.client.call(
-      "new", ["path": .string(sbd.work), "name": .string(name), "prompt": "hello", "group": .string(group.id)],
-      as: SessionSummary.self)
-    return try sbd.waitFor(s.id, "the first reply of \(name)", timeout: 30) { $0.lastReply == "Done: hello" }
-  }
-
-  /// The additionalContext of each hook answer that the session's claude got, oldest first.
-  func contexts(_ sbd: Instance, _ s: SessionSummary) -> [String] {
-    sbd.hookOutputs(s.claudeSessionId).compactMap { $0["hookSpecificOutput"]?["additionalContext"]?.string }
   }
 
   /// The contexts after the first `count` that hold the group's notice.
@@ -44,13 +29,11 @@ import Testing
   }
 
   /// The environment of a command that Claude runs inside a new session outside every group.
-  func claude(_ sbd: Instance) throws -> [String: String] { shared.inside(try sbd.new(name: "writer").id) }
+  func claude(_ sbd: Instance) throws -> [String: String] { inside(try sbd.new(name: "writer").id) }
 
   /// One change to a group's context, made by the user unless it says otherwise.
   enum Change: String, CaseIterable, CustomTestStringConvertible {
     case note, claudeNote, linkAdd, linkRm, describe, clearDescription
-
-    var testDescription: String { rawValue }
 
     /// Makes the change. `setUp` runs before the member launches, so the launch has heard it.
     func setUp(_ sbd: Instance) throws {

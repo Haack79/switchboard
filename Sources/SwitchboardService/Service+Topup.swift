@@ -131,19 +131,15 @@ extension Service {
   /// Saves `session` in the gate's `started` and arms the removal of its worktree once it is done, held by `holder`.
   /// It runs on the state queue.
   private func recordTopupStart(_ id: String, _ scheduleID: String, session: String, holder: String) {
-    do {
+    logFailure("can't save \(session) as started by the top-up of schedule \(scheduleID)") {
       try changeSchedule(id, scheduleID) { s in
         // The exclusivity check refuses a read of `s.gate` inside an optional-chained assignment to it.
         let ids = (s.gate?.started ?? []) + [session]
         s.gate?.started = ids
       }
-    } catch {
-      logLine("can't save \(session) as started by the top-up of schedule \(scheduleID): \(error)")
     }
-    do {
+    logFailure("can't arm the removal of \(session) for the top-up of schedule \(scheduleID)") {
       try armSessionWait(holder: holder, target: session, state: AttentionState.done.rawValue, then: .rmWorktree)
-    } catch {
-      logLine("can't arm the removal of \(session) for the top-up of schedule \(scheduleID): \(error)")
     }
   }
 
@@ -260,10 +256,8 @@ extension Service {
   ) {
     let check = Schedule.Gate.Check(
       .started, status: status, now: nowMs(), started: started.map(\.session.id), skipped: skips)
-    do {
+    logFailure("can't save the top-up check of schedule \(scheduleID) of \(id)") {
       try changeSchedule(id, scheduleID) { $0.gate?.last = check }
-    } catch {
-      logLine("can't save the top-up check of schedule \(scheduleID) of \(id): \(error)")
     }
     let schedule = entries[id]?.session.schedule(scheduleID)
     let data = gateEventData(
@@ -275,10 +269,8 @@ extension Service {
       ])
     record(id, "schedule-topup", data)
     guard !started.isEmpty else { return }
-    do {
+    logFailure("can't record the report of the top-up of schedule \(scheduleID)") {
       try recordReport(Self.topupReport(started: started, skips: skips), needsYou: false, about: nil, on: holder)
-    } catch {
-      logLine("can't record the report of the top-up of schedule \(scheduleID): \(error)")
     }
   }
 
@@ -310,10 +302,8 @@ extension Service {
       // A busy session would queue the message, and each later failed top-up would queue another behind it.
       if let blocker = pasteBlocker(id, e, now: now) {
         logLine("not sending the fallback of schedule \(scheduleID) of \(id), because \(blocker)")
-        do {
+        logFailure("can't save the failed check of schedule \(scheduleID) of \(id)") {
           try changeSchedule(id, scheduleID) { $0.gate?.last = check }
-        } catch {
-          logLine("can't save the failed check of schedule \(scheduleID) of \(id): \(error)")
         }
         return
       }
@@ -337,10 +327,8 @@ extension Service {
         guard let started = schedule.gate?.started, !started.isEmpty else { continue }
         let kept = started.filter { entries[$0] != nil }
         if kept != started {
-          do {
+          logFailure("can't prune the started sessions of schedule \(schedule.id) of \(id)") {
             try changeSchedule(id, schedule.id) { $0.gate?.started = kept.isEmpty ? nil : kept }
-          } catch {
-            logLine("can't prune the started sessions of schedule \(schedule.id) of \(id): \(error)")
           }
         }
         for subject in kept {
@@ -361,13 +349,11 @@ extension Service {
         logLine("can't arm the merge of \(c.subject) for schedule \(c.scheduleID): \(error)")
         continue
       }
-      do {
+      logFailure("can't drop \(c.subject) from the started sessions of schedule \(c.scheduleID)") {
         try changeSchedule(c.id, c.scheduleID) { s in
           let rest = (s.gate?.started ?? []).filter { $0 != c.subject }
           s.gate?.started = rest.isEmpty ? nil : rest
         }
-      } catch {
-        logLine("can't drop \(c.subject) from the started sessions of schedule \(c.scheduleID): \(error)")
       }
     }
   }

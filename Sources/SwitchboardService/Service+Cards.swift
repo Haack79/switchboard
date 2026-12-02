@@ -34,9 +34,12 @@ extension Service {
   /// off the state queue until the card gets an answer. When the hook goes
   /// away first, it records `card_closed`. No or Escape in the terminal ends
   /// the hook. Any other hook gets what `hook` answers.
-  func handleHook(_ args: JSON, hookGone: @escaping () -> Bool) throws -> Response {
+  func handleHook(_ args: JSON, caller: Caller, hookGone: @escaping () -> Bool) throws -> Response {
+    // A claude can exit, and kill its hook, while the request waits for the state queue. sbd reads the hook's
+    // parents first, so that it still sees which claude sent the hook.
+    let ancestry = caller.pid.map(ProcessTable.ancestors)
     let (answer, opened): (JSON, (card: Int64, request: HeldRequest)?) = try queue.sync {
-      guard let (event, answer) = try hook(args) else { return ([:], nil) }
+      guard let (event, answer) = try hook(args, ancestry: ancestry) else { return ([:], nil) }
       return (answer, hold(event, hookGone: hookGone))
     }
     return .success(awaitAnswer(opened, else: answer) { true })
@@ -182,7 +185,7 @@ extension Service {
       let answers = try card.match(given.map { $0.string ?? "" })
       data["answers"] = .array(answers.map(JSON.string))
       if card.deferred {
-        return answered(try send(id, card.answerMessage(answers), by: .sbd, trigger: .card).rawValue)
+        return answered(try deliver(id, card.answerMessage(answers), by: .sbd, trigger: .card).delivery.rawValue)
       }
       reply = (card.decision(answers: answers), .escape(then: card.answerMessage(answers)))
     } else {
@@ -228,7 +231,7 @@ extension Service {
             "card \(card.id)'s dialog still shows after Escape, so sbd didn't send the message. Answer it in the terminal"
           )
         }
-        _ = try send(id, message, by: .sbd, trigger: .card)
+        _ = try deliver(id, message, by: .sbd, trigger: .card)
       }
       return result
     }

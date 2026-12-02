@@ -16,13 +16,6 @@ import Testing
     SessionGroup(id: id, name: name, notes: [], created: 0)
   }
 
-  func suggest(
-    _ candidates: [Candidate], groups: [SessionGroup] = [], declined: Set<String> = [],
-    limit: Int = GroupSuggestions.defaultLimit
-  ) -> [GroupSuggestion] {
-    GroupSuggestions.make(candidates: candidates, groups: groups, declined: declined, limit: limit)
-  }
-
   /// Two sessions in no group on `haacked/<prefix>-one` and `haacked/<prefix>-two`.
   func pair(_ prefix: String) -> [Candidate] {
     [session("\(prefix)-1", branch: "haacked/\(prefix)-one"), session("\(prefix)-2", branch: "haacked/\(prefix)-two")]

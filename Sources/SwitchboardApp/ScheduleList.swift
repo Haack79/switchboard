@@ -175,8 +175,7 @@ struct SchedulesStrip: View {
           Spacer()
         }
         .buttonStyle(.borderless)
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
       }

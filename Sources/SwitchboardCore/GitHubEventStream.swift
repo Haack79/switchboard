@@ -5,14 +5,16 @@ public enum GitHubEventStream {
   /// The id of the source of PR changes that reads Event Streams.
   public static let provider = "github-events"
 
-  /// Every event type that GitHub sends for a PR, sorted as GitHub lists them. sbd subscribes to all of them, so a
+  /// Every event type that GitHub sends for a PR, sorted by name. sbd subscribes to all of them, so a
   /// PR has one subscription.
-  public static let eventTypes = [
-    "com.github.pull_request.check_suite.status.changed.v1",
-    "com.github.pull_request.head.changed.v1",
-    "com.github.pull_request.merge_conflict.v1",
-    "com.github.pull_request.review.submitted.v1",
-    "com.github.pull_request.state.changed.v1",
+  public static let eventTypes = kinds.keys.sorted()
+
+  static let kinds: [String: PRSignal.Kind] = [
+    "com.github.pull_request.check_suite.status.changed.v1": .checks,
+    "com.github.pull_request.head.changed.v1": .head,
+    "com.github.pull_request.merge_conflict.v1": .conflict,
+    "com.github.pull_request.review.submitted.v1": .review,
+    "com.github.pull_request.state.changed.v1": .state,
   ]
 
   /// The SSE event name of the last event of a stream.
@@ -41,15 +43,7 @@ public enum GitHubEventStream {
     }
     let type = json["type"]?.string ?? event.event ?? ""
     let conclusion = json["data"]?["conclusion"]?.string
-    let kind: PRSignal.Kind =
-      switch type {
-      case "com.github.pull_request.check_suite.status.changed.v1": .checks
-      case "com.github.pull_request.review.submitted.v1": .review
-      case "com.github.pull_request.state.changed.v1": .state
-      case "com.github.pull_request.head.changed.v1": .head
-      case "com.github.pull_request.merge_conflict.v1": .conflict
-      default: .other
-      }
+    let kind = kinds[type] ?? .other
     let id = json["id"]?.string ?? event.id ?? "\(type) \(json["time"]?.string ?? "")"
     return .signal(
       PRSignal(

@@ -798,46 +798,29 @@ extension Service {
 
   // MARK: Risk 1: chains that do not reach the child
 
-  /// The new parent's chain runs into a loop of two sessions that does not hold the child. The walk must stop.
-  @Test(.timeLimit(.minutes(1)))
-  func aSetToAChainThatRunsIntoAnUnrelatedLoopIsAccepted() throws {
-    try withParents([work("kid"), work("boss", parent: "a"), work("a", parent: "b"), work("b", parent: "a")]) {
-      service in
-      let answer = service.parent(["session": "kid", "parent": "boss"])
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      // The new parent's chain runs into a loop of two sessions that does not hold the child. The walk must stop.
+      Named(
+        "aSetToAChainThatRunsIntoAnUnrelatedLoopIsAccepted",
+        ([work("kid"), work("boss", parent: "a"), work("a", parent: "b"), work("b", parent: "a")], "boss")),
+      Named("aSetToAParentThatNamesItselfIsAccepted", ([work("kid"), work("boss", parent: "boss")], "boss")),
+      Named(
+        "aSetToAChainThatEndsAtARemovedSessionIsAccepted",
+        ([work("kid"), work("boss", parent: "a"), work("a", parent: "gone")], "boss")),
+      // A sibling under the same parent is not under the child.
+      Named(
+        "aSetToASiblingIsAccepted",
+        ([work("boss"), work("kid", parent: "boss"), work("sibling", parent: "boss")], "sibling")),
+    ])
+  func aSetToAChainThatDoesNotReachTheChildIsAccepted(_ chain: Named<([Session], String)>) throws {
+    let (sessions, parent) = chain.value
+    try withParents(sessions) { service in
+      let answer = service.parent(["session": "kid", "parent": .string(parent)])
 
       #expect(answer.ok, "\(answer.error ?? "")")
-      #expect(service.rawParent(of: "kid") == "boss")
-    }
-  }
-
-  @Test(.timeLimit(.minutes(1)))
-  func aSetToAParentThatNamesItselfIsAccepted() throws {
-    try withParents([work("kid"), work("boss", parent: "boss")]) { service in
-      let answer = service.parent(["session": "kid", "parent": "boss"])
-
-      #expect(answer.ok, "\(answer.error ?? "")")
-      #expect(service.rawParent(of: "kid") == "boss")
-    }
-  }
-
-  @Test(.timeLimit(.minutes(1)))
-  func aSetToAChainThatEndsAtARemovedSessionIsAccepted() throws {
-    try withParents([work("kid"), work("boss", parent: "a"), work("a", parent: "gone")]) { service in
-      let answer = service.parent(["session": "kid", "parent": "boss"])
-
-      #expect(answer.ok, "\(answer.error ?? "")")
-      #expect(service.rawParent(of: "kid") == "boss")
-    }
-  }
-
-  /// A sibling under the same parent is not under the child.
-  @Test(.timeLimit(.minutes(1)))
-  func aSetToASiblingIsAccepted() throws {
-    try withParents([work("boss"), work("kid", parent: "boss"), work("sibling", parent: "boss")]) { service in
-      let answer = service.parent(["session": "kid", "parent": "sibling"])
-
-      #expect(answer.ok, "\(answer.error ?? "")")
-      #expect(service.rawParent(of: "kid") == "sibling")
+      #expect(service.rawParent(of: "kid") == parent)
     }
   }
 }
@@ -958,8 +941,6 @@ extension Service {
 /// row whose menu shows "Unlink from" must be a row whose clear sbd accepts.
 enum ParentLinkShape: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case workParent, managerParent, docketChild, startedFollowup, unstartedFollowup, removedParent, selfParent, noParent
-
-  var testDescription: String { rawValue }
 
   /// Whether the app's menu offers "Unlink from <parent>".
   var shown: Bool {

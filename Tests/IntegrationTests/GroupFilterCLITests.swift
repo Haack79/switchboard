@@ -14,10 +14,6 @@ import Testing
     var names: [String: String]
   }
 
-  private func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T {
-    try JSONCoding.decode(type, from: text)
-  }
-
   /// A session named `gf-<name>`, so the plain list's text never matches a path or an id by accident.
   private func new(_ sbd: Instance, _ path: String, _ name: String) throws -> SessionSummary {
     try decode(SessionSummary.self, try sbd.sb("new", "--json", "--name", "gf-\(name)", path))

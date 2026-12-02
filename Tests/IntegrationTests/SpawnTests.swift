@@ -5,9 +5,6 @@ import Testing
 /// `sb spawn` and the `spawn` request: a session in a new worktree of a repo
 /// that `--repo` names, or a follow-up that waits to start there.
 @Suite(.blocking(timeLimit: .seconds(120))) struct SpawnTests {
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
   func instance(_ repos: Repos, _ extra: [String: JSON] = [:]) throws -> Instance {
     try Instance(config: ["repoRoots": [.string(repos.root)]].merging(extra) { $1 })
   }
@@ -32,10 +29,6 @@ import Testing
 
   func groups(_ sbd: Instance) throws -> GroupList {
     try JSONCoding.decode(GroupList.self, from: try sbd.sb("group", "ls", "--json"))
-  }
-
-  func group(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> GroupSummary {
-    try JSONCoding.decode(GroupSummary.self, from: try sbd.sb(["group", "add", "--json", name] + sessions))
   }
 
   func git(_ dir: String, _ args: String...) throws -> CommandResult {
@@ -130,7 +123,7 @@ import Testing
     try repos.make("acme/widgets")
     let sbd = try instance(repos)
     let parent = try sbd.new(name: "parent")
-    let g = try group(sbd, "Flags", parent.id)
+    let g = try addGroup(sbd, "Flags", parent.id)
 
     let kid = try spawnCLI(
       sbd, ["--repo", "acme/widgets", "--branch", "kid", "--prompt", "Write the tests."], env: inside(parent.id))
@@ -145,7 +138,7 @@ import Testing
     try repos.make("acme/widgets")
     let sbd = try instance(repos)
     let parent = try sbd.new(name: "parent")
-    let g = try group(sbd, "Flags", parent.id)
+    let g = try addGroup(sbd, "Flags", parent.id)
 
     let kid = try spawn(
       sbd, ["repository": "acme/widgets", "branch": "kid", "prompt": "Write the tests.", "parent": .string(parent.id)])
@@ -159,7 +152,7 @@ import Testing
     try repos.make("acme/widgets")
     let sbd = try instance(repos)
     let parent = try sbd.new(name: "parent")
-    let g = try group(sbd, "Flags", parent.id)
+    let g = try addGroup(sbd, "Flags", parent.id)
 
     let f = try spawnCLI(
       sbd, ["--repo", "acme/widgets", "--branch", "later", "--prompt", "Clean up.", "--followup"],
@@ -175,7 +168,7 @@ import Testing
     try repos.make("acme/widgets")
     let sbd = try instance(repos)
     let parent = try sbd.new(name: "parent")
-    _ = try group(sbd, "Flags", parent.id)
+    _ = try addGroup(sbd, "Flags", parent.id)
 
     let typed = try spawnCLI(
       sbd, ["--repo", "acme/widgets", "--branch", "typed", "--prompt", "Look around."],

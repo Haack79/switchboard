@@ -6,8 +6,6 @@ import Testing
 private let start = "<!-- sb:status -->"
 private let end = "<!-- /sb:status -->"
 
-private func url(_ repo: String, _ number: Int) -> String { "https://github.com/\(repo)/pull/\(number)" }
-
 private func setFields(_ r: inout PlanRow, number: String?, item: String?, status: String?) {
   r.number = number
   r.item = item
@@ -31,13 +29,6 @@ private let workTable = """
   """
 
 private func rows(_ markdown: String) -> [Plans.Content.Row] { Plans.parse(markdown).rows }
-
-/// A one-row work table under `header`.
-private func table(_ header: String, _ row: String) -> String {
-  let columns = header.split(separator: "|", omittingEmptySubsequences: true).count
-  let separator = "|" + String(repeating: " --- |", count: columns)
-  return "\(header)\n\(separator)\n\(row)\n"
-}
 
 @Suite struct PlanRowHeaders {
   @Test func notStartedRowWithoutALinkIsARow() {

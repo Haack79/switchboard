@@ -21,12 +21,6 @@ import Testing
     return sbd.stubArgs().filter { $0.contains(claudeSessionId) }
   }
 
-  func configText(_ sbd: Instance) throws -> String {
-    try String(contentsOfFile: sbd.home.config, encoding: .utf8)
-  }
-
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   // MARK: Reading
 
   @Test func aReadChangesNothingAndSaysWhatNewSessionsDo() throws {

@@ -77,8 +77,7 @@ struct QuickAskView: View {
   private func footer(_ state: QuickAskState) -> some View {
     HStack {
       Text("Read-only. The answer goes away when this closes.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
       Spacer()
       Button("Close") { model.closeQuickAsk() }
         .keyboardShortcut(.cancelAction)

@@ -2,7 +2,7 @@ import Foundation
 
 /// The model's summary of what a PR does, for the merge card. sbd asks for
 /// one once per head commit of a PR at a merge decision.
-public struct MergeBrief: Codable, Equatable, Sendable {
+public struct MergeBrief: Codable, Equatable, Sendable, HeadlessPrompt {
   public var pr: Int
   public var head: String
   public var text: String
@@ -11,18 +11,13 @@ public struct MergeBrief: Codable, Equatable, Sendable {
   public static let event = "mergeBrief"
   static let maxText = 600
 
-  static var system: String { Prompts.text(.mergeBrief) }
+  public static var system: String { Prompts.text(.mergeBrief) }
 
   public static let schema: JSON = [
     "type": "object",
     "properties": ["summary": ["type": "string"]],
     "required": ["summary"],
   ]
-
-  /// The arguments of the `claude` command, after the program.
-  public static func arguments(model: String) -> [String] {
-    Headless.arguments(model: model, schema: schema, system: system)
-  }
 
   public static func input(_ pr: PullRequest, description: String) -> String {
     // Text from the PR that holds a tag could end the data early.
@@ -45,7 +40,7 @@ public struct MergeBrief: Codable, Equatable, Sendable {
   public static func parse(_ output: String, title: String) throws -> String {
     let markdown = JSON.object(try Headless.answer(output))["summary"]?.string ?? ""
     let plain = MarkdownBlock.parse(markdown).map(\.plainText).joined(separator: " ")
-    let text = oneLine(MergeDetails.collapsed(plain), max: maxText)
+    let text = oneLine(collapsingWhitespace(plain), max: maxText)
     guard !text.isEmpty else { throw APIError("claude's PR summary is empty") }
     guard !MergeDetails.repeats(text, title) else { throw APIError("claude's PR summary repeats the title") }
     return text

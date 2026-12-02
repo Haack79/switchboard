@@ -1,6 +1,19 @@
 import Foundation
 import os
 
+/// A one-shot `claude -p` prompt whose arguments come from its schema and system prompt.
+public protocol HeadlessPrompt {
+  static var schema: JSON { get }
+  static var system: String { get }
+}
+
+extension HeadlessPrompt {
+  /// The arguments of the `claude` command, after the program.
+  public static func arguments(model: String) -> [String] {
+    Headless.arguments(model: model, schema: schema, system: system)
+  }
+}
+
 /// A one-shot `claude -p` turn that can only answer: no tools, no MCP
 /// servers, no settings, and no saved session. Its answer is JSON that a
 /// schema shapes.

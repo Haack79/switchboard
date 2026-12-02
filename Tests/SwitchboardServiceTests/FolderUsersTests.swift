@@ -252,20 +252,6 @@ import Testing
     #expect(found.use == .workingFolder)
   }
 
-  /// Waits until the process's arguments, as `ps` shows them, start with `prefix`. A process that renames itself
-  /// shows its new name there. The arguments of bash before its exec contain the prefix too, but not at the start.
-  private func waitForArgs(_ p: Process, prefix: String) throws {
-    let deadline = Date().addingTimeInterval(10)
-    while Date() < deadline {
-      try #require(p.isRunning, "\(p.processIdentifier) exited before its arguments started with \(prefix)")
-      let r = try runCommand("/bin/ps", ["-o", "args=", "-p", String(p.processIdentifier)])
-      if r.stdout.hasPrefix(prefix) { return }
-      Thread.sleep(forTimeInterval: 0.05)
-    }
-    Issue.record("\(p.processIdentifier)'s arguments never started with \(prefix)")
-    throw CancellationError()
-  }
-
   @Test func aFolderThatIsGoneHasNoUsers() {
     #expect(Processes.using("\(NSTemporaryDirectory())sb-folder-users-gone-\(UUID().uuidString)").isEmpty)
   }

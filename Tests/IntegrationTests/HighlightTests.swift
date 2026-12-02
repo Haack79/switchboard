@@ -17,10 +17,6 @@ extension Instance {
 /// `sb highlight` sets a flag that rings the session in the app and puts its Inbox item first. `--clear` removes
 /// it, and sbd removes it when the session reaches Done.
 @Suite(.blocking(timeLimit: .seconds(120))) struct HighlightTests {
-  func needsYouSession(_ sbd: Instance, name: String = "t") throws -> SessionSummary {
-    try AcknowledgeTests().needsYouSession(sbd, name: name)
-  }
-
   /// A session whose PR #18303 is open and ready to merge, so it is not Done.
   func prSession(_ sbd: Instance) throws -> SessionSummary {
     let s = try MergeTests().readySession(sbd)
@@ -317,24 +313,16 @@ extension Instance {
     #expect(try sbd.clearsOnDone(s.id).count == 1)
   }
 
-  /// The guard reads the evaluated state, not the snoozed shown state.
-  @Test func aSnoozedSessionThatReachesDoneLosesItsHighlight() throws {
+  @Test(arguments: [
+    // The guard reads the evaluated state, not the snoozed shown state.
+    Named("aSnoozedSessionThatReachesDoneLosesItsHighlight", "snooze"),
+    Named("anAcknowledgedSessionThatReachesDoneLosesItsHighlight", "ack"),
+  ])
+  func aSessionSetAsideThenDoneLosesItsHighlight(_ command: Named<String>) throws {
     let sbd = try Instance()
     let s = try needsYouSession(sbd)
     try sbd.sb("highlight", s.id)
-    try sbd.sb("snooze", s.id)
-
-    try sbd.sb("done", s.id)
-
-    #expect(try sbd.highlightField(s.id) == nil)
-    #expect(try sbd.clearsOnDone(s.id).count == 1)
-  }
-
-  @Test func anAcknowledgedSessionThatReachesDoneLosesItsHighlight() throws {
-    let sbd = try Instance()
-    let s = try needsYouSession(sbd)
-    try sbd.sb("highlight", s.id)
-    try sbd.sb("ack", s.id)
+    try sbd.sb(command.value, s.id)
 
     try sbd.sb("done", s.id)
 

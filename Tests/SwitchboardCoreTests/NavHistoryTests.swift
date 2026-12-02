@@ -262,10 +262,18 @@ private func step(
 
   // MARK: target skips unavailable and repeated places
 
-  @Test func backSkipsARemovedPlace() {
-    let h = history(["a", "b", "c"])
+  @Test(
+    arguments: [
+      Named("backSkipsARemovedPlace", (["a", "b", "c"], ["b"], 0)),
+      Named("backFromARepeatAroundARemovedPlaceGoesPastBoth", (["z", "a", "x", "a"], ["x"], 0)),
+      Named("backFromARepeatAroundARemovedPlaceIsOffWithNothingBefore", (["a", "x", "a"], ["x"], nil)),
+      Named("backFromAnUnavailableCurrentPlaceLandsOnTheNearestAvailableOne", (["a", "b", "gone"], ["gone"], 1)),
+    ] as [Named<([String], Set<String>, Int?)>])
+  func backSkipsRemovedPlaces(_ places: Named<([String], Set<String>, Int?)>) {
+    let (entries, removed, target) = places.value
+    let h = history(entries)
 
-    #expect(h.target(.back, resolve: without(["b"])) == 0)
+    #expect(h.target(.back, resolve: without(removed)) == target)
   }
 
   @Test func forwardSkipsARemovedPlace() {
@@ -302,29 +310,11 @@ private func step(
     #expect(h.target(.forward, resolve: aIsOnePlace) == 2)
   }
 
-  @Test func backFromARepeatAroundARemovedPlaceGoesPastBoth() {
-    let h = history(["z", "a", "x", "a"])
-
-    #expect(h.target(.back, resolve: without(["x"])) == 0)
-  }
-
-  @Test func backFromARepeatAroundARemovedPlaceIsOffWithNothingBefore() {
-    let h = history(["a", "x", "a"])
-
-    #expect(h.target(.back, resolve: without(["x"])) == nil)
-  }
-
   @Test func aPlaceThatIsAvailableAgainIsReachableAgain() {
     let h = history(["a", "b", "c"])
 
     #expect(h.target(.back, resolve: without(["b"])) == 0)
     #expect(h.target(.back, resolve: everything) == 1)
-  }
-
-  @Test func backFromAnUnavailableCurrentPlaceLandsOnTheNearestAvailableOne() {
-    let h = history(["a", "b", "gone"])
-
-    #expect(h.target(.back, resolve: without(["gone"])) == 1)
   }
 
   @Test func targetLeavesTheHistoryUnchanged() {

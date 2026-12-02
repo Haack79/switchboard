@@ -249,14 +249,7 @@ extension BoardView {
   }
 }
 
-private struct BoardGeometryKey: EnvironmentKey {
-  static let defaultValue: BoardGeometry? = nil
-}
-
 extension EnvironmentValues {
   /// Where a Board card records its frame. Cards outside the Board record nothing.
-  var boardGeometry: BoardGeometry? {
-    get { self[BoardGeometryKey.self] }
-    set { self[BoardGeometryKey.self] = newValue }
-  }
+  @Entry var boardGeometry: BoardGeometry? = nil
 }

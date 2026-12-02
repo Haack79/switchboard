@@ -63,13 +63,6 @@ func resumed(_ sbd: Instance, _ s: SessionSummary, with message: String) throws 
   /// The branch of PostHog/posthog#122953, which has Trunk's status comment.
   static let posthogBranch = "haacked/cdp-dlq-breaker-counts-lookups"
 
-  /// A session on the branch of PostHog/charts#18303, whose PR the poller has read.
-  func chartsSession(_ sbd: Instance) throws -> SessionSummary {
-    let s = try sbd.session(in: PollerWaitTests.charts, branch: PollerWaitTests.branch)
-    try sbd.poll()
-    return s
-  }
-
   @Test func aCIWaitResumesTheSessionOnceTheChecksPass() throws {
     let github = try FakeGitHub()
     let sbd = try Instance.withGitHub(github)

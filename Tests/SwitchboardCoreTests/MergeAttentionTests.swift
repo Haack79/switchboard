@@ -408,12 +408,6 @@ private func mergeDetails(
     openThreads: openThreads, description: "The description.", gist: gist, testGaps: testGaps)
 }
 
-private func withDetails(_ pr: PullRequest, _ details: MergeDetails?) -> PullRequest {
-  var pr = pr
-  pr.mergeDetails = details
-  return pr
-}
-
 private func briefEvent(
   _ t: Int64, pr: Int = 42, head: String = samplePRHead, text: String? = nil, error: String? = nil,
   skipped: String? = nil

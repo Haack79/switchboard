@@ -99,7 +99,8 @@ extension Service {
     let argv = ScheduleRun.headlessArguments(
       claude: claude, kind: session.kind, model: model,
       permissionMode: PermissionMode.forLaunch(session, resume: false, lastReported: nil),
-      mcpArgs: launchMCPArgs(id, session), claudeArgs: config.claudeArgs, prompt: schedule.prompt)
+      mcpArgs: launchMCPArgs(id, session), claudeArgs: session.launchSettings.args(current: config.claudeArgs),
+      prompt: schedule.prompt)
     return (argv, env)
   }
 
@@ -225,8 +226,9 @@ extension Service {
   private func stopOrphanedRuns(_ markers: [String: Session]) {
     let table = ProcessTable.readLocal()
     var found: [String: (session: Session, orphans: [Int: Int64])] = [:]
-    for row in table.all where Self.isOrphan(row) {
-      guard let session = ProcessTable.environment(of: pid_t(row.pid)).lazy.compactMap({ markers[$0] }).first else {
+    for row in table.all where row.isOrphan {
+      guard let session = ProcessTable.environment(of: pid_t(row.pid)).variables.lazy.compactMap({ markers[$0] }).first
+      else {
         continue
       }
       for member in table.all where member.pid == row.pid || (row.pgid > 1 && member.pgid == row.pgid) {
@@ -234,10 +236,8 @@ extension Service {
       }
     }
     for (session, orphans) in found.values {
-      do {
+      logFailure("can't stop the orphaned runs of \(session.id)") {
         try stopLeftovers(orphans, of: session, at: site(for: session))
-      } catch {
-        logLine("can't stop the orphaned runs of \(session.id): \(error)")
       }
     }
   }

@@ -62,8 +62,6 @@ enum DetailColumnShape: String, CaseIterable, Sendable, CustomTestStringConverti
   case docket
   case session
 
-  var testDescription: String { rawValue }
-
   private static var plain: [SessionSummary] { ["a", "b", "c", "d"].map { needsItem($0) } }
 
   /// A model in this state, with `view` as its main view.

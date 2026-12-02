@@ -68,40 +68,20 @@ extension GitHubPoller {
       guard case .on? = codeOwners.configs[configKey($0)]?.config else { return false }
       return codeOwners.files[filesKey($0)] == nil
     }
-    for chunk in GitHub.chunks(unread.map(\.id)) {
-      do {
-        let response = try client.request(GitHub.filesQuery, idsVariable(chunk), stats: &stats)
-        let nodes = response["data"]?["nodes"]?.array ?? []
-        for (i, id) in chunk.enumerated() {
-          do {
-            try readFiles(id, first: i < nodes.count ? nodes[i] : .null, response, stats: &stats)
-          } catch {
-            failure = failure ?? "\(error)"
-          }
-        }
-      } catch {
-        failure = failure ?? "changed files: \(error)"
-      }
+    readNodes(unread.map(\.id), GitHub.filesQuery, what: "changed files", stats: &stats, failure: &failure) {
+      id, node, response, stats in try readFiles(id, first: node, response, stats: &stats)
     }
     let approved = open.filter { pr in
       pr.verdicts.contains { $0.isApproval && teams(pr.id, $0) == nil } && requirement(pr) != nil
     }
-    for chunk in GitHub.chunks(approved.map(\.id)) {
-      do {
-        let response = try client.request(GitHub.approvalTeamsQuery, idsVariable(chunk), stats: &stats)
-        let nodes = response["data"]?["nodes"]?.array ?? []
-        for (i, id) in chunk.enumerated() {
-          guard i < nodes.count, nodes[i] != .null else {
-            failure = failure ?? "GitHub failed to read the approvals of \(id): \(GitHub.message(response))"
-            continue
-          }
-          for review in GitHub.parseApprovalTeams(nodes[i]) {
-            let key = CodeOwnerReads.TeamsKey(prId: id, author: review.author, submittedAt: review.submittedAt)
-            codeOwners.teams[key] = review.teams
-          }
-        }
-      } catch {
-        failure = failure ?? "approvals: \(error)"
+    readNodes(approved.map(\.id), GitHub.approvalTeamsQuery, what: "approvals", stats: &stats, failure: &failure) {
+      id, node, response, _ in
+      guard node != .null else {
+        throw APIError("GitHub failed to read the approvals of \(id): \(GitHub.message(response))")
+      }
+      for review in GitHub.parseApprovalTeams(node) {
+        let key = CodeOwnerReads.TeamsKey(prId: id, author: review.author, submittedAt: review.submittedAt)
+        codeOwners.teams[key] = review.teams
       }
     }
     return failure

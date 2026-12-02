@@ -7,8 +7,6 @@ import Testing
 @Suite(.blocking(timeLimit: .seconds(120))) struct ScheduleTests {
   static let thirtyMinutes: Int64 = 1_800_000
 
-  func row(_ text: String) throws -> ScheduleRow { try JSONCoding.decode(ScheduleRow.self, from: text) }
-
   func rows(_ text: String) throws -> [ScheduleRow] { try JSONCoding.decode([ScheduleRow].self, from: text) }
 
   /// Adds a schedule through `sb schedule <session> --every <every> <prompt> --json`.

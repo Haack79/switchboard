@@ -18,8 +18,6 @@ import Testing
   static let resetKind = "conversation-reset"
   static let stopReason = "its conversation restarts"
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// Sets config.json's `operator` section to `settings`. sbd reads the operator settings on each use.
   func setOperator(_ sbd: Instance, _ settings: [String: JSON]) throws {
     try sbd.set("operator", to: .object(settings))
@@ -374,8 +372,6 @@ extension OperatorResetTests {
     /// A terminal shows the operator's claude pane.
     case terminalAttached
     case paused
-
-    var testDescription: String { rawValue }
   }
 
   /// Puts the blocker on the operator and returns what clears it.

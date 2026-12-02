@@ -5,35 +5,10 @@ import Testing
 /// Pinned Manager conversations, and the archive that a conversation enters once it is unpinned, idle, and quiet
 /// for `Conversations.archiveAfterMs`. sbd stores the pin and derives the archive from its own clock.
 @Suite(.blocking(timeLimit: .seconds(120))) struct ConversationListTests {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  func newConversation(_ sbd: Instance, name: String? = nil) throws -> SessionSummary {
-    var args = ["manager", "new", "--json"]
-    if let name { args += ["--name", name] }
-    return try decode(SessionSummary.self, sbd.sb(args))
-  }
-
-  @discardableResult
-  func turn(_ sbd: Instance, _ id: String, _ text: String) throws -> SessionSummary {
-    try sbd.sb("send", id, text)
-    return try sbd.waitFor(id, "the reply to \(text)", timeout: 30) { $0.lastReply == "Done: \(text)" }
-  }
-
-  /// A conversation whose first turn, for `text`, has ended.
-  func idleConversation(_ sbd: Instance, name: String? = nil, _ text: String = "hello") throws -> SessionSummary {
-    let c = try newConversation(sbd, name: name)
-    try sbd.waitFor(c.id, "the stub") { $0.live }
-    return try turn(sbd, c.id, text)
-  }
-
   /// An idle conversation whose replies the user read.
   func readConversation(_ sbd: Instance, name: String) throws -> SessionSummary {
     let c = try idleConversation(sbd, name: name)
     return try decode(SessionSummary.self, sbd.sb("manager", c.id, "--read", "--json"))
-  }
-
-  func conversations(_ sbd: Instance) throws -> [SessionSummary] {
-    try decode([SessionSummary].self, sbd.sb("manager", "ls", "--json"))
   }
 
   func listed(_ sbd: Instance, _ id: String) throws -> SessionSummary {

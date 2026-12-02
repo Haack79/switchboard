@@ -9,18 +9,8 @@ import Testing
 /// The path with its links resolved, or the path itself when it names nothing.
 func real(_ path: String) -> String { realPath(path) ?? path }
 
-private func isUnread(_ error: any Error) -> Bool { (error as? HostUnread)?.hostName == "mini" }
-
 private func sh(_ script: String, in folder: String) throws {
-  let p = Process()
-  p.executableURL = URL(fileURLWithPath: "/bin/sh")
-  p.arguments = ["-c", script]
-  p.currentDirectoryURL = URL(fileURLWithPath: folder)
-  p.environment = [
-    "PATH": "/usr/bin:/bin", "HOME": folder, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
-    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com",
-  ]
+  let p = gitShell(script, in: folder)
   p.standardOutput = FileHandle.nullDevice
   p.standardError = FileHandle.nullDevice
   try p.run()
@@ -1004,20 +994,12 @@ private func withScreenTmux(
 }
 
 /// A machine that answers every command with one result.
-private struct CannedMachine: Machine {
+private struct CannedMachine: InertMachine {
   var result: CommandResult
 
   func run(
     _ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?
   ) throws -> CommandResult { result }
-  func read(_ path: String, from offset: UInt64, count: Int?) -> Data? { nil }
-  func size(_ path: String) -> UInt64? { nil }
-  func exists(_ path: String) -> Bool { false }
-  func isFolder(_ path: String) -> Bool { false }
-  func modified(_ path: String) -> Date? { nil }
-  func list(_ folder: String) -> [String] { [] }
-  func createFolder(_ path: String) throws {}
-  func signal(_ pid: Int, _ signal: Int32) {}
 }
 
 /// A screen of a pane on a host decides whether a dialog closed and whether the prompt box is empty. A tmux
@@ -1399,13 +1381,6 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
     return (session, tree)
   }
 
-  /// Puts this Mac's lsof on the box's PATH. macOS keeps lsof in /usr/sbin.
-  private func addLsof(_ b: SiteBench) throws {
-    let path = "\(b.home)/box-bin/lsof"
-    try Data("#!/bin/sh\nexec /usr/sbin/lsof \"$@\"\n".utf8).write(to: URL(fileURLWithPath: path))
-    chmod(path, 0o755)
-  }
-
   @Test(.timeLimit(.minutes(1)))
   func theStopOfTheRemovalSignalsNoProcessThatIsNotTheSessionsClaude() throws {
     try withReadyService { b, service, facts in
@@ -1428,7 +1403,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
 
       #expect {
         try service.finishPaneStop(
-          session, PaneStop(claudePid: nil, processes: [tree.child]), again: "run `sb rm --worktree` again")
+          session, PaneStop(claudePid: nil, processes: [tree.child: 0]), again: "run `sb rm --worktree` again")
       } throws: { isUnread($0) }
 
       #expect(b.stillRuns(tree.child))
@@ -1444,7 +1419,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
 
       #expect {
         try service.finishPaneStop(
-          session, PaneStop(claudePid: nil, processes: [tree.child]), again: "run `sb rm --worktree` again")
+          session, PaneStop(claudePid: nil, processes: [tree.child: 0]), again: "run `sb rm --worktree` again")
       } throws: { "\($0)".contains("still run") }
 
       #expect(b.stillRuns(tree.child))
@@ -1460,7 +1435,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
       try b.bench.waitForExit(Int32(tree.child))
 
       try service.finishPaneStop(
-        session, PaneStop(claudePid: nil, processes: [tree.child]), again: "run `sb rm --worktree` again")
+        session, PaneStop(claudePid: nil, processes: [tree.child: 0]), again: "run `sb rm --worktree` again")
     }
   }
 
@@ -1474,7 +1449,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
 
       #expect {
         try service.finishPaneStop(
-          session, PaneStop(claudePid: nil, processes: [tree.child]), again: "run `sb rm --worktree` again")
+          session, PaneStop(claudePid: nil, processes: [tree.child: 0]), again: "run `sb rm --worktree` again")
       } throws: { "\($0)".contains("can't check which processes use \(session.cwd) on mini") }
     }
   }
@@ -1495,7 +1470,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
 
       #expect {
         try service.finishPaneStop(
-          session, PaneStop(claudePid: nil, processes: [tree.child]), again: "run `sb rm --worktree` again")
+          session, PaneStop(claudePid: nil, processes: [tree.child: 0]), again: "run `sb rm --worktree` again")
       } throws: { "\($0)".contains(String(user.processIdentifier)) }
 
       #expect(user.isRunning)
@@ -1606,7 +1581,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
       try addSession(service, facts)
       service.queue.sync { _ = service.removing.insert("s1") }
 
-      #expect { try service.queue.sync { try service.send("s1", "hello", by: .you, trigger: .send) } } throws: {
+      #expect { try service.queue.sync { try service.deliver("s1", "hello", by: .you, trigger: .send) } } throws: {
         "\($0)".contains("is being deleted")
       }
 

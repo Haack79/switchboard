@@ -23,7 +23,7 @@ import Testing
 
   @Test func aDescriptionFromAClaudePaneWithoutClaudeCodeIsClaudes() throws {
     let sbd = try Instance()
-    let g = try shared.add(sbd, "Flags")
+    let g = try addGroup(sbd, "Flags")
     let worker = try sbd.idleSession(name: "worker")
 
     let r = try sbWithoutClaudeCode(
@@ -38,7 +38,7 @@ import Testing
   /// Claude can add only a claude.ai artifact link, so a link to any other page from a pane is refused.
   @Test func aLinkFromAClaudePaneWithoutClaudeCodeIsRefused() throws {
     let sbd = try Instance()
-    let g = try shared.add(sbd, "Flags")
+    let g = try addGroup(sbd, "Flags")
     let worker = try sbd.idleSession(name: "worker")
 
     let r = try sbWithoutClaudeCode(
@@ -52,7 +52,7 @@ import Testing
   /// A window that `tmux new-window` opens runs below sbd's tmux server and outside every session's pane.
   @Test func aDescriptionFromANewTmuxWindowIsClaudes() throws {
     let sbd = try Instance()
-    let g = try shared.add(sbd, "Flags")
+    let g = try addGroup(sbd, "Flags")
     let worker = try sbd.idleSession(name: "worker")
     let sb = shellQuote("\(Instance.bin)/sb")
     try sbd.writeScript(

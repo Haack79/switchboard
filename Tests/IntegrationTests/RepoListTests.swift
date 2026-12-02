@@ -4,18 +4,7 @@ import Testing
 
 private let widgetsOrigin = "https://github.com/acme/widgets.git"
 
-/// The line's fields, with each run of spaces as one separator.
-private func fields(_ line: Substring) -> [String] {
-  line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-}
-
 @Suite(.blocking(timeLimit: .seconds(120))) struct RepoListTests {
-  private func new(_ sbd: Instance, _ path: String, _ name: String, branch: String? = nil) throws -> SessionSummary {
-    var args: [String: JSON] = ["path": .string(path), "name": .string(name)]
-    if let branch { args["branch"] = .string(branch) }
-    return try sbd.client.call("new", args, as: SessionSummary.self)
-  }
-
   private func list(_ sbd: Instance) throws -> [KnownRepo] {
     try JSONCoding.decode([KnownRepo].self, from: try sbd.sb("repo", "ls", "--json"))
   }

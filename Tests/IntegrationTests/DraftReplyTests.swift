@@ -523,7 +523,6 @@ extension Instance {
 
   enum Shown: String, CaseIterable, CustomTestStringConvertible {
     case ready, copyOnly, checking, unresolved, failed, unknown
-    var testDescription: String { rawValue }
   }
 
   /// The line that `sb triage` prints for the draft's `post` in `sb get --json`.

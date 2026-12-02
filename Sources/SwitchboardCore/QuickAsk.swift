@@ -30,7 +30,7 @@ public struct QuickAskAnswer: Codable, Equatable, Sendable {
 
 /// A one-off question about Switchboard that a `claude -p` turn answers from
 /// a snapshot of the state. The turn has no tools, so it can't change anything.
-public enum QuickAsk {
+public enum QuickAsk: HeadlessPrompt {
   /// The longest question that sbd takes.
   public static let maxQuestion = 2_000
   /// The longest input that sbd sends. Session lines are cut to fit.
@@ -54,11 +54,6 @@ public enum QuickAsk {
     "properties": ["answer": ["type": "string"]],
     "required": ["answer"],
   ]
-
-  /// The arguments of the `claude` command, after the program.
-  public static func arguments(model: String) -> [String] {
-    Headless.arguments(model: model, schema: schema, system: system)
-  }
 
   /// The turn's input: the state between <switchboard-state> tags, then the
   /// question. `inbox` is in the Inbox's order. When the state is longer than

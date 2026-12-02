@@ -1079,8 +1079,6 @@ enum PausedShape: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case firstPrompt, runningTurn, openCard, deferredCard, openPermission, openQuestion, questionReply, offer
   case openWait, overdueWait, notifyOutcome, readyToMerge, openPR, requestHold, unreadHost, stale
 
-  var testDescription: String { rawValue }
-
   static let conflictReason = "merge main in; #42 conflicts with main"
 
   var now: Int64 { self == .stale ? Attention.staleAfterMs + 10 : 10_500 }
@@ -1264,6 +1262,144 @@ enum PausedShape: String, CaseIterable, Sendable, CustomTestStringConvertible {
     Attention.track(pausedSession(Self.pause), &f, now: 10)
 
     #expect(f.lastState == .waiting)
+  }
+}
+
+/// A paused session whose reminder time has come needs you, with a reason that stays fixed as time passes.
+@Suite struct PauseReminderAttentionTests {
+  static let remindAt: Int64 = 50_000_000
+  static let fiveDays = 5 * Attention.dayMs
+  static let deployReminder = "Reminder: still paused after 5d: paused by you: waiting on the deploy"
+
+  static func pause(
+    by: Author = .you, from: Pause.Pauser? = nil, reason: String? = "waiting on the deploy", until: Wait? = nil,
+    remindAt: Int64 = PauseReminderAttentionTests.remindAt, remindAfter: Int64? = PauseReminderAttentionTests.fiveDays
+  ) -> Pause {
+    pauseOf(by: by, from: from, reason: reason, until: until, remindAt: remindAt, remindAfter: remindAfter)
+  }
+
+  static func verdict(_ pause: Pause, now: Int64) -> Verdict {
+    Attention.evaluate(pausedSession(pause), facts([]), now: now)
+  }
+
+  /// The pauses whose reminder reason must not change once it is due.
+  enum Shape: String, CaseIterable, Sendable {
+    case byYou, withoutAReason, byTheManager, withACondition, withoutAnInterval
+
+    var pause: Pause {
+      switch self {
+      case .byYou: PauseReminderAttentionTests.pause()
+      case .withoutAReason: PauseReminderAttentionTests.pause(reason: nil)
+      case .byTheManager: PauseReminderAttentionTests.pause(by: .claude, from: managerPauser)
+      case .withACondition:
+        PauseReminderAttentionTests.pause(
+          until: Wait(id: "w9", kind: .merge, pr: Wait.PullRequest(number: 123), created: 0))
+      case .withoutAnInterval: PauseReminderAttentionTests.pause(remindAfter: nil)
+      }
+    }
+  }
+
+  @Test func beforeTheReminderThePauseIsWaitingWithItsLine() {
+    let pause = Self.pause()
+
+    let v = Self.verdict(pause, now: Self.remindAt - 1)
+
+    #expect(v == Verdict(state: .waiting, reason: pause.line))
+    #expect(v.pauseDue == nil)
+  }
+
+  @Test func atTheReminderThePauseNeedsYouWithTheReminderLine() {
+    let v = Self.verdict(Self.pause(), now: Self.remindAt)
+
+    #expect(v == Verdict(state: .needsYou, reason: Self.deployReminder))
+  }
+
+  @Test func theDueVerdictSaysThatTheReminderIsDue() {
+    #expect(Self.verdict(Self.pause(), now: Self.remindAt).pauseDue == .reminder)
+  }
+
+  @Test func theDueVerdictIsInfo() {
+    #expect(Self.verdict(Self.pause(), now: Self.remindAt).kind == .info)
+  }
+
+  /// A rule verdict needs no triage summary, so a due pause calls no model.
+  @Test func theDueVerdictComesFromTheRules() {
+    #expect(Self.verdict(Self.pause(), now: Self.remindAt).source == .rule)
+  }
+
+  @Test func aReminderWithoutAReasonNamesWhoPaused() {
+    let v = Self.verdict(Self.pause(reason: nil), now: Self.remindAt)
+
+    #expect(v.reason == "Reminder: still paused after 5d: paused by you")
+  }
+
+  @Test func aReminderOfAPauseThatClaudeSetNamesThePauser() {
+    let pause = Self.pause(by: .claude, from: managerPauser, reason: "free CPU", remindAfter: Attention.dayMs)
+
+    let v = Self.verdict(pause, now: Self.remindAt)
+
+    #expect(v.reason == "Reminder: still paused after 1d: paused by Manager: free CPU")
+  }
+
+  /// Without the interval, the reason names the reminder's time, which is also fixed.
+  @Test func aReminderWithoutAnIntervalNamesItsTime() {
+    let v = Self.verdict(Self.pause(remindAfter: nil), now: Self.remindAt)
+
+    #expect(v.state == .needsYou)
+    #expect(v.reason.hasPrefix("Reminder: "), "\(v.reason)")
+    #expect(v.reason.contains(Wait.formatTime(Self.remindAt)), "\(v.reason)")
+  }
+
+  /// `Verdict ==` compares the reason, so a reason that grew with time would read as a new verdict on each tick.
+  @Test(arguments: Shape.allCases, [1, Attention.dayMs, 5 * Attention.dayMs] as [Int64])
+  func theReminderReasonStaysTheSameAsTimePasses(_ shape: Shape, _ later: Int64) {
+    let atTheReminder = Self.verdict(shape.pause, now: Self.remindAt)
+
+    let afterIt = Self.verdict(shape.pause, now: Self.remindAt + later)
+
+    #expect(atTheReminder.state == .needsYou)
+    #expect(afterIt.reason == atTheReminder.reason)
+  }
+
+  @Test(arguments: PausedShape.allCases)
+  func aDueReminderOutranksEveryOtherRule(_ shape: PausedShape) throws {
+    let pause = Self.pause(remindAt: shape.now)
+
+    let v = Attention.evaluate(shape.subject(pause), try shape.shapeFacts(), now: shape.now)
+
+    #expect(v == Verdict(state: .needsYou, reason: Self.deployReminder))
+    #expect(v.pauseDue == .reminder)
+  }
+
+  @Test(arguments: PausedShape.allCases)
+  func unheldGivesTheDueReminder(_ shape: PausedShape) throws {
+    let pause = Self.pause(remindAt: shape.now)
+
+    let v = Attention.unheld(shape.subject(pause), try shape.shapeFacts(), now: shape.now)
+
+    #expect(v == Verdict(state: .needsYou, reason: Self.deployReminder))
+  }
+
+  @Test func doneOutranksADueReminder() {
+    var s = pausedSession(Self.pause())
+    s.done = true
+
+    let v = Attention.evaluate(s, facts([]), now: Self.remindAt)
+
+    #expect(v == Verdict(state: .done, reason: "marked done"))
+    #expect(v.pauseDue == nil)
+  }
+
+  @Test func aSessionThatIsNotPausedHasNoDuePause() {
+    #expect(Attention.evaluate(session(), facts([]), now: Self.remindAt).pauseDue == nil)
+  }
+
+  @Test func trackRecordsNeedsYouForADueReminder() {
+    var f = facts([])
+
+    Attention.track(pausedSession(Self.pause()), &f, now: Self.remindAt)
+
+    #expect(f.lastState == .needsYou)
   }
 }
 

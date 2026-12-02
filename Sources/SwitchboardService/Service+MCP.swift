@@ -102,7 +102,7 @@ extension Service {
       if server.restartAt == nil {
         let gone = mac.snapshot.panes[server.pane] == nil
         scheduleRestart(
-          i, exit: gone ? "its tmux session is gone" : mac.terminals().exitText(server.pane) ?? "unknown",
+          i, exit: gone ? "its tmux session is gone" : (try? mac.exitText(server.pane)) ?? "unknown",
           output: gone ? nil : mac.terminals().lastLines(server.pane, 5), now: now)
       }
       if let at = mcp[i].restartAt, now >= at {
@@ -199,7 +199,7 @@ extension Service {
       switch mac.snapshot.panes[server.pane] {
       case let row? where row.dead:
         // Without this, the next exit's output would include this run's.
-        mac.terminals().clearHistory(server.pane)
+        try? mac.clearHistory(server.pane)
         try mac.terminals().respawn(server.pane, cwd: NSHomeDirectory(), env: [:], command: command)
       case .some:
         mac.terminals().kill(server.pane)

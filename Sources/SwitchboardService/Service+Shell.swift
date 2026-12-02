@@ -50,6 +50,9 @@ extension Service {
       return
     }
     markStarting(name)
+    // A claude that starts in the new shell inherits SB_SESSION_ID. `hook` reads the shell's pid to tell that claude
+    // from the Claude pane's own, so sbd records the pid before the next snapshot does.
+    if session.host == nil, let pid = terminals.panePid(name) { mac.snapshot.panes[name]?.pid = pid }
   }
 
   /// Records a closed shell on a session that starts for the first time while the open-shell setting is off. A

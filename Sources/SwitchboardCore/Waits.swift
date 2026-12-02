@@ -203,12 +203,11 @@ public struct Wait: Codable, Equatable, Sendable {
   /// The status of a `reply` wait's thread. Only a session summary sets it, so a stored wait and an event's wait
   /// have none.
   public var threadStatus: SlackThreadStatus?
+  /// A Slack pause condition's cursor: the ts of the newest reply that no longer counts as a new answer.
+  public var judged: String?
 
   /// The Slack thread that `url` names, or nil when the URL doesn't parse to a Slack thread.
-  public var replyThread: LinkTarget? {
-    guard let target = url.flatMap(LinkTarget.parse), SlackThreadRef(target: target) != nil else { return nil }
-    return target
-  }
+  public var replyThread: LinkTarget? { url.flatMap(SlackThreadRef.link)?.target }
 
   /// The session that the action acts on: the subject, or else the session that the wait watches.
   public var actionSubject: SessionTarget? { subject ?? session }
@@ -517,17 +516,42 @@ public struct Wait: Codable, Equatable, Sendable {
   }
 
   /// What happened, when this `reply` wait resolves from its thread's row, or nil while it stays open. `thread`
-  /// gives the row of a thread key, or nil when sbd has none. It resolves when the newest reply that isn't yours came
-  /// after `countsAfter`, compared in whole ms. The outcome names the reply's author on one line, escaped and cut to
-  /// 80 characters, and links the reply with the wait URL's workspace and the row's channel, root, and reply ts,
-  /// which sbd checked when it parsed them.
+  /// gives the row of a thread key, or nil when sbd has none. It resolves on `newReply`. The outcome names the
+  /// reply's author on one line, escaped and cut to 80 characters, and links the reply.
   public func settlement(thread: (String) -> SlackThread?) -> Settlement? {
+    guard let reply = newReply(thread: thread) else { return nil }
+    return Settlement(
+      Wait.slackReplyLine(name: reply.header.name ?? reply.header.user, action: "replied", link: reply.link),
+      changedAt: reply.at, met: true)
+  }
+
+  /// The newest reply in this `reply` wait's thread whose author is neither you nor a bot, when it came after
+  /// `countsAfter`, compared in whole ms, and after `judged`, compared in µs. `at` is its time in ms. The link uses
+  /// the wait URL's workspace and the row's channel, root, and reply ts, which sbd checked when it parsed them.
+  public func newReply(thread: (String) -> SlackThread?) -> (header: SlackPoll.Header, link: String, at: Int64)? {
     guard kind == .reply, let target = replyThread, let workspace = target.workspace, let row = thread(target.key),
-      let other = row.lastOther, let at = SlackPoll.tsValue(other.ts).map({ $0 / 1000 }), at > countsAfter
+      let other = row.lastOther, let value = SlackPoll.tsValue(other.ts), value / 1000 > countsAfter
     else { return nil }
-    let name = SlackThreadStatus.clipped(other.name ?? other.user, max: 80)
+    if let judged, let cursor = SlackPoll.tsValue(judged), value <= cursor { return nil }
     let link = LinkTarget.slackReplyURL(workspace: workspace, channel: row.channel, thread: row.thread, ts: other.ts)
-    return Settlement("\(name) replied: \(link)", changedAt: at, met: true)
+    return (other, link, value / 1000)
+  }
+
+  /// The ts after which a reply in this `reply` wait's thread is new, as `newReply` decides: the later of `judged`
+  /// and the last microsecond of the millisecond `countsAfter`.
+  public var replyFloor: String {
+    SlackPoll.ts(micros: max(countsAfter * 1000 + 999, judged.flatMap(SlackPoll.tsValue) ?? 0))
+  }
+
+  /// Moves `judged` to the latest of itself and the ts values, so the cursor never moves back.
+  public mutating func moveJudged(to ts: [String]) {
+    judged = (ts + (judged.map { [$0] } ?? [])).max { (SlackPoll.tsValue($0) ?? 0) < (SlackPoll.tsValue($1) ?? 0) }
+  }
+
+  /// "<name> <action>: <link>" for a Slack reply, with the author's name on one line, escaped and cut to 80
+  /// characters. `link` comes from `LinkTarget.slackReplyURL`.
+  public static func slackReplyLine(name: String, action: String, link: String) -> String {
+    "\(SlackThreadStatus.clipped(name, max: 80)) \(action): \(link)"
   }
 
   /// Whether the PR merged or closed before `countsAfter`, or at a time that
@@ -595,6 +619,16 @@ public struct Wait: Codable, Equatable, Sendable {
       localFormats.lazy.compactMap { formatter($0, zone).date(from: text) }.first
       ?? localFormats.lazy.compactMap { skippedTime(text, $0, zone) }.first
     return (ISO8601DateFormatter().date(from: text) ?? local).map { Int64($0.timeIntervalSince1970 * 1000) }
+  }
+
+  /// The time that `parseTime` reads from `text`, or nil when it reads none. It refuses a time that has passed or
+  /// that is past 2^53 ms, and its refusal calls the time `name`.
+  public static func parseFutureTime(_ text: String, now: Int64, name: String) throws -> Int64? {
+    guard let time = parseTime(text, now: now) else { return nil }
+    guard time > now else { throw APIError("\(name) has passed") }
+    // An event stores the time as a JSON number. A JSON number is a Double, which holds every integer only up to 2^53.
+    guard time <= 1 << 53 else { throw APIError("\(name) is too far away") }
+    return time
   }
 
   /// The strict zone formatter refuses a time that `zone` skips. GMT skips no

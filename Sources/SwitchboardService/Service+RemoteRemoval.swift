@@ -261,10 +261,8 @@ extension Service {
   /// reads once the session is gone.
   func removeSessionFolder(_ id: String, at site: any SessionSite) {
     if let remote = site as? RemoteSite {
-      do {
+      logFailure("can't remove the launcher folder of \(id) on \(remote.hostName ?? "its host")") {
         try remote.removeSessionFolder(try remote.sessionFolder(id), of: id)
-      } catch {
-        logLine("can't remove the launcher folder of \(id) on \(remote.hostName ?? "its host"): \(error)")
       }
     } else if site.hostName == nil, let folder = try? site.sessionFolder(id) {
       // FileManager deletes on this Mac, so only this Mac's site names a folder for it.

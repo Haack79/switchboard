@@ -212,18 +212,18 @@ private func chatSummary(
     #expect(ChatActivity(f).unread == 2)
   }
 
-  @Test func aReadOfOneAfterThreeRepliesLeavesTwoUnread() {
-    let f = facts([chatRead(1, 0)] + turns(3, start: 10) + [chatRead(9000, 1)])
+  @Test(
+    arguments: [
+      Named("aReadOfOneAfterThreeRepliesLeavesTwoUnread", (count: 1, repliesRead: 1, unread: 2)),
+      Named("aReadAboveTheReplyCountClampsToTheReplies", (count: 9, repliesRead: 3, unread: 0)),
+      Named("aReadWithoutACountMarksEveryReplyRead", (count: nil, repliesRead: 3, unread: 0)),
+    ] as [Named<(count: Int?, repliesRead: Int, unread: Int)>])
+  func aReadAfterThreeRepliesSetsTheReadCount(_ read: Named<(count: Int?, repliesRead: Int, unread: Int)>) {
+    let (count, repliesRead, unread) = read.value
+    let f = facts([chatRead(1, 0)] + turns(3, start: 10) + [chatRead(9000, count)])
 
-    #expect(f.repliesRead == 1)
-    #expect(ChatActivity(f).unread == 2)
-  }
-
-  @Test func aReadAboveTheReplyCountClampsToTheReplies() {
-    let f = facts([chatRead(1, 0)] + turns(3, start: 10) + [chatRead(9000, 9)])
-
-    #expect(f.repliesRead == 3)
-    #expect(ChatActivity(f).unread == 0)
+    #expect(f.repliesRead == repliesRead)
+    #expect(ChatActivity(f).unread == unread)
   }
 
   /// Without the clamp, the read of 9 would also hide the fourth reply.
@@ -231,13 +231,6 @@ private func chatSummary(
     let f = facts([chatRead(1, 0)] + turns(3, start: 10) + [chatRead(9000, 9), stopReply(9500, "Done: four")])
 
     #expect(ChatActivity(f).unread == 1)
-  }
-
-  @Test func aReadWithoutACountMarksEveryReplyRead() {
-    let f = facts([chatRead(1, 0)] + turns(3, start: 10) + [chatRead(9000, nil)])
-
-    #expect(f.repliesRead == 3)
-    #expect(ChatActivity(f).unread == 0)
   }
 
   @Test func aReadWithoutACountLeavesALaterReplyUnread() {

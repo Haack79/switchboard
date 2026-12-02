@@ -27,12 +27,6 @@ private func closingTags(_ text: String, _ tag: String) -> Int {
   return regex.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
 }
 
-/// The lines that are only `tag`. The instructions may name `<session-reply>` inside a sentence, so a count of
-/// every `<session-reply>` would include that mention.
-private func tagLines(_ text: String, _ tag: String) -> Int {
-  text.split(separator: "\n", omittingEmptySubsequences: false).filter { $0 == tag }.count
-}
-
 /// The text between the first line that is only `<session-reply>` and the last `</session-reply>`.
 private func data(_ input: String) throws -> Substring {
   let open = try #require(input.range(of: "\n<session-reply>\n"))
@@ -172,8 +166,6 @@ extension OperatorJudgeTests {
     /// A field of the input outside the reply.
     enum Field: String, CaseIterable, CustomTestStringConvertible {
       case title, sessionName
-
-      var testDescription: String { rawValue }
 
       /// The input with `tag` inside this field.
       func text(holding tag: String) -> String {
@@ -628,8 +620,6 @@ extension OperatorJudgeTests {
     /// A field of the input outside the log lines.
     enum Field: String, CaseIterable, CustomTestStringConvertible {
       case title, jobName, workflowName
-
-      var testDescription: String { rawValue }
 
       /// The input with `tag` inside this field.
       func text(holding tag: String) -> String {

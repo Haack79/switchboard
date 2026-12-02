@@ -11,9 +11,6 @@ import Testing
   static let doc = "https://example.com/docs/cache-design"
   static let linear = "https://linear.app/example/issue/ENG-123"
 
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
   /// The session summary that `sb link add --json` prints.
   @discardableResult
   func linkAdd(_ sbd: Instance, _ session: String, _ url: String, title: String? = nil, env: [String: String] = [:])

@@ -3,12 +3,6 @@ import Testing
 
 @testable import SwitchboardCore
 
-private func write(_ text: String, to path: String) throws {
-  try FileManager.default.createDirectory(
-    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-  try text.write(toFile: path, atomically: true, encoding: .utf8)
-}
-
 private func skillFile(_ name: String, _ flags: String...) -> String {
   (["---", "name: \(name)", "description: The \(name) skill."] + flags + ["---", "Say hi.", ""])
     .joined(separator: "\n")

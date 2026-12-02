@@ -53,13 +53,11 @@ final class SnapshotKeeper {
     lock.withLock { _ = running.insert(id) }
     work.async { [self] in
       var done = (events, session)
-      do {
+      logFailure("can't save the snapshot of \(id)") {
         let store = try store ?? Store(path: path)
         self.store = store
         let snapshot = try Snapshots.refresh(store, session, build: build).snapshot
         done = (snapshot.replay.events, session)
-      } catch {
-        logLine("can't save the snapshot of \(id): \(error)")
       }
       lock.withLock {
         saved[id] = done

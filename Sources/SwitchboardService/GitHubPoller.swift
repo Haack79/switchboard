@@ -841,6 +841,30 @@ final class GitHubPoller {
     .object(more.merging(["ids": .array(ids.map(JSON.string))]) { $1 })
   }
 
+  /// Sends `query` for each chunk of `ids`, then passes `body` each id, its node (`.null` when GitHub answered no
+  /// node for it), and the response. Sets `failure` to the first failure when it has none: what `body` throws for
+  /// an id, or `what` and the error of a request.
+  func readNodes(
+    _ ids: [String], _ query: String, with more: [String: JSON] = [:], what: String, stats: inout Stats,
+    failure: inout String?, _ body: (_ id: String, _ node: JSON, _ response: JSON, inout Stats) throws -> Void
+  ) {
+    for chunk in GitHub.chunks(ids) {
+      do {
+        let response = try client.request(query, idsVariable(chunk, with: more), stats: &stats)
+        let nodes = response["data"]?["nodes"]?.array ?? []
+        for (i, id) in chunk.enumerated() {
+          do {
+            try body(id, i < nodes.count ? nodes[i] : .null, response, &stats)
+          } catch {
+            failure = failure ?? "\(error)"
+          }
+        }
+      } catch {
+        failure = failure ?? "\(what): \(error)"
+      }
+    }
+  }
+
   // MARK: Events
 
   /// Records the folder's branch when it differs from the branch that sbd

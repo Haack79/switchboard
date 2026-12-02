@@ -223,20 +223,11 @@ public enum GitHub {
     return shown
   }
 
-  /// Whether a PR is due to poll at `now`. A PR that was never read is due.
-  /// A pending PR, or one that awaits a review, is due after `pendingMs`, so
-  /// an approval shows within one poll. Any other PR is due after `idleMs`.
-  public static func isDue(_ pr: PullRequest?, lastPolled: Int64?, now: Int64, pendingMs: Int64, idleMs: Int64)
-    -> Bool
-  {
-    readTrigger(
-      pr, lastPolled: lastPolled, waitedAt: nil, all: false, pendingRate: false, now: now, pendingMs: pendingMs,
-      idleMs: idleMs) != nil
-  }
-
   /// Why the poller reads a PR at `now`, or nil when the PR isn't due. `all` reads every PR. `waitedAt` is the
   /// newest wait, finished turn, or expired acknowledgment that needs a read after it. `requested` reads the PR
   /// whether or not it is due, with that trigger. `pendingRate` makes the PR poll at `pendingMs` whatever its state.
+  /// A PR that was never read is due. A pending PR, or one that awaits a review, is due after `pendingMs`, so an
+  /// approval shows within one poll. Any other PR is due after `idleMs`.
   public static func readTrigger(
     _ pr: PullRequest?, lastPolled: Int64?, waitedAt: Int64?, requested: ReadTrigger? = nil, all: Bool,
     pendingRate: Bool, now: Int64, pendingMs: Int64, idleMs: Int64

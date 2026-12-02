@@ -243,16 +243,17 @@ extension InlineTextTests {
 
     // MARK: Help
 
-    @Test func helpNamesALiveSessionAndItsId() {
-      let result = render(plain: "Ask \(liveID) to rebase.")
+    @Test(arguments: [
+      Named("helpNamesALiveSessionAndItsId", ("Ask \(liveID) to rebase.", "\(liveName): \(liveID)")),
+      Named("helpMarksARemovedSession", ("Ask \(removedID) to rebase.", "\(removedName): \(removedID), removed")),
+      // Assumes a session that the text names twice gets one line.
+      Named("helpListsARepeatedSessionOnce", ("\(liveID) then \(liveID) again", "\(liveName): \(liveID)")),
+    ])
+    func helpListsEachSessionThatTheTextNames(_ text: Named<(String, String)>) {
+      let (plain, help) = text.value
+      let result = render(plain: plain)
 
-      #expect(result.help == "\(liveName): \(liveID)")
-    }
-
-    @Test func helpMarksARemovedSession() {
-      let result = render(plain: "Ask \(removedID) to rebase.")
-
-      #expect(result.help == "\(removedName): \(removedID), removed")
+      #expect(result.help == help)
     }
 
     /// Assumes the lines follow the order in which each session first appears.
@@ -262,13 +263,6 @@ extension InlineTextTests {
       #expect(
         result.help
           == "\(liveName): \(liveID)\n\(removedName): \(removedID), removed\n\(otherName): \(otherID)")
-    }
-
-    /// Assumes a session that the text names twice gets one line.
-    @Test func helpListsARepeatedSessionOnce() {
-      let result = render(plain: "\(liveID) then \(liveID) again")
-
-      #expect(result.help == "\(liveName): \(liveID)")
     }
 
     @Test func aTextWithNoMatchHasNoHelp() {
@@ -628,13 +622,6 @@ private func segments(_ text: MarkdownText, links: Bool = true) -> [InlineText.S
 private func segments(plain: String, links: Bool = true) -> [InlineText.Segment] {
   segments(MarkdownText(stringLiteral: plain), links: links)
 }
-
-/// The segment whose text reads `text`, from `segments`.
-private func segment(reading text: String, _ segments: [InlineText.Segment]) throws -> InlineText.Segment {
-  try #require(segments.first { String($0.text.characters) == text }, "segments: \(segments.map(\.text))")
-}
-
-private func referents(_ segments: [InlineText.Segment]) -> [Referent] { segments.compactMap(\.reference?.referent) }
 
 /// A segment as the parity tests compare it: its characters, its links, and its referent.
 private struct SeenSegment: Equatable {

@@ -3,20 +3,6 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct GroupMessageTests {
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  /// The environment of a command that Claude runs inside the session.
-  func inside(_ id: String) -> [String: String] { ["SB_SESSION_ID": id, "CLAUDECODE": "1"] }
-
-  func add(_ sbd: Instance, _ name: String, _ sessions: String...) throws -> GroupSummary {
-    try decode(GroupSummary.self, sbd.sb(["group", "add", "--json", name] + sessions))
-  }
-
-  /// The text of each message that reached the session.
-  func sent(_ sbd: Instance, _ id: String) throws -> [String] {
-    try sbd.events(id).filter { $0.kind == "sent" }.compactMap { $0.data["text"]?.string }
-  }
-
   /// Flags holds alpha and bravo. The sender is in no group.
   struct Setup {
     let sbd: Instance
@@ -32,7 +18,7 @@ import Testing
     if let prompt { try sbd.waitFor(sender.id, "the first reply") { $0.lastReply == "Done: \(prompt)" } }
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
-    return Setup(sbd: sbd, sender: sender, a: a, b: b, group: try add(sbd, "Flags", a.id, b.id))
+    return Setup(sbd: sbd, sender: sender, a: a, b: b, group: try addGroup(sbd, "Flags", a.id, b.id))
   }
 
   /// Runs `sb send --group Flags` inside the sender's Claude and returns what it printed as JSON.

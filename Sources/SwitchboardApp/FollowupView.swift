@@ -9,10 +9,6 @@ struct FollowupView: View {
   let followup: Followup
   @State private var removal: TodoDeletion?
 
-  private var isConfirmingRemove: Binding<Bool> {
-    Binding(get: { removal != nil }, set: { if !$0 { removal = nil } })
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .top) {
@@ -37,10 +33,10 @@ struct FollowupView: View {
         .help("Remove the follow-up")
       }
       Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-        detail("Repository", followup.repository ?? "none")
-        if let branch = followup.sourceBranch { detail("Came up on", branch) }
-        if let branch = session.branch { detail("Branch", branch) }
-        if let pending = followup.trigger.pending { detail("Trigger", pending) }
+        DetailRow(label: "Repository", value: followup.repository ?? "none")
+        if let branch = followup.sourceBranch { DetailRow(label: "Came up on", value: branch) }
+        if let branch = session.branch { DetailRow(label: "Branch", value: branch) }
+        if let pending = followup.trigger.pending { DetailRow(label: "Trigger", value: pending) }
         if let link = followup.link {
           GridRow {
             Text("Link").foregroundStyle(.secondary)
@@ -62,7 +58,7 @@ struct FollowupView: View {
             }
           }
         }
-        if let created = session.created { detail("Added", ago(created) + " ago") }
+        if let created = session.created { DetailRow(label: "Added", value: ago(created) + " ago") }
       }
       .font(.callout)
       Divider()
@@ -73,15 +69,14 @@ struct FollowupView: View {
       }
     }
     .padding(16)
-    .confirmationDialog("Remove \(session.name)?", isPresented: isConfirmingRemove, presenting: removal) { todos in
+    .confirmationDialog("Remove \(session.name)?", isPresented: Binding(isPresent: $removal), presenting: removal) {
+      todos in
       Button(todos.button("Remove Follow-up"), role: .destructive) { model.remove(session.id, resolve: todos.ids) }
     } message: { todos in
       Text(model.sessionNames.replacingIDs(in: todos.message(before: "An import of Followups.md won't add it again.")))
     }
     .referenceRepo(session)
   }
-
-  private func detail(_ label: String, _ value: String) -> some View { DetailRow(label: label, value: value) }
 }
 
 /// A label and a one-line value in a detail Grid.

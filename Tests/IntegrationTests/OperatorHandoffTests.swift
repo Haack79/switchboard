@@ -8,20 +8,15 @@ import Testing
 /// The wait records the conversation in `handedFrom`, and only the operator
 /// wakes. Clearing and resolving through the conversation follow the wait.
 @Suite(.blocking(timeLimit: .seconds(120))) struct OperatorHandoffTests {
-  let conversationHelpers = ManagerConversationsTests()
   let operatorHelpers = OperatorTests()
   let digest = DigestTests()
 
   static let handoffLine = "the operator follows this through"
   static let conversationName = "Plan the cache fix"
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  func inside(_ id: String) -> [String: String] { conversationHelpers.inside(id) }
-
   /// A conversation with a fixed name whose first turn has ended.
   func conversation(_ sbd: Instance, _ name: String = conversationName) throws -> SessionSummary {
-    let c = try conversationHelpers.idleConversation(sbd, name: name, "hello")
+    let c = try idleConversation(sbd, name: name, "hello")
     try #require(c.name == name, "the conversation is named \(c.name)")
     return c
   }
@@ -156,11 +151,11 @@ import Testing
       ]
     ).decode(SessionSummary.self)
     try sbd.waitFor(kid.id, "the kid's reply", timeout: 30) { $0.lastReply == "Done: hello" && $0.state == .needsYou }
-    let before = digest.contexts(sbd, c).count
+    let before = contexts(sbd, c).count
 
     try digest.prompt(sbd, c, "what changed")
 
-    let given = digest.contexts(sbd, c).dropFirst(before).joined()
+    let given = contexts(sbd, c).dropFirst(before).joined()
     #expect(given.contains("kid (\(kid.id))"), "\(given)")
   }
 

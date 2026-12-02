@@ -50,11 +50,7 @@ struct MergedPRRepo {
     let s = try sbd.worktreeSession(repo, branch: pr.branch)
     try sbd.commit(s.cwd, "\(pr.number).txt")
     if push { try sbd.git(s.cwd, "push", "-q", "origin", pr.branch) }
-    let tip = try sbd.git(s.cwd, "rev-parse", "HEAD")
-    github.change(pr.number) {
-      $0["state"] = .string(state)
-      $0["headRefOid"] = .string(tip)
-    }
+    try setPRAtTip(github, sbd, s.cwd, number: pr.number, state: state)
     return s
   }
 

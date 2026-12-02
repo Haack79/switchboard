@@ -38,22 +38,26 @@ import Testing
     #expect(ChatMessage(role: .user, text: text).slashCommand == "/clear")
   }
 
-  @Test func aCommandWithNoArgsElementReadsAsItsName() {
-    let text = "<command-message>clear</command-message>\n<command-name>/clear</command-name>"
-
-    #expect(ChatMessage(role: .user, text: text).slashCommand == "/clear")
-  }
-
-  @Test func aCommandWhoseArgsAreOnlyWhitespaceReadsAsItsName() {
-    let text = "<command-name>/clear</command-name>\n<command-args>  \n  </command-args>"
-
-    #expect(ChatMessage(role: .user, text: text).slashCommand == "/clear")
-  }
-
-  @Test func aCommandsArgsLoseTheirOuterWhitespaceAndKeepTheirInnerNewline() {
-    let text = "<command-name>/review</command-name>\n<command-args>\n  first line\nsecond line  \n</command-args>"
-
-    #expect(ChatMessage(role: .user, text: text).slashCommand == "/review first line\nsecond line")
+  @Test(arguments: [
+    Named(
+      "aCommandWithNoArgsElementReadsAsItsName",
+      ("<command-message>clear</command-message>\n<command-name>/clear</command-name>", "/clear")),
+    Named(
+      "aCommandWhoseArgsAreOnlyWhitespaceReadsAsItsName",
+      ("<command-name>/clear</command-name>\n<command-args>  \n  </command-args>", "/clear")),
+    Named(
+      "aCommandsArgsLoseTheirOuterWhitespaceAndKeepTheirInnerNewline",
+      (
+        "<command-name>/review</command-name>\n<command-args>\n  first line\nsecond line  \n</command-args>",
+        "/review first line\nsecond line"
+      )),
+    Named(
+      "aCommandAfterLeadingWhitespaceStillReadsAsACommand",
+      ("\n  <command-name>/clear</command-name>\n<command-args></command-args>", "/clear")),
+  ])
+  func aCommandReadsAsItsNameAndArgs(_ message: Named<(String, String)>) {
+    let (text, command) = message.value
+    #expect(ChatMessage(role: .user, text: text).slashCommand == command)
   }
 
   @Test func aNameElementInsideTheArgsDoesNotReplaceTheCommandsName() {
@@ -61,12 +65,6 @@ import Testing
       "<command-args>why does <command-name>/x</command-name> show?</command-args>\n<command-name>/ask</command-name>"
 
     #expect(ChatMessage(role: .user, text: text).slashCommand == "/ask why does <command-name>/x</command-name> show?")
-  }
-
-  @Test func aCommandAfterLeadingWhitespaceStillReadsAsACommand() {
-    let text = "\n  <command-name>/clear</command-name>\n<command-args></command-args>"
-
-    #expect(ChatMessage(role: .user, text: text).slashCommand == "/clear")
   }
 
   /// The rewrite applies only to a user message whose trimmed text starts with `<command-` and holds a

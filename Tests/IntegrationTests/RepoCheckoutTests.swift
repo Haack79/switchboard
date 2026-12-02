@@ -3,12 +3,6 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct RepoCheckoutTests {
-  private func new(_ sbd: Instance, _ path: String, _ name: String, branch: String? = nil) throws -> SessionSummary {
-    var args: [String: JSON] = ["path": .string(path), "name": .string(name)]
-    if let branch { args["branch"] = .string(branch) }
-    return try sbd.client.call("new", args, as: SessionSummary.self)
-  }
-
   /// The sessions in the order of `ids`, once each session in a git folder
   /// has its checkout, and each session in a checkout with a GitHub or GitLab
   /// origin has its repository. sbd reads both off its state queue, after the first

@@ -149,7 +149,6 @@ import Testing
   enum Eligible: String, CaseIterable, CustomTestStringConvertible {
     case done, context
 
-    var testDescription: String { rawValue }
     var spawned: [String: AttentionState?] { self == .done ? ["k1": .done] : [:] }
     var contextTokens: Int? { self == .context ? 250_000 : nil }
   }

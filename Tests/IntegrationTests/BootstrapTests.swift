@@ -138,25 +138,19 @@ private final class NewMachine: StubMachine {
     #expect(machine.calls.isEmpty)
   }
 
-  @Test func missingCommandLineToolsAreRefusedBeforeCloning() throws {
+  @Test(arguments: [
+    Named("missingCommandLineToolsAreRefusedBeforeCloning", ("xcode-select", "exit 2", "xcode-select --install")),
+    Named("anotherSystemIsRefused", ("uname", "echo Linux", "macOS")),
+  ])
+  func aMachineThatCannotBuildIsRefusedBeforeCloning(_ c: Named<(String, String, String)>) throws {
+    let (command, stub, refusal) = c.value
     let machine = try NewMachine()
-    try machine.stub("xcode-select", "exit 2")
+    try machine.stub(command, stub)
 
     let r = try machine.bootstrap()
 
     #expect(r.status == 1)
-    #expect(r.stderr.contains("xcode-select --install"), "\(r.stderr)")
-    #expect(!machine.cloned)
-  }
-
-  @Test func anotherSystemIsRefused() throws {
-    let machine = try NewMachine()
-    try machine.stub("uname", "echo Linux")
-
-    let r = try machine.bootstrap()
-
-    #expect(r.status == 1)
-    #expect(r.stderr.contains("macOS"), "\(r.stderr)")
+    #expect(r.stderr.contains(refusal), "\(r.stderr)")
     #expect(!machine.cloned)
   }
 

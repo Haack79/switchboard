@@ -103,16 +103,13 @@ struct MergeButton: View {
   @State private var confirming = false
 
   var body: some View {
-    Button {
+    CardIconButton(
+      systemImage: session.enqueues ? "tray.and.arrow.down" : "arrow.triangle.merge", label: session.mergeButtonLabel,
+      help: session.enqueues ? "Add the PR to the merge queue…" : "Merge the PR with a merge commit…",
+      disabled: model.merging.contains(session.id)
+    ) {
       confirming = true
-    } label: {
-      Image(systemName: session.enqueues ? "tray.and.arrow.down" : "arrow.triangle.merge")
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(.secondary)
-    .disabled(model.merging.contains(session.id))
-    .accessibilityLabel(session.mergeButtonLabel)
-    .help(session.enqueues ? "Add the PR to the merge queue…" : "Merge the PR with a merge commit…")
     .confirmationDialog("\(session.mergeVerb) \(session.prRef)?", isPresented: $confirming) {
       Button(session.mergeVerb) { model.merge(session.id) }
     } message: {
@@ -129,15 +126,12 @@ struct MergeBaseButton: View {
   let base: String
 
   var body: some View {
-    Button {
+    CardIconButton(
+      systemImage: "arrow.triangle.2.circlepath", label: session.mergeBaseButtonLabel(base: base),
+      help: "Ask the session to merge origin/\(base) in, resolve the conflicts, and push",
+      disabled: model.sending.contains(session.id)
+    ) {
       model.send(session.id, Attention.mergeBaseMessage(base: base), ref: session.triage?.ref)
-    } label: {
-      Image(systemName: "arrow.triangle.2.circlepath")
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(.secondary)
-    .disabled(model.sending.contains(session.id))
-    .accessibilityLabel(session.mergeBaseButtonLabel(base: base))
-    .help("Ask the session to merge origin/\(base) in, resolve the conflicts, and push")
   }
 }

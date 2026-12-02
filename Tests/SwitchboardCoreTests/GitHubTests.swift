@@ -418,9 +418,6 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
     .branch(repo: "third-owner/thing-repo", branch: "fix/thing", owner: "third-owner"),
   ]
 
-  /// The query without whitespace, so a check doesn't depend on its layout.
-  func compact(_ query: String) -> String { query.filter { !$0.isWhitespace } }
-
   @Test func variablesCarryEachKeysValues() {
     let (_, variables) = GitHub.lookupQuery(Self.keys)
 
@@ -593,8 +590,9 @@ private func commentNode(_ id: String, _ author: String?, _ createdAt: String) -
   static let now: Int64 = 1_000_000_000
 
   func isDue(_ pr: PullRequest?, polledAgo elapsed: Int64?) -> Bool {
-    GitHub.isDue(
-      pr, lastPolled: elapsed.map { Self.now - $0 }, now: Self.now, pendingMs: 30_000, idleMs: 300_000)
+    GitHub.readTrigger(
+      pr, lastPolled: elapsed.map { Self.now - $0 }, waitedAt: nil, all: false, pendingRate: false, now: Self.now,
+      pendingMs: 30_000, idleMs: 300_000) != nil
   }
 
   @Test(arguments: [nil, 0, 1_000_000] as [Int64?])

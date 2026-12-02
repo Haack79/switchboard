@@ -111,18 +111,12 @@ extension Service {
 
   func loadIssueCache() {
     guard let text = try? String(contentsOfFile: home.issues, encoding: .utf8) else { return }
-    do {
-      issueCache = try JSONCoding.decode(IssueCache.self, from: text)
-    } catch {
-      logLine("ignoring \(home.issues): \(error)")
-    }
+    logFailure("ignoring \(home.issues)") { issueCache = try JSONCoding.decode(IssueCache.self, from: text) }
   }
 
   func saveIssueCache() {
-    do {
+    logFailure("can't save \(home.issues)") {
       try (JSONCoding.encode(issueCache) + "\n").write(toFile: home.issues, atomically: true, encoding: .utf8)
-    } catch {
-      logLine("can't save \(home.issues): \(error)")
     }
   }
 

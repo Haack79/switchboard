@@ -89,20 +89,13 @@ final class CallRecorder: Machine, @unchecked Sendable {
 }
 
 /// A machine whose `run` throws.
-private struct FailingMachine: Machine {
+private struct FailingMachine: InertMachine {
   struct Failure: Error {}
 
   func run(_ executable: String, _ args: [String], env: [String: String]?, input: Data?, timeout: Double?) throws
     -> CommandResult
   { throw Failure() }
-  func read(_ path: String, from offset: UInt64, count: Int?) -> Data? { nil }
-  func size(_ path: String) -> UInt64? { nil }
-  func exists(_ path: String) -> Bool { false }
-  func isFolder(_ path: String) -> Bool { false }
-  func modified(_ path: String) -> Date? { nil }
-  func list(_ folder: String) -> [String] { [] }
   func createFolder(_ path: String) throws { throw Failure() }
-  func signal(_ pid: Int, _ signal: Int32) {}
 }
 
 /// `TimedMachine` gives a timeout to each `run` that names none, so no command reaches a host without one.

@@ -3,8 +3,6 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct SidePanelDataTests {
-  func decode(_ text: String) throws -> SessionSummary { try JSONCoding.decode(SessionSummary.self, from: text) }
-
   @Test func getAndLsCarryTheWaitsAndNotesThatTheSidePanelReads() throws {
     let sbd = try Instance()
     let s = try sbd.new()

@@ -770,8 +770,6 @@ extension CIReaderTests {
     case logReadFails = "gh run view fails"
     case rerunRefused = "gh refuses the rerun"
 
-    var testDescription: String { rawValue }
-
     /// The CI judge calls that the case makes.
     var judgeCalls: Int { [.judgeFails, .rerunRefused].contains(self) ? 1 : 0 }
   }
@@ -929,7 +927,6 @@ extension CIReaderTests {
 extension CIReaderTests {
   enum Path: String, CaseIterable, CustomTestStringConvertible {
     case message, rerun, raise
-    var testDescription: String { rawValue }
   }
 
   /// A merge wait on a failing fix-cache whose reader takes `path`.

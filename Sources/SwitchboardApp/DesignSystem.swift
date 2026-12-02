@@ -19,12 +19,31 @@ enum Spacing {
   static let small: CGFloat = 8
   static let medium: CGFloat = 12
   static let large: CGFloat = 16
+  static let xLarge: CGFloat = 24
 }
 
 /// The app's corner radii, in points.
 enum Radius {
   /// A field, a code block, or another small inset box.
   static let small: CGFloat = 6
+}
+
+/// An icon-only borderless button on a card or a sidebar row. It draws in the secondary color.
+struct CardIconButton: View {
+  let systemImage: String
+  let label: String
+  let help: String
+  var disabled = false
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) { Image(systemName: systemImage) }
+      .buttonStyle(.borderless)
+      .foregroundStyle(.secondary)
+      .disabled(disabled)
+      .accessibilityLabel(label)
+      .help(help)
+  }
 }
 
 /// How large a `pill` badge draws.
@@ -36,6 +55,11 @@ enum PillSize {
 }
 
 extension View {
+  /// Caption-size text in the secondary color, for a line under or beside the main text.
+  func secondaryCaption() -> some View {
+    font(.caption).foregroundStyle(.secondary)
+  }
+
   /// A capsule badge in `color`. A tinted badge draws the color faintly behind text in the color, or behind primary
   /// text when `plainText` is true, because colored text on its own tint is hard to read in a sentence. A filled badge
   /// draws white text on the solid color, for a count that must stand out.

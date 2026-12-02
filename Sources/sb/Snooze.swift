@@ -14,8 +14,3 @@ func snoozeCommand(_ a: Args) {
   if let duration { extra["for"] = .string(duration) }
   sessionCommand("snooze", a, extra: extra)
 }
-
-/// Runs `unsnooze`, which ends a session's snooze and puts its item back.
-func unsnoozeCommand(_ a: Args) {
-  sessionCommand("unsnooze", a, extra: callerArg)
-}

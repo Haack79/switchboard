@@ -1,7 +1,7 @@
 import Foundation
 
 /// A GitHub issue or pull request named by `owner/name#123` or by its URL.
-public struct GitHubRef: Equatable, Hashable, Sendable {
+public struct GitHubRef: Equatable, Hashable, Sendable, RepoNumbered {
   /// Where the reference came from. GitHub numbers issues and pull requests
   /// together and sends `/issues/N` on to the pull request, so only a
   /// `/pull/` URL tells the kind.
@@ -9,6 +9,15 @@ public struct GitHubRef: Equatable, Hashable, Sendable {
     case pullURL
     case issueURL
     case shorthand
+
+    /// The form that a URL's `issues` or `pull` path segment names.
+    init?(pathSegment: some StringProtocol) {
+      switch pathSegment {
+      case "issues": self = .issueURL
+      case "pull": self = .pullURL
+      default: return nil
+      }
+    }
   }
 
   /// `owner/name` as written. It passes `Issues.validRepo`.
@@ -55,24 +64,13 @@ public struct GitHubRef: Equatable, Hashable, Sendable {
       url.host?.lowercased() == "github.com"
     else { return nil }
     let parts = url.path.split(separator: "/").map(String.init)
-    guard parts.count >= 4 else { return nil }
-    let form: Form
-    switch parts[2] {
-    case "issues": form = .issueURL
-    case "pull": form = .pullURL
-    default: return nil
-    }
+    guard parts.count >= 4, let form = Form(pathSegment: parts[2]) else { return nil }
     let repo = "\(parts[0])/\(parts[1])"
     guard Issues.validRepo(repo), let number = Issues.number(parts[3]) else { return nil }
     self.init(repo: repo, number: number, form: form)
   }
 
   public var isPull: Bool { form == .pullURL }
-
-  /// Whether `other#n` is this item. GitHub numbers issues and pull requests together, so `form` is ignored.
-  public func same(repo other: String, number n: Int) -> Bool {
-    n == number && Dependencies.sameRepo(other, repo)
-  }
 
   /// The lowercased `owner/name#123`. GitHub compares repository names without case.
   public var key: String { InboxIssue.id(repo, number) }
@@ -108,14 +106,8 @@ extension GitHubRef {
     let segments = Array(path.split(separator: "/", omittingEmptySubsequences: false).dropFirst())
     guard segments.count >= 4, segments.prefix(4).allSatisfy({ !$0.isEmpty }),
       !segments.contains(where: { $0 == "." || $0 == ".." }), !path.contains("%"), !path.contains("\\"),
-      segments[3].first != "0"
+      segments[3].first != "0", let form = Form(pathSegment: segments[2])
     else { return nil }
-    let form: Form
-    switch segments[2] {
-    case "issues": form = .issueURL
-    case "pull": form = .pullURL
-    default: return nil
-    }
     let repo = "\(segments[0])/\(segments[1])"
     guard Self.isLinkableRepo(repo), let number = Issues.number(String(segments[3])) else { return nil }
     self.init(repo: repo, number: number, form: form)

@@ -2,25 +2,6 @@ import Foundation
 import SwitchboardCore
 
 extension Service {
-  /// The follow-up requests. Each one takes the state queue itself, because
-  /// `add` and `start` run git first.
-  func followupRequest(_ op: String, _ args: JSON) throws -> JSON {
-    switch op {
-    case "followup-add":
-      return try JSON(encoding: addFollowup(args))
-    case "followup-ls":
-      return try JSON(encoding: queue.sync { summaries().filter(\.waitsToStart) })
-    case "followup-start":
-      return try JSON(encoding: startFollowup(args))
-    case "followup-rm":
-      return try removeFollowup(args)
-    case "followup-import":
-      return try importFollowups(args)
-    default:
-      throw APIError("unknown request \(op)")
-    }
-  }
-
   /// Refuses to launch claude or open terminals for a session with no
   /// folder, which is a follow-up that hasn't started or a docket row.
   func refuseNotStarted(_ session: Session) throws {
@@ -185,7 +166,7 @@ extension Service {
 
   /// Removes a follow-up that hasn't started. It has no panes, folder, or
   /// worktree, so only its row and events go.
-  private func removeFollowup(_ args: JSON) throws -> JSON {
+  func removeFollowup(_ args: JSON) throws -> JSON {
     let resolving = try resolveArgument(args)
     return try queue.sync {
       let id = try lookup(args)
@@ -266,12 +247,8 @@ extension Service {
   }
 
   private func markReady(_ id: String, now: Int64) {
-    do {
-      try update(id) { $0.followup?.ready = now }
-    } catch {
-      logLine("can't mark \(id) ready: \(error)")
-      return
-    }
+    let marked = logFailure("can't mark \(id) ready") { try update(id) { $0.followup?.ready = now } }
+    guard marked else { return }
     let trigger = entries[id]?.session.followup?.trigger
     record(id, "followup-ready", ["trigger": (try? JSON(encoding: trigger)) ?? .null])
   }

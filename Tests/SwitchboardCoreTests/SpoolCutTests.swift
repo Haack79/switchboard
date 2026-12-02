@@ -19,7 +19,7 @@ private func ids(_ numbers: Int...) -> Set<String> { Set(numbers.map(eventId)) }
 /// The count of bytes at the start of the spool that sbd may remove. `recorded` holds the ids that this sbd
 /// recorded, and `removed` the sessions that this sbd removed. This is the one call of the function under test.
 private func cut(_ spool: Data, recorded: Set<String>, removed: Set<String> = []) -> Int {
-  Spool.cutLength(spool, recorded: { recorded.contains($0.id.text) }, removed: { removed.contains($0) })
+  Spool.cutLength(Spool.parse(spool).lines, recorded: { recorded.contains($0.id.text) }, removed: removed.contains)
 }
 
 /// The file after sbd cut what it may.

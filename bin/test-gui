@@ -89,8 +89,14 @@
 # in a window 1024 pt wide. Through the app's ShellSelfTest commands it checks that the header shows the chip inside it
 # and stays at most 80 pt tall, that the chip reads 2 of 4, that its popover lists the four rows with a session button
 # only on the other session's row, and that the button selects that session.
+# The accountmove check restarts sbd with two accounts, alpha and beta, that hold a login, so it runs last. It makes
+# alpha the account for new sessions and starts three work sessions and a Manager conversation on it. Through the app's
+# ShellSelfTest commands it runs Move to Account > beta from the context menu of one stopped work session's sidebar row
+# and checks through sb that only that session moved, though another stopped session could move too. It then runs the
+# same item on the Manager conversation's row, checks that the app asks first, presses the confirmation's button, and
+# checks through sb that the conversation moved.
 # Arguments name the checks to run (terminal, relaunch, drafts, shell, drops, keys, slash, multiselect,
-# settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, stack). With none, it runs them all. SB_GUI_SKIP names checks to leave out, separated by spaces.
+# settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, stack, accountmove). With none, it runs them all. SB_GUI_SKIP names checks to leave out, separated by spaces.
 # The script ends the app, sbd, the tmux server, the stand-in, and its folder
 # in /tmp when it exits, whether or not the checks passed. It keeps the app's
 # log, the screen, and the pane PNGs in .build/gui-test/terminal. After any
@@ -105,9 +111,9 @@ checks=("$@")
 read -r -a skips <<<"${SB_GUI_SKIP:-}"
 for name in ${checks[@]+"${checks[@]}"} ${skips[@]+"${skips[@]}"}; do
   case $name in
-  terminal | relaunch | drafts | shell | drops | keys | slash | multiselect | settings | shortcuts | boardselect | boarddrag | wake | links | header | group | scriptcard | loops | stack) ;;
+  terminal | relaunch | drafts | shell | drops | keys | slash | multiselect | settings | shortcuts | boardselect | boarddrag | wake | links | header | group | scriptcard | loops | stack | accountmove) ;;
   *)
-    echo "bin/test-gui has no check named $name. The checks are terminal, relaunch, drafts, shell, drops, keys, slash, multiselect, settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, and stack." >&2
+    echo "bin/test-gui has no check named $name. The checks are terminal, relaunch, drafts, shell, drops, keys, slash, multiselect, settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, stack, and accountmove." >&2
     exit 2
     ;;
   esac
@@ -181,7 +187,11 @@ jq -n --arg claude "$root/Tests/GUI/received-bytes-stub" --arg home "$home" --ar
   >"$home/config.json"
 mkdir "$home/work" "$home/shots"
 : >"$home/sbd.log"
-"$bin_dir/sbd" --home "$home" >>"$home/sbd.log" 2>&1 &
+start_sbd() {
+  "$bin_dir/sbd" --home "$home" >>"$home/sbd.log" 2>&1 &
+  sbd_pid=$!
+}
+start_sbd
 
 wait_for() { # <seconds> <command…>
   local deadline=$((SECONDS + $1))
@@ -1619,3 +1629,83 @@ check_stack() {
 }
 
 if wants stack; then check_stack; fi
+
+check_accountmove() {
+  check=accountmove
+  local shots="$home/shots/accountmove" alpha="$home/.claude-alpha" beta="$home/.claude-beta" stayer idle mover manager
+  local result folder
+  mkdir "$shots"
+  echo "Checking Move to Account…"
+  # Two listed accounts add account menus to the toolbar and the header, which would change the layout that the
+  # checks before this one measure. sbd reads the accounts from config.json only when it starts.
+  kill "$sbd_pid" 2>/dev/null || true
+  wait "$sbd_pid" 2>/dev/null || true
+  for folder in "$alpha" "$beta"; do
+    mkdir "$folder"
+    echo '{}' >"$folder/.claude.json"
+    # sbd refuses a move to an account whose usage read finds no login. With this login, a read fails at the
+    # unreachable endpoint instead.
+    echo '{"claudeAiOauth":{"accessToken":"t","refreshToken":"r","expiresAt":4102444800000,"scopes":["user:inference"]}}' \
+      >"$folder/.credentials.json"
+  done
+  jq --arg a "$alpha" --arg b "$beta" \
+    '.claudeConfigDirs = [$a, $b] | .usage = {pollSeconds: 0, keychain: false, url: "http://127.0.0.1:9/api/oauth/usage"}' \
+    "$home/config.json" >"$home/config.json.tmp"
+  mv "$home/config.json.tmp" "$home/config.json"
+  start_sbd
+  wait_for 30 sb ls >/dev/null 2>&1 || fail "sbd did not answer after it restarted with two accounts"
+  sb account use alpha --new-only >/dev/null
+  new_session account-stays
+  stayer=$session
+  new_session account-idle
+  idle=$session
+  new_session account-moves
+  mover=$session
+  manager=$(sb manager new --name account-manager --json | jq -r .id)
+  [ -n "$manager" ] && [ "$manager" != null ] || fail "sb manager new returned no session id"
+  # sbd moves a stopped work session without asking. The Manager conversation keeps running, and the app asks before
+  # it stops a running claude.
+  sb stop "$mover" >/dev/null
+  sb stop "$idle" >/dev/null
+  stopped() { sb get "$1" --json | jq -e '.claudePid == null' >/dev/null; }
+  started() { sb get "$manager" --json | jq -e '.cwd != "" and .live' >/dev/null; }
+  wait_for 30 stopped "$mover" || fail "sb stop did not stop the claude of $mover"
+  wait_for 30 stopped "$idle" || fail "sb stop did not stop the claude of $idle"
+  wait_for 30 started || fail "the Manager conversation $manager did not start"
+  # sbd may record /tmp as /private/tmp, so the account is compared by its folder's name.
+  on() { sb get "$1" --json | jq -e --arg f "/.claude-$2" '.account | endswith($f)' >/dev/null; }
+  on "$stayer" alpha && on "$idle" alpha && on "$mover" alpha && on "$manager" alpha || fail "new sessions did not start on alpha"
+  shows() { [ "$(app where)" = "session(\"$1\")" ]; }
+  # The submenu appears once the app has listed both accounts, a moment after it starts.
+  moved_by_menu() { result=$(app context-menu "$1|Move to Account|beta"); [ "$result" = ran ]; }
+  asking() { result=$(app sheet-text); [ "$result" != "no sheet" ]; }
+  sheet_pressed() { result=$(app press-sheet-button "$1"); [ "$result" = pressed ]; }
+
+  SB_SELECT="$stayer" SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
+  app_pid=$!
+  wait_for 60 shows "$stayer" || fail "the app did not select $stayer: $(app where)"
+  pinned
+  wait_for 20 moved_by_menu "$mover" || fail "the app could not run Move to Account > beta on the row of $mover: $result"
+  wait_for 30 on "$mover" beta || fail "Move to Account > beta did not move $mover: $(sb get "$mover" --json | jq -c .account)"
+  on "$idle" alpha || fail "Move to Account > beta on $mover also moved $idle"
+  ! asking || fail "the move of the stopped session $mover asked first: $result"
+  wait_for 20 moved_by_menu "$manager" ||
+    fail "the app could not run Move to Account > beta on the row of the Manager conversation: $result"
+  wait_for 20 asking || fail "Move to Account > beta on the Manager conversation did not ask first"
+  [[ $result == *"Stop account-manager and move it to beta?"* && $result == *"|Stop and Move|"* ]] ||
+    fail "the confirmation does not ask to stop the Manager conversation and move it to beta: $result"
+  on "$manager" alpha && started ||
+    fail "the Manager conversation moved or stopped before the confirmation: $(sb get "$manager" --json | jq -c '{account, live}')"
+  app snapshot "$shots/confirmation.png" >/dev/null
+  wait_for 10 sheet_pressed "Stop and Move" || fail "the app could not press Stop and Move in the confirmation: $result"
+  wait_for 30 on "$manager" beta ||
+    fail "Stop and Move did not move the Manager conversation: $(sb get "$manager" --json | jq -c .account)"
+  on "$stayer" alpha && on "$idle" alpha ||
+    fail "the moves also moved another session: $(sb get "$stayer" --json | jq -c .account) $(sb get "$idle" --json | jq -c .account)"
+  app width restore >/dev/null
+  end_app
+  save_shots
+  echo "ok: accountmove (a stopped session moves from its row's menu, a Manager conversation asks first, 1024 pt)"
+}
+
+if wants accountmove; then check_accountmove; fi

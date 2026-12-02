@@ -53,7 +53,10 @@ import SwitchboardCore
 /// it or `:out` when its overflow menu holds it, joined by commas. `frame <anchor>` reports the width and height of the
 /// view with that click anchor in the main window, as `<width>x<height>`, or `none`. `stack` reports `none` when the
 /// selected session's PR has no stack, else the stack chip's text and the popover's PR numbers, top first, as in
-/// `2 of 4 | 104,103,102,101`.
+/// `2 of 4 | 104,103,102,101`. `context-menu <anchor>|<item>[|<item>…]` runs the item at that path in the context
+/// menu of the view with that click anchor, and reports `ran`, `disabled`, or what it could not find. `sheet-text`
+/// reports the main window's sheet's texts and then its button titles, each between bars, or `no sheet`.
+/// `press-sheet-button <title>` clicks that button in the sheet and reports `pressed`.
 @MainActor
 enum ShellSelfTest {
   /// The shortcuts that `nav-keys` sends, in order. Search Sessions is last, because it opens a sheet. New
@@ -100,14 +103,10 @@ enum ShellSelfTest {
     case "menu":
       let names = rest.split(separator: " ", maxSplits: 1).map(String.init)
       guard names.count == 2, let menu = refreshedMenu(names[0]) else { return "no menu" }
-      let index = menu.indexOfItem(withTitle: names[1])
-      guard index >= 0 else { return "not found in \(menu.items.map(\.title))" }
-      guard menu.items[index].isEnabled else { return "disabled" }
-      menu.performActionForItem(at: index)
-      return "ran"
+      return run(names[1], in: menu)
     case "titles":
       guard let menu = refreshedMenu(rest) else { return "no menu" }
-      return "|" + menu.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: "|") + "|"
+      return titles(of: menu)
     case "select":
       model.selection = rest
       return "selected"
@@ -125,12 +124,7 @@ enum ShellSelfTest {
     case "panes":
       return "\(panes().count)"
     case "cmd-w":
-      guard let window,
-        let event = NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w",
-          isARepeat: false, keyCode: TerminalSelfTest.code(for: "w"))
-      else { return "no window" }
+      guard let window, let event = keyDown("w", flags: .command, in: window) else { return "no window" }
       let handled = NSApp.mainMenu?.performKeyEquivalent(with: event) == true
       let owner = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
         $0.keyEquivalent == "w" && $0.keyEquivalentModifierMask == .command
@@ -248,7 +242,9 @@ enum ShellSelfTest {
       guard let id = model.selection, let stack = model.summary(id)?.stack else { return "none" }
       return StackChip.text(for: stack) + " | " + stack.entries.reversed().map { "\($0.number)" }.joined(separator: ",")
     case "toolbar-segments":
-      guard let control = window?.toolbar?.items.lazy.compactMap({ $0.view.flatMap(segmentedControl(in:)) }).first
+      guard
+        let control = window?.toolbar?.items.lazy.compactMap({ $0.view?.firstDescendant(NSSegmentedControl.self) })
+          .first
       else { return "none" }
       return (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }.joined(separator: ",")
     case "frame":
@@ -260,6 +256,18 @@ enum ShellSelfTest {
       return [rect.minX, rect.minY, rect.maxX, rect.maxY].map { "\(Int($0.rounded()))" }.joined(separator: " ")
     case "sidebar":
       return setSidebarWidth(rest)
+    case "context-menu":
+      let path = rest.split(separator: "|").map(String.init)
+      guard path.count >= 2 else { return "context-menu needs <anchor>|<item>[|<item>…]" }
+      return runContextMenuItem(anchor: path[0], path: Array(path.dropFirst()))
+    case "sheet-text":
+      guard let sheet = window?.attachedSheet?.contentView else { return "no sheet" }
+      // The script reads one log line per command.
+      let texts = sheet.descendants(NSTextField.self).map { $0.stringValue.replacingOccurrences(of: "\n", with: " ") }
+        .filter { !$0.isEmpty }
+      return titleList(texts + sheet.descendants(NSButton.self).map(\.title))
+    case "press-sheet-button":
+      return pressSheetButton(rest)
     default:
       return "unknown command"
     }
@@ -302,10 +310,59 @@ enum ShellSelfTest {
   /// The menu bar's menu with `title`. SwiftUI sets the items' titles when the menu opens. This function asks for
   /// them first.
   private static func refreshedMenu(_ title: String) -> NSMenu? {
-    guard let menu = NSApp.mainMenu?.item(withTitle: title)?.submenu else { return nil }
+    NSApp.mainMenu?.item(withTitle: title)?.submenu.map(refreshed)
+  }
+
+  @discardableResult private static func refreshed(_ menu: NSMenu) -> NSMenu {
     menu.delegate?.menuNeedsUpdate?(menu)
     menu.update()
     return menu
+  }
+
+  /// Runs the item at `path` in the context menu of the view whose `clickAnchor` is `name`. Each title but the
+  /// last names a submenu. The menu comes from `menu(for:)` of the view that a right-click there hits, or of its
+  /// nearest ancestor that has one. A right-click itself would start menu tracking, which blocks the timer that
+  /// reads the commands.
+  private static func runContextMenuItem(anchor name: String, path: [String]) -> String {
+    let (window, point, hit): (NSWindow, NSPoint, NSView)
+    do { (window, point, hit) = try target(anchor: name, tableHit: true) } catch { return error.reason }
+    guard let event = NSEvent.mouse(.rightMouseDown, at: point, in: window) else { return "no event" }
+    guard var menu = sequence(first: hit, next: \.superview).lazy.compactMap({ $0.menu(for: event) }).first
+    else { return "no context menu on \(type(of: hit))" }
+    for title in path.dropLast() {
+      refreshed(menu)
+      guard let item = menu.item(withTitle: title) else { return "no \(title) in \(titles(of: menu))" }
+      guard let submenu = item.submenu else { return "\(title) has no submenu" }
+      menu = submenu
+    }
+    return run(path[path.count - 1], in: refreshed(menu))
+  }
+
+  /// Runs the item titled `title` in `menu` when the item is enabled.
+  private static func run(_ title: String, in menu: NSMenu) -> String {
+    let index = menu.indexOfItem(withTitle: title)
+    guard index >= 0 else { return "no \(title) in \(titles(of: menu))" }
+    guard menu.items[index].isEnabled else { return "disabled" }
+    menu.performActionForItem(at: index)
+    return "ran"
+  }
+
+  /// The titles of the menu's items without its separators, such as `|Open|Close|`.
+  private static func titles(of menu: NSMenu) -> String {
+    titleList(menu.items.filter { !$0.isSeparatorItem }.map(\.title))
+  }
+
+  private static func titleList(_ titles: [String]) -> String { "|" + titles.joined(separator: "|") + "|" }
+
+  /// Clicks the button titled `title` in the sheet on the main window, such as a confirmation dialog.
+  private static func pressSheetButton(_ title: String) -> String {
+    guard let sheet = window?.attachedSheet?.contentView else { return "no sheet" }
+    let buttons = sheet.descendants(NSButton.self)
+    guard let button = buttons.first(where: { $0.title == title }) else {
+      return "no \(title) in \(titleList(buttons.map(\.title)))"
+    }
+    button.performClick(nil)
+    return "pressed"
   }
 
   /// The frame of the session's Board card in window coordinates, after the Board scrolls the card and 24 pt
@@ -317,13 +374,6 @@ enum ShellSelfTest {
     if scroll { anchor.scrollToVisible(anchor.bounds.insetBy(dx: 0, dy: -24)) }
     root.layoutSubtreeIfNeeded()
     return anchor.convert(anchor.bounds, to: nil)
-  }
-
-  private static func mouse(_ type: NSEvent.EventType, at point: NSPoint, flags: NSEvent.ModifierFlags) -> NSEvent? {
-    guard let window else { return nil }
-    return NSEvent.mouseEvent(
-      with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
   }
 
   /// The view that the window hits at `point`.
@@ -361,22 +411,56 @@ enum ShellSelfTest {
     acceptFirstMouse(view)
     DragWatch.watch(view)
     Task { @MainActor in
-      guard let down = mouse(.leftMouseDown, at: start, flags: flags) else { return }
-      window?.sendEvent(down)
+      guard let window, let down = NSEvent.mouse(.leftMouseDown, at: start, flags: flags, in: window) else { return }
+      window.sendEvent(down)
       for step in 1...10 {
         try? await Task.sleep(for: .milliseconds(30))
         let t = CGFloat(step) / 10
         let point = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-        if let moved = mouse(.leftMouseDragged, at: point, flags: flags) { window?.sendEvent(moved) }
+        if let moved = NSEvent.mouse(.leftMouseDragged, at: point, flags: flags, in: window) {
+          window.sendEvent(moved)
+        }
       }
       try? await Task.sleep(for: .milliseconds(30))
-      if let up = mouse(.leftMouseUp, at: end, flags: flags) { window?.sendEvent(up) }
+      if let up = NSEvent.mouse(.leftMouseUp, at: end, flags: flags, in: window) { window.sendEvent(up) }
     }
     return "posted on \(type(of: view))"
   }
 
   /// How far into its leading edge `click(anchor:)` clicks a view: past a row's padding, onto a button's icon.
   private static let clickInset: CGFloat = 12
+
+  private struct Miss: Error { let reason: String }
+
+  /// The point `clickInset` pt into the leading edge of the view whose `clickAnchor` is `name`, at its vertical
+  /// middle, with its window and the view that the window hits there. It throws when no view takes a click there.
+  /// With `tableHit`, a hit on the table that holds the anchor's row counts, because the table answers a right-click
+  /// with the row's context menu.
+  private static func target(anchor name: String, tableHit: Bool = false) throws(Miss) -> (NSWindow, NSPoint, NSView) {
+    guard let main = window?.contentView else { throw Miss(reason: "no window") }
+    guard
+      let anchor = roots.lazy.compactMap({ ClickAnchorView.find(name, in: $0) }).first
+        ?? scrollIntoView(name, in: main),
+      let window = anchor.window, let root = window.contentView
+    else { throw Miss(reason: "no \(name)") }
+    // A row near the edge of the sidebar can be built but partly hidden under another view.
+    anchor.scrollToVisible(anchor.bounds)
+    root.layoutSubtreeIfNeeded()
+    let frame = anchor.convert(anchor.bounds, to: nil)
+    let point = NSPoint(x: frame.minX + clickInset, y: frame.midY)
+    guard let hit = (root.superview ?? root).hitTest(point) else {
+      let frameView = root.superview ?? root
+      throw Miss(
+        reason: "nothing at \(name) (\(Int(point.x)),\(Int(point.y)) in a window of \(size(frameView.frame)), content "
+          + "\(size(root.frame)) at \(Int(root.frame.minX)),\(Int(root.frame.minY)))")
+    }
+    if let row = anchor.ancestor(NSTableRowView.self), !hit.isDescendant(of: row),
+      !(tableHit && hit === anchor.ancestor(NSTableView.self))
+    {
+      throw Miss(reason: "\(type(of: hit)) covers \(name)")
+    }
+    return (window, point, hit)
+  }
 
   /// Clicks `clickInset` pt into the leading edge of the view whose `clickAnchor` is `name`, at its vertical
   /// middle, and reports the type of the view that the window hits there. Without `throughWindow`, the mouse-down
@@ -385,25 +469,8 @@ enum ShellSelfTest {
   /// With `firstMouse`, the hit view's class takes a first click. On macOS 26 a bordered Button in a scroll view or a
   /// sheet is not an AppKit button, so a mouse-down sent to the hit view does nothing. The click needs the window.
   private static func click(anchor name: String, throughWindow: Bool, firstMouse: Bool = false) -> String {
-    guard let main = window?.contentView else { return "no window" }
-    guard
-      let anchor = roots.lazy.compactMap({ ClickAnchorView.find(name, in: $0) }).first
-        ?? scrollIntoView(name, in: main),
-      let window = anchor.window, let root = window.contentView
-    else { return "no \(name)" }
-    // A row near the edge of the sidebar can be built but partly hidden under another view.
-    anchor.scrollToVisible(anchor.bounds)
-    root.layoutSubtreeIfNeeded()
-    let frame = anchor.convert(anchor.bounds, to: nil)
-    let point = NSPoint(x: frame.minX + clickInset, y: frame.midY)
-    guard let hit = (root.superview ?? root).hitTest(point) else {
-      let frameView = root.superview ?? root
-      return "nothing at \(name) (\(Int(point.x)),\(Int(point.y)) in a window of \(size(frameView.frame)), content "
-        + "\(size(root.frame)) at \(Int(root.frame.minX)),\(Int(root.frame.minY)))"
-    }
-    if let row = enclosingRow(of: anchor), !hit.isDescendant(of: row) {
-      return "\(type(of: hit)) covers \(name)"
-    }
+    let (window, point, hit): (NSWindow, NSPoint, NSView)
+    do { (window, point, hit) = try target(anchor: name) } catch { return error.reason }
     if firstMouse { acceptFirstMouse(hit) }
     guard TerminalSelfTest.click(at: point, in: window, on: throughWindow ? nil : hit) else {
       return "no event"
@@ -430,10 +497,8 @@ enum ShellSelfTest {
   /// `restore` puts back the width from before the first move. The split view saves no width in between, so a killed
   /// app keeps the user's width.
   private static func setSidebarWidth(_ arg: String) -> String {
-    func outerSplit(_ view: NSView) -> NSSplitView? {
-      (view as? NSSplitView) ?? view.subviews.lazy.compactMap(outerSplit).first
-    }
-    guard let content = window?.contentView, let split = outerSplit(content), let sidebar = split.arrangedSubviews.first
+    guard let content = window?.contentView, let split = content.firstDescendant(NSSplitView.self),
+      let sidebar = split.arrangedSubviews.first
     else { return "no split view" }
     if arg == "restore" {
       guard let saved = savedSidebar else { return "restored" }
@@ -516,10 +581,6 @@ enum ShellSelfTest {
     return item.view.flatMap { ClickAnchorView.all(prefix: "", in: $0).first?.name }
   }
 
-  private static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
-    (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(segmentedControl(in:)).first
-  }
-
   /// The theme frame holds the toolbar's views as well as the content view.
   private static func windowAnchor(_ name: String) -> ClickAnchorView? {
     guard let root = window?.contentView else { return nil }
@@ -541,9 +602,7 @@ enum ShellSelfTest {
     guard let anchor = ClickAnchorView.find(name, in: root) ?? scrollIntoView(name, in: root) else {
       return "no \(name)"
     }
-    var next = anchor.superview
-    while let v = next, !(v is NSTableView) { next = v.superview }
-    guard let table = next as? NSTableView else { return "\(name) is not in a table" }
+    guard let table = anchor.ancestor(NSTableView.self) else { return "\(name) is not in a table" }
     let row = table.row(for: anchor)
     guard row >= 0 else { return "\(name) has no row" }
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: true)
@@ -553,7 +612,7 @@ enum ShellSelfTest {
   /// The anchor named `name` in a row of a table under `view`, after that table scrolls the row into view. A
   /// SwiftUI List builds views only for the rows near its visible area.
   private static func scrollIntoView(_ name: String, in view: NSView) -> ClickAnchorView? {
-    for table in tables(in: view) {
+    for table in view.descendants(NSTableView.self) {
       for row in 0..<table.numberOfRows {
         table.scrollRowToVisible(row)
         table.layoutSubtreeIfNeeded()
@@ -567,25 +626,14 @@ enum ShellSelfTest {
     return nil
   }
 
-  private static func enclosingRow(of view: NSView) -> NSTableRowView? {
-    var next = view.superview
-    while let v = next, !(v is NSTableRowView) { next = v.superview }
-    return next as? NSTableRowView
-  }
-
-  private static func tables(in view: NSView) -> [NSTableView] {
-    (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables)
-  }
-
   /// A key press of `char` in `window`, with ⇧ added when a US keyboard types `char` with ⇧.
   private static func keyDown(
     _ char: String, ignoringModifiers: String? = nil, flags: NSEvent.ModifierFlags = [], in window: NSWindow
   ) -> NSEvent? {
     let (code, shift) = TerminalSelfTest.keystroke(for: char)
-    return NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: shift ? flags.union(.shift) : flags,
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-      characters: char, charactersIgnoringModifiers: ignoringModifiers ?? char, isARepeat: false, keyCode: code)
+    return NSEvent.key(
+      .keyDown, char, ignoringModifiers: ignoringModifiers, code: code, flags: shift ? flags.union(.shift) : flags,
+      in: window)
   }
 
   /// Reports the menu item that `shortcut` runs. When none runs, it reports the item that owns the key and
@@ -682,11 +730,7 @@ final class ClickAnchorView: NSView {
   }
 
   static func find(_ name: String, in view: NSView) -> ClickAnchorView? {
-    if let anchor = view as? ClickAnchorView, anchor.name == name { return anchor }
-    for subview in view.subviews {
-      if let found = find(name, in: subview) { return found }
-    }
-    return nil
+    view.firstDescendant(ClickAnchorView.self) { $0.name == name }
   }
 }
 

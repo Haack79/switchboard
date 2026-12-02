@@ -17,12 +17,6 @@ private func closingTags(_ text: String) -> Int {
   return regex.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
 }
 
-/// The lines that are only `tag`. The instructions name `<pr-body>` inside
-/// a sentence, so a count of every `<pr-body>` would include that mention.
-private func tagLines(_ text: String, _ tag: String) -> Int {
-  text.split(separator: "\n", omittingEmptySubsequences: false).filter { $0 == tag }.count
-}
-
 /// The text between the first line that is only `<pr-body>` and the last `</pr-body>`.
 private func data(_ input: String) throws -> Substring {
   let open = try #require(input.range(of: "\n<pr-body>\n"))

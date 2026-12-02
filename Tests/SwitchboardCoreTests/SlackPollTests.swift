@@ -3,9 +3,9 @@ import Testing
 
 @testable import SwitchboardCore
 
-/// The inputs of the Slack poll tests. The tool and server names are spelled out, so a change to the constants in
-/// `SlackPoll` fails here.
-private enum PollFx {
+/// The inputs of the Slack poll and judge tests. The fixtures spell out the tool and server names, so a change to the
+/// constants in `SlackPoll` fails here.
+enum PollFx {
   static let structured = "StructuredOutput"
   static let read = "mcp__claude_ai_Slack__slack_read_thread"
   static let profile = "mcp__claude_ai_Slack__slack_read_user_profile"
@@ -1249,9 +1249,18 @@ extension SlackPollTests {
       #expect(try PollFx.outcomeOfB(b).failed)
     }
 
-    @Test func noOkFails() throws {
+    @Test(
+      arguments: [
+        Named("noOkFails", ("ok", nil)),
+        Named("aNegativeCountFails", ("reply_count", -1)),
+        Named("aCountOverTenThousandFails", ("reply_count", 10001)),
+        Named("aFractionalCountFails", ("reply_count", 1.5)),
+        Named("aCountGivenAsTextFails", ("reply_count", "1")),
+      ] as [Named<(String, JSON?)>])
+    func anAnswerFieldWithABadValueFails(_ field: Named<(String, JSON?)>) throws {
+      let (key, value) = field.value
       var b = PollFx.goodB()
-      b.setAnswer("ok", nil)
+      b.setAnswer(key, value)
 
       #expect(try PollFx.outcomeOfB(b).failed)
     }
@@ -1259,34 +1268,6 @@ extension SlackPollTests {
     @Test func noAnswerForAnAskedThreadFails() throws {
       var b = PollFx.goodB()
       b.answer = nil
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aNegativeCountFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", -1)
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aCountOverTenThousandFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", 10001)
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aFractionalCountFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", 1.5)
-
-      #expect(try PollFx.outcomeOfB(b).failed)
-    }
-
-    @Test func aCountGivenAsTextFails() throws {
-      var b = PollFx.goodB()
-      b.setAnswer("reply_count", "1")
 
       #expect(try PollFx.outcomeOfB(b).failed)
     }
@@ -1854,26 +1835,18 @@ extension SlackPollTests {
       #expect(SlackPoll.headers(in: text) == [SlackPoll.Header(user: "U0EVE", name: "Eve (U0OTHER)", ts: Self.reply1)])
     }
 
-    @Test func aFromLineWithoutATrailingIdIsNotAHeader() {
-      let text = "From: Alice <alice@example.com>\nMessage TS: \(Self.reply1)\n"
-
-      #expect(SlackPoll.headers(in: text).isEmpty)
-    }
-
-    @Test func aLineOtherThanTimeBeforeTheMessageTsLineIsNotAHeader() {
-      let text = "From: Alice (U0OTHER)\nLooks good.\nMessage TS: \(Self.reply1)\n"
-
-      #expect(SlackPoll.headers(in: text).isEmpty)
-    }
-
-    @Test func aBlankLineBeforeTheMessageTsLineIsNotAHeader() {
-      let text = "From: Alice (U0OTHER)\n\nMessage TS: \(Self.reply1)\n"
-
-      #expect(SlackPoll.headers(in: text).isEmpty)
-    }
-
-    @Test func aFromLineAtTheEndOfTheTextIsNotAHeader() {
-      #expect(SlackPoll.headers(in: "Please review.\nFrom: Alice (U0OTHER)").isEmpty)
+    @Test(arguments: [
+      Named(
+        "aFromLineWithoutATrailingIdIsNotAHeader", "From: Alice <alice@example.com>\nMessage TS: \(PollFx.reply1)\n"),
+      Named(
+        "aLineOtherThanTimeBeforeTheMessageTsLineIsNotAHeader",
+        "From: Alice (U0OTHER)\nLooks good.\nMessage TS: \(PollFx.reply1)\n"),
+      Named("aBlankLineBeforeTheMessageTsLineIsNotAHeader", "From: Alice (U0OTHER)\n\nMessage TS: \(PollFx.reply1)\n"),
+      Named("aFromLineAtTheEndOfTheTextIsNotAHeader", "Please review.\nFrom: Alice (U0OTHER)"),
+      Named("anEmptyTextHasNoHeaders", ""),
+    ])
+    func aTextWithoutAWellFormedHeaderHasNone(_ text: Named<String>) {
+      #expect(SlackPoll.headers(in: text.value).isEmpty)
     }
 
     @Test(arguments: ["12345", "1794965246.46", "1794965246", "soon", "", "\(PollFx.reply1) (edited)"])
@@ -1911,9 +1884,6 @@ extension SlackPollTests {
       #expect(SlackPoll.headers(in: text) == [SlackPoll.Header(user: "B0BOT1234", name: "Deploy Bot", ts: Self.reply1)])
     }
 
-    @Test func anEmptyTextHasNoHeaders() {
-      #expect(SlackPoll.headers(in: "").isEmpty)
-    }
   }
 
   /// Risk 2a: `hasHeader` and `headers(in:)` agree with the old `hasHeader` body for every valid author id, a user
@@ -2109,7 +2079,7 @@ extension SlackPollTests {
     }
 
     /// The accepted read of the one asked thread. It fails the test when the read was refused.
-    fileprivate static func read(
+    static func read(
       _ parts: [PollFx.Part], ask: SlackPoll.Ask = PollFx.askB, you: String = PollFx.selfId
     ) throws -> SlackPoll.ThreadRead {
       let results = try SlackPoll.parseThreads(PollFx.stream(parts), asked: [ask], you: you, now: PollFx.now)
@@ -2432,7 +2402,7 @@ extension SlackPollTests {
     }
 
     /// The stub's call and answer for the shape.
-    fileprivate static func stubPart(_ shape: LastOtherShape) -> (PollFx.Part, SlackPoll.Ask) {
+    static func stubPart(_ shape: LastOtherShape) -> (PollFx.Part, SlackPoll.Ask) {
       let ask = SlackPoll.Ask(channel: PollFx.chB, thread: PollFx.rootB, oldest: shape.oldest)
       let replies = kept(shape)
       var p = PollFx.Part(
@@ -2465,5 +2435,88 @@ extension SlackPollTests {
       #expect(read.lastOther?.user == "U0OTHER")
       #expect(read.lastOther?.ts == Self.r1)
     }
+  }
+}
+
+// MARK: - A refused read keeps the connector's text
+
+extension SlackPollTests {
+  /// A read whose only result is an error says why the connector
+  /// refused it, so that setting a Slack condition or a reply wait can fail with that reason.
+  @Suite struct ParseThreadsRefusedRead {
+    static let prefix = "the connector refused the read: "
+
+    /// Thread B's read with an error result of the text, and an answer of `ok`.
+    fileprivate static func refused(_ text: String, ok: Bool = false) -> PollFx.Part {
+      var b = PollFx.goodB()
+      b.resultError = true
+      b.resultText = text
+      b.setAnswer("ok", .bool(ok))
+      return b
+    }
+
+    fileprivate static func failure(_ part: PollFx.Part) throws -> String {
+      let outcome = try PollFx.outcomeOfB(part)
+      guard case .failed(let text) = outcome else {
+        Issue.record("thread B was read: \(outcome)")
+        return ""
+      }
+      return text
+    }
+
+    @Test func aDeniedChannelFailsWithTheConnectorsText() throws {
+      let text = try Self.failure(Self.refused("channel_not_found"))
+
+      #expect(text.contains(Self.prefix + "channel_not_found"), "\(text)")
+    }
+
+    /// The error result decides before the answer and the whole-thread check, so an answer that claims `ok` still
+    /// gives the connector's reason.
+    @Test func anErrorResultWithAnOkAnswerStillGivesTheConnectorsText() throws {
+      let text = try Self.failure(Self.refused("channel_not_found", ok: true))
+
+      #expect(text.contains(Self.prefix + "channel_not_found"), "\(text)")
+    }
+
+    @Test func theTextOfAPlainStringErrorResultIsKept() throws {
+      var b = Self.refused("thread_not_found")
+      b.plainResult = true
+
+      let text = try Self.failure(b)
+
+      #expect(text.contains(Self.prefix + "thread_not_found"), "\(text)")
+    }
+
+    /// The text comes from the connector, so it reaches `sb` and the app only with its control characters escaped.
+    @Test func controlCharactersInTheTextAreEscaped() throws {
+      let text = try Self.failure(Self.refused("not_in_channel\n\u{1B}[2Jgone\u{07}"))
+
+      #expect(text.contains(Self.prefix + "not_in_channel"), "\(text)")
+      #expect(!text.unicodeScalars.contains { $0.properties.generalCategory == .control }, "\(text.debugDescription)")
+    }
+
+    @Test func aLongTextIsClippedToTwoHundredCharacters() throws {
+      let text = try Self.failure(Self.refused(String(repeating: "x", count: 500)))
+
+      #expect(text.contains(Self.prefix + String(repeating: "x", count: 150)), "\(text)")
+      #expect(!text.contains(String(repeating: "x", count: 201)), "\(text.count)")
+    }
+  }
+}
+
+extension SlackPollTests {
+  /// The client's wait must outlast the set-time read, which takes up to 140 s.
+  @Test(
+    arguments: [
+      ("wait", ["kind": JSON.string("reply")], 180),
+      ("wait", ["kind": JSON.string("ci")], nil),
+      ("pause", ["until": JSON.string(LinkFixtures.slackRoot)], 180),
+      ("pause", ["until": JSON.string("#123")], nil),
+      ("pause", ["until": JSON.string("2h")], nil),
+      ("pause", ["until": JSON.string("soon")], nil),
+      ("pause", [:], nil),
+    ] as [(String, [String: JSON], TimeInterval?)])
+  func aSlackSetRequestWaitsLongerThanTheRead(_ op: String, _ args: [String: JSON], _ expected: TimeInterval?) {
+    #expect(SlackPoll.setTimeout(op: op, args: args) == expected)
   }
 }

@@ -6,8 +6,8 @@ extension Service {
   /// and keeps the session in Done. Every check of `checkCleanup` runs first,
   /// and a turn that is running also refuses, so a refusal changes nothing.
   /// The checks run again after `finishPaneStop` returns, which waits for
-  /// claude, the panes' processes, and every process with the folder open to
-  /// exit, and stops the session's leftover processes. A refusal at that point
+  /// claude to exit, stops the session's own processes, and refuses while
+  /// another process uses the folder. A refusal at that point
   /// leaves the session, the folder, and the branch.
   /// After the worktree is gone, the session records the cleanup whatever
   /// happens to the branch, because its folder is missing. A failed delete

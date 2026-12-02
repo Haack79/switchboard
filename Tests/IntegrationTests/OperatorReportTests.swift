@@ -11,15 +11,10 @@ import Testing
 /// the routing.
 @Suite(.blocking(timeLimit: .seconds(120))) struct OperatorReportTests {
   let operatorHelpers = OperatorTests()
-  let conversationHelpers = ManagerConversationsTests()
 
   static let question = "PR #12 is green. Merge it?"
   /// The reason of the session that owns the report.
   static let askReason = "Operator: \(question)"
-
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
-  func inside(_ id: String) -> [String: String] { conversationHelpers.inside(id) }
 
   func idleOperator(_ sbd: Instance) throws -> SessionSummary { try operatorHelpers.idleOperator(sbd) }
 
@@ -161,7 +156,7 @@ import Testing
   /// A conversation's shell pane has `SB_SESSION_ID` but no `CLAUDECODE`, so the user typed the message.
   @Test func sbOperatorFromAShellPaneClosesTheReport() throws {
     let sbd = try Instance()
-    let c = try conversationHelpers.idleConversation(sbd, name: "Queue work", "hello")
+    let c = try idleConversation(sbd, name: "Queue work", "hello")
     let op = try idleOperator(sbd)
     try reported(sbd, op)
     try #require(try inboxItem(sbd, c)?.source == .report)
@@ -183,7 +178,7 @@ import Testing
     throws
   {
     let sbd = try Instance()
-    let c = try conversationHelpers.idleConversation(sbd, name: "Queue work", "hello")
+    let c = try idleConversation(sbd, name: "Queue work", "hello")
     let op = try idleOperator(sbd)
     try reported(sbd, op)
     let text = "Keep 10 sessions on the queue."
@@ -310,7 +305,7 @@ import Testing
   /// A conversation's Claude can't answer the report for the user through `sb choose` on the conversation that owns it.
   @Test func sbChooseInsideClaudeOnAReportIsRefused() throws {
     let sbd = try Instance()
-    let c = try conversationHelpers.idleConversation(sbd, name: "Queue work", "hello")
+    let c = try idleConversation(sbd, name: "Queue work", "hello")
     let op = try idleOperator(sbd)
     try reported(sbd, op)
     let item = try #require(try sbd.get(c.id).triage)
@@ -468,7 +463,7 @@ import Testing
   func callerEnvironment(_ sbd: Instance, _ caller: Caller) throws -> [String: String] {
     switch caller {
     case .conversation:
-      let c = try conversationHelpers.idleConversation(sbd, name: "Cache work", "hello")
+      let c = try idleConversation(sbd, name: "Cache work", "hello")
       return inside(c.id)
     case .work:
       return inside(try sbd.new(name: "work").id)
@@ -706,7 +701,7 @@ import Testing
 
   @Test func sbAckOfTheReportsOwnerInsideClaudeIsRefusedAndLeavesTheReportOpen() throws {
     let sbd = try Instance()
-    let c = try conversationHelpers.idleConversation(sbd, name: "Queue work", "hello")
+    let c = try idleConversation(sbd, name: "Queue work", "hello")
     let op = try idleOperator(sbd)
     let kid = try sbd.new(name: "kid")
     try reported(sbd, op, about: "kid")
@@ -721,7 +716,7 @@ import Testing
 
   @Test func sbAckInsideClaudeOfTheOperatorsBlockingPromptIsAcceptedAndLeavesTheReportOpen() throws {
     let sbd = try Instance()
-    let c = try conversationHelpers.idleConversation(sbd, name: "Queue work", "hello")
+    let c = try idleConversation(sbd, name: "Queue work", "hello")
     let op = try idleOperator(sbd)
     try sbd.sb("operator", "perm touch x")
     try sbd.waitFor(op.id, "the permission card") { !$0.cards.isEmpty }

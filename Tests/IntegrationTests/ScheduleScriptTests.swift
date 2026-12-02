@@ -21,8 +21,6 @@ import Testing
 
   // MARK: Helpers
 
-  func row(_ text: String) throws -> ScheduleRow { try JSONCoding.decode(ScheduleRow.self, from: text) }
-
   /// Adds a script through `sb schedule <session> --every <every> [--timeout <timeout>] --script <command> --json`
   /// from a terminal outside Switchboard.
   @discardableResult

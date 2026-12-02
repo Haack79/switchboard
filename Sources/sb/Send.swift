@@ -45,8 +45,7 @@ func sendCommand(_ a: Args) {
         }
       })
   }
-  let result = call("send", args)
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "send", args) else { return }
   guard let held = result["held"]?.string, let name = result["name"]?.string else {
     return print(result["delivery"]?.string ?? "sent")
   }

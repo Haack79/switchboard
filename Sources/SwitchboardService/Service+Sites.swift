@@ -155,8 +155,10 @@ extension Service {
     }
   }
 
-  /// Takes a newer snapshot, keeping what `markStarting` set since it was read.
+  /// Takes a newer snapshot, keeping what `markStarting` set since it was read. While the `hold-snapshot` gate of a
+  /// test instance is closed, it takes none.
   func install(_ s: Snapshot?) {
+    guard !gateIsClosed("hold-snapshot") else { return }
     if let s, s.taken >= mac.snapshot.taken { mac.snapshot = s }
   }
 

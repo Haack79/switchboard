@@ -82,7 +82,8 @@ enum PlannedScope {
     "chat-log", "chat-ls", "slash-commands", "removed-ls", "manager-pin", "manager-end", "manager-hint",
     "manager-model",
     "item-context", "manager-mcp-request",
-    "operator", "operator-report", "operator-reports", "quick-ask", "ref-details", "pause", "snooze", "unsnooze",
+    "operator", "operator-report", "operator-reports", "quick-ask", "ref-details", "pause", "pause-reminder",
+    "pause-keep-waiting", "snooze", "unsnooze",
     "highlight", "parent", "schedule", "wait-approve",
     "schedules", "remove-schedule", "pause-schedule", "edit-schedule", "run-schedule", "schedule-log",
     "schedule-pending", "rm-plan",
@@ -254,22 +255,18 @@ private func refuses(_ text: String?, _ body: () throws -> Request) -> (Bool, St
     #expect(Set(HostScope.rules.keys).isDisjoint(with: HostScope.refused.keys))
   }
 
-  /// `manager-end` stops the conversation's claude, so a host's client could be inside the session it stops.
-  @Test func managerEndIsRefusedForTheReasonThatRmIs() {
-    #expect(HostScope.refused["manager-end"] != nil)
-    #expect(HostScope.refused["manager-end"] == HostScope.refused["rm"])
-  }
-
-  /// #504 D15: Check now reads a thread with this Mac's Slack connector and spends this Mac's tokens.
-  @Test func waitCheckIsRefusedForTheReasonThatWaitApproveIs() {
-    #expect(HostScope.refused["wait-check"] != nil)
-    #expect(HostScope.refused["wait-check"] == HostScope.refused["wait-approve"])
-  }
-
-  /// `manager-hint` reads and dismisses a conversation's hint on this Mac, as `manager-ls` reads its conversations.
-  @Test func managerHintIsRefusedForTheReasonThatManagerLsIs() {
-    #expect(HostScope.refused["manager-hint"] != nil)
-    #expect(HostScope.refused["manager-hint"] == HostScope.refused["manager-ls"])
+  @Test(arguments: [
+    // `manager-end` stops the conversation's claude, so a host's client could be inside the session it stops.
+    Named("managerEndIsRefusedForTheReasonThatRmIs", ("manager-end", "rm")),
+    // #504 D15: Check now reads a thread with this Mac's Slack connector and spends this Mac's tokens.
+    Named("waitCheckIsRefusedForTheReasonThatWaitApproveIs", ("wait-check", "wait-approve")),
+    // `manager-hint` reads and dismisses a conversation's hint on this Mac, as `manager-ls` reads its conversations.
+    Named("managerHintIsRefusedForTheReasonThatManagerLsIs", ("manager-hint", "manager-ls")),
+  ])
+  func anOpIsRefusedForTheReasonThatAnotherIs(_ pair: Named<(String, String)>) {
+    let (op, like) = pair.value
+    #expect(HostScope.refused[op] != nil)
+    #expect(HostScope.refused[op] == HostScope.refused[like])
   }
 
   // MARK: The keys
@@ -558,12 +555,11 @@ private func refuses(_ text: String?, _ body: () throws -> Request) -> (Bool, St
     #expect(ops.isDisjoint(with: ["images", "read", "proposal", "check", "published", "allow", "deny"]))
     #expect(
       files.isSuperset(of: [
-        "SwitchboardService/Service.swift", "SwitchboardService/Service+Followups.swift",
-        "SwitchboardService/Service+Decisions.swift", "SwitchboardService/Service+Groups.swift",
+        "SwitchboardService/Service.swift", "SwitchboardService/Service+Decisions.swift",
+        "SwitchboardService/Service+Groups.swift",
         "SwitchboardService/Service+Triage.swift", "SwitchboardService/Service+PlanArtifacts.swift",
         "SwitchboardService/Service+PlanUpdates.swift", "SwitchboardService/Service+Plans.swift",
         "SwitchboardService/Service+Waits.swift", "SwitchboardService/Service+Issues.swift",
-        "SwitchboardService/Service+DraftReplies.swift",
       ]))
   }
 

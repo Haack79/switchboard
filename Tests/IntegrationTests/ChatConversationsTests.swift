@@ -11,9 +11,6 @@ import Testing
   let ends = ConversationEndTests()
   let descriptions = GroupDescriptionTests()
   let lists = ConversationListTests()
-  let groups = GroupTests()
-
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
 
   /// Starts a conversation in the group with `sb chat <group> --new`, and requires that it is a session that did not
   /// exist before.
@@ -21,7 +18,7 @@ import Testing
     var args = ["chat", group, "--new", "--json"]
     if let name { args += ["--name", name] }
     if let text { args.append(text) }
-    let before = Set(try chats.ls(sbd).map(\.id))
+    let before = Set(try ls(sbd).map(\.id))
     let started = try decode(SessionSummary.self, sbd.sb(args))
     try #require(!before.contains(started.id), "sb chat --new answered with \(started.name), which existed before")
     return started
@@ -43,20 +40,15 @@ import Testing
     try decode([SessionSummary].self, sbd.sb("chat", group, "--ls", "--json"))
   }
 
-  /// The texts that sbd sent to the session.
-  func sent(_ sbd: Instance, _ id: String) throws -> [String] { try groups.sent(sbd, id) }
-
   func chatLog(_ sbd: Instance, _ args: [String: JSON]) throws -> [String] {
     try sbd.client.call("chat-log", args, as: [ChatMessage].self).map { "\($0.role): \($0.text)" }
   }
-
-  func strings(_ value: JSON?) -> [String] { value?.array?.compactMap(\.string) ?? [] }
 
   // MARK: Several conversations
 
   @Test func newTwiceGivesTwoChatSessionsOfTheGroupInItsFolder() throws {
     let sbd = try Instance()
-    let flags = try chats.addGroup(sbd, "Flags")
+    let flags = try addGroup(sbd, "Flags")
 
     let first = try newChat(sbd, "Flags")
     let second = try newChat(sbd, "Flags")
@@ -66,16 +58,16 @@ import Testing
       #expect(c.kind == .chat)
       #expect(c.chat == flags.id)
       #expect(c.group == nil)
-      #expect(c.cwd == chats.chatFolder(sbd, flags))
+      #expect(c.cwd == chatFolder(sbd, flags))
     }
     #expect(first.claudeSessionId != second.claudeSessionId)
-    #expect(try chats.ls(sbd).filter { $0.chat == flags.id }.count == 2)
+    #expect(try ls(sbd).filter { $0.chat == flags.id }.count == 2)
   }
 
   @Test func newOnAGroupThatHasAChatAddsAConversationBesideIt() throws {
     let sbd = try Instance()
-    let flags = try chats.addGroup(sbd, "Flags")
-    let original = try chats.chat(sbd, "Flags")
+    let flags = try addGroup(sbd, "Flags")
+    let original = try chat(sbd, "Flags")
 
     let added = try newChat(sbd, "Flags")
 
@@ -86,7 +78,7 @@ import Testing
 
   @Test func lsListsTheGroupsConversationsNewestFirst() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let first = try idleChat(sbd, "Flags", name: "first")
     let second = try idleChat(sbd, "Flags", name: "second")
 
@@ -98,10 +90,10 @@ import Testing
   @Test func lsListsNoOtherGroupsChatAndNoOtherKindOfSession() throws {
     let sbd = try Instance()
     let work = try sbd.new(name: "work")
-    _ = try chats.addGroup(sbd, "Flags", work.id)
-    _ = try chats.addGroup(sbd, "Billing")
+    _ = try addGroup(sbd, "Flags", work.id)
+    _ = try addGroup(sbd, "Billing")
     let mine = try newChat(sbd, "Flags")
-    let billing = try chats.chat(sbd, "Billing")
+    let billing = try chat(sbd, "Billing")
     let manager = try decode(SessionSummary.self, sbd.sb("manager", "new", "--json"))
 
     let listed = try listed(sbd, "Flags").map(\.id)
@@ -114,7 +106,7 @@ import Testing
 
   @Test func managerLsListsNoGroupChatConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try newChat(sbd, "Flags")
 
     let listed = try decode([SessionSummary].self, sbd.sb("manager", "ls", "--json")).map(\.id)
@@ -124,19 +116,19 @@ import Testing
 
   @Test func bareChatOpensTheMostRecentConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let first = try idleChat(sbd, "Flags", name: "first")
     let second = try idleChat(sbd, "Flags", name: "second")
     try #require(first.id != second.id)
 
-    let opened = try chats.chat(sbd, "Flags")
+    let opened = try chat(sbd, "Flags")
 
     #expect(opened.id == second.id)
   }
 
   @Test func chatWithTextSendsToTheMostRecentConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let first = try idleChat(sbd, "Flags", name: "first")
     let second = try idleChat(sbd, "Flags", name: "second")
 
@@ -150,12 +142,12 @@ import Testing
   /// Decision 3: the group's chat is its most recent conversation that is not done.
   @Test func bareChatSkipsAConversationThatIsDone() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let first = try idleChat(sbd, "Flags", name: "first")
     let second = try idleChat(sbd, "Flags", name: "second")
     try sbd.sb("done", second.id)
 
-    let opened = try chats.chat(sbd, "Flags")
+    let opened = try chat(sbd, "Flags")
 
     #expect(opened.id == first.id)
   }
@@ -165,7 +157,7 @@ import Testing
   @Test(arguments: ManagerConversationsTests.SessionRef.allCases)
   func sessionWithTextSendsToThatConversation(_ how: ManagerConversationsTests.SessionRef) throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let older = try idleChat(sbd, "Flags", name: "Cache work")
     let newer = try idleChat(sbd, "Flags", name: "Docs work")
     try #require(older.id != newer.id)
@@ -181,7 +173,7 @@ import Testing
 
   @Test func sessionWithoutTextOpensThatConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let older = try idleChat(sbd, "Flags", name: "Cache work")
     _ = try idleChat(sbd, "Flags", name: "Docs work")
 
@@ -196,8 +188,8 @@ import Testing
   func outsider(_ sbd: Instance, _ kind: Outsider) throws -> SessionSummary {
     switch kind {
     case .otherGroupsChat:
-      _ = try chats.addGroup(sbd, "Billing")
-      return try chats.replied(sbd, "Billing", "hello")
+      _ = try addGroup(sbd, "Billing")
+      return try replied(sbd, "Billing", "hello")
     case .work: return try sbd.idleSession(name: "Payroll keys")
     case .managerConversation:
       let m = try decode(SessionSummary.self, sbd.sb("manager", "new", "--json", "--name", "Cache work"))
@@ -209,7 +201,7 @@ import Testing
   @Test(arguments: Outsider.allCases, [ChatTests.ChatName.id, .name])
   func sessionRefusesASessionThatIsNotAChatOfTheGroup(_ kind: Outsider, _ how: ChatTests.ChatName) throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let mine = try idleChat(sbd, "Flags", name: "mine")
     let other = try outsider(sbd, kind)
     let text = "rebase on main"
@@ -225,7 +217,7 @@ import Testing
   @Test(arguments: Outsider.allCases)
   func sessionWithoutTextRefusesASessionThatIsNotAChatOfTheGroup(_ kind: Outsider) throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     _ = try newChat(sbd, "Flags", name: "mine")
     let other = try outsider(sbd, kind)
 
@@ -238,8 +230,8 @@ import Testing
 
   @Test func theGroupsFirstChatKeepsTheGroupChatNameAfterItsFirstPrompt() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    let c = try chats.chat(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
+    let c = try chat(sbd, "Flags")
     try sbd.waitFor(c.id, "the stub") { $0.live }
 
     try sbd.sb("send", c.id, "Fix the cache")
@@ -250,8 +242,8 @@ import Testing
 
   @Test func newWithoutANameOrAPromptIsUntitled() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    _ = try chats.chat(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
+    _ = try chat(sbd, "Flags")
 
     let c = try newChat(sbd, "Flags")
 
@@ -261,8 +253,8 @@ import Testing
 
   @Test func anUntitledConversationIsNamedByItsFirstPrompt() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    _ = try chats.chat(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
+    _ = try chat(sbd, "Flags")
     let c = try newChat(sbd, "Flags")
     try sbd.waitFor(c.id, "the stub") { $0.live }
 
@@ -274,8 +266,8 @@ import Testing
 
   @Test func aMessageFromSbdLeavesAConversationUntitledAndTheUsersFirstPromptNamesIt() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    _ = try chats.chat(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
+    _ = try chat(sbd, "Flags")
     let c = try newChat(sbd, "Flags")
     try sbd.waitFor(c.id, "the stub") { $0.live }
 
@@ -294,8 +286,8 @@ import Testing
 
   @Test func newWithTextIsNamedForTheFirstLineOfTheText() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    _ = try chats.chat(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
+    _ = try chat(sbd, "Flags")
 
     let c = try newChat(sbd, "Flags", "Fix the cache\nThen open a PR")
 
@@ -304,8 +296,8 @@ import Testing
 
   @Test func newWithTextSendsTheTextAsTheFirstPrompt() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    _ = try chats.chat(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
+    _ = try chat(sbd, "Flags")
 
     let c = try newChat(sbd, "Flags", "hello")
 
@@ -314,8 +306,8 @@ import Testing
 
   @Test func nameWinsOverThePromptAndStaysAfterTheFirstTurn() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    _ = try chats.chat(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
+    _ = try chat(sbd, "Flags")
 
     let c = try newChat(sbd, "Flags", name: "Cache work", "hello")
 
@@ -326,7 +318,7 @@ import Testing
 
   @Test func nameWithoutAPromptNamesTheConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
 
     let c = try newChat(sbd, "Flags", name: "Cache work")
 
@@ -337,7 +329,7 @@ import Testing
 
   @Test func groupRmMarksEveryConversationDone() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let first = try idleChat(sbd, "Flags", name: "first")
     let second = try idleChat(sbd, "Flags", name: "second")
 
@@ -351,7 +343,7 @@ import Testing
 
   @Test func describeTellsEveryLiveConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let first = try newChat(sbd, "Flags", name: "first")
     let second = try newChat(sbd, "Flags", name: "second")
     for c in [first, second] { try sbd.waitFor(c.id, "the stub") { $0.live } }
@@ -364,7 +356,7 @@ import Testing
 
   @Test func describeSendsNothingToAConversationThatIsDone() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let done = try idleChat(sbd, "Flags", name: "done")
     let live = try idleChat(sbd, "Flags", name: "live")
     try sbd.sb("done", done.id)
@@ -379,7 +371,7 @@ import Testing
 
   @Test func managerPinPinsAChatAndTheSummaryCarriesThePin() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try newChat(sbd, "Flags")
 
     let pinned = try sbd.client.call(
@@ -392,7 +384,7 @@ import Testing
 
   @Test func managerPinUnpinsAChat() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try newChat(sbd, "Flags")
     _ = try sbd.client.call("manager-pin", ["session": .string(c.id), "pinned": true])
 
@@ -433,7 +425,7 @@ import Testing
   /// A chat conversation is archived by the same rule as a Manager conversation.
   @Test func anIdleReadChatIsArchivedAfterTheArchiveWait() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "idle")
     _ = try sbd.client.call(ChatActivity.readEvent, ["session": .string(c.id)])
     try lists.stopAndSettle(sbd, c.id)
@@ -446,7 +438,7 @@ import Testing
 
   @Test func aPinnedChatIsNotArchived() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "idle")
     _ = try sbd.client.call(ChatActivity.readEvent, ["session": .string(c.id)])
     _ = try sbd.client.call("manager-pin", ["session": .string(c.id), "pinned": true])
@@ -461,7 +453,7 @@ import Testing
 
   @Test func managerEndRemovesAChatAndLeavesTheGroupsOtherConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let kept = try idleChat(sbd, "Flags", name: "kept")
     let ended = try idleChat(sbd, "Flags", name: "ended")
 
@@ -475,7 +467,7 @@ import Testing
 
   @Test func chatEndRemovesTheConversation() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let kept = try idleChat(sbd, "Flags", name: "kept")
     let ended = try idleChat(sbd, "Flags", name: "ended")
 
@@ -487,10 +479,10 @@ import Testing
 
   @Test func chatEndRefusesAChatOfAnotherGroup() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
-    _ = try chats.addGroup(sbd, "Billing")
+    _ = try addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Billing")
     _ = try newChat(sbd, "Flags")
-    let billing = try chats.replied(sbd, "Billing", "hello")
+    let billing = try replied(sbd, "Billing", "hello")
 
     let refused = try sbd.run(["chat", "Flags", "--end", billing.id])
 
@@ -503,7 +495,7 @@ import Testing
 
   @Test(arguments: Caller.allCases) func managerEndOnAChatRefusesACaller(_ kind: Caller) throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let target = try idleChat(sbd, "Flags", name: "target")
     let from: SessionSummary
     switch kind {
@@ -522,7 +514,7 @@ import Testing
 
   @Test func chatEndRefusesACommandFromASessionsShell() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
 
     let refused = try sbd.run(["chat", "Flags", "--end", c.id], env: ["SB_SESSION_ID": c.id])
@@ -533,7 +525,7 @@ import Testing
 
   @Test func chatEndRefusesInsideClaudeCode() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
 
     let refused = try sbd.run(["chat", "Flags", "--end", c.id], env: ["CLAUDECODE": "1"])
@@ -544,7 +536,7 @@ import Testing
 
   @Test func anOwnWaitRefusesTheEndAndTheRefusalNamesSbChatEnd() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
     let wait = try ends.typedWait(sbd, c)
 
@@ -567,7 +559,7 @@ import Testing
 
   @Test func aScheduleRefusesTheEndUntilDropNamesIt() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
     let schedule = try ends.scheduleId(sbd, c)
 
@@ -582,7 +574,7 @@ import Testing
 
   @Test func rmRefusesAChatWithAnOwnWaitAndNamesSbChatEnd() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
     let wait = try ends.typedWait(sbd, c)
 
@@ -597,7 +589,7 @@ import Testing
 
   @Test func rmAndManagerEndGiveTheSameRefusalForAChat() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
     let wait = try ends.typedWait(sbd, c)
 
@@ -610,7 +602,7 @@ import Testing
 
   @Test func endWithNewStartsAnUntitledChatInTheSameGroup() throws {
     let sbd = try Instance()
-    let flags = try chats.addGroup(sbd, "Flags")
+    let flags = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
 
     let answer = try sbd.client.call("manager-end", ["session": .string(c.id), "new": true])
@@ -619,13 +611,13 @@ import Testing
     #expect(fresh.kind == .chat)
     #expect(fresh.chat == flags.id)
     #expect(fresh.name == Manager.untitled)
-    #expect(fresh.cwd == chats.chatFolder(sbd, flags))
+    #expect(fresh.cwd == chatFolder(sbd, flags))
     #expect(try listed(sbd, "Flags").map(\.id) == [fresh.id])
   }
 
   @Test func chatEndWithNewAndANameNamesTheNewChat() throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
 
     let answer = try #require(
@@ -636,7 +628,7 @@ import Testing
 
   @Test(arguments: [true, false]) func endWithNewCarriesThePinOver(_ pinned: Bool) throws {
     let sbd = try Instance()
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
     if pinned { _ = try sbd.client.call("manager-pin", ["session": .string(c.id), "pinned": true]) }
 
@@ -649,7 +641,7 @@ import Testing
   @Test func endWithNewCarriesTheAccountOverAndNotTheDefault() throws {
     let sbd = try Instance(accounts: ["A", "B"], inheriting: .unset)
     try sbd.sb("account", "use", "A")
-    _ = try chats.addGroup(sbd, "Flags")
+    _ = try addGroup(sbd, "Flags")
     let c = try idleChat(sbd, "Flags", name: "target")
     try #require(c.account == sbd.account("A"))
     try sbd.sb("account", "use", "B", "--new-only")
@@ -663,7 +655,7 @@ import Testing
 
   @Test func chatLogForTheGroupReadsTheMostRecentConversation() throws {
     let sbd = try Instance()
-    let flags = try chats.addGroup(sbd, "Flags")
+    let flags = try addGroup(sbd, "Flags")
     _ = try idleChat(sbd, "Flags", name: "first", "hello")
     _ = try idleChat(sbd, "Flags", name: "second", "second")
 
@@ -675,14 +667,14 @@ import Testing
   /// `chat-log` by group, `sb chat` without a session, and the first row of `--ls` name the same conversation.
   @Test func theGroupsChatIsTheFirstConversationThatLsLists() throws {
     let sbd = try Instance()
-    let flags = try chats.addGroup(sbd, "Flags")
+    let flags = try addGroup(sbd, "Flags")
     _ = try idleChat(sbd, "Flags", name: "first", "hello")
     _ = try idleChat(sbd, "Flags", name: "second", "second")
     let first = try #require(try listed(sbd, "Flags").first)
 
     let byGroup = try chatLog(sbd, ["group": .string(flags.id)])
     let bySession = try chatLog(sbd, ["session": .string(first.id)])
-    let opened = try chats.chat(sbd, "Flags")
+    let opened = try chat(sbd, "Flags")
 
     #expect(byGroup == bySession)
     #expect(opened.id == first.id)
@@ -690,7 +682,7 @@ import Testing
 
   @Test func chatLogForTheGroupSkipsAConversationThatIsDone() throws {
     let sbd = try Instance()
-    let flags = try chats.addGroup(sbd, "Flags")
+    let flags = try addGroup(sbd, "Flags")
     _ = try idleChat(sbd, "Flags", name: "first", "hello")
     let second = try idleChat(sbd, "Flags", name: "second", "second")
     try sbd.sb("done", second.id)

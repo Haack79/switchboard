@@ -21,10 +21,6 @@ extension Instance {
   static let minuteMs: Int64 = 60_000
   static let reasonKeys = ["state", "reason", "snoozedUntil", "snoozeNote"]
 
-  func needsYouSession(_ sbd: Instance, name: String = "t") throws -> SessionSummary {
-    try AcknowledgeTests().needsYouSession(sbd, name: name)
-  }
-
   /// Runs `sb snooze` with `args` and returns sbd's clock before and after it.
   @discardableResult
   func snooze(_ sbd: Instance, _ args: String...) throws -> ClosedRange<Int64> {
@@ -278,38 +274,22 @@ extension Instance {
     #expect(try sbd.count("snooze", of: s.id) == 0)
   }
 
-  @Test func unreadableTimeIsRefused() throws {
+  @Test(arguments: [
+    Named("unreadableTimeIsRefused", ("--until", "soonish", "can't read the time soonish")),
+    // `--for` takes only a duration, so a date that `--until` would read is refused.
+    Named("forWithADateIsRefused", ("--for", "2090-03-12", "2090-03-12")),
+    // The event's JSON number can't hold an end past 2^53 ms exactly.
+    Named("endPastWhatTheEventCanHoldIsRefused", ("--for", "9007199254741s", "9007199254741s is too far away")),
+  ])
+  func aTimeThatSbCannotUseIsRefused(_ c: Named<(String, String, String)>) throws {
+    let (flag, time, refusal) = c.value
     let sbd = try Instance()
     let s = try needsYouSession(sbd)
 
-    let r = try sbd.run(["snooze", s.id, "--until", "soonish"])
+    let r = try sbd.run(["snooze", s.id, flag, time])
 
     #expect(r.status != 0)
-    #expect(r.stderr.contains("can't read the time soonish"))
-    #expect(try sbd.count("snooze", of: s.id) == 0)
-  }
-
-  /// `--for` takes only a duration, so a date that `--until` would read is refused.
-  @Test func forWithADateIsRefused() throws {
-    let sbd = try Instance()
-    let s = try needsYouSession(sbd)
-
-    let r = try sbd.run(["snooze", s.id, "--for", "2090-03-12"])
-
-    #expect(r.status != 0)
-    #expect(r.stderr.contains("2090-03-12"))
-    #expect(try sbd.count("snooze", of: s.id) == 0)
-  }
-
-  /// The event's JSON number can't hold an end past 2^53 ms exactly.
-  @Test func endPastWhatTheEventCanHoldIsRefused() throws {
-    let sbd = try Instance()
-    let s = try needsYouSession(sbd)
-
-    let r = try sbd.run(["snooze", s.id, "--for", "9007199254741s"])
-
-    #expect(r.status != 0)
-    #expect(r.stderr.contains("9007199254741s is too far away"))
+    #expect(r.stderr.contains(refusal))
     #expect(try sbd.count("snooze", of: s.id) == 0)
   }
 

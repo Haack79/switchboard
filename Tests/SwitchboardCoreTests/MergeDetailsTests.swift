@@ -467,28 +467,48 @@ extension MergeDetailsTests {
       #expect(MergeDetails.read(body: templateBody, title: "").testGaps == [])
     }
 
-    @Test func bodyWithoutATestSectionHasNoGaps() {
-      let body = "## Problem\n\nThe cache drops writes.\n\n## Changes\n\nIt flushes before close."
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
-    }
-
-    @Test func uncheckedTaskInATestSectionIsAGap() {
-      let body = "## Test plan\n\n- [ ] Ran the migration locally\n- [x] Ran the unit tests"
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == ["Ran the migration locally"])
-    }
-
-    @Test func checkedTasksInATestSectionAreNotGaps() {
-      let body = "## Test plan\n\n- [x] Ran the migration locally\n- [x] Ran the unit tests"
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
-    }
-
-    @Test func uncheckedTaskOutsideATestSectionIsNotAGap() {
-      let body = "## Docs update\n\n- [ ] Updated the docs\n\n## Testing\n\nUnit tests pass."
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
+    @Test(
+      arguments: [
+        Named(
+          "bodyWithoutATestSectionHasNoGaps",
+          ("## Problem\n\nThe cache drops writes.\n\n## Changes\n\nIt flushes before close.", [])),
+        Named(
+          "uncheckedTaskInATestSectionIsAGap",
+          ("## Test plan\n\n- [ ] Ran the migration locally\n- [x] Ran the unit tests", ["Ran the migration locally"])),
+        Named(
+          "checkedTasksInATestSectionAreNotGaps",
+          ("## Test plan\n\n- [x] Ran the migration locally\n- [x] Ran the unit tests", [])),
+        Named(
+          "uncheckedTaskOutsideATestSectionIsNotAGap",
+          ("## Docs update\n\n- [ ] Updated the docs\n\n## Testing\n\nUnit tests pass.", [])),
+        Named(
+          "gapIsTheSentenceNotTheParagraph",
+          ("## Testing\n\nUnit tests pass. Not run: the e2e suite. CI is green.", ["Not run: the e2e suite."])),
+        Named(
+          "phraseOutsideATestSectionIsNotAGap",
+          ("## Problem\n\nThe old path was never tested.\n\n## Testing\n\nUnit tests pass.", [])),
+        Named(
+          "subheadingStaysInTheTestSection",
+          ("## Test plan\n\n### Manual\n\n- [ ] Clicked through the wizard", ["Clicked through the wizard"])),
+        Named(
+          "headingOfTheSameLevelEndsTheTestSection",
+          ("## Testing\n\nUnit tests pass.\n\n## Notes\n\nNot run: the e2e suite.\n\n- [ ] Tell the team", [])),
+        Named(
+          "headingOfAHigherLevelEndsTheTestSection",
+          ("### Testing\n\nUnit tests pass.\n\n## Notes\n\nNot run: the e2e suite.", [])),
+        Named(
+          "inlineCommentInATestSectionIsNotAGap",
+          ("## Testing\n\nUnit tests pass. <!-- List anything that was not tested. -->", [])),
+        Named(
+          "blockCommentInATestSectionIsNotAGap",
+          ("## Testing\n\n<!--\n- [ ] Ran the e2e suite\nNot run: anything you skipped.\n-->\n\nUnit tests pass.", [])),
+        Named(
+          "gapIsPlainText",
+          ("## Test plan\n\n- [ ] Check [the page](file:///etc/passwd) in `Safari`", ["Check the page in Safari"])),
+      ] as [Named<(String, [String])>])
+    func bodyGivesItsGaps(_ body: Named<(String, [String])>) {
+      let (text, gaps) = body.value
+      #expect(MergeDetails.read(body: text, title: "").testGaps == gaps)
     }
 
     @Test(arguments: [
@@ -527,59 +547,11 @@ extension MergeDetailsTests {
       #expect(MergeDetails.read(body: body, title: "").testGaps == [])
     }
 
-    @Test func gapIsTheSentenceNotTheParagraph() {
-      let body = "## Testing\n\nUnit tests pass. Not run: the e2e suite. CI is green."
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == ["Not run: the e2e suite."])
-    }
-
-    @Test func phraseOutsideATestSectionIsNotAGap() {
-      let body = "## Problem\n\nThe old path was never tested.\n\n## Testing\n\nUnit tests pass."
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
-    }
-
     @Test(arguments: ["Testing", "Test plan", "How did you test this code?", "TESTS", "Manual testing"])
     func headingThatContainsTestStartsATestSection(_ heading: String) {
       let body = "## \(heading)\n\nNot run: the e2e suite."
 
       #expect(MergeDetails.read(body: body, title: "").testGaps == ["Not run: the e2e suite."], "\(heading)")
-    }
-
-    @Test func subheadingStaysInTheTestSection() {
-      let body = "## Test plan\n\n### Manual\n\n- [ ] Clicked through the wizard"
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == ["Clicked through the wizard"])
-    }
-
-    @Test func headingOfTheSameLevelEndsTheTestSection() {
-      let body = "## Testing\n\nUnit tests pass.\n\n## Notes\n\nNot run: the e2e suite.\n\n- [ ] Tell the team"
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
-    }
-
-    @Test func headingOfAHigherLevelEndsTheTestSection() {
-      let body = "### Testing\n\nUnit tests pass.\n\n## Notes\n\nNot run: the e2e suite."
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
-    }
-
-    @Test func inlineCommentInATestSectionIsNotAGap() {
-      let body = "## Testing\n\nUnit tests pass. <!-- List anything that was not tested. -->"
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
-    }
-
-    @Test func blockCommentInATestSectionIsNotAGap() {
-      let body = "## Testing\n\n<!--\n- [ ] Ran the e2e suite\nNot run: anything you skipped.\n-->\n\nUnit tests pass."
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == [])
-    }
-
-    @Test func gapIsPlainText() {
-      let body = "## Test plan\n\n- [ ] Check [the page](file:///etc/passwd) in `Safari`"
-
-      #expect(MergeDetails.read(body: body, title: "").testGaps == ["Check the page in Safari"])
     }
 
     @Test func atMostFiveGaps() {

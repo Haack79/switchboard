@@ -122,11 +122,7 @@ extension Service {
     guard var plan = plans[id] else { return }
     change(&plan)
     guard plan != plans[id] else { return }
-    do {
-      try savePlan(plan)
-    } catch {
-      logLine("plans: can't save \(id): \(error)")
-    }
+    logFailure("plans: can't save \(id)") { try savePlan(plan) }
   }
 
   func recordPlanError(_ id: String, _ error: Error) {
@@ -170,11 +166,7 @@ extension Service {
       guard let pr = e.facts.pr, let linking = linkedBy[PlanLink(repo: pr.repo, number: pr.number).key],
         linking.count == 1, let group = linking.first, e.session.group != group
       else { continue }
-      do {
-        try update(id) { $0.group = group }
-      } catch {
-        logLine("plans: can't move \(id) into \(group): \(error)")
-      }
+      logFailure("plans: can't move \(id) into \(group)") { try update(id) { $0.group = group } }
     }
   }
 

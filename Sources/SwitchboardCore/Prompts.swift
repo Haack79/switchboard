@@ -18,6 +18,7 @@ public enum Prompt: String, CaseIterable, Sendable {
   case triageCard = "triage-card"
   case slackThreads = "slack-threads"
   case slackSelf = "slack-self"
+  case slackJudge = "slack-judge"
 
   public var fileName: String { rawValue + ".md" }
 
@@ -42,7 +43,7 @@ public enum Prompt: String, CaseIterable, Sendable {
       return ["ciFailureMaxMessage": String(OperatorJudge.CIFailure.maxMessage)]
     case .planUpdates:
       return ["planUpdatesCellLength": String(PlanUpdates.cellLength)]
-    case .slackThreads:
+    case .slackThreads, .slackJudge:
       return ["slackPollReadTool": SlackPoll.readTool]
     case .slackSelf:
       return ["slackPollProfileTool": SlackPoll.profileTool]
@@ -80,7 +81,14 @@ public struct PromptError: Error, CustomStringConvertible, Equatable {
 enum PromptTemplate {
   static func placeholders(in text: String) -> [String] {
     var names: [String] = []
-    scan(text) { names.append($0) }
+    var rest = Substring(text)
+    while let open = rest.range(of: "{{") {
+      let afterOpen = rest[open.upperBound...]
+      guard let close = afterOpen.range(of: "}}") else { break }
+      let name = String(afterOpen[..<close.lowerBound])
+      if !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber }) { names.append(name) }
+      rest = afterOpen[close.upperBound...]
+    }
     return names
   }
 
@@ -109,17 +117,6 @@ enum PromptTemplate {
       rest = afterOpen[close.upperBound...]
     }
     return out + rest
-  }
-
-  private static func scan(_ text: String, _ found: (String) -> Void) {
-    var rest = Substring(text)
-    while let open = rest.range(of: "{{") {
-      let afterOpen = rest[open.upperBound...]
-      guard let close = afterOpen.range(of: "}}") else { return }
-      let name = String(afterOpen[..<close.lowerBound])
-      if !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber }) { found(name) }
-      rest = afterOpen[close.upperBound...]
-    }
   }
 }
 
@@ -175,30 +172,26 @@ public enum Prompts {
   @discardableResult
   public static func load(directory: URL = folder()) throws -> PromptLibrary {
     let library = try PromptLibrary(directory: directory)
-    lock.lock()
-    current = library
-    lock.unlock()
+    lock.withLock { current = library }
     return library
   }
 
   /// The folder that the loaded prompts came from, or the one `load` would read.
   public static var folderInUse: URL {
-    lock.lock()
-    defer { lock.unlock() }
-    return current?.directory ?? folder()
+    lock.withLock { current?.directory ?? folder() }
   }
 
   /// The prompt's text. A process that did not call `load` reads the files on first use. It exits when it
   /// can't, because a program can't run without its prompts.
   public static func text(_ prompt: Prompt) -> String {
-    lock.lock()
-    defer { lock.unlock() }
-    if current == nil {
-      do { current = try PromptLibrary(directory: folder()) } catch {
-        FileHandle.standardError.write(Data("switchboard: \(error)\n".utf8))
-        exit(EX_CONFIG)
+    lock.withLock {
+      if current == nil {
+        do { current = try PromptLibrary(directory: folder()) } catch {
+          FileHandle.standardError.write(Data("switchboard: \(error)\n".utf8))
+          exit(EX_CONFIG)
+        }
       }
+      return current!.texts[prompt]!
     }
-    return current!.texts[prompt]!
   }
 }

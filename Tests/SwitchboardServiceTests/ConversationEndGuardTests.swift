@@ -28,19 +28,6 @@ private func pause(until: Wait? = nil, message: String? = nil) -> Pause {
   Pause(by: .you, since: created, until: until, message: message)
 }
 
-private func session(_ id: String, _ kind: SessionKind) -> Session {
-  var s = makeSession(id, name: "\(kind.rawValue) \(id)")
-  switch kind {
-  case .manager: s.manager = true
-  case .operator:
-    s.manager = true
-    s.isOperator = true
-  case .chat: s.chat = "Flags"
-  case .work: break
-  }
-  return s
-}
-
 /// A service whose entries hold one session of each kind. The service never loads, so it starts no tmux server and
 /// no claude.
 private func withSessions(_ body: (Service) throws -> Void) throws {
@@ -447,8 +434,6 @@ private func refusal(_ body: () throws -> Void) -> String? {
     /// Claude exited at the trust dialog, so `trust_closed` moved the prompt to the queue.
     case trustClosed
 
-    var testDescription: String { rawValue }
-
     func events(_ prompt: String) -> [Event] {
       let launch = Event(session: conversation, t: created, kind: "resumed", data: ["prompt": .string(prompt)])
       let start = Event(session: conversation, t: created + 1_000, kind: "SessionStart")
@@ -532,8 +517,6 @@ private func refusal(_ body: () throws -> Void) -> String? {
     case submittedBeforeDelivered
     /// A built-in command, for which Claude Code sends no UserPromptSubmit.
     case builtIn
-
-    var testDescription: String { rawValue }
 
     var text: String { self == .builtIn ? "/compact" : "the deploy finished" }
 

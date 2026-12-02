@@ -20,8 +20,6 @@ import Testing
     let source: String
   }
 
-  func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T { try JSONCoding.decode(type, from: text) }
-
   /// Makes the stub write the fixture into each launch's transcript.
   func useListing(_ sbd: Instance, _ fixture: String) throws {
     try FileManager.default.copyItem(
@@ -49,12 +47,6 @@ import Testing
   func transcript(_ sbd: Instance, _ s: SessionSummary) -> String? {
     let files = FileManager.default.enumerator(atPath: sbd.home.path)?.compactMap { $0 as? String } ?? []
     return files.first { $0.hasSuffix("/\(s.claudeSessionId).jsonl") }.map { "\(sbd.home.path)/\($0)" }
-  }
-
-  func write(_ text: String, to path: String) throws {
-    try FileManager.default.createDirectory(
-      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    try text.write(toFile: path, atomically: true, encoding: .utf8)
   }
 
   /// A session whose first turn, for "hello", has ended.

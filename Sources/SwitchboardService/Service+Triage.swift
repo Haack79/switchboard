@@ -2,19 +2,19 @@ import Foundation
 import SwitchboardCore
 
 extension Service {
-  /// `caller` sent the request. A `choose` that allows a `script` card passes it on, so the answer checks the
-  /// sender of the click as `sb allow` does.
+  /// `caller` sent the request. A `choose` that answers a card whose kind `needsUser` passes it on, so the answer
+  /// checks the sender of the click as `sb allow` does.
   func triageRequest(_ request: Request, origin: RequestOrigin, caller: Caller) throws -> Response {
     let args = request.args
     switch request.op {
     case "triage":
       return .success(try queue.sync { try JSON(encoding: Triage.order(summaries())) })
     case "choose":
-      let (chosen, answersScript) = try queue.sync {
+      let (chosen, needsUser) = try queue.sync {
         let chosen = try chooseRequest(args)
-        return (chosen, chosen.op == "answer" && (try? chosenCard(chosen.args))?.kind == .script)
+        return (chosen, chosen.op == "answer" && (try? chosenCard(chosen.args))?.kind.needsUser == true)
       }
-      return handle(chosen, caller: answersScript ? caller : .inProcess)
+      return handle(chosen, caller: needsUser ? caller : .inProcess)
     case "summary-set":
       return .success(
         try queue.sync {
@@ -271,12 +271,6 @@ extension Service {
     config.triage.account.flatMap { claudeAccount(folder: $0) }
   }
 
-  /// Starts each model call that `verdict` asks for: the turn's summary and the PR's merge brief.
-  func startSummaries(_ id: String, _ verdict: Verdict) {
-    summarizeTurn(id, verdict)
-    summarizeMerge(id, verdict)
-  }
-
   /// Starts the summary of the turn that just ended, when `verdict`, the
   /// session's current verdict, comes from the last reply and no card or
   /// rule decides it. The result is a `triage` event keyed by the Stop event.
@@ -290,16 +284,18 @@ extension Service {
     // guard above.
     entries[id]?.summaryAttempt = stop
     let triage = triageAccount(for: id)
-    if let skip = summarySkip(e.facts, account: triage.key) {
+    let skip = e.facts.sessionSummary != nil ? "the session wrote its card" : budgetSkip(e.facts, account: triage.key)
+    if let skip {
       record(id, "triage", ["stop": .number(Double(stop)), "skipped": .string(skip)])
       return
     }
     let reply = e.facts.lastReply ?? ""
     let state = verdict.state
     guard Triage.summarizes(e.session.kind) else { return }
-    // `fold` calls this deep inside whatever recorded the event, such as a poll on a server thread with a 512 KB
-    // stack. `summary` and the evaluation under it take about 190 KB of stack in a debug build. The block below runs
-    // them later on a state-queue thread, whose stack holds only that block.
+    // `fold` calls this deep inside whatever recorded the event, such as a poll that the poller's timer runs on the
+    // `sbd.github` queue, whose GCD thread has a 512 KB stack. `summary` and the evaluation under it take about
+    // 190 KB of stack in a debug build. The block below runs them later on a state-queue thread, whose stack holds
+    // only that block.
     queue.async { [self] in
       // A turn that ended after this one gets its own summary.
       guard entries[id]?.facts.lastStop == stop else { return }
@@ -363,12 +359,6 @@ extension Service {
         self.record(id, MergeBrief.event, .object(data))
       }
     }
-  }
-
-  /// Why the turn summary does not run: the session wrote its card, or the budget is spent.
-  private func summarySkip(_ facts: SessionFacts, account: String) -> String? {
-    if facts.sessionSummary != nil { return "the session wrote its card" }
-    return budgetSkip(facts, account: account)
   }
 
   /// Why a model call does not run: the account has no quota left, or the
