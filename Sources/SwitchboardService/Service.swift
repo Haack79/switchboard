@@ -1825,6 +1825,7 @@ public final class Service {
     var sent: Event
   }
 
+  /// Sends `text` to the session and returns how it handled the message and the `sent` event it stored.
   /// `by` is who wrote the message, which the `sent` event records. With `launchesWithPrompt` false, a stopped
   /// claude starts without a prompt and gets the message as a paste, which
   /// checks that the log still holds the `sent` event. It throws, and pastes

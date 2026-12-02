@@ -3,19 +3,14 @@ import SwitchboardCore
 
 func plan(_ a: Args) {
   let words = Array(a.positional.dropFirst())
-  func owner(_ args: inout [String: JSON]) {
-    if let group = a.values["--group"] { args["group"] = .string(group) }
-    if let session = a.values["--session"] { args["session"] = .string(session) }
-  }
+  let owner = a.strings(["--group": "group", "--session": "session"])
   func named(_ command: String) -> [String: JSON] {
     guard let ref = words.first else { die("plan \(command) needs a plan") }
     return ["plan": .string(ref)]
   }
   switch a.positional.first {
   case "ls", "list", nil:
-    var args: [String: JSON] = [:]
-    owner(&args)
-    guard let list = resultUnlessJSON(a, "plan-ls", args, as: [PlanSummary].self) else { return }
+    guard let list = resultUnlessJSON(a, "plan-ls", owner, as: [PlanSummary].self) else { return }
     if list.isEmpty { print("No plans. Attach one with: sb plan attach <doc> --group <group>") }
     for p in list { printPlan(p, indent: "") }
   case "attach", "add":
@@ -24,7 +19,7 @@ func plan(_ a: Args) {
     var args: [String: JSON] = ["doc": .string(doc), "cwd": .string(FileManager.default.currentDirectoryPath)]
     if let path = a.values["--path"] { args["path"] = .string(path) }
     if a.values["--artifact"] != nil, let group = words.first { args["group"] = .string(group) }
-    owner(&args)
+    args.merge(owner) { $1 }
     printPlanDocument(call("plan-attach", args, timeout: 120), json: a.json)
   case "detach", "rm":
     guard let result = resultUnlessJSON(a, "plan-detach", named("detach")) else { return }

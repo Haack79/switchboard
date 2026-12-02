@@ -796,14 +796,14 @@ func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60
   }
 }
 
-/// Sends `op`. With --json it prints sbd's answer and returns nil, and otherwise it returns the answer.
+/// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer.
 func resultUnlessJSON(_ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60) -> JSON? {
   let result = call(op, args, timeout: timeout)
   if a.json { printJSON(result) }
   return a.json ? nil : result
 }
 
-/// Sends `op`. With --json it prints sbd's answer and returns nil, and otherwise it returns the answer as a `T`.
+/// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer as a `T`.
 func resultUnlessJSON<T: Decodable>(
   _ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60, as type: T.Type
 ) -> T? {

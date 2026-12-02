@@ -16,7 +16,7 @@ final class EventStreamsProvider: NSObject, PRChangeProvider, URLSessionDataDele
   private let settings: EventSettings
   private let queue = DispatchQueue(label: "sbd.events")
   private var session: URLSession!
-  private var sink: (PRChangeHub.Sink)?
+  private var sink: PRChangeHub.Sink?
 
   /// GitHub's keep-alive comes about every 10 s, so 45 s without a byte is about four missed keep-alives.
   static let idleTimeout: TimeInterval = 45

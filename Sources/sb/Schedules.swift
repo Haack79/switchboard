@@ -58,7 +58,6 @@ func scheduleCommand(_ a: Args) {
     var args: [String: JSON] = ["schedule": .string(a.positional[1])]
     // An empty prompt argument still goes to sbd, which refuses it and keeps the interval too.
     if a.positional.count > 2 { args["prompt"] = .string(a.positional.dropFirst(2).joined(separator: " ")) }
-    if let every = a.values["--every"] { args["every"] = .string(every) }
     args.merge(runOptions(a)) { $1 }
     guard args.count > 1 else { die("schedule edit needs --every, --timeout, --account, --model, or a prompt") }
     result = call("edit-schedule", proposalArgs(a, args))
@@ -67,7 +66,6 @@ func scheduleCommand(_ a: Args) {
     var args: [String: JSON] = ["session": .string(first), "by": .string(author.rawValue)]
     // A top-up's prompt is optional, and sbd stores a default for an empty one.
     if !(a.switches.contains("--topup") && prompt.isEmpty) { args["prompt"] = .string(prompt) }
-    if let every = a.values["--every"] { args["every"] = .string(every) }
     do {
       let runner = try ScheduleRequest.runner(
         headless: a.switches.contains("--headless"), script: a.switches.contains("--script"), prompt: false,
@@ -91,11 +89,11 @@ func scheduleCommand(_ a: Args) {
   print("\(first == "rm" ? "removed " : "")\(row.schedule.id)  \(scheduleText(row, groupNames: names))".printable)
 }
 
-/// The `timeout`, `account`, and `model` of an add or an edit. sbd refuses an account or a model without
+/// The `every`, `timeout`, `account`, and `model` of an add or an edit. sbd refuses an account or a model without
 /// `--headless`, with the reason. An empty account or model goes to sbd, which refuses it on an add and resets it to
 /// the session's on an edit.
 func runOptions(_ a: Args) -> [String: JSON] {
-  a.strings(["--timeout": "timeout", "--account": "account", "--model": "model"])
+  a.strings(["--every": "every", "--timeout": "timeout", "--account": "account", "--model": "model"])
 }
 
 /// `args` with `--reason` and the caller, which sbd reads when the request proposes a script.

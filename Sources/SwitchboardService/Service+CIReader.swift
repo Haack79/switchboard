@@ -253,12 +253,8 @@ extension Service {
   /// failed. It runs on the state queue.
   @discardableResult
   private func setCICheck(_ holder: String, _ waitId: String, _ check: CICheck?) -> Bool {
-    do {
+    logFailure("can't record the CI state of wait \(waitId) of \(holder)") {
       try updateWait(holder, waitId) { $0.ciCheck = check }
-      return true
-    } catch {
-      logLine("can't record the CI state of wait \(waitId) of \(holder): \(error)")
-      return false
     }
   }
 }

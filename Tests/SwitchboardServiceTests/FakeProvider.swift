@@ -16,7 +16,7 @@ final class FakeProvider: PRChangeProvider {
 
   let id: String
   let signals: ChangeSignals
-  private(set) var sink: (PRChangeHub.Sink)?
+  private(set) var sink: PRChangeHub.Sink?
   private(set) var starts = 0
   /// How many times `recheck()` ran.
   private(set) var rechecks = 0
