@@ -308,3 +308,80 @@ private func item(_ kind: SessionHeaderLine.Item.Kind, of s: SessionSummary) -> 
         == SessionHeaderLine.links(for: plain).filter { $0.kind != .pr }.map(\.text))
   }
 }
+
+/// The commits that the branch is ahead of and behind its base follow the branch.
+@Suite struct SessionHeaderLineCommits {
+  private func session(divergence: BranchDivergence?, prCommits: Int? = nil) throws -> SessionSummary {
+    var s = try linkedWork()
+    s.divergence = divergence
+    s.pr?.commitCount = prCommits
+    return s
+  }
+
+  private func counts(ahead: Int, behind: Int) -> BranchDivergence {
+    BranchDivergence(base: "origin/main", ahead: ahead, behind: behind)
+  }
+
+  @Test func showsAheadAndBehindAfterTheBranch() throws {
+    let s = try session(divergence: counts(ahead: 1, behind: 3))
+
+    #expect(kinds(s) == [.repo, .pr, .issue, .branch, .commits])
+    #expect(item(.commits, of: s)?.text == "↑1 ↓3")
+  }
+
+  @Test func namesTheBaseAndTheFetchInTheHelp() throws {
+    let s = try session(divergence: counts(ahead: 1, behind: 3))
+
+    #expect(
+      item(.commits, of: s)?.help == "1 commit ahead of origin/main and 3 behind it, as of the folder's last fetch")
+  }
+
+  @Test func leavesOutABehindCountOfZero() throws {
+    let s = try session(divergence: counts(ahead: 2, behind: 0))
+
+    #expect(item(.commits, of: s)?.text == "↑2")
+    #expect(item(.commits, of: s)?.help == "2 commits ahead of origin/main, as of the folder's last fetch")
+  }
+
+  @Test func leavesOutAnAheadCountOfZero() throws {
+    let s = try session(divergence: counts(ahead: 0, behind: 1))
+
+    #expect(item(.commits, of: s)?.text == "↓1")
+    #expect(item(.commits, of: s)?.help == "1 commit behind origin/main, as of the folder's last fetch")
+  }
+
+  @Test func listsNoCountsWhenBothAreZero() throws {
+    let s = try session(divergence: counts(ahead: 0, behind: 0), prCommits: 4)
+
+    #expect(!kinds(s).contains(.commits))
+  }
+
+  /// The folder's count wins over the PR's, which can lag a commit that the folder has not pushed.
+  @Test func theFoldersAheadCountWinsOverThePRs() throws {
+    let s = try session(divergence: counts(ahead: 2, behind: 0), prCommits: 1)
+
+    #expect(item(.commits, of: s)?.text == "↑2")
+  }
+
+  @Test func withoutTheFoldersCountThePRsCommitsStandForAhead() throws {
+    let s = try session(divergence: nil, prCommits: 1)
+
+    #expect(item(.commits, of: s)?.text == "↑1")
+    #expect(item(.commits, of: s)?.help == "1 commit on the PR")
+  }
+
+  @Test func listsNoCountsWithoutTheFoldersOrThePRs() throws {
+    let s = try session(divergence: nil, prCommits: nil)
+
+    #expect(!kinds(s).contains(.commits))
+  }
+
+  /// The counts describe a branch, so a session without one shows only its folder.
+  @Test func listsNoCountsWithoutABranch() throws {
+    var s = try session(divergence: counts(ahead: 1, behind: 3))
+    s.branch = nil
+
+    #expect(kinds(s).last == .folder)
+    #expect(!kinds(s).contains(.commits))
+  }
+}
