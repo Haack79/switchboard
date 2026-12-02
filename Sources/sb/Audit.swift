@@ -55,10 +55,7 @@ private enum TranscriptRead {
 
 /// The last reply in the session's transcript.
 private func transcriptReply(_ s: SessionSummary) -> TranscriptRead {
-  guard let answer = try? client.call("reply", ["session": .string(s.id)], timeout: 60) else {
-    // sbd answers with an error when neither the transcript nor the Stop hook has a reply, and then they agree.
-    return s.lastReply == nil ? .reply("") : .unread
-  }
+  guard let answer = try? client.call("reply", ["session": .string(s.id)], timeout: 60) else { return .unread }
   if answer["turnRunning"]?.bool == true { return .turnRunning }
   guard answer["source"]?.string == "transcript", let reply = answer["reply"]?.string else { return .unread }
   return .reply(reply)
