@@ -799,8 +799,11 @@ func call(_ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60
 /// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer.
 func resultUnlessJSON(_ a: Args, _ op: String, _ args: [String: JSON] = [:], timeout: TimeInterval = 60) -> JSON? {
   let result = call(op, args, timeout: timeout)
-  if a.json { printJSON(result) }
-  return a.json ? nil : result
+  guard !a.json else {
+    printJSON(result)
+    return nil
+  }
+  return result
 }
 
 /// Sends `op`. With --json it prints sbd's answer and returns nil. Otherwise it returns the answer as a `T`.
@@ -1258,9 +1261,9 @@ case "open":
 case "stop":
   sessionCommand("stop", a)
 case "pause":
-  targetCommand("pause", a, flags: ["until", "reason", "message"])
+  targetCommand("pause", a, flags: ["--until": "until", "--reason": "reason", "--message": "message"])
 case "resume":
-  targetCommand("resume", a, flags: ["message", "prompt"])
+  targetCommand("resume", a, flags: ["--message": "message", "--prompt": "prompt"])
 case "done":
   sessionCommand("done", a, extra: ["done": .bool(true)])
 case "undone":

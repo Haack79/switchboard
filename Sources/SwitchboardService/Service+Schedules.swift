@@ -439,13 +439,10 @@ extension Service {
       s.gate?.last = check
     }
     mark(&gated)
-    guard
-      logFailure(
-        "can't save the gated check of schedule \(schedule.id) of \(id)",
-        {
-          try changeSchedule(id, schedule.id, mark)
-        })
-    else { return }
+    let saved = logFailure("can't save the gated check of schedule \(schedule.id) of \(id)") {
+      try changeSchedule(id, schedule.id, mark)
+    }
+    guard saved else { return }
     record(id, "schedule-gated", gateEventData(gated, status: status))
   }
 
@@ -518,13 +515,10 @@ extension Service {
       s.next = next
       if running { s.running = now }
     }
-    guard
-      logFailure(
-        "can't run schedule \(schedule.id) of \(id), because its next run can't be saved",
-        {
-          try changeSchedule(id, schedule.id, mark)
-        })
-    else { return nil }
+    let saved = logFailure("can't run schedule \(schedule.id) of \(id), because its next run can't be saved") {
+      try changeSchedule(id, schedule.id, mark)
+    }
+    guard saved else { return nil }
     mark(&schedule)
     return skipped
   }

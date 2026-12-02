@@ -67,7 +67,7 @@ extension GitHubPoller {
       return codeOwners.files[filesKey($0)] == nil
     }
     readNodes(unread.map(\.id), GitHub.filesQuery, what: "changed files", stats: &stats, failure: &failure) {
-      try readFiles($0, first: $1, $2, stats: &$3)
+      id, node, response, stats in try readFiles(id, first: node, response, stats: &stats)
     }
     let approved = open.filter { pr in
       pr.verdicts.contains { $0.isApproval && teams(pr.id, $0) == nil } && requirement(pr) != nil

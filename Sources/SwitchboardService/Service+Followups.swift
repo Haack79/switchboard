@@ -247,7 +247,8 @@ extension Service {
   }
 
   private func markReady(_ id: String, now: Int64) {
-    guard logFailure("can't mark \(id) ready", { try update(id) { $0.followup?.ready = now } }) else { return }
+    let marked = logFailure("can't mark \(id) ready") { try update(id) { $0.followup?.ready = now } }
+    guard marked else { return }
     let trigger = entries[id]?.session.followup?.trigger
     record(id, "followup-ready", ["trigger": (try? JSON(encoding: trigger)) ?? .null])
   }
