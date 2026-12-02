@@ -117,7 +117,7 @@ private func refs(_ body: String) -> [String] {
     ("Depends on #2 <!-- and #3 once it opens -->", ["acme/widgets#2"]),
     ("Depends on: <!-- #123 -->", []),
     ("Depends on #2 <!-- a --> and <!-- #3 -->", ["acme/widgets#2"]),
-    ("Depends on #2 <!--\nnote\n--> (deployed)", ["acme/widgets#2 deploy"]),
+    ("Depends on #2 <!--\nnote\n--> (deployed)", ["acme/widgets#2"]),
     ("<!--\nexample\n--> Depends on #2", ["acme/widgets#2"]),
     ("Depends on #2 <!-- note\nmore -->", ["acme/widgets#2"]),
   ])
@@ -139,6 +139,21 @@ private func refs(_ body: String) -> [String] {
     "Strips `<!--` openers.\n\nDepends on #5",
   ])
   func unclosedOpenerInProseDoesNotHideTheLinesAfterIt(_ body: String) {
+    #expect(refs(body) == ["acme/widgets#5"])
+  }
+
+  /// Only a fence or a comment opener at the start of a line hides the lines
+  /// after it. An indented fence may belong to a list item, and a `<!--`
+  /// after text may sit in inline code, so neither hides a real dependency.
+  @Test(arguments: [
+    "- ```text\n  example\n  ```\n\nDepends on #5",
+    "- ```text\n  example\n  ```\n\nDepends on #5\n\n```\ncode\n```",
+    "- ```\nDepends on #5",
+    "This handles `<!--` markers.\nDepends on #5\nThe closing marker is `-->`.",
+    "Mentions <!-- here.\n```text\n-->\n```\nDepends on #5",
+    "- item\n  <!-- open\n\nDepends on #5",
+  ])
+  func onlyALineStartOpenerHidesTheLinesAfterIt(_ body: String) {
     #expect(refs(body) == ["acme/widgets#5"])
   }
 

@@ -109,22 +109,27 @@ public enum Issues {
   }
 
   /// The body without its HTML comments and fenced code blocks, which GitHub
-  /// does not show as prose. Fences follow CommonMark's rules, which GitHub
-  /// follows. A fence or comment that never closes hides the rest of the
-  /// body. A backtick fence's info string can't contain a backtick, so a line
-  /// that starts with inline code opens no fence. Only a run of the same
-  /// character, at least as long as the opening run and with nothing after
-  /// it, closes a fence. A comment marker inside a fence is code. A fence
-  /// marker inside a comment is part of the comment. A comment opener that
-  /// follows text on its line and has no closing marker before the next
-  /// blank line is text. Each comment becomes a space. Text after a comment
-  /// that spans lines joins the line that opened it.
+  /// does not show as prose. A wrong guess must keep text rather than hide
+  /// it, so only these hide text:
+  /// - A fence that opens at the start of a line hides the lines up to its
+  ///   close, or the rest of the body when it never closes. An indented fence
+  ///   may belong to a list item, so it opens nothing. A backtick fence's
+  ///   info string can't contain a backtick, so a line that starts with
+  ///   inline code opens no fence. Only a run of the same character, at least
+  ///   as long as the opening run and with nothing after it, closes a fence.
+  /// - A `<!--` at the start of a line hides the text up to the next `-->`,
+  ///   or the rest of the body when none follows. A fence marker inside it is
+  ///   part of the comment.
+  /// - Any other `<!--` hides text only up to a `-->` on the same line.
+  ///   Without one it may sit in inline code, so it stays as text.
+  ///
+  /// A comment marker inside a fence is code. Each comment becomes a space.
+  /// Text after a comment that spans lines joins the line that opened it.
   static func withoutCommentsOrCode(_ body: String) -> String {
     var fence: (char: Character, count: Int)?
     var inComment = false
     var text = ""
-    let lines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-    for (index, line) in lines.enumerated() {
+    for line in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       var rest = line
       if inComment {
         guard let end = rest.firstRange(of: "-->") else { continue }
@@ -140,7 +145,7 @@ public enum Issues {
           if marker, char == open.char, run.count >= open.count, after.allSatisfy(\.isWhitespace) { fence = nil }
           continue
         }
-        if marker, let char, !(char == "`" && after.contains("`")) {
+        if marker, let char, trimmed.startIndex == line.startIndex, !(char == "`" && after.contains("`")) {
           fence = (char, run.count)
           continue
         }
@@ -148,11 +153,7 @@ public enum Issues {
       }
       while let start = rest.firstRange(of: "<!--") {
         let end = rest[start.upperBound...].firstRange(of: "-->")
-        if end == nil, !rest[..<start.lowerBound].allSatisfy({ $0 == " " }),
-          !closesBeforeBlankLine(lines[(index + 1)...])
-        {
-          break
-        }
+        guard end != nil || start.lowerBound == line.startIndex else { break }
         text += rest[..<start.lowerBound]
         text += " "
         guard let end else {
@@ -164,15 +165,6 @@ public enum Issues {
       if !inComment { text += rest }
     }
     return String(text.dropFirst())
-  }
-
-  /// Whether a `-->` comes before the paragraph ends at a blank line.
-  private static func closesBeforeBlankLine(_ lines: ArraySlice<Substring>) -> Bool {
-    for line in lines {
-      if line.contains("-->") { return true }
-      if line.allSatisfy(\.isWhitespace) { return false }
-    }
-    return false
   }
 
   /// The issue number at the start of the branch's last `/` part, as in

@@ -209,6 +209,8 @@ private let badRepos = [
     "```swift test``` runs them.\nFixes #2",
     "```html\n<!-- banner\n```\nFixes #2",
     "<!--\n```\n-->\nFixes #2",
+    "- ```\n  code\n  ```\nFixes #2",
+    "Mentions <!-- here.\nFixes #2",
   ])
   func refAfterAClosedCommentOrFenceCounts(_ body: String) {
     #expect(closing(body) == [ref(2)])
