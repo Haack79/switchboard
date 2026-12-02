@@ -338,8 +338,12 @@ private func isoAgo(hours: Double) -> String {
     let r = try StackReads([
       FakePR(number: 201, head: "feat/one", base: "release/one"),
       FakePR(number: 301, head: "feat/two", base: "release/two"),
+      FakePR(number: 401, head: "feat/three", base: "release/three"),
+      FakePR(number: 501, head: "feat/four", base: "release/four"),
     ])
+    r.addSession("s0", name: "fourth", pr: try r.pr(501))
     r.addSession("s1", name: "second", pr: try r.pr(301))
+    r.addSession("s3", name: "third", pr: try r.pr(401))
     r.addSession("s2", name: "first", pr: try r.pr(201))
 
     try r.poll()
@@ -347,6 +351,7 @@ private func isoAgo(hours: Double) -> String {
     #expect(
       r.reads.map { "\($0.direction) \($0.branch)" } == [
         "up release/one", "down feat/one", "up feat/one", "up release/two", "down feat/two", "up feat/two",
+        "up release/three", "down feat/three", "up feat/three", "up release/four", "down feat/four", "up feat/four",
       ])
   }
 
