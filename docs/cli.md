@@ -92,7 +92,7 @@ sb summary help              # the card's format
 sb draft post <session> 1    # outside the sessions: post draft 1 to GitHub as you (--text to edit, --text - for stdin)
 sb draft check <session> 1   # read the comment that draft 1 replies to again, or look for a post that sbd lost track of
 sb argocd login              # logs sbd in to PostHog's ArgoCD in the browser; the login lasts 30 days
-sb argocd                    # whether sbd is logged in to ArgoCD, and as whom; exits 1 when it isn't
+sb argocd                    # whether sbd is logged in to ArgoCD, and as whom; exits 0 only when it is
 ```
 
 ## Naming a session

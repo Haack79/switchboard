@@ -166,7 +166,7 @@ private struct ArgoCDSetup {
     let login = try s.login()
 
     #expect(login.status != 0, "\(text(login))")
-    #expect((login.stdout + login.stderr).contains("state"))
+    #expect(login.stderr.contains("the login's callback had the wrong state"), "\(text(login))")
     #expect(s.fake.authorizeRequests.count == 1)
     #expect(s.fake.tokenRequests.isEmpty)
     #expect(s.keychain.value(account: s.account) == nil)

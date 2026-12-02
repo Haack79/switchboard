@@ -77,6 +77,14 @@ final class FakeArgoIdP: @unchecked Sendable {
     set { locked { userName = newValue } }
   }
 
+  private var userinfoAnswer: (status: Int, body: [String: JSON])?
+
+  /// Every userinfo request gets this answer, whatever its token.
+  var userinfoOverride: (status: Int, body: [String: JSON])? {
+    get { locked { userinfoAnswer } }
+    set { locked { userinfoAnswer = newValue } }
+  }
+
   /// How long a refresh grant takes to answer.
   var delay: TimeInterval {
     get { locked { refreshDelay } }
@@ -232,7 +240,8 @@ final class FakeArgoIdP: @unchecked Sendable {
   }
 
   private func userinfo(_ authorization: String?) -> (Int, [String: String], Data) {
-    let (tokens, name) = locked { (idTokenList, userName) }
+    let (tokens, name, override) = locked { (idTokenList, userName, userinfoAnswer) }
+    if let override { return answer(override.status, override.body) }
     guard let authorization, authorization.hasPrefix("Bearer "), tokens.contains(String(authorization.dropFirst(7)))
     else { return answer(401, ["loggedIn": false]) }
     var body: [String: JSON] = ["loggedIn": true, "iss": "argocd"]
@@ -658,7 +667,7 @@ extension ArgoCDAuthTests {
       let b = try Bench()
       try b.keychain.write(account: b.account, value: "bm90IGEgbG9naW4=")
 
-      #expect([.expired, .loggedOut].contains(failure { try b.auth().token() }))
+      #expect(failure { try b.auth().token() } == .expired)
     }
 
     /// Two callers near expiry share one refresh, and the second sees the first one's session.
@@ -735,6 +744,31 @@ extension ArgoCDAuthTests {
       let b = try Bench()
 
       #expect(b.auth().status().state == .loggedOut)
+    }
+
+    @Test(arguments: [401, 200])
+    func statusWhenArgoCDRefusesTheIDTokenIsExpired(_ code: Int) throws {
+      let b = try Bench()
+      let auth = b.auth()
+      try login(auth)
+      b.idp.userinfoOverride = (code, ["loggedIn": .bool(false)])
+
+      let status = auth.status()
+
+      #expect(status.state == .expired)
+      #expect(status.message == "ArgoCD refused the id_token")
+    }
+
+    @Test func statusWhenArgoCDAnswers503IsUnreachable() throws {
+      let b = try Bench()
+      let auth = b.auth()
+      try login(auth)
+      b.idp.userinfoOverride = (503, [:])
+
+      let status = auth.status()
+
+      #expect(status.state == .unreachable)
+      #expect(status.message == "ArgoCD answered 503")
     }
 
     @Test func statusAfterARejectedRefreshIsExpired() throws {

@@ -1,12 +1,12 @@
 import Foundation
 import SwitchboardCore
 
-/// Reads of the login Keychain through `security`.
+/// Reads and writes of the login Keychain through `security`.
 enum Keychain {
   enum Read {
     /// What `security` printed to stdout, untrimmed.
     case found(String)
-    /// The Keychain has no item for the service.
+    /// The Keychain has no item for the service and account.
     case notFound
     /// `security` exited with another status. The message names the status and holds stderr, never stdout.
     /// `stdout` holds what `security` printed there anyway, so that a caller can redact a copy of it from other text.

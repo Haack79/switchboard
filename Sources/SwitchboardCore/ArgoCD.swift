@@ -258,10 +258,12 @@ public struct ArgoCDTokenResponse: Equatable, Sendable {
     }
     let claims = ArgoCD.claims(ofJWT: idToken)
     let expiresAtMs: Int64
-    if let exp = claims?["exp"]?.double, exp > 0 {
-      expiresAtMs = Int64(exp * 1000)
-    } else if let seconds = expiresIn, seconds > 0 {
-      expiresAtMs = nowMs + Int64(seconds * 1000)
+    if let exp = claims?["exp"]?.double, exp > 0, let ms = Int64(exactly: (exp * 1000).rounded(.down)) {
+      expiresAtMs = ms
+    } else if let seconds = expiresIn, seconds > 0, let ms = Int64(exactly: (seconds * 1000).rounded(.down)),
+      ms <= Int64.max - nowMs
+    {
+      expiresAtMs = nowMs + ms
     } else {
       expiresAtMs = nowMs + 3_600_000
     }
