@@ -152,6 +152,8 @@ private func refs(_ body: String) -> [String] {
     "This handles `<!--` markers.\nDepends on #5\nThe closing marker is `-->`.",
     "Mentions <!-- here.\n```text\n-->\n```\nDepends on #5",
     "- item\n  <!-- open\n\nDepends on #5",
+    "  ```text\nexample\n```\nDepends on #5",
+    "  ```\n<!--\n```\nDepends on #5",
   ])
   func onlyALineStartOpenerHidesTheLinesAfterIt(_ body: String) {
     #expect(refs(body) == ["acme/widgets#5"])

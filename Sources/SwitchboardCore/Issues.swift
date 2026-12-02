@@ -113,10 +113,12 @@ public enum Issues {
   /// it, so only these hide text:
   /// - A fence that opens at the start of a line hides the lines up to its
   ///   close, or the rest of the body when it never closes. An indented fence
-  ///   may belong to a list item, so it opens nothing. A backtick fence's
-  ///   info string can't contain a backtick, so a line that starts with
-  ///   inline code opens no fence. Only a run of the same character, at least
-  ///   as long as the opening run and with nothing after it, closes a fence.
+  ///   may belong to a list item, so its lines stay as text. Its closing line
+  ///   still closes it. A comment that spans lines does not open inside it.
+  ///   A backtick fence's info string can't contain a backtick, so a line
+  ///   that starts with inline code opens no fence. Only a run of the same
+  ///   character, at least as long as the opening run and with nothing after
+  ///   it, closes a fence.
   /// - A `<!--` at the start of a line hides the text up to the next `-->`,
   ///   or the rest of the body when none follows. A fence marker inside it is
   ///   part of the comment.
@@ -126,7 +128,7 @@ public enum Issues {
   /// A comment marker inside a fence is code. Each comment becomes a space.
   /// Text after a comment that spans lines joins the line that opened it.
   static func withoutCommentsOrCode(_ body: String) -> String {
-    var fence: (char: Character, count: Int)?
+    var fence: (char: Character, count: Int, hides: Bool)?
     var inComment = false
     var text = ""
     for line in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
@@ -141,19 +143,20 @@ public enum Issues {
         let run = trimmed.prefix { $0 == char }
         let after = trimmed.dropFirst(run.count)
         let marker = (char == "`" || char == "~") && run.count >= 3
-        if let open = fence {
-          if marker, char == open.char, run.count >= open.count, after.allSatisfy(\.isWhitespace) { fence = nil }
+        if let open = fence, marker, char == open.char, run.count >= open.count, after.allSatisfy(\.isWhitespace) {
+          fence = nil
           continue
         }
-        if marker, let char, trimmed.startIndex == line.startIndex, !(char == "`" && after.contains("`")) {
-          fence = (char, run.count)
+        if fence == nil, marker, let char, !(char == "`" && after.contains("`")) {
+          fence = (char, run.count, trimmed.startIndex == line.startIndex)
           continue
         }
+        if fence?.hides == true { continue }
         text += "\n"
       }
       while let start = rest.firstRange(of: "<!--") {
         let end = rest[start.upperBound...].firstRange(of: "-->")
-        guard end != nil || start.lowerBound == line.startIndex else { break }
+        guard end != nil || (start.lowerBound == line.startIndex && fence == nil) else { break }
         text += rest[..<start.lowerBound]
         text += " "
         guard let end else {
