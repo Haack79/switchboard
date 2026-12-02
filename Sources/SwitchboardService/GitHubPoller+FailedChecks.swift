@@ -14,13 +14,15 @@ struct CachedFailedChecks {
 
 extension GitHubPoller {
   /// Reads the failed checks of each open PR whose rollup failed, when no read matches the PR's head and rollup
-  /// state, or once per idle interval besides. A rerun at the same head can change which checks fail without moving
+  /// state, or once per idle interval besides. A read that saw a newer head than the status read waits for the next
+  /// status read. A rerun at the same head can change which checks fail without moving
   /// the head or the rollup. `all` reads every such PR. A request reads one PR, because `isRequired` needs the PR.
   /// A failed read keeps the last one. Returns the first failure.
   func readFailedChecks(all: Bool, now: Int64, stats: inout Stats) -> String? {
     let due = prs.filter { id, read in
       guard read.pr.state == .open, ChecksRollup(read.pr.checks) == .failed else { return false }
-      guard let cached = failedChecks[id], cached.matches(read.pr) else { return true }
+      guard let cached = failedChecks[id] else { return true }
+      guard cached.matches(read.pr) else { return cached.read < read.polled }
       return all || GitHub.elapsed(since: cached.read, settings.idleMs, now: now)
     }
     var failure: String?
@@ -46,8 +48,10 @@ extension GitHubPoller {
     }
   }
 
-  /// Keeps only the reads that match a PR in `prs`.
+  /// Keeps the reads that match a PR in `prs`, and the reads newer than the PR's last status read.
   func pruneFailedChecks() {
-    failedChecks = failedChecks.filter { id, cached in prs[id].map { cached.matches($0.pr) } ?? false }
+    failedChecks = failedChecks.filter { id, cached in
+      prs[id].map { cached.matches($0.pr) || cached.read >= $0.polled } ?? false
+    }
   }
 }

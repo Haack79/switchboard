@@ -548,10 +548,11 @@ extension PRFactsStage6Tests {
       #expect(!isFindOutWhy(try verdictFromTrunk("cancelled-by-user", now: "2026-10-19T23:06:47.364Z")))
     }
 
-    @Test func anotherUsersOwnCancelDoesNotAskThemToFindOutWhy() throws {
-      let dana = GitHubViewer(login: "dscully", name: "Dana Scully")
+    @Test(arguments: ["Dana Scully", "Dana K. Scully"])
+    func anotherUsersOwnCancelDoesNotAskThemToFindOutWhy(_ name: String) throws {
+      let dana = GitHubViewer(login: "dscully", name: name)
 
-      #expect(!isFindOutWhy(try verdictFromComments([status(removal("Dana Scully", more: "."))], viewer: dana)))
+      #expect(!isFindOutWhy(try verdictFromComments([status(removal(name, more: "."))], viewer: dana)))
     }
 
     /// Trunk names a person without a display name by login.

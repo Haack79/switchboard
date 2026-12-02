@@ -352,6 +352,10 @@ extension BoardColumnTests {
       ("checks pending", approvedPR(checks: "PENDING")),
       ("checks expected", approvedPR(checks: "EXPECTED")),
       ("checks failed", approvedPR(checks: "FAILURE")),
+      (
+        "checks failed only on cancelled runs",
+        pr(approvedPR(checks: "FAILURE")) { $0.failedChecks = Box(FailedChecks(failed: [], onlyCancelled: true)) }
+      ),
       ("checks errored", approvedPR(checks: "ERROR")),
       ("a Depot job failed on the head", pr(approvedPR(checks: nil)) { $0.depot = depotRun() }),
       ("conflicts with its base", approvedPR(mergeable: .conflicting)),

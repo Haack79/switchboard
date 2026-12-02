@@ -237,11 +237,11 @@ public enum TrunkComments {
   /// the merge queue because it was cancelled by Jane Doe (a GitHub user). See more…" in a comment, or "…because it
   /// was canceled by Jane Doe." in `trunk merge status`. nil when the text names nobody.
   public static func canceller(_ text: String) -> String? {
-    guard let match = text.firstMatch(of: #/because it was cancell?ed by (.+?)(?: \(a GitHub user\))?(?:\.(?:\s|$)|$)/#)
-    else {
+    let named = text.firstMatch(of: #/because it was cancell?ed by (.+?) \(a GitHub user\)/#)?.1
+    guard let raw = named ?? text.firstMatch(of: #/because it was cancell?ed by (.+?)(?:\.(?:\s|$)|$)/#)?.1 else {
       return nil
     }
-    let name = match.1.trimmingCharacters(in: .whitespaces)
+    let name = raw.trimmingCharacters(in: .whitespaces)
     return name.isEmpty ? nil : name
   }
 
