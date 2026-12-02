@@ -351,7 +351,7 @@ extension Service {
       if e.hasMessageOnItsWay { return "a message is on its way to it" }
     default: return "its claude is running. Stop it first"
     }
-    if let source = transcriptFile(e.session) {
+    if let source = transcriptFile(e.session)?.path {
       let dest = transcriptDestination(source, id: e.session.claudeSessionId, to: target)
       if let conflict = transcriptConflict(source, dest) { return conflict }
     }
@@ -385,7 +385,7 @@ extension Service {
     case .host(let host): throw APIError("it runs under the Claude login of \(host)")
     }
     if let name = codexName(target.folder) { throw APIError(Self.codexMoveRefusal(name)) }
-    if let source = transcriptFile(session) {
+    if let source = transcriptFile(session)?.path {
       try copyConversation(source, id: session.claudeSessionId, from: from, to: target)
     }
     try update(id) { $0.claudeConfigDir = target.folder }

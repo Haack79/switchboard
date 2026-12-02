@@ -453,6 +453,52 @@ public enum Transcript {
   }
 }
 
+/// A Claude Code transcript, read by `Transcript`.
+public struct ClaudeTranscript: Conversation {
+  public let path: String
+  public let machine: any Machine
+
+  public init(path: String, machine: any Machine) {
+    self.path = path
+    self.machine = machine
+  }
+
+  public static func find(
+    _ id: String, account: String, cwd: String, on machine: any Machine, folders: (String) -> [String]
+  ) -> ClaudeTranscript? {
+    Transcript.find(id, account: account, cwd: cwd, on: machine, folders: folders).map {
+      ClaudeTranscript(path: $0, machine: machine)
+    }
+  }
+
+  public static func isFile(_ path: String, of id: String) -> Bool { Transcript.isFile(path, of: id) }
+
+  public func tail() -> TranscriptTail { Transcript.tail(path, on: machine) }
+
+  public func messages(limit: Int, mark: SentMark?) -> [ChatMessage] {
+    Transcript.messages(path, limit: limit, mark: mark, on: machine)
+  }
+
+  public func hasUserMessage(holding text: String, from offset: UInt64) -> Bool {
+    Transcript.hasUserMessage(path, holding: text, from: offset, on: machine)
+  }
+
+  public func context(anchor: TranscriptAnchor, steps: Int) -> (steps: [TranscriptStep], anchored: Bool, more: Bool) {
+    Transcript.context(path, anchor: anchor, steps: steps, on: machine)
+  }
+
+  public func contextTokens() -> Int? { Transcript.contextTokens(path, on: machine) }
+
+  public func skillListing(from offset: UInt64?, into state: inout SkillListing.State) -> Bool {
+    SkillListing.read(path, from: offset, into: &state, on: machine)
+  }
+
+  public func lastPRLink(from offset: UInt64) -> (key: PRKey?, consumed: Int)? {
+    guard let data = machine.read(path, from: offset, count: nil), !data.isEmpty else { return nil }
+    return GitHub.lastPRLink(in: data)
+  }
+}
+
 /// One line of a transcript, parsed once for every reader.
 struct TranscriptLine {
   enum Block: Equatable {

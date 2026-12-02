@@ -250,10 +250,10 @@ extension Service {
     for check in checks {
       let id = check.session.id
       let (tail, landed): (TranscriptTail?, [Bool]) = try site.confirmed("the transcript of \(id)") { machine in
-        let path = try transcriptFile(check.session, named: check.named, on: machine)
+        let transcript = try transcriptFile(check.session, named: check.named, on: machine)
         return (
-          path.map { Transcript.tail($0, on: machine) },
-          check.pastes.map { $0.landed(in: $0.transcript ?? path, on: machine) }
+          transcript?.tail(),
+          check.pastes.map { $0.landed(in: $0.transcript ?? transcript?.path, on: machine) }
         )
       }
       queue.sync {

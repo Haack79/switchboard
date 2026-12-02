@@ -66,11 +66,11 @@ import Testing
 
   /// A host session's folder comes from its host, not from this Mac's accounts, even when sbd no longer holds it.
   @Test(.timeLimit(.minutes(1)))
-  func theClaudeFolderOfAHostSessionThatSbdDoesNotHoldAsksTheHost() throws {
+  func theConversationAccountOfAHostSessionThatSbdDoesNotHoldAsksTheHost() throws {
     try withService { service, _ in
       var session = makeSession("gone", name: "gone")
       session.host = "mini"
-      #expect(throws: HostUnread.self) { try service.queue.sync { try service.claudeFolder(of: session) } }
+      #expect(throws: HostUnread.self) { try service.queue.sync { try service.conversationAccount(of: session) } }
     }
   }
 }

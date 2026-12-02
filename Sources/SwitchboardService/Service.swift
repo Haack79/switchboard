@@ -1782,26 +1782,28 @@ public final class Service {
 
   /// The session's transcript file, by the rules of `hasTranscript`. It is nil when the session's host is not
   /// ready, and a read that got no answer reads as a missing file.
-  func transcriptFile(_ session: Session) -> String? {
+  func transcriptFile(_ session: Session) -> (any Conversation)? {
     let named = entries[session.id]?.facts.transcriptPath
     return (try? transcriptFile(session, named: named, on: site(for: session).machine)) ?? nil
   }
 
   /// A session on a host keeps its transcripts under `~/.claude` there. `named` is the transcript that the
   /// session's last SessionStart named. For a session on a host, this reads nothing of the state queue.
-  func transcriptFile(_ session: Session, named: String?, on machine: any Machine) throws -> String? {
+  func transcriptFile(_ session: Session, named: String?, on machine: any Machine) throws -> (any Conversation)? {
     guard session.started else { return nil }
-    if let path = named, Transcript.isFile(path, of: session.claudeSessionId) {
-      return machine.exists(path) ? path : nil
+    if let path = named, ClaudeTranscript.isFile(path, of: session.claudeSessionId) {
+      let transcript = ClaudeTranscript(path: path, machine: machine)
+      return transcript.exists ? transcript : nil
     }
-    return Transcript.find(
-      session.claudeSessionId, account: try claudeFolder(of: session), cwd: session.cwd, on: machine)
+    return ClaudeTranscript.find(
+      session.claudeSessionId, account: try conversationAccount(of: session), cwd: session.cwd, on: machine)
   }
 
-  /// The folder where the session's claude keeps its files: its account's folder on this Mac, or `~/.claude` on
-  /// its host. For a host session it does not read `entries`, so a host's queue may call it. It throws
-  /// `HostUnread` while the host's site is not ready.
-  func claudeFolder(of session: Session) throws -> String {
+  /// The folder of the account that holds the session's conversations. On this Mac it is `claudeAccount(of:)`'s
+  /// folder, which follows the transcript that SessionStart named. On a host it is `~/.claude` there. For a host
+  /// session it does not read `entries`, so a host's queue may call it. It throws `HostUnread` while the host's
+  /// site is not ready.
+  func conversationAccount(of session: Session) throws -> String {
     session.host == nil ? claudeAccount(of: session.id).key : try hostClaudeFolder(session)
   }
 
@@ -1984,7 +1986,7 @@ public final class Service {
     let machine = try site(of: id).machine
     for paste in try uncertainPastes(id, texts) {
       // A paste that found no transcript started before claude wrote any of it.
-      let path = paste.transcript ?? entries[id].flatMap { transcriptFile($0.session) }
+      let path = paste.transcript ?? entries[id].flatMap { transcriptFile($0.session)?.path }
       record(id, paste.landed(in: path, on: machine) ? "delivered" : "delivery_unknown", ["text": .string(paste.text)])
     }
   }
@@ -2002,7 +2004,8 @@ public final class Service {
 
     /// Whether the transcript at `path` holds the message in a user message after the paste started.
     func landed(in path: String?, on machine: any Machine) -> Bool {
-      started && path.map { Transcript.hasUserMessage($0, holding: pasted, from: offset, on: machine) } == true
+      guard started, let path else { return false }
+      return ClaudeTranscript(path: path, machine: machine).hasUserMessage(holding: pasted, from: offset)
     }
   }
 
@@ -2137,9 +2140,9 @@ public final class Service {
     guard let session = entries[id]?.session else { return nil }
     let named = entries[id]?.facts.transcriptPath
     return try site(for: session).confirmed("the transcript size of \(id)") {
-      guard let path = (try? transcriptFile(session, named: named, on: $0)) ?? nil, let size = $0.size(path)
+      guard let transcript = (try? transcriptFile(session, named: named, on: $0)) ?? nil, let size = transcript.size
       else { return nil }
-      return (path, size)
+      return (transcript.path, size)
     }
   }
 

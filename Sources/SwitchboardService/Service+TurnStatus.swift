@@ -102,7 +102,7 @@ extension Service {
   /// The folder of the session's transcript account, else the one that its pane sets.
   private func localAccountFolder(of id: String) -> String {
     if let e = entries[id], let path = e.facts.transcriptPath,
-      Transcript.isFile(path, of: e.session.claudeSessionId)
+      ClaudeTranscript.isFile(path, of: e.session.claudeSessionId)
     {
       let projects = ((path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent as NSString
       if projects.lastPathComponent == "projects" { return projects.deletingLastPathComponent }

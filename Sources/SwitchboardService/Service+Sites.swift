@@ -66,15 +66,6 @@ extension Service {
     (claudeCommand(onHost: host) as NSString).lastPathComponent
   }
 
-  /// The folder that holds the session's transcripts: its Claude account's folder on this Mac, or `~/.claude`
-  /// on its host, which stays unexpanded while the host's site is not ready.
-  func transcriptAccount(_ session: Session) -> String {
-    guard session.host != nil else {
-      return (paneEnv(session.id)["CLAUDE_CONFIG_DIR"] ?? "~/.claude").expandingTilde
-    }
-    return (try? hostClaudeFolder(session)) ?? "~/.claude"
-  }
-
   /// `~/.claude` on the session's host, with `~` resolved there. It throws `HostUnread` while the host's site is
   /// not ready.
   func hostClaudeFolder(_ session: Session) throws -> String { "\(try site(for: session).userHome())/.claude" }

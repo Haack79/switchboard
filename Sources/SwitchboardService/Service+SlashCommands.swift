@@ -11,19 +11,19 @@ extension Service {
   func slashCommands(_ args: JSON) throws -> JSON {
     let (id, findTranscript, account, cwd, machine, cached, decide) = try queue.sync {
       () -> (
-        String, () -> String?, String?, String, any Machine, (path: String, state: SkillListing.State)?,
+        String, () -> (any Conversation)?, String?, String, any Machine, (path: String, state: SkillListing.State)?,
         SkillDecider?
       ) in
       let id = try lookup(args)
       let session = entries[id]!.session
       // Until a host answers, its folder is unknown. The scan then reads only the cwd.
-      let account = try? claudeFolder(of: session)
+      let account = try? conversationAccount(of: session)
       return (
         id, transcriptFinder(id), account, session.cwd, try site(of: id).machine, slashListings[id],
         managerSkillDecider(id)
       )
     }
-    let listing = skillListing(id, findTranscript: findTranscript, machine: machine, cached: cached)
+    let listing = skillListing(id, findTranscript: findTranscript, cached: cached)
     // Claude Code's listing leaves out a skill that the model can't call. So the gate's plugin skills come from a scan.
     var scanned = SkillFolders.scan(account: account, cwd: cwd, on: machine)
     if decide != nil, let account {
@@ -42,21 +42,21 @@ extension Service {
   /// transcript holds none or can't be found. It reads off the state queue
   /// and saves the folded state in `slashListings[id]`, so that a later read
   /// of the same transcript from `cached` reads only the lines added since.
-  /// The caller takes `findTranscript`, `machine`, and `cached` (the
+  /// The caller takes `findTranscript` and `cached` (the
   /// session's `slashListings` entry) on the state queue.
   func skillListing(
-    _ id: String, findTranscript: () -> String?, machine: any Machine,
-    cached: (path: String, state: SkillListing.State)?
+    _ id: String, findTranscript: () -> (any Conversation)?, cached: (path: String, state: SkillListing.State)?
   ) -> [SlashCommand]? {
     dispatchPrecondition(condition: .notOnQueue(queue))
-    guard let path = findTranscript() else { return nil }
+    guard let transcript = findTranscript() else { return nil }
+    let path = transcript.path
     var state = SkillListing.State()
     let read: Bool
     if let cached, cached.path == path {
       state = cached.state
-      read = SkillListing.read(path, from: state.offset, into: &state, on: machine)
+      read = transcript.skillListing(from: state.offset, into: &state)
     } else {
-      read = SkillListing.read(path, into: &state, on: machine)
+      read = transcript.skillListing(from: nil, into: &state)
     }
     // A failed read drops the entry, so that the next request reads the transcript from the end again.
     queue.sync {
