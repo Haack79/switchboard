@@ -28,7 +28,6 @@ private func loggedLines(_ body: () throws -> Void) throws -> [String] {
   @Test func sessionNamesLogsEachBadField() throws {
     let lines = try loggedLines {
       _ = SessionNameSettings(parsing: ["enabled": "yes", "model": "", "timeoutSeconds": 0])
-      _ = SessionNameSettings(parsing: ["model": .null, "timeoutSeconds": "30"])
       _ = SessionNameSettings(parsing: "fast")
       _ = SessionNameSettings(parsing: .null)
     }
@@ -45,7 +44,6 @@ private func loggedLines(_ body: () throws -> Void) throws -> [String] {
   @Test func managerSkillsLogsEachBadField() throws {
     let lines = try loggedLines {
       _ = ManagerSkillSettings(parsing: ["model": 3, "timeoutSeconds": -1])
-      _ = ManagerSkillSettings(parsing: ["model": .null, "timeoutSeconds": .null])
       _ = ManagerSkillSettings(parsing: ["work"])
       _ = ManagerSkillSettings(parsing: .null)
     }
@@ -56,6 +54,29 @@ private func loggedLines(_ body: () throws -> Void) throws -> [String] {
     ] {
       #expect(lines.contains(line), "\(lines)")
     }
+  }
+
+  @Test func sessionNamesLogsANullModel() throws {
+    let lines = try loggedLines { _ = SessionNameSettings(parsing: ["model": .null]) }
+    #expect(lines.contains("skipping sessionNames.model: its value must be a model name"), "\(lines)")
+  }
+
+  @Test func sessionNamesLogsANullTimeout() throws {
+    let lines = try loggedLines { _ = SessionNameSettings(parsing: ["timeoutSeconds": .null]) }
+    #expect(
+      lines.contains("skipping sessionNames.timeoutSeconds: its value must be a number of seconds above 0"), "\(lines)")
+  }
+
+  @Test func managerSkillsLogsANullModel() throws {
+    let lines = try loggedLines { _ = ManagerSkillSettings(parsing: ["model": .null]) }
+    #expect(lines.contains("skipping managerSkills.model: its value must be a model name"), "\(lines)")
+  }
+
+  @Test func managerSkillsLogsANullTimeout() throws {
+    let lines = try loggedLines { _ = ManagerSkillSettings(parsing: ["timeoutSeconds": .null]) }
+    #expect(
+      lines.contains("skipping managerSkills.timeoutSeconds: its value must be a number of seconds above 0"), "\(lines)"
+    )
   }
 
   @Test func configLogsABadWaitOrBound() throws {

@@ -86,8 +86,9 @@ public enum Spool {
     return (lines, firstUnreadable, start)
   }
 
-  /// The count of bytes at the start of the spool whose `parse` gave `lines` that sbd may remove: the longest run of
-  /// whole spool lines from the first byte in which each line is one that `recorded` or `removed` accepts.
+  /// The count of bytes at the start of a spool that sbd may remove, where `lines` is what `parse` returned for that
+  /// spool. It is the longest run of whole spool lines from the first byte in which each line is one that `recorded`
+  /// or `removed` accepts.
   /// `recorded` says whether this sbd recorded the line's event, and `removed` whether this sbd removed the session
   /// of that id. The run ends before the first line that neither accepts, before the first line that is not a spool
   /// line, and before a last line that has no newline yet.

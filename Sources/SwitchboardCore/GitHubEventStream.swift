@@ -5,7 +5,7 @@ public enum GitHubEventStream {
   /// The id of the source of PR changes that reads Event Streams.
   public static let provider = "github-events"
 
-  /// Every event type that GitHub sends for a PR, sorted as GitHub lists them. sbd subscribes to all of them, so a
+  /// Every event type that GitHub sends for a PR, sorted by name. sbd subscribes to all of them, so a
   /// PR has one subscription.
   public static let eventTypes = kinds.keys.sorted()
 

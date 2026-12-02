@@ -649,7 +649,7 @@ public enum Triage {
 
   static func cardItem(_ card: Card) -> TriageItem {
     func approval(
-      _ summary: String, allow: String = "Allow", deny: String = "Deny", recommended: Bool = true,
+      _ summary: String, allow: String = "Allow", deny: String = "Deny", recommended: Bool,
       extra: [TriageOption] = [], details: TriageDetails = TriageDetails()
     ) -> TriageItem {
       TriageItem(
@@ -670,10 +670,10 @@ public enum Triage {
     case .trust:
       return approval(
         "Claude Code asks whether you trust \(codeSpan(card.summary)) before it starts. Trust lets it read, edit, and run files there. Exit stops it and keeps your message for the next start.",
-        allow: "Trust", deny: "Exit")
+        allow: "Trust", deny: "Exit", recommended: true)
     case .mcp:
       return approval(
-        card.mcpRequest?.effect ?? "",
+        card.mcpRequest?.effect ?? "", recommended: true,
         details: TriageDetails(
           openByDefault: true, toolInput: .init(tool: card.tool, text: card.mcpRequest?.reason ?? "")))
     case .script:
@@ -686,7 +686,7 @@ public enum Triage {
           notes: proposal.map(scriptNotes) ?? []))
     case .permission:
       return approval(
-        permissionSummary(card),
+        permissionSummary(card), recommended: true,
         extra: card.offeredExtras.compactMap { extra in
           extra.triageAction.map { TriageOption(label: extra.label, action: $0) }
         },

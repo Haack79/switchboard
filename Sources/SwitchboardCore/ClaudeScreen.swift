@@ -130,9 +130,9 @@ public enum ClaudeScreen {
   /// Whether a menu item is a permission dialog's plain Yes.
   public static func isYes(_ item: String) -> Bool { isItem(item, "Yes") }
 
-  /// Whether a menu item, with or without its number, reads `label`. A label holds no regex syntax.
+  /// Whether a menu item, with or without its number, reads `label`.
   private static func isItem(_ item: String, _ label: String) -> Bool {
-    item.range(of: "^(\\d+\\. )?\(label)$", options: .regularExpression) != nil
+    item.range(of: "^(\\d+\\. )?\(NSRegularExpression.escapedPattern(for: label))$", options: .regularExpression) != nil
   }
 
   /// A line of the conversation: a reply or tool call (⏺), a tool's result
