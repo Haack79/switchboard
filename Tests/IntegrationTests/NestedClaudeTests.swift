@@ -90,6 +90,8 @@ import Testing
     let t = try sbd.client.terminals(s.id)
     _ = try sbd.sb("shell", s.id, "--close")
     try sbd.waitFor("the shell's tmux session to end") { try !sbd.hasTmuxSession(t.shell) }
+    sbd.hold("hold-snapshot")
+    defer { try? sbd.release("hold-snapshot") }
     _ = try sbd.sb("shell", s.id, "--open")
     try ShellPaneTests().waitForShell(sbd, t)
     let child = UUID().uuidString.lowercased()
