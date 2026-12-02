@@ -90,7 +90,9 @@ extension Service {
       args, origin: origin, caller: caller, command: "sb wait", option: then, arms: action.rawValue,
       notFrom: action == .merge ? wait.session?.id : nil)
     if action == .rmWorktree, wait.kind == .merge, let pr = wait.pr, let repository = pr.repository {
-      let id = try sessionByPR(["pr": .number(Double(pr.number)), "repository": .string(repository)])
+      var args: [String: JSON] = ["pr": .number(Double(pr.number)), "repository": .string(repository)]
+      if let host = pr.host { args["host"] = .string(host) }
+      let id = try sessionByPR(.object(args))
       wait.subject = Wait.SessionTarget(id: id, name: entries[id]!.session.name)
     }
     guard let subject = wait.actionSubject?.id else { return }

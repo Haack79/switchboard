@@ -13,7 +13,7 @@ final class GitLabClient {
   static let hostPauseMs: Int64 = 60_000
 
   /// Sends one HTTP request and returns the status, the headers, and the body. Tests replace it.
-  var transport: (URLRequest) throws -> (Int, [String: String], Data) = httpRequest
+  var transport: (URLRequest) throws -> (Int, [String: String], Data) = { try httpRequest($0) }
 
   /// The environment a token and a `glab` child read. Tests replace it so they don't change the process environment.
   var environment: () -> [String: String] = { ProcessInfo.processInfo.environment }
@@ -118,6 +118,11 @@ final class GitLabClient {
     }
   }
 
+  /// Lets `key`'s line print again the next time it fails.
+  func forget(_ key: String) {
+    _ = http.withLock { $0.logged.remove(key) }
+  }
+
   func clearLog(_ host: String) {
     http.withLock { state in
       state.logged.remove("error \(host)")
@@ -146,6 +151,8 @@ final class GitLabClient {
     case missing
     case failed(String)
     case empty
+    /// glab printed its root-level token, which it falls back to for a host it has no entry for.
+    case notForHost
   }
 
   /// `glab config get token` for the host, else a token from config.json's
@@ -165,10 +172,15 @@ final class GitLabClient {
       logOnce("glab-failed \(host)", "gitlab: glab config get token --host \(host) failed: \(problem)")
     case .empty:
       logOnce("glab-empty \(host)", "gitlab: glab printed no token for \(host)")
+    case .notForHost:
+      logOnce("glab-root \(host)", "gitlab: glab has no token stored for \(host), only one for every host")
     }
     return tokenFromEnvironment(host)
   }
 
+  /// `glab config get token --host` falls back to the token in glab's root config, or in a `.glab-cli` folder of
+  /// the working directory, when the host has none. That token was not stored for the host, so a token that
+  /// matches it is refused, and a GitLab host never gets a token meant for another.
   private func glabToken(_ host: String) -> GlabToken {
     guard let glab = findExecutable(settings.glab) else { return .missing }
     var env = environment()
@@ -179,6 +191,10 @@ final class GitLabClient {
     guard result.status == 0 else { return .failed(result.problem) }
     let token = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     if token.isEmpty || token.contains(where: \.isWhitespace) { return .empty }
+    guard let root = try? runCommand(glab, ["config", "get", "token"], env: env), root.status == 0 else {
+      return .failed("couldn't read glab's root config")
+    }
+    if root.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == token { return .notForHost }
     return .value(token)
   }
 

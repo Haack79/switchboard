@@ -142,9 +142,11 @@ extension Attention {
     case .checksRunning:
       return Verdict(state: .waiting, reason: "checks running on \(n)")
     case .blocked:
-      return Verdict(state: .needsYou, reason: oneLine("GitLab is blocking \(n)\(approvers)"))
+      let why = GitLab.blockReason(pr.mergeStatus).map { " on \($0)" } ?? ""
+      return Verdict(state: .needsYou, reason: oneLine("GitLab is blocking \(n)\(why)\(approvers)"))
     case .mergeabilityUnknown:
-      return Verdict(state: .waiting, reason: "GitHub is still checking whether \(n) can merge")
+      let forge = GitLab.isMR(pr.id) ? "GitLab" : "GitHub"
+      return Verdict(state: .waiting, reason: "\(forge) is still checking whether \(n) can merge")
     case .mergeabilityUnread:
       return Verdict(state: .waiting, reason: "sbd has not read whether \(n) can merge")
     case .noChecks:

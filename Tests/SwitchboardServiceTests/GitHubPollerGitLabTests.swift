@@ -15,14 +15,20 @@ import os
     h.poller.gitlabClient.environment = { ["GITLAB_TOKEN": "secret"] }
     var header: String?
     var body: String?
+    var method: String?
+    var path: String?
     h.poller.gitlabClient.transport = { req in
       header = req.value(forHTTPHeaderField: "Authorization")
       body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+      method = req.httpMethod
+      path = req.url?.path(percentEncoded: true)
       return (200, [:], Data(#"{"state":"merged"}"#.utf8))
     }
     try h.poller.mergeGitLab(mr())
     #expect(header == "Bearer good-token")
     #expect(body?.contains("\"sha\":\"abc123\"") == true)
+    #expect(method == "PUT")
+    #expect(path?.hasSuffix("/projects/acme%2Fwidgets/merge_requests/4/merge") == true)
   }
 
   @Test func aFailedGlabFallsBackToConfigEnv() throws {
@@ -133,6 +139,32 @@ import os
     _ = h.poller.readGitLab(["https://gitlab.example.com/acme/widgets/-/merge_requests/4"], now: 1)
 
     #expect(calls == 0)
+  }
+
+  @Test func glabsRootTokenIsNotSentToAHostWithNoTokenOfItsOwn() throws {
+    let h = try PollerHarness(glabBody: "echo shared-token\n", glabRoot: "shared-token")
+    var calls = 0
+    h.poller.gitlabClient.transport = { _ in
+      calls += 1
+      return (200, [:], Data())
+    }
+
+    _ = h.poller.readGitLab(["https://gitlab.example.com/acme/widgets/-/merge_requests/4"], now: 1)
+
+    #expect(calls == 0)
+  }
+
+  @Test func aHostTokenThatDiffersFromTheRootTokenIsUsed() throws {
+    let h = try PollerHarness(glabBody: "echo host-token\n", glabRoot: "root-token")
+    var header: String?
+    h.poller.gitlabClient.transport = { req in
+      header = req.value(forHTTPHeaderField: "Authorization")
+      return (200, [:], Data(#"{"state":"merged"}"#.utf8))
+    }
+
+    try h.poller.mergeGitLab(mr())
+
+    #expect(header == "Bearer host-token")
   }
 
   @Test func aRejectedTokenIsRetriedOnceWithTheNextToken() throws {
@@ -315,16 +347,17 @@ import os
     let stackedEdges = h.poller.dependencies(of: watch("stacked", stacked), stacked, owned: owned, recorded: [])
     let githubEdges = h.poller.dependencies(
       of: watch("above", githubStacked), githubStacked, owned: owned, recorded: [])
+    let mrEdge = Dependency(via: .stack, repo: "acme/widgets", number: 6, base: "feature", state: .open)
     let holding = Dependency(via: .stack, repo: "acme/widgets", number: 7, base: "feature", state: .open)
     let keys = h.poller.dependencyKeys([
-      watch("stacked", stacked, edges: [holding]), watch("gh", github, edges: [holding]),
+      watch("stacked", stacked, edges: [mrEdge]), watch("gh", github, edges: [holding]),
     ])
 
     #expect(stackedEdges.map(\.number) == [4])
     #expect(githubEdges.map(\.number) == [7])
-    #expect(!keys.contains { $0.isGitLab })
+    #expect(!keys.contains(.number(repo: "acme/widgets", number: 6)))
     #expect(keys.contains(.number(repo: "acme/widgets", number: 7)))
-    #expect(keys.filter(\.isGitLab).isEmpty)
+    #expect(!keys.contains { $0.isGitLab })
   }
 
   @Test func anMRURLDoesNotMatchAGitHubPullRequestWithTheSameNumber() throws {
@@ -375,10 +408,39 @@ import os
   @Test func landPRMergesAGitLabMergeRequest() throws {
     let h = try signedIn()
     var body = ""
+    var method: String?
+    var path: String?
     h.poller.gitlabClient.transport = { req in
       body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+      method = req.httpMethod
+      path = req.url?.path(percentEncoded: true)
       return (200, [:], Data(#"{"state":"merged"}"#.utf8))
     }
+    try doneSession(h)
+
+    let attempt = try h.service.landPR("s", pr: mr(), method: .merge)
+
+    #expect(attempt.result == .merged)
+    #expect(body.contains("\"sha\":\"abc123\""))
+    #expect(method == "PUT")
+    #expect(path?.hasSuffix("/projects/acme%2Fwidgets/merge_requests/4/merge") == true)
+  }
+
+  @Test func landPRRecordsARefusedGitLabMerge() throws {
+    let h = try signedIn()
+    h.poller.gitlabClient.transport = { _ in
+      (405, [:], Data(#"{"message":"405 Method Not Allowed"}"#.utf8))
+    }
+    try doneSession(h)
+
+    #expect(throws: (any Error).self) { try h.service.landPR("s", pr: mr(), method: .merge) }
+
+    let merge = h.service.queue.sync { h.service.entries["s"]?.facts.currentMerge }
+    #expect(merge?.result == .failed)
+    #expect(merge?.error?.contains("405") == true)
+  }
+
+  private func doneSession(_ h: PollerHarness) throws {
     var s = session("s", cwd: h.home.path)
     s.done = true
     h.service.queue.sync {
@@ -386,11 +448,6 @@ import os
       entry.facts.pr = mr()
       h.service.entries["s"] = entry
     }
-
-    let attempt = try h.service.landPR("s", pr: mr(), method: .merge)
-
-    #expect(attempt.result == .merged)
-    #expect(body.contains("\"sha\":\"abc123\""))
   }
 
   @Test func aRemoteHostDoesNotReadABareNumberAsAGitHubPullRequest() throws {
@@ -414,6 +471,50 @@ import os
 
     #expect(interest.waits.map(\.wait.id) == ["bare"])
     #expect(interest.keys.isEmpty)
+  }
+
+  @Test func aConfiguredGitLabHostIsReadAsGitLab() throws {
+    let h = try PollerHarness(glabBody: "echo good-token\n", gitlabHosts: ["https://git.example.com"])
+    let dir = "\(h.home.path)/repo"
+    try gitRepo(dir, origin: "https://git.example.com/acme/widgets.git")
+    let site = h.service.site(for: session("s", cwd: dir))
+    let watch = GitHubPoller.Watched(
+      id: "s", cwd: dir, claudeSessionId: "u-s", configDir: "", site: site, branch: "feature", kind: .work,
+      facts: SessionFacts())
+    var shared = GitHubPoller.Shared()
+
+    let key = h.poller.queue.sync {
+      h.poller.refreshLocal(watch, all: true, now: 1, shared: &shared)
+      return h.poller.tracked["s"]?.branch.key
+    }
+
+    #expect(
+      key == .gitlabBranch(host: "git.example.com", project: "acme/widgets", branch: "feature", source: "acme/widgets"))
+  }
+
+  @Test func aRemoteSessionDoesNotRecordItsMergeRequest() throws {
+    let h = try PollerHarness(
+      glabBody: "echo good-token\n",
+      hosts: ["mini": ["kind": "ssh", "destination": "haacked@mini.local", "repos": ["acme/widgets": "~/widgets"]]])
+    let site = NamedGitSite()
+    func recorded(_ id: String, _ pr: PullRequest) -> GitHubPoller.Tracked? {
+      var facts = SessionFacts()
+      facts.pr = pr
+      let watch = GitHubPoller.Watched(
+        id: id, cwd: h.home.path, claudeSessionId: "u-\(id)", configDir: "", site: site, branch: nil, kind: .work,
+        facts: facts)
+      var shared = GitHubPoller.Shared()
+      return h.poller.queue.sync {
+        h.poller.refreshLocal(watch, all: false, now: 1, shared: &shared)
+        return h.poller.tracked[id]
+      }
+    }
+
+    let github = try #require(recorded("gh", openPR(number: 4, head: "feature", base: "main", gitlab: false)))
+    let gitlab = try #require(recorded("mr", openPR(number: 4, head: "feature", base: "main", gitlab: true)))
+
+    #expect(github.recordedPRId == "PR_7")
+    #expect(gitlab.recordedPRId == nil)
   }
 
   @Test func aProjectWithMergeTrainsStoresTheFlag() throws {
@@ -442,6 +543,20 @@ import os
     _ = h.poller.readGitLab([page], now: 1)
 
     #expect(h.poller.prs[page]?.pr.reviewDecisionRead == nil)
+  }
+
+  @Test func noApprovalsEndpointMeansNoReviewNeeded() throws {
+    let h = try signedIn()
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      if url.path(percentEncoded: true).hasSuffix("/approvals") { return (404, [:], Data()) }
+      return try gitlabReply(url)
+    }
+
+    _ = h.poller.readGitLab([page], now: 1)
+
+    #expect(h.poller.prs[page]?.pr.reviewDecisionRead == true)
+    #expect(h.poller.prs[page]?.pr.reviewDecision == nil)
   }
 
   @Test func aNamedHostGetsTheEnvironmentToken() throws {
@@ -479,6 +594,21 @@ import os
 
     #expect(h.poller.prs[page]?.pr.number == 4)
     #expect(h.poller.prs[other]?.pr.number == 5)
+  }
+
+  @Test func twoKeysAreLookedUpTogether() throws {
+    let h = try signedIn()
+    h.poller.gitlabClient.transport = { req in
+      let path = try #require(req.url).path(percentEncoded: true)
+      return path.hasSuffix("/merge_requests/5") ? (404, [:], Data()) : (200, [:], Data(#"{"iid":4}"#.utf8))
+    }
+    let four = PRKey.gitlabNumber(host: "gitlab.com", project: "acme/widgets", number: 4)
+    let five = PRKey.gitlabNumber(host: "gitlab.com", project: "acme/widgets", number: 5)
+
+    let found = h.poller.lookUpGitLab([four, five])
+
+    #expect(found[four] == .some(page))
+    #expect(found[five] == .some(nil))
   }
 
   @Test func aStackEdgeTakesItsStateFromItsOwnSession() throws {

@@ -142,8 +142,36 @@ public enum GitLab {
       mergeCommit: mr["merge_commit_sha"]?.string,
       reviewDecisionRead: review.read, author: mr["author"]?["username"]?.string)
     if mergeTrain { pr.mergeTrain = true }
+    pr.mergeStatus = mr["detailed_merge_status"]?.string
     return pr
   }
+
+  /// What a blocking `detailed_merge_status` waits on, for the session's reason, or nil for any other status.
+  public static func blockReason(_ status: String?) -> String? {
+    switch status {
+    case "discussions_not_resolved": "unresolved discussions"
+    case "blocked_status", "merge_request_blocked": "another merge request"
+    case "requested_changes": "requested changes"
+    case "status_checks_must_pass": "external status checks"
+    case "security_policy_violations": "a security policy"
+    case "security_policy_pipeline_check": "security policy pipelines"
+    case "jira_association_missing": "a missing Jira issue"
+    case "locked_paths": "locked paths"
+    case "locked_lfs_files": "locked LFS files"
+    case "title_regex": "the project's title rule"
+    case "merge_time": "a merge time not reached yet"
+    case "commits_status": "a source branch with no commits"
+    default: nil
+    }
+  }
+
+  /// The `detailed_merge_status` values that block a merge until someone acts. The names are GitLab's documented
+  /// values; `blocked_status` is the older name of `merge_request_blocked`.
+  public static let blockingStatuses: Set<String> = [
+    "discussions_not_resolved", "blocked_status", "merge_request_blocked", "requested_changes",
+    "status_checks_must_pass", "security_policy_violations", "security_policy_pipeline_check",
+    "jira_association_missing", "locked_paths", "locked_lfs_files", "title_regex", "merge_time", "commits_status",
+  ]
 
   /// Whether GitLab can merge the branch. A conflict or a needed rebase is
   /// the conflicting state the board shows. A status GitLab is still
@@ -153,18 +181,16 @@ public enum GitLab {
   /// pipeline shows through the review decision and the checks when the
   /// status itself is `mergeable`.
   public static func mergeable(of mr: JSON) -> Mergeable {
-    switch mr["detailed_merge_status"]?.string {
+    let status = mr["detailed_merge_status"]?.string
+    if let status, blockingStatuses.contains(status) { return .blocked }
+    switch status {
     case "mergeable":
       return .mergeable
     case "conflict", "need_rebase":
       return .conflicting
     case "draft_status", "not_approved", "ci_must_pass", "ci_still_running":
       return .mergeable
-    case "discussions_not_resolved", "blocked_status", "requested_changes", "merge_request_blocked",
-      "external_status_checks", "jira_association_missing", "security_policy_violations", "locked_paths",
-      "locked_lfs_files", "title_regex", "merge_time", "commits_status":
-      return .blocked
-    case "unchecked", "checking", "preparing", "approvals_syncing", "checking_merge_request_status":
+    case "unchecked", "checking", "preparing", "approvals_syncing":
       return .unknown
     case nil:
       switch mr["merge_status"]?.string {
@@ -211,7 +237,9 @@ public enum GitLab {
   /// board treats as no review needed. An approval that wasn't required still
   /// counts. Approvals still owed, including one approval of two, stay
   /// required: one name in `approved_by` is not enough while `approvals_left`
-  /// is above zero.
+  /// is above zero. GitLab EE answers `approved: true` with no `approved_by`
+  /// for a project with no approval rules, which is no review needed, not an
+  /// approval by nobody.
   static func review(of approvals: JSON?) -> (decision: ReviewDecision?, read: Bool?, verdicts: [Review]) {
     guard let approvals, approvals != .null else { return (nil, nil, []) }
     let required = approvals["approvals_required"]?.int ?? 0
@@ -229,7 +257,7 @@ public enum GitLab {
       left = max(0, required - users.count)
     }
     if left > 0 { return (.reviewRequired, true, users) }
-    if approvals["approved"]?.bool == true || !users.isEmpty { return (.approved, true, users) }
+    if !users.isEmpty { return (.approved, true, users) }
     return (nil, true, [])
   }
 }

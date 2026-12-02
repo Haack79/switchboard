@@ -175,6 +175,8 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// merge API merges at once on a project that has a train, so the Merge
   /// button stays hidden.
   public var mergeTrain: Bool? = nil
+  /// GitLab's `detailed_merge_status`, which says what blocks a merge request. nil for a GitHub pull request.
+  public var mergeStatus: String? = nil
   /// Whether the PR is in GitHub's merge queue. nil when the poll did not
   /// read it.
   public var inMergeQueue: Bool?

@@ -11,7 +11,8 @@ final class PollerHarness {
   let poller: GitHubPoller
 
   init(
-    glabBody: String? = nil, env: [String: String] = [:], hosts: [String: JSON] = [:], mergeRepos: [String] = []
+    glabBody: String? = nil, env: [String: String] = [:], hosts: [String: JSON] = [:], mergeRepos: [String] = [],
+    gitlabHosts: [String] = [], glabRoot: String = ""
   ) throws {
     home = Home(path: try makeShortTempFolder())
     let gh = "\(home.path)/gh"
@@ -23,9 +24,11 @@ final class PollerHarness {
     ]
     if let glabBody {
       let glab = "\(home.path)/glab"
-      try "#!/bin/sh\n\(glabBody)\n".write(toFile: glab, atomically: true, encoding: .utf8)
+      // `glab config get token` without `--host` prints glab's root token, which `glabRoot` sets.
+      let root = "case \" $* \" in *\" --host \"*) ;; *) echo '\(glabRoot)'; exit 0 ;; esac\n"
+      try "#!/bin/sh\n\(root)\(glabBody)\n".write(toFile: glab, atomically: true, encoding: .utf8)
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: glab)
-      config["gitlab"] = .object(["glab": .string(glab)])
+      config["gitlab"] = .object(["glab": .string(glab), "hosts": .array(gitlabHosts.map { .string($0) })])
     }
     if !env.isEmpty { config["env"] = .object(env.mapValues { .string($0) }) }
     if !mergeRepos.isEmpty {

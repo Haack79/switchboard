@@ -554,6 +554,24 @@ import Testing
     #expect(try noWaits(sbd))
   }
 
+  /// A merge request URL names a GitLab merge request, so a GitHub session with the same path and number is no
+  /// subject to remove.
+  @Test func rmWorktreeOnAMergeRequestURLDoesNotPickTheGitHubSession() throws {
+    let github = try FakeGitHub()
+    let sbd = try instance(github, mergeRepos: nil)
+    _ = try notReadyTarget(github, sbd)
+    let c = try conversation(sbd)
+
+    let r = try sbd.run([
+      "wait", "--json", c.id, "--kind", "merge", "--target",
+      "https://gitlab.com/\(Self.charts)/-/merge_requests/\(MergeTests.number)", "--then", "rm-worktree",
+    ])
+
+    #expect(r.status != 0, Comment(rawValue: r.stdout))
+    #expect(r.stderr.contains("#\(MergeTests.number)"), Comment(rawValue: r.stderr))
+    #expect(try noWaits(sbd))
+  }
+
   /// `sessionByPR` matches only open PRs, so a session whose PR already merged is no subject.
   @Test func rmWorktreeOnAMergeWaitWhosePRMergedIsRefused() throws {
     let github = try FakeGitHub()

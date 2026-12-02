@@ -11,34 +11,39 @@ import os
 extension GitHubPoller {
   /// The node id of each key's merge request, or nil when the project has
   /// none. A key whose request failed is left out, so the next poll asks again.
+  /// Up to `gitlabReadCap` keys are looked up at once.
   func lookUpGitLab(_ keys: [PRKey]) -> [PRKey: String?] {
-    var found: [PRKey: String?] = [:]
-    for key in keys {
+    let answers = together(keys) { [self] key -> String?? in
       do {
         switch key {
         case .gitlabBranch(let host, let project, let branch, let source):
-          found[key] = try gitlabBranchID(host: host, project: project, branch: branch, source: source)
+          return .some(try gitlabBranchID(host: host, project: project, branch: branch, source: source))
         case .gitlabNumber(let host, let project, let number):
-          found[key] = try gitlabNumberID(host: host, project: project, number: number)
+          return .some(try gitlabNumberID(host: host, project: project, number: number))
         case .branch, .number:
-          break
+          return nil
         }
       } catch {
         gitlabClient.logFailure(key, error)
+        return nil
       }
+    }
+    var found: [PRKey: String?] = [:]
+    for (key, answer) in zip(keys, answers) {
+      if let answer { found[key] = answer }
     }
     return found
   }
 
-  /// How many merge requests one poll reads at once. Each one is a few requests, and they used to run one after
-  /// another on the poller queue, ahead of the GitHub reads.
+  /// How many GitLab lookups or reads one poll runs at once. Each one is a few requests, and they used to run one
+  /// after another on the poller queue, ahead of the GitHub reads.
   private static let gitlabReadCap = 4
 
   /// Reads each merge request and stores it. Returns the ids GitLab reports
   /// gone. A merge request whose read fails in another way keeps its last read.
   /// More than one read runs at once, up to `gitlabReadCap`, and the results are stored back on the caller.
   func readGitLab(_ ids: [String], now: Int64) -> Set<String> {
-    let reads = ids.count < 2 ? ids.map { readOne($0) } : readTogether(ids)
+    let reads = together(ids) { [self] in readOne($0) }
     var gone: Set<String> = []
     for read in reads {
       switch read {
@@ -60,17 +65,20 @@ extension GitHubPoller {
     case skipped
   }
 
-  private func readTogether(_ ids: [String]) -> [GitLabRead] {
+  /// `work` for each item, in the items' order. One item runs on the caller. More run off the caller's queue, up to
+  /// `gitlabReadCap` at once, and the caller waits for all of them, so `work` must not need the poller queue.
+  private func together<Item, Answer: Sendable>(_ items: [Item], _ work: @escaping (Item) -> Answer) -> [Answer] {
+    guard items.count > 1 else { return items.map(work) }
     let queue = DispatchQueue(label: "sbd.gitlab-read", attributes: .concurrent)
     let gate = DispatchSemaphore(value: Self.gitlabReadCap)
-    let found = OSAllocatedUnfairLock(initialState: [GitLabRead?](repeating: nil, count: ids.count))
+    let found = OSAllocatedUnfairLock(initialState: [Answer?](repeating: nil, count: items.count))
     let group = DispatchGroup()
-    for (index, id) in ids.enumerated() {
+    for (index, item) in items.enumerated() {
       group.enter()
       queue.async {
         gate.wait()
-        let read = self.readOne(id)
-        found.withLock { $0[index] = read }
+        let answer = work(item)
+        found.withLock { $0[index] = answer }
         gate.signal()
         group.leave()
       }
@@ -176,20 +184,26 @@ extension GitHubPoller {
   }
 
   /// The approvals object, or nil when the read failed. A 404 means the
-  /// merge request needs no approval rules.
+  /// merge request needs no approval rules. A failure logs once per host
+  /// until an approvals read of that host succeeds, because the merge
+  /// request's own read clears the host's other lines on every poll.
   private func gitlabApprovals(_ ref: GitLab.Ref) -> JSON? {
+    let logKey = "approvals \(ref.host)"
     do {
       let (status, json) = try gitlabClient.get(
         ref.host, "\(GitLab.apiPath(project: ref.project, number: ref.number))/approvals")
-      if status == 404 { return .object(["approvals_required": .number(0), "approved": .bool(false)]) }
+      if status == 404 {
+        gitlabClient.forget(logKey)
+        return .object(["approvals_required": .number(0), "approved": .bool(false)])
+      }
       guard status == 200 else {
-        gitlabClient.logOnce(
-          "status \(ref.host)", "gitlab: approvals for \(ref.project)!\(ref.number) answered \(status)")
+        gitlabClient.logOnce(logKey, "gitlab: approvals for \(ref.project)!\(ref.number) answered \(status)")
         return nil
       }
+      gitlabClient.forget(logKey)
       return json
     } catch {
-      gitlabClient.logOnce("error \(ref.host)", "gitlab: approvals for \(ref.project)!\(ref.number): \(error)")
+      gitlabClient.logOnce(logKey, "gitlab: approvals for \(ref.project)!\(ref.number): \(error)")
       return nil
     }
   }

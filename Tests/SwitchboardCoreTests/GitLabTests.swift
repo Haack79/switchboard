@@ -3,6 +3,19 @@ import Testing
 
 @testable import SwitchboardCore
 
+/// Every `detailed_merge_status` that GitLab documents, `blocked_status` from older servers, and one GitLab may add.
+private let gitlabMergeStatuses: [(String, Mergeable)] = [
+  ("mergeable", .mergeable), ("draft_status", .mergeable), ("not_approved", .mergeable),
+  ("ci_must_pass", .mergeable), ("ci_still_running", .mergeable),
+  ("conflict", .conflicting), ("need_rebase", .conflicting),
+  ("unchecked", .unknown), ("checking", .unknown), ("preparing", .unknown), ("approvals_syncing", .unknown),
+  ("not_open", .unknown), ("a_status_gitlab_adds_later", .unknown),
+  ("discussions_not_resolved", .blocked), ("blocked_status", .blocked), ("merge_request_blocked", .blocked),
+  ("requested_changes", .blocked), ("status_checks_must_pass", .blocked), ("security_policy_violations", .blocked),
+  ("security_policy_pipeline_check", .blocked), ("jira_association_missing", .blocked), ("locked_paths", .blocked),
+  ("locked_lfs_files", .blocked), ("title_regex", .blocked), ("merge_time", .blocked), ("commits_status", .blocked),
+]
+
 @Suite struct GitLabRemotes {
   @Test(arguments: [
     "git@gitlab.com:acme/widgets.git",
@@ -148,17 +161,42 @@ import Testing
     #expect(pr?.verdicts == [Review(author: "ada", state: "APPROVED")])
   }
 
-  @Test func anUnresolvedDiscussionIsNotMergeable() {
-    let pr = GitLab.pullRequest(
-      mr: mr(iid: 4, state: "opened", source: 1, pipeline: "success", detailed: "discussions_not_resolved"),
-      approvals: ["approvals_required": 0, "approved": true], host: "gitlab.com", project: "acme/widgets")
-    #expect(pr?.mergeable == .blocked)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "blocked_status"]) == .blocked)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "requested_changes"]) == .blocked)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "not_open"]) == .unknown)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "merge_request_blocked"]) == .blocked)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "ci_still_running"]) == .mergeable)
-    #expect(GitLab.mergeable(of: ["detailed_merge_status": "draft_status"]) == .mergeable)
+  @Test(arguments: gitlabMergeStatuses)
+  func eachDetailedMergeStatusMaps(_ status: String, _ expected: Mergeable) {
+    #expect(GitLab.mergeable(of: ["detailed_merge_status": .string(status)]) == expected)
+    #expect((GitLab.blockReason(status) != nil) == (expected == .blocked))
+  }
+
+  @Test(arguments: [
+    ("can_be_merged", Mergeable.mergeable), ("cannot_be_merged", .conflicting), ("unchecked", .unknown),
+  ])
+  func anOlderServerFallsBackToMergeStatus(_ status: String, _ expected: Mergeable) {
+    #expect(GitLab.mergeable(of: ["merge_status": .string(status)]) == expected)
+  }
+
+  @Test func aBlockedMergeRequestSaysWhatBlocksIt() throws {
+    let pr = try #require(
+      GitLab.pullRequest(
+        mr: mr(iid: 4, state: "opened", source: 1, pipeline: "success", detailed: "discussions_not_resolved"),
+        approvals: ["approved_by": [["user": ["username": "ada"]]]], host: "gitlab.com", project: "acme/widgets",
+        defaultBranch: "main"))
+    #expect(pr.mergeStatus == "discussions_not_resolved")
+
+    let v = Attention.evaluate(session(), try prFacts(pr), now: 10)
+
+    #expect(v.reason == "GitLab is blocking #4 on unresolved discussions; approved by ada")
+  }
+
+  @Test func aMergeRequestGitLabIsStillCheckingNamesGitLab() throws {
+    let pr = try #require(
+      GitLab.pullRequest(
+        mr: mr(iid: 4, state: "opened", source: 1, pipeline: "success", detailed: "checking"),
+        approvals: ["approved_by": [["user": ["username": "ada"]]]], host: "gitlab.com", project: "acme/widgets",
+        defaultBranch: "main"))
+
+    let v = Attention.evaluate(session(), try prFacts(pr), now: 10)
+
+    #expect(v.reason.hasPrefix("GitLab is still checking whether #4 can merge"))
   }
 
   @Test func aManualJobIsNotChecksRunning() throws {
@@ -190,6 +228,21 @@ import Testing
     #expect(pr?.reviewDecision == .approved)
     #expect(pr?.verdicts == [Review(author: "ada", state: "APPROVED")])
     #expect(pr?.status == .approved)
+  }
+
+  @Test func aProjectWithNoApprovalRulesOffersAPlainMerge() throws {
+    let pr = try #require(
+      GitLab.pullRequest(
+        mr: mr(iid: 4, state: "opened", source: 1, pipeline: "success", detailed: "mergeable"),
+        approvals: ["approvals_required": 0, "approved": true, "approved_by": []], host: "gitlab.com",
+        project: "acme/widgets", defaultBranch: "main"))
+    #expect(pr.reviewDecision == nil)
+    #expect(pr.reviewDecisionRead == true)
+
+    let v = Attention.evaluate(session(), try prFacts(pr), now: 10)
+
+    #expect(v.options.map(\.label) == ["Merge #4", "Acknowledge"])
+    #expect(v.options.first?.recommended == true)
   }
 
   @Test func noRequiredApprovalLeavesTheDecisionUnreadOfARequirement() {

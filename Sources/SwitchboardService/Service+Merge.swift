@@ -108,18 +108,14 @@ extension Service {
   }
 
   /// The session that `session` names, or the one whose open PR has the
-  /// number `pr`, in the repository `repository` when it is set.
+  /// number `pr`, in the repository `repository` when it is set. `host` names
+  /// a GitLab merge request's host. Without it only a GitHub pull request matches.
   func sessionByPR(_ args: JSON) throws -> String {
     guard let number = args["pr"]?.int else { return try lookup(args) }
     let repository = args["repository"]?.string
     let host = args["host"]?.string?.lowercased()
     let matches = entries.values.filter { e in
-      guard let pr = e.facts.pr, pr.number == number, pr.state == .open else { return false }
-      if let host {
-        guard pr.gitlabHost == host else { return false }
-      } else if GitLab.isMR(pr.id) {
-        return false
-      }
+      guard let pr = e.facts.pr, pr.number == number, pr.state == .open, pr.gitlabHost == host else { return false }
       return repository.map { Dependencies.sameRepo($0, pr.repo) } ?? true
     }
     .map(\.session).sorted { $0.id < $1.id }
