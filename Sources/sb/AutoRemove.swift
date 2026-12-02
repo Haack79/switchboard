@@ -18,9 +18,7 @@ func autoRemove(_ a: Args) {
     // A session that read injected instructions could otherwise have sbd delete the user's sessions.
     refuseInsideClaudeCode("auto-remove off|DAYS needs the user, so it doesn't run inside Claude Code")
   }
-  let result = call("auto-remove", args)
-  if a.json { return printJSON(result) }
-  let status = decode(result, as: AutoRemoveStatus.self)
+  guard let status = resultUnlessJSON(a, "auto-remove", args, as: AutoRemoveStatus.self) else { return }
   print(AutoRemoveStatus.sentence(status.days))
   guard let run = status.lastRun else { return }
   print("The last sweep, \(ago(run.at)), queued \(run.queued.count) and skipped \(run.skipped.count).")

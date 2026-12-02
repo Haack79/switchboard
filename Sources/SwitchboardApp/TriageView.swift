@@ -72,6 +72,10 @@ struct TriageDetail: View {
             if session.removal?.state == .failed {
               FailedRemovalActions(session: session)
               reply
+            } else if let due = session.pauseDue {
+              PauseSummary(session: session, due: due)
+              PauseDueActions(session: session, due: due)
+              reply
             } else if let item = session.triage {
               if item.source == .report {
                 Label("From background follow-through", systemImage: "gearshape.2")

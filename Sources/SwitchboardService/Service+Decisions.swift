@@ -210,7 +210,7 @@ extension Service {
   /// from that block until the send ends, so no change to the list comes between the check and the send.
   ///
   /// Then it runs `body` in one block of the state queue and one store transaction. `body` calls the function that
-  /// it gets to send the message as `send` does, and records what goes with the send, before or after it. No other
+  /// it gets to send the message as `deliver` does, and records what goes with the send, before or after it. No other
   /// request comes between those events, and the log keeps all of them or none. A stopped claude starts without
   /// the message as its prompt, so nothing reaches claude before the transaction commits. The response is what
   /// `body` returns.
@@ -236,7 +236,9 @@ extension Service {
           let before = entries[id]
           do {
             let result = try store.transaction {
-              try body(id, message) { try send(id, message, by: by, launchesWithPrompt: false, trigger: .decision) }
+              try body(id, message) {
+                try deliver(id, message, by: by, launchesWithPrompt: false, trigger: .decision).delivery
+              }
             }
             sendingAboutDecisions.remove(id)
             return result

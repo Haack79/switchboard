@@ -9,16 +9,6 @@ extension Service {
     let message: String
   }
 
-  /// `caller` lets `draft-post` refuse a client inside any session.
-  /// `draft-check` changes nothing on GitHub, so any caller may run it.
-  func draftReplyRequest(_ op: String, _ args: JSON, caller: Caller) throws -> JSON {
-    switch op {
-    case "draft-post": return try postDraft(args, caller: caller)
-    case "draft-check": return try checkDraft(args)
-    default: throw APIError("unknown draft op \(op)")
-    }
-  }
-
   /// Starts a gh read of each target that the session's item shows as
   /// `checking`. A recorded failure makes the draft `unresolved`, so only
   /// `draft-check` reads it again. sbd calls this after each event and tick,
@@ -94,7 +84,7 @@ extension Service {
   /// to the same thread checks that post. It returns the session's item. Any
   /// other draft's item comes back unchanged. A failed look for a reply
   /// throws, and the post stays unknown.
-  private func checkDraft(_ args: JSON) throws -> JSON {
+  func checkDraft(_ args: JSON) throws -> JSON {
     guard let number = args["draft"]?.int else { throw APIError("name a draft by its number") }
     let start: CheckStart = try queue.sync {
       let id = try lookup(args)
@@ -158,10 +148,8 @@ extension Service {
   }
 
   private func recordTarget(_ id: String, ref: String, number: Int, _ result: TargetResult) {
-    do {
+    logFailure("can't record the target of draft \(number) of \(id)") {
       record(id, DraftReplies.targetEvent, try DraftReplies.targetData(ref: ref, number: number, result))
-    } catch {
-      logLine("can't record the target of draft \(number) of \(id): \(error)")
     }
   }
 
@@ -214,7 +202,7 @@ extension Service {
   /// click may post. It refuses a text with a NUL, which gh can't take. It
   /// stores `draft_posting` before gh runs, so a crash during the POST leaves
   /// a record that the restart turns into `unknown`.
-  private func postDraft(_ args: JSON, caller: Caller) throws -> JSON {
+  func postDraft(_ args: JSON, caller: Caller) throws -> JSON {
     let command = "sb draft post"
     guard let number = args["draft"]?.int else { throw APIError("name a draft by its number") }
     guard let ref = args["ref"]?.string else { throw APIError("name the item that you looked at by its ref") }
@@ -378,14 +366,12 @@ extension Service {
   private func settleOutcome(_ id: String, _ attempt: PostAttempt, _ reply: (url: String, id: Int64)?) {
     let key = DraftReplies.key(ref: attempt.ref, number: attempt.number)
     guard case .unknown = entries[id]?.facts.draftReplies.attempts[key]?.outcome else { return }
-    do {
+    logFailure("can't record the outcome of draft \(attempt.number) of \(id)") {
       if let reply {
         record(id, DraftReplies.postedEvent, try attempt.eventData(posted: reply))
       } else {
         record(id, DraftReplies.failedEvent, attempt.outcomeData(error: DraftReplies.noSuchReply))
       }
-    } catch {
-      logLine("can't record the outcome of draft \(attempt.number) of \(id): \(error)")
     }
   }
 

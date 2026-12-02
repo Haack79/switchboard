@@ -157,11 +157,7 @@ extension Service {
       logLine("kept the failed removal of \(id) after \(event.kind): \(kept)")
       return
     }
-    do {
-      try clearRemoval(id)
-    } catch {
-      logLine("can't clear the failed removal of \(id) after \(event.kind): \(error)")
-    }
+    logFailure("can't clear the failed removal of \(id) after \(event.kind)") { try clearRemoval(id) }
   }
 
   /// The session that `args` names, or throws unless it has a failed removal. It runs on the state queue.
@@ -266,11 +262,7 @@ extension Service {
         continue
       }
       removal.state = .running
-      do {
-        try update(id) { $0.removal = removal }
-      } catch {
-        logLine("can't record that the removal of \(id) runs: \(error)")
-      }
+      logFailure("can't record that the removal of \(id) runs") { try update(id) { $0.removal = removal } }
       return (id, removal)
     }
   }
@@ -353,13 +345,11 @@ extension Service {
       logLine("the removal of \(id) failed after the session went: \(error)")
       return
     }
-    do {
+    logFailure("can't record that the removal of \(id) failed") {
       try update(id) {
         $0.removal?.state = .failed
         $0.removal?.error = "\(error)"
       }
-    } catch {
-      logLine("can't record that the removal of \(id) failed: \(error)")
     }
     deliverPending(id, after: 0)
   }

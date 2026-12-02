@@ -43,14 +43,16 @@ struct SnoozeMenuItems: View {
   }
 }
 
-/// The sheet of Pick a Time…, which snoozes or pauses the session until a date and time that the user picks.
-/// `verb` is "Snooze" or "Pause", and `close` clears the model's record of the open sheet.
+/// The sheet of Pick a Time…, which snoozes, pauses, or reminds about the session at a date and time that the user
+/// picks. `verb` is the confirm button's title. `heading` replaces "<verb> <name> until". `close` clears the
+/// model's record of the open sheet.
 struct UntilPicker: View {
   @EnvironmentObject var model: BoardModel
   let session: String
   let verb: String
   let apply: (Date) -> Void
   let close: () -> Void
+  var heading: String?
   @State private var until = UntilPicker.nextFullHour(after: Date())
 
   static func nextFullHour(after now: Date) -> Date {
@@ -62,7 +64,7 @@ struct UntilPicker: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("\(verb) \(name) until").font(.headline)
+      Text(heading ?? "\(verb) \(name) until").font(.headline)
       DatePicker("Until", selection: $until, in: Date()..., displayedComponents: [.date, .hourAndMinute])
         .labelsHidden()
       // The confirm button turns off once the picked time passes, even while the sheet sits open.

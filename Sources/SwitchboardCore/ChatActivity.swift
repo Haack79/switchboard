@@ -49,19 +49,7 @@ public enum ChatMark: Equatable, Sendable {
   case idle(lastMessageAt: Int64?)
 
   public init(_ s: SessionSummary?) {
-    guard let s else {
-      self = .none
-      return
-    }
-    if ChatMark.needsMe(cards: s.cards, openPrompt: s.openPrompt) {
-      self = .needsMe(s.cards.first { ChatMark.needsMe($0.kind) }?.reason ?? s.reason)
-    } else if let unread = s.activity?.unread, unread > 0 {
-      self = .unread(unread, working: s.state == .working)
-    } else if s.state == .working {
-      self = .working
-    } else {
-      self = .idle(lastMessageAt: s.activity?.lastMessageAt)
-    }
+    self.init(chats: s.map { [$0] } ?? [])
   }
 
   /// The mark of a group's Chat button, which sums up the group's conversations. The first conversation that waits on
@@ -71,8 +59,8 @@ public enum ChatMark: Equatable, Sendable {
       self = .none
       return
     }
-    if let needsMe = chats.lazy.map(ChatMark.init).first(where: { $0.needsMeReason != nil }) {
-      self = needsMe
+    if let s = chats.first(where: { ChatMark.needsMe(cards: $0.cards, openPrompt: $0.openPrompt) }) {
+      self = .needsMe(s.cards.first { ChatMark.needsMe($0.kind) }?.reason ?? s.reason)
       return
     }
     let unread = chats.reduce(0) { $0 + ($1.activity?.unread ?? 0) }

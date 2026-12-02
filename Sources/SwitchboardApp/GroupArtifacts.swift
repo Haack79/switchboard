@@ -115,9 +115,9 @@ struct GroupArtifactList: View {
         .help("Attach the artifact as this group's plan. The group's chat reads it, which may start the chat.")
         .accessibilityLabel("Use \(row.artifact.title) as plan")
     case .plan:
-      Text("Plan").font(.caption).foregroundStyle(.secondary)
+      Text("Plan").secondaryCaption()
     case .removed:
-      Text("Removed").font(.caption).foregroundStyle(.secondary)
+      Text("Removed").secondaryCaption()
     }
   }
 }

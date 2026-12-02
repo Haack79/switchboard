@@ -150,8 +150,7 @@ struct TriageRow: View {
             [repo, model.inboxName(session), ago(session.since)]
               .compactMap { $0 }.joined(separator: " · ")
           )
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
           .lineLimit(1)
         }
       }

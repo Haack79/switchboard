@@ -33,43 +33,35 @@ public final class Store {
     guard sqlite3_open(path, &db) == SQLITE_OK else {
       throw APIError("can't open \(path): \(String(cString: sqlite3_errmsg(db)))")
     }
-    try exec("PRAGMA journal_mode = WAL")
-    try exec("PRAGMA busy_timeout = 2000")
-    try exec("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
-    try exec(
-      "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, t INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)"
-    )
-    try exec("CREATE INDEX IF NOT EXISTS events_session ON events (session, id)")
-    try exec("CREATE TABLE IF NOT EXISTS followup_imports (line TEXT PRIMARY KEY)")
-    try exec("CREATE TABLE IF NOT EXISTS claude_sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
-    try exec("CREATE TABLE IF NOT EXISTS snapshots (session TEXT PRIMARY KEY, json TEXT NOT NULL)")
-    try exec("CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
-    try exec("CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT NOT NULL)")
-    try exec("CREATE TABLE IF NOT EXISTS slack_threads (key TEXT PRIMARY KEY, json TEXT NOT NULL)")
-    try exec("CREATE TABLE IF NOT EXISTS declined_suggestions (id TEXT PRIMARY KEY)")
-    try exec("CREATE TABLE IF NOT EXISTS known_repos (path TEXT PRIMARY KEY, used INTEGER NOT NULL)")
-    // `delete(session:)` leaves a session's activity rows, so the log outlives the session.
-    try exec(
-      "CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, data TEXT NOT NULL)"
-    )
-    try exec("CREATE INDEX IF NOT EXISTS activity_t ON activity (t)")
-    // `delete(session:)` leaves a session's headless calls, so the counts outlive the session.
-    try exec(
-      "CREATE TABLE IF NOT EXISTS headless_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, error TEXT)"
-    )
-    try exec("CREATE INDEX IF NOT EXISTS headless_calls_t ON headless_calls (t)")
-    try exec(
-      "CREATE TABLE IF NOT EXISTS resolved_todos (id INTEGER PRIMARY KEY, session TEXT, name TEXT, repo TEXT, branch TEXT, pr INTEGER, note TEXT, text TEXT, by TEXT, added INTEGER, resolved INTEGER, how TEXT)"
-    )
-    try exec("CREATE TABLE IF NOT EXISTS host_events (id TEXT PRIMARY KEY, host TEXT, session TEXT)")
-    try exec(
-      "CREATE TABLE IF NOT EXISTS removed_host_sessions (id TEXT NOT NULL, host TEXT NOT NULL, PRIMARY KEY (id, host))")
-    try exec(
-      "CREATE TABLE IF NOT EXISTS removal_notices (id INTEGER PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, message TEXT NOT NULL)"
-    )
-    try exec(
-      "CREATE TABLE IF NOT EXISTS removed_sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, removed INTEGER NOT NULL)")
+    for sql in Store.schema { try exec(sql) }
   }
+
+  private static let schema = [
+    "PRAGMA journal_mode = WAL",
+    "PRAGMA busy_timeout = 2000",
+    "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, t INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS events_session ON events (session, id)",
+    "CREATE TABLE IF NOT EXISTS followup_imports (line TEXT PRIMARY KEY)",
+    "CREATE TABLE IF NOT EXISTS claude_sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS snapshots (session TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS slack_threads (key TEXT PRIMARY KEY, json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS declined_suggestions (id TEXT PRIMARY KEY)",
+    "CREATE TABLE IF NOT EXISTS known_repos (path TEXT PRIMARY KEY, used INTEGER NOT NULL)",
+    // `delete(session:)` leaves a session's activity rows, so the log outlives the session.
+    "CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, data TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS activity_t ON activity (t)",
+    // `delete(session:)` leaves a session's headless calls, so the counts outlive the session.
+    "CREATE TABLE IF NOT EXISTS headless_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT NOT NULL, session TEXT, model TEXT, input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, error TEXT)",
+    "CREATE INDEX IF NOT EXISTS headless_calls_t ON headless_calls (t)",
+    "CREATE TABLE IF NOT EXISTS resolved_todos (id INTEGER PRIMARY KEY, session TEXT, name TEXT, repo TEXT, branch TEXT, pr INTEGER, note TEXT, text TEXT, by TEXT, added INTEGER, resolved INTEGER, how TEXT)",
+    "CREATE TABLE IF NOT EXISTS host_events (id TEXT PRIMARY KEY, host TEXT, session TEXT)",
+    "CREATE TABLE IF NOT EXISTS removed_host_sessions (id TEXT NOT NULL, host TEXT NOT NULL, PRIMARY KEY (id, host))",
+    "CREATE TABLE IF NOT EXISTS removal_notices (id INTEGER PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, message TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS removed_sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, removed INTEGER NOT NULL)",
+  ]
 
   deinit { sqlite3_close(db) }
 
@@ -114,9 +106,7 @@ public final class Store {
   /// It reads the session's row inside the caller's transaction. No write can
   /// land between the check and the delete. A row that does not decode throws.
   private func refuseUnresolvedTodos(_ removal: SessionRemoval) throws {
-    let rows = try query("SELECT json FROM sessions WHERE id = ?", [removal.id]) { row in
-      try JSONCoding.decode(Session.self, from: row.text(0))
-    }
+    let rows: [Session] = try jsonRows("SELECT json FROM sessions WHERE id = ?", [removal.id])
     let resolved = Set(removal.todos.map(\.note))
     let unresolved = rows.flatMap { $0.unresolvedTodos(resolving: resolved) }
     guard unresolved.isEmpty else {
@@ -203,9 +193,7 @@ public final class Store {
   }
 
   public func sessions() throws -> [Session] {
-    try query("SELECT json FROM sessions ORDER BY id", []) { row in
-      try JSONCoding.decode(Session.self, from: row.text(0))
-    }
+    try jsonRows("SELECT json FROM sessions ORDER BY id")
   }
 
   public func save(group: SessionGroup) throws {
@@ -217,9 +205,7 @@ public final class Store {
   }
 
   public func groups() throws -> [SessionGroup] {
-    try query("SELECT json FROM groups ORDER BY id", []) { row in
-      try JSONCoding.decode(SessionGroup.self, from: row.text(0))
-    }
+    try jsonRows("SELECT json FROM groups ORDER BY id")
   }
 
   public func save(plan: PlanDocument) throws {
@@ -231,9 +217,7 @@ public final class Store {
   }
 
   public func plans() throws -> [PlanDocument] {
-    try query("SELECT json FROM plans ORDER BY id", []) { row in
-      try JSONCoding.decode(PlanDocument.self, from: row.text(0))
-    }
+    try jsonRows("SELECT json FROM plans ORDER BY id")
   }
 
   /// The stored Slack threads by key. It skips and logs a row that fails to decode. That thread's next read then
@@ -292,9 +276,7 @@ public final class Store {
   }
 
   public func claudeSessions() throws -> [ClaudeSession] {
-    try query("SELECT json FROM claude_sessions ORDER BY id", []) { row in
-      try JSONCoding.decode(ClaudeSession.self, from: row.text(0))
-    }
+    try jsonRows("SELECT json FROM claude_sessions ORDER BY id")
   }
 
   public func delete(claudeSession id: String) throws {
@@ -558,6 +540,10 @@ public final class Store {
       guard rc == SQLITE_ROW else { throw error(sql) }
       out.append(try map(Row(statement: statement)))
     }
+  }
+
+  private func jsonRows<T: Decodable>(_ sql: String, _ args: [Any] = []) throws -> [T] {
+    try query(sql, args) { try JSONCoding.decode(T.self, from: $0.text(0)) }
   }
 
   // SQLITE_TRANSIENT makes SQLite copy each bound string.

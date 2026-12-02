@@ -415,3 +415,108 @@ extension RGB {
       blue: Double(srgb.blueComponent) * alpha + backdrop.blue * (1 - alpha))
   }
 }
+
+// MARK: - Self-driving
+
+/// A PostHog team UUID that the Self-driving settings name.
+let reviewerTeam = "0d6f1c3e-8a2b-4c5d-9e7f-1a2b3c4d5e6f"
+
+/// The tag that `selfDrivingListFixture` configures. It is not a default tag, so a filter that reads
+/// `SelfDrivingSettings().tags` instead of the reply's tags keeps no report.
+let flagsTag = "flags-x"
+
+/// A report with the hex id `id`, which `SelfDriving.isReportId` accepts.
+func reportFixture(
+  _ id: String, priority: String? = "P2", tags: [String] = [flagsTag], createdAt: String? = "2026-11-20T10:00:00Z",
+  title: String? = nil
+) -> InboxReport {
+  InboxReport(
+    id: id, title: title ?? "Report \(id)", summaryLead: "Lead \(id)", priority: priority, tags: tags,
+    repoSlug: "PostHog/posthog", isSuggestedReviewer: true, createdAt: createdAt,
+    posthogURL: SelfDriving.reportURL(appURL: "https://us.posthog.com", projectId: 2, id: id))
+}
+
+/// Why sbd's settings hide the Self-driving view.
+enum SelfDrivingHiddenBy: String, CaseIterable, Sendable, CustomTestStringConvertible {
+  case disabled, noReviewers, noProject
+}
+
+/// The `selfdriving` answer for `reports`, which it sorts as sbd does. It shows the view unless `hiddenBy` names a
+/// setting that hides it.
+func selfDrivingListFixture(
+  _ reports: [InboxReport] = [], hiddenBy: SelfDrivingHiddenBy? = nil, tags: [String] = [flagsTag],
+  error: SelfDrivingError? = nil
+) -> SelfDrivingList {
+  var settings = SelfDrivingSettings()
+  settings.enabled = hiddenBy != .disabled
+  settings.reviewers = hiddenBy == .noReviewers ? [] : [reviewerTeam]
+  settings.projectId = hiddenBy == .noProject ? 0 : 2
+  settings.tags = tags
+  return SelfDrivingList(
+    settings: settings, reports: SelfDriving.sorted(reports), polledAt: 1_000, reading: false, error: error)
+}
+
+/// The detail that `inbox-reports-retrieve` gives for `report`, parsed from PostHog's snake-case fields. A nil
+/// `workState` leaves the field out.
+func reportDetailFixture(_ report: InboxReport, workState: String?, assignee: JSON = .null) throws
+  -> InboxReportDetail
+{
+  var json: [String: JSON] = [
+    "id": .string(report.id), "title": .string(report.title), "summary": "## What happened\n\nThe flag broke.",
+    "signal_count": 3, "tags": .array(report.tags.map(JSON.string)),
+    "priority": report.priority.map(JSON.string) ?? .null,
+    "_posthogUrl": .string(report.posthogURL), "assignee": assignee,
+  ]
+  if let workState { json["work_state"] = .string(workState) }
+  return try InboxReportDetail.parse(.object(json), appURL: "https://us.posthog.com", projectId: 2)
+}
+
+/// A model that has applied a `selfdriving` answer that shows the view with `reports`.
+@MainActor
+func selfDrivingModel(
+  _ reports: [InboxReport] = [], sessions: [SessionSummary] = [], tags: [String] = [flagsTag],
+  store: UserDefaults? = nil
+) -> BoardModel {
+  let model = orgFilterModel(store: store)
+  if !sessions.isEmpty { model.apply(.success(sessions), followups: nil) }
+  model.apply(selfDrivingList: selfDrivingListFixture(reports, tags: tags))
+  return model
+}
+
+/// sbd as the Self-driving view sees it. It records every request, answers an op with the reply set for it or with
+/// null, and refuses an op with the message set for it. With `holdsRun`, a `selfdriving-run` waits until the test
+/// signals `runGate`, and no other op waits.
+final class FakeSelfDrivingSbd: Sendable {
+  let sent = SentRequests()
+  let runGate: DispatchSemaphore?
+  private let answers = OSAllocatedUnfairLock<(replies: [String: JSON], refusals: [String: String])>(
+    initialState: ([:], [:]))
+
+  init(holdsRun: Bool = false) {
+    runGate = holdsRun ? DispatchSemaphore(value: 0) : nil
+  }
+
+  func reply(_ op: String, _ value: JSON) {
+    answers.withLock {
+      $0.refusals[op] = nil
+      $0.replies[op] = value
+    }
+  }
+
+  func refuse(_ op: String, _ message: String) {
+    answers.withLock { $0.refusals[op] = message }
+  }
+
+  /// The number of `op` requests that reached sbd.
+  func count(_ op: String) -> Int { sent.ops.filter { $0 == op }.count }
+
+  var send: @Sendable (String, [String: JSON]) throws -> JSON {
+    { [self] op, args in
+      sent.append(op, args)
+      if op == "selfdriving-run" { runGate?.wait() }
+      let (reply, refusal) = answers.withLock { ($0.replies[op], $0.refusals[op]) }
+      if let refusal { throw APIError(refusal) }
+      return reply ?? .null
+    }
+  }
+}

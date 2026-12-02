@@ -47,9 +47,7 @@ func decide(_ a: Args) {
       args["options"] = commaKeys(key)
     }
   }
-  let result = call("decision-answer", args)
-  if a.json { return printJSON(result) }
-  let list = decode(result, as: DecisionList.self)
+  guard let list = resultUnlessJSON(a, "decision-answer", args, as: DecisionList.self) else { return }
   let open = list.unanswered.map(String.init)
   print(
     "Answered decision \(number). \(open.isEmpty ? "Every decision has an answer." : "Unanswered: \(open.joined(separator: ", ")).")"

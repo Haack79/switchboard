@@ -65,10 +65,6 @@ extension Service {
     }
   }
 
-  private func unread(_ host: String, _ site: RemoteSite, during what: String) -> HostUnread {
-    HostUnread(hostName: host, why: site.link.status.error ?? "the link dropped during \(what)")
-  }
-
   // MARK: The spool
 
   /// Prints the first `$2` bytes of the file `$1` in base64. It exits 3 when the file is missing, 4 when it
@@ -301,7 +297,7 @@ extension Service {
     try queue.sync {
       let status = site.link.status
       guard status.state == .connected, status.connection == facts.epoch, read.connection == facts.epoch else {
-        throw unread(host, site, during: "the reconcile")
+        throw HostUnread(hostName: host, why: site.link.status.error ?? "the link dropped during the reconcile")
       }
       reconciledOn[host] = facts.epoch
       spoolCutAt[host] = nowMs()

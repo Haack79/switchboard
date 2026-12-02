@@ -441,7 +441,7 @@ private func rowIds(_ model: BoardModel, now: Int64 = scheduleNow) -> [String] {
   }
 
   @Test func loopsIsTheFourthMainView() {
-    #expect(MainView.allCases.last == .loops)
+    #expect(MainView.allCases.firstIndex(of: .loops) == 3)
   }
 }
 

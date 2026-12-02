@@ -14,7 +14,7 @@ struct ManagerHeaderControls: View {
     // The name shrinks before the button drops to its icon.
     EndConversationButton(session: session, ending: $ending)
       .layoutPriority(1)
-      .endConversationDialog($ending, session: session)
+      .endConversationDialog($ending, session: session, model: model)
   }
 }
 
@@ -45,23 +45,12 @@ struct EndConversationButton: View {
 extension View {
   /// The confirmation that ends the conversation and opens a new one in its place. SwiftUI closes a dialog whose
   /// view leaves the screen. So attach it to a view that stays on screen while the dialog is open.
-  func endConversationDialog(_ ending: Binding<ConversationRemovalText?>, session: SessionSummary) -> some View {
-    modifier(EndConversationDialog(ending: ending, session: session))
-  }
-}
-
-private struct EndConversationDialog: ViewModifier {
-  @EnvironmentObject var model: BoardModel
-  @Binding var ending: ConversationRemovalText?
-  let session: SessionSummary
-
-  private var isConfirming: Binding<Bool> {
-    Binding(get: { ending != nil }, set: { if !$0 { ending = nil } })
-  }
-
-  func body(content: Content) -> some View {
-    content.confirmationDialog(
-      ending?.title ?? "", isPresented: isConfirming, titleVisibility: .visible, presenting: ending
+  func endConversationDialog(
+    _ ending: Binding<ConversationRemovalText?>, session: SessionSummary, model: BoardModel
+  ) -> some View {
+    confirmationDialog(
+      ending.wrappedValue?.title ?? "", isPresented: Binding(isPresent: ending), titleVisibility: .visible,
+      presenting: ending.wrappedValue
     ) { text in
       Button(text.button, role: .destructive) { text.confirm(model, session) }
     } message: { text in

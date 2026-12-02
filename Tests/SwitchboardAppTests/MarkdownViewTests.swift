@@ -28,6 +28,22 @@ import Testing
     }
   }
 
+  @Test func alertKindsKeepTheirIconsAndColors() {
+    let kinds = MarkdownBlock.AlertKind.allCases
+    #expect(kinds == [.note, .tip, .important, .warning, .caution])
+    #expect(
+      kinds.map(\.icon) == [
+        "info.circle", "lightbulb", "exclamationmark.bubble", "exclamationmark.triangle", "exclamationmark.octagon",
+      ])
+    #expect(kinds.map(\.color) == [.blue, .green, .purple, .orange, .red])
+  }
+
+  @Test func tableAlignmentsKeepTheirEdges() {
+    let alignments: [MarkdownBlock.Alignment] = [.leading, .center, .trailing]
+    #expect(alignments.map(\.horizontal) == [.leading, .center, .trailing])
+    #expect(alignments.map(\.text) == [.leading, .center, .trailing])
+  }
+
   @Test func noImageLoadsWithoutAClick() {
     let sources = [
       "https://x.example/a.png", "file:///tmp/a.png", "file:///net/attacker.example/export/x.png",

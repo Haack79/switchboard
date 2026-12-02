@@ -33,10 +33,9 @@ struct ManagerStatusStrip: View {
       }
       if let hint = session.endHint { EndConversationHint(session: session, hint: hint, ending: $ending) }
     }
-    .endConversationDialog($ending, session: session)
+    .endConversationDialog($ending, session: session, model: model)
     .buttonStyle(.borderless)
-    .font(.caption)
-    .foregroundStyle(.secondary)
+    .secondaryCaption()
     .padding(.horizontal, 10)
     .padding(.bottom, 8)
     // `changed` reads the conversation's log. The task's id leaves out lastActivity, which every tool call changes.

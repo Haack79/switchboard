@@ -19,7 +19,7 @@ struct GroupConversationsColumnView: View {
       ConversationListSection(
         title: "Conversations", sessions: model.chats(of: group), activeAccount: model.activeAccountFolder,
         newHelp: "Start another conversation in this group's chat", newLabel: "New conversation in this group",
-        removableSelection: nil, archive: archive
+        removableSelection: nil, archive: $model.shownChatArchives.contains(group)
       ) {
         model.newChat(group)
       }
@@ -35,18 +35,6 @@ struct GroupConversationsColumnView: View {
       get: { Set(model.selection.map { [$0] } ?? []) },
       set: { ids in
         if ids.count == 1, let id = ids.first { model.selection = id }
-      })
-  }
-
-  private var archive: Binding<Bool> {
-    Binding(
-      get: { model.shownChatArchives.contains(group) },
-      set: { open in
-        if open {
-          model.shownChatArchives.insert(group)
-        } else {
-          model.shownChatArchives.remove(group)
-        }
       })
   }
 }

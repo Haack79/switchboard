@@ -20,13 +20,14 @@ private struct NavButton: View {
     switch direction {
     case .back:
       HistoryButton(
-        "Back", "arrow.left", help: AppShortcut.back.help("Back"), id: "nav-back", enabled: model.canGoBack
+        title: "Back", icon: "arrow.left", help: AppShortcut.back.help("Back"), id: "nav-back",
+        enabled: model.canGoBack
       ) {
         model.goBack()
       }
     case .forward:
       HistoryButton(
-        "Forward", "arrow.right", help: AppShortcut.forward.help("Forward"), id: "nav-forward",
+        title: "Forward", icon: "arrow.right", help: AppShortcut.forward.help("Forward"), id: "nav-forward",
         enabled: model.canGoForward
       ) {
         model.goForward()
@@ -41,8 +42,8 @@ private struct RecentPlacesButton: View {
 
   var body: some View {
     HistoryButton(
-      "Recent Places", "clock", help: AppShortcut.showRecentPlaces.help("Recent places"), id: "nav-history",
-      enabled: model.hasRecentPlaces
+      title: "Recent Places", icon: "clock", help: AppShortcut.showRecentPlaces.help("Recent places"),
+      id: "nav-history", enabled: model.hasRecentPlaces
     ) {
       model.showingRecentPlaces.toggle()
     }
@@ -57,17 +58,6 @@ private struct HistoryButton: View {
   let id: String
   let enabled: Bool
   let action: () -> Void
-
-  init(
-    _ title: String, _ icon: String, help: String, id: String, enabled: Bool, action: @escaping () -> Void
-  ) {
-    self.title = title
-    self.icon = icon
-    self.help = help
-    self.id = id
-    self.enabled = enabled
-    self.action = action
-  }
 
   var body: some View {
     Button(action: action) { Label(title, systemImage: icon) }

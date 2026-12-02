@@ -49,38 +49,6 @@ public enum ChildChanges {
     "Switchboard sends you no message when a session you started changes. Instead, the context of a prompt can list what changed since your last turn: each session you started that opened a PR, moved to Needs you or Ready to merge, or reached Done, and how many other sessions are in Needs you and Ready to merge. To follow a session until it reaches a state, set a `session` wait on it with `sb wait` or `set_wait`. The wait resumes you when the session gets there."
 }
 
-/// What changed between two sightings of a child that a parent hears about: a new PR, then a move into Needs you,
-/// Ready to merge, or Done.
-enum ChildChange: Equatable {
-  case pr(Int, url: String?)
-  case needsYou(String)
-  case readyToMerge(String)
-  case done
-
-  static func between(_ before: ChildMark, _ after: ChildMark, reason: String, prURL: String?) -> [ChildChange] {
-    var changes: [ChildChange] = []
-    if let number = after.pr, !before.heardPRs.contains(number) { changes.append(.pr(number, url: prURL)) }
-    if after.state != before.state || after.needs != before.needs {
-      switch after.state {
-      case .needsYou: changes.append(.needsYou(oneLine(reason)))
-      case .readyToMerge: changes.append(.readyToMerge(oneLine(reason)))
-      case .done: changes.append(.done)
-      default: break
-      }
-    }
-    return changes
-  }
-
-  static func opened(_ number: Int, url: String?) -> String {
-    "opened PR #\(number)" + (url.map { ": \($0)" } ?? "")
-  }
-
-  /// The child's link goes in the line so that the parent can copy it when it points the user at the item.
-  static func needsYou(id: String, reason: String) -> String {
-    "needs you in its own Inbox item (\(SessionLink.url(for: id).absoluteString)): \(reason)"
-  }
-}
-
 /// How many sessions outside a parent's own children need the user.
 public struct BoardCounts: Sendable {
   public var needsYou: Int
@@ -114,12 +82,18 @@ public enum ParentDigest {
   public static func line(
     name: String, id: String, heard: ChildMark, now: ChildMark, reason: String, prURL: String?
   ) -> String? {
-    let parts = ChildChange.between(heard, now, reason: reason, prURL: prURL).map {
-      switch $0 {
-      case .pr(let number, let url): ChildChange.opened(number, url: url)
-      case .needsYou(let reason): ChildChange.needsYou(id: id, reason: reason)
-      case .readyToMerge(let reason): reason
-      case .done: "done"
+    var parts: [String] = []
+    if let number = now.pr, !heard.heardPRs.contains(number) {
+      parts.append("opened PR #\(number)" + (prURL.map { ": \($0)" } ?? ""))
+    }
+    if now.state != heard.state || now.needs != heard.needs {
+      switch now.state {
+      // The child's link goes in the line so that the parent can copy it when it points the user at the item.
+      case .needsYou:
+        parts.append("needs you in its own Inbox item (\(SessionLink.url(for: id).absoluteString)): \(oneLine(reason))")
+      case .readyToMerge: parts.append(oneLine(reason))
+      case .done: parts.append("done")
+      default: break
       }
     }
     return parts.isEmpty ? nil : "\(sessionMention(name: name, id: id)): " + parts.joined(separator: "; ")

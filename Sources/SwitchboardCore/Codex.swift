@@ -131,7 +131,7 @@ public enum CodexRollout {
   /// has none.
   private static func lastReading(_ path: String, on machine: any Machine) throws -> Reading? {
     var reading: Reading?
-    let read = Transcript.eachLineFromEnd(path, on: machine) { data in
+    let read = Transcript.eachLineFromEnd(path, on: machine) { data, _ in
       reading = self.reading(data)
       return reading != nil
     }

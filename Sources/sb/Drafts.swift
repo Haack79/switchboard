@@ -36,8 +36,7 @@ private func postDraft(_ a: Args, _ id: String, _ number: Int) {
     "session": .string(id), "ref": .string(item.ref), "draft": .number(Double(number)), "text": .string(text),
   ]
   // sbd waits up to 60 s for the POST.
-  let result = call("draft-post", args, timeout: 180)
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "draft-post", args, timeout: 180) else { return }
   let posted = (try? JSONCoding.convert(result, to: TriageItem.self))?.drafts.first { $0.number == number }
   if case .posted(_, let url, _) = posted?.post { return print("Posted: \(url)".printable) }
   print("Posted\(result["url"]?.string.map { ": \($0)" } ?? "")".printable)

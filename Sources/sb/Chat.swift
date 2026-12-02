@@ -33,9 +33,8 @@ func chat(_ a: Args) {
 
 /// Prints the messages that `chat-log` returns for `args`.
 func printChatLog(_ a: Args, _ args: [String: JSON]) {
-  let result = call("chat-log", args)
-  if a.json { return printJSON(result) }
-  for message in decode(result, as: [ChatMessage].self) {
+  guard let messages = resultUnlessJSON(a, "chat-log", args, as: [ChatMessage].self) else { return }
+  for message in messages {
     print("\(message.role.label):\n\(message.text)\n".printable)
   }
 }
@@ -50,8 +49,7 @@ func printOpenOrSend(_ a: Args, _ result: JSON) {
 /// Runs `chat-read`, which marks every reply of the chat that `args` names
 /// read. sbd refuses it inside a session, because only the user reads a chat.
 func markRead(_ a: Args, _ args: [String: JSON]) {
-  let result = call(ChatActivity.readEvent, args.merging(callerArg) { $1 })
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, ChatActivity.readEvent, args.merging(callerArg) { $1 }) else { return }
   let s = summary(result)
   print("\(s.name): \(s.activity?.text ?? "read")".printable)
 }

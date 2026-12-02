@@ -294,7 +294,7 @@ private final class TypingView: NSView, NSTextInputClient {
 @Suite struct ShortcutAreasTests {
   /// What the detail pane shows when the overlay opens.
   enum Place: String, CaseIterable, Sendable, CustomTestStringConvertible {
-    case inbox, inboxWithTerminal, board, boardWithTerminalFlag, boardWithMultiSelection, issues, loops
+    case inbox, inboxWithTerminal, board, boardWithTerminalFlag, boardWithMultiSelection, issues, loops, selfDriving
     case session, sessionWithMultiSelection, unstartedFollowup, startedFollowup, docket
 
     var expected: [ShortcutArea] {
@@ -302,7 +302,7 @@ private final class TypingView: NSView, NSTextInputClient {
       case .inbox: [.navigation, .sessions, .inboxDecisions, .messageField]
       case .inboxWithTerminal: [.navigation, .sessions, .inboxDecisions, .messageField, .terminal]
       case .board, .boardWithTerminalFlag, .boardWithMultiSelection: [.navigation, .sessions, .board]
-      case .issues, .loops: [.navigation, .sessions]
+      case .issues, .loops, .selfDriving: [.navigation, .sessions]
       case .session, .startedFollowup: [.navigation, .sessions, .messageField, .terminal]
       case .sessionWithMultiSelection, .unstartedFollowup, .docket: [.navigation, .sessions]
       }
@@ -334,6 +334,10 @@ private final class TypingView: NSView, NSTextInputClient {
       }
     case .issues: model.show(.issues)
     case .loops: model.show(.loops)
+    case .selfDriving:
+      model.apply(selfDrivingList: selfDrivingListFixture())
+      model.show(.selfDriving)
+      try #require(model.mainView == .selfDriving)
     case .session:
       model.selection = "a"
       try #require(model.selected?.id == "a")
@@ -455,6 +459,21 @@ private final class TypingView: NSView, NSTextInputClient {
   @Test func theOperatorTranscriptKeyExistsOnlyFromMacOS15() {
     #expect(!AppShortcut.openOperatorTranscript.isAvailable(macOSMajor: 14))
     #expect(AppShortcut.openOperatorTranscript.isAvailable(macOSMajor: 15))
+  }
+
+  /// The View menu has no Show Self-driving item while Self-driving is off, so neither the overlay nor the menu check
+  /// lists its key.
+  @MainActor
+  @Test func aHiddenMainViewsShowEntryIsNotAvailable() {
+    let entries = AppShortcut.available(showing: offlineModel().shownMainViews)
+
+    #expect(!entries.contains(.showSelfDriving))
+    #expect(entries.contains(.showLoops))
+  }
+
+  @MainActor
+  @Test func aShownMainViewsShowEntryIsAvailable() {
+    #expect(AppShortcut.available(showing: selfDrivingModel().shownMainViews).contains(.showSelfDriving))
   }
 
   @Test func everyOtherEntryExistsOnMacOS14() {

@@ -9,10 +9,7 @@ func cards(_ a: Args) {
   let cards = sessions.flatMap { s in s.cards.map { (name: s.name, card: $0) } }.sorted {
     $0.card.since < $1.card.since
   }
-  if a.json {
-    printJSON((try? JSON(encoding: cards.map(\.card))) ?? .null)
-    return
-  }
+  if a.json { return printJSON((try? JSON(encoding: cards.map(\.card))) ?? .null) }
   if cards.isEmpty {
     print(
       "No permission prompts, questions, group messages, folder trust prompts, MCP server requests, or script proposals are open."
@@ -96,8 +93,7 @@ func answer(_ command: String, _ a: Args) {
     if words.isEmpty { die("answer needs an answer for each question") }
     args["answers"] = .array(words.map(JSON.string))
   }
-  let result = call("answer", args)
-  if a.json { return printJSON(result) }
+  guard let result = resultUnlessJSON(a, "answer", args) else { return }
   if result["targets"] != nil {
     let sent = decode(result, as: GroupSend.self)
     print(sent.decision?.rawValue ?? "")

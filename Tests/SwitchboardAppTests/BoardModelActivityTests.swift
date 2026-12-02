@@ -253,6 +253,7 @@ private func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
   @Test(arguments: MainView.allCases)
   func showingAViewRecordsAPlaceThatSbdAccepts(_ view: MainView) throws {
     let model = activityModel()
+    model.apply(selfDrivingList: selfDrivingListFixture())
     model.selection = "a"
     try settlePending(model)
 

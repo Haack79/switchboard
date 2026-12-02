@@ -200,10 +200,8 @@ extension Service {
     try refreshChatGuide(group)
     for id in chats(of: group) {
       guard let e = entries[id], !e.session.done, e.facts.live else { continue }
-      do {
-        _ = try send(id, Chat.describedNotice(groups[group]?.description), by: .sbd, trigger: .chat)
-      } catch {
-        logLine("groups: can't tell \(id) about the description of \(group): \(error)")
+      logFailure("groups: can't tell \(id) about the description of \(group)") {
+        _ = try deliver(id, Chat.describedNotice(groups[group]?.description), by: .sbd, trigger: .chat)
       }
     }
   }

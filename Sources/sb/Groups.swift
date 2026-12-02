@@ -6,29 +6,25 @@ func group(_ a: Args) {
   let by = JSON.string(author.rawValue)
   switch a.positional.first {
   case "ls", "list", nil:
-    let result = call("group-ls")
-    if a.json { return printJSON(result) }
-    printGroups(decode(result, as: GroupList.self))
+    guard let list = resultUnlessJSON(a, "group-ls", as: GroupList.self) else { return }
+    printGroups(list)
   case "show":
     // From a host, sbd answers only for the group of the session that `session` names. So the CLI always sends it.
     var args: [String: JSON] = [:]
     if let ref = words.first { args["group"] = .string(ref) }
     if let session = ProcessInfo.processInfo.environment["SB_SESSION_ID"] { args["session"] = .string(session) }
-    let result = call("group-show", args)
-    if a.json { return printJSON(result) }
-    printGroupDetail(decode(result, as: GroupSummary.self))
+    guard let g = resultUnlessJSON(a, "group-show", args, as: GroupSummary.self) else { return }
+    printGroupDetail(g)
   case "add":
     guard let name = words.first else { die("group add needs a name") }
     var args: [String: JSON] = [
       "name": .string(name), "sessions": .array(words.dropFirst().map(JSON.string)), "by": by,
     ]
-    if let note = a.values["--note"] { args["note"] = .string(note) }
-    if let description = a.values["--description"] { args["description"] = .string(description) }
+    args.merge(a.strings(["--note": "note", "--description": "description"])) { $1 }
     printGroup(call("group-add", args), json: a.json)
   case "rm":
     guard let ref = words.first else { die("group rm needs a group") }
-    let result = call("group-rm", ["group": .string(ref)])
-    if a.json { return printJSON(result) }
+    guard let result = resultUnlessJSON(a, "group-rm", ["group": .string(ref)]) else { return }
     let ungrouped = result["ungrouped"]?.array?.count ?? 0
     print("removed \(result["removed"]?.string ?? ref); \(ungrouped) ungrouped")
   case "move", "mv":
@@ -41,9 +37,8 @@ func group(_ a: Args) {
     } else {
       die("group move needs --to <group> or --ungrouped")
     }
-    let result = call("group-move", args)
-    if a.json { return printJSON(result) }
-    for s in decode(result, as: [SessionSummary].self) { print("\(s.id)  \(s.name)".printable) }
+    guard let moved = resultUnlessJSON(a, "group-move", args, as: [SessionSummary].self) else { return }
+    for s in moved { print("\(s.id)  \(s.name)".printable) }
   case "note":
     guard let ref = words.first, words.count > 1 else { die("group note needs a group and text") }
     printGroup(
@@ -86,16 +81,12 @@ func group(_ a: Args) {
       return a.json ? printJSON(result) : print("undeclined \(id)".printable)
     }
     if a.switches.contains("--declined") {
-      let result = call("group-suggest", ["declined": true])
-      if a.json { return printJSON(result) }
-      let ids = decode(result, as: [String].self)
+      guard let ids = resultUnlessJSON(a, "group-suggest", ["declined": true], as: [String].self) else { return }
       if ids.isEmpty { return print("No declined suggestions.") }
       for id in ids { print(id.printable) }
       return
     }
-    let result = call("group-suggest")
-    if a.json { return printJSON(result) }
-    let suggestions = decode(result, as: [GroupSuggestion].self)
+    guard let suggestions = resultUnlessJSON(a, "group-suggest", as: [GroupSuggestion].self) else { return }
     guard !suggestions.isEmpty else { return print("No suggestions.") }
     for s in suggestions {
       let stays = s.staying().map { "; \($0)" } ?? ""
@@ -124,11 +115,6 @@ private func groupLink(_ a: Args, _ words: [String], sub: String?, by: JSON) {
   }
 }
 
-/// The description with `(written by Claude)` after it when Claude wrote it.
-private func descriptionLine(_ g: GroupSummary) -> String? {
-  g.description.map { g.descriptionBy == .claude ? "\($0)  (written by Claude)" : $0 }
-}
-
 private func printGroup(_ result: JSON, json: Bool) {
   if json { return printJSON(result) }
   let g = decode(result, as: GroupSummary.self)
@@ -139,13 +125,10 @@ private func printGroup(_ result: JSON, json: Bool) {
 /// The lines under a group's name: its description, its account, and a `link:` line per link, such as
 /// `link: l4k2m  Flag Evaluations RFC  https://…`.
 private func printGroupHeader(_ g: GroupSummary) {
-  if let description = descriptionLine(g) { print("  \(description)".printable) }
-  if let account = g.account { print("  \(accountLine(account))".printable) }
+  if let d = g.description { print("  \(d)\(g.descriptionBy == .claude ? "  (written by Claude)" : "")".printable) }
+  if let account = g.account { print("  account: \(Account.name(ofFolder: account)) (\(account))".printable) }
   for link in g.links ?? [] { print("  link: \(link.id)  \(link.title)  \(link.url)".printable) }
 }
-
-/// Such as `account: personal (/Users/me/.claude-personal)`.
-private func accountLine(_ folder: String) -> String { "account: \(Account.name(ofFolder: folder)) (\(folder))" }
 
 private func printGroups(_ list: GroupList) {
   if list.groups.isEmpty && list.ungrouped.isEmpty {
@@ -170,13 +153,11 @@ private func printGroupDetail(_ g: GroupSummary) {
   printGroupHeader(g)
   for note in g.notes {
     let lines = note.text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-    print("  note by \(authorName(note.by)): \(lines.first ?? "")".printable)
+    print("  note by \(note.by == .claude ? "Claude" : "you"): \(lines.first ?? "")".printable)
     for line in lines.dropFirst() { print("    \(line)".printable) }
   }
   printArtifactsPlansAndSessions(g)
 }
-
-private func authorName(_ author: Author) -> String { author == .claude ? "Claude" : "you" }
 
 private func printArtifactsPlansAndSessions(_ g: GroupSummary) {
   for a in g.artifacts ?? [] {
@@ -205,9 +186,7 @@ func sendGroup(_ a: Args, group: String) {
     }
     args["from"] = .string(from)
     args["confirmed"] = true
-    let result = call("send-group", args)
-    if a.json { return printJSON(result) }
-    let card = decode(result, as: GroupSend.self)
+    guard let card = resultUnlessJSON(a, "send-group", args, as: GroupSend.self) else { return }
     let list = card.targets.map { "  \($0.id)  \($0.name)".printable }.joined(separator: "\n")
     print(
       "Nothing was sent. Switchboard shows the user this message for \(card.targets.count == 1 ? "1 session" : "\(card.targets.count) sessions"). The user sends or cancels it there:\n\(list)"
@@ -222,9 +201,8 @@ func sendGroup(_ a: Args, group: String) {
   if !a.switches.contains("--yes") { confirm(verb: "send to", count, list, refused: "not sent") }
   args["confirmed"] = true
   args["targets"] = .array(preview.targets.map { .string($0.id) })
-  let result = call("send-group", args)
-  if a.json { return printJSON(result) }
-  printDeliveries(decode(result, as: GroupSend.self))
+  guard let sent = resultUnlessJSON(a, "send-group", args, as: GroupSend.self) else { return }
+  printDeliveries(sent)
 }
 
 /// Waits for the user's decision on a group message that Claude asked for.

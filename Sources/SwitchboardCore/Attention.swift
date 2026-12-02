@@ -639,6 +639,8 @@ public struct Verdict: Equatable, Sendable {
   public var overdueWaits: [String] = []
   /// True for the failed removal's Needs you. Its item offers Retry and Keep, so it takes no reply question.
   public var removalFailed = false
+  /// Why a paused session needs you. Its item is about the pause, so it takes no reply question.
+  public var pauseDue: PauseDue?
   /// True for the verdict that the session had when the user first asked about a decision of the open list.
   /// No later layer of `evaluate` changes it.
   public var savedAtAsk = false
@@ -692,7 +694,7 @@ public enum Attention {
   public static func evaluate(
     _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState? = { _ in nil }
   ) -> Verdict {
-    if let paused = pausedVerdict(session) { return paused }
+    if let paused = pausedVerdict(session, now: now) { return paused }
     let verdict = unheld(session, facts, now: now, stateOf: stateOf)
     // A held verdict is Waiting. The hold comes after `readyForReview`, which would turn it into Ready for review.
     // While sbd can't read the host, the hold must not move the kept state either.
@@ -704,7 +706,7 @@ public enum Attention {
   public static func unheld(
     _ session: Session, _ facts: SessionFacts, now: Int64, stateOf: (String) -> AttentionState? = { _ in nil }
   ) -> Verdict {
-    if let paused = pausedVerdict(session) { return paused }
+    if let paused = pausedVerdict(session, now: now) { return paused }
     var facts = facts
     // Only a work session has a PR. A pr event recorded for a Manager or a chat must not fire a PR rule.
     if session.kind != .work { facts.pr = nil }
@@ -714,11 +716,15 @@ public enum Attention {
     return readyForReview(verdict, facts) ?? verdict
   }
 
-  /// The verdict of a paused session that isn't marked done. Only Done outranks it, so no other rule, the
-  /// user's request hold, or `readyForReview` changes it.
-  static func pausedVerdict(_ session: Session) -> Verdict? {
+  /// The verdict of a paused session that isn't marked done: Needs you once the pause is due, with an answer or a
+  /// reminder, else Waiting. Only Done outranks it, so no other rule, the user's request hold, or `readyForReview`
+  /// changes it.
+  static func pausedVerdict(_ session: Session, now: Int64) -> Verdict? {
     guard !session.done, let pause = session.pause else { return nil }
-    return Verdict(state: .waiting, reason: pause.line, kind: .info)
+    let due = pause.due(now: now)
+    var v = Verdict(state: due == nil ? .waiting : .needsYou, reason: pause.line(now: now), kind: .info)
+    v.pauseDue = due
+    return v
   }
 
   /// The verdict of a Claude Code permission or question dialog that waits

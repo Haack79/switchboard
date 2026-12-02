@@ -1,0 +1,96 @@
+{
+  "count": 6,
+  "next": null,
+  "previous": null,
+  "ranker": "default",
+  "source_metadata_available": false,
+  "results": [
+    {
+      "id": "0a1b2c3d-0000-4000-8000-000000000001",
+      "title": "feat(flags): Cache flag definitions per team",
+      "summary_lead": "Flag definitions load on every request, which adds 40 ms to each decide call.",
+      "priority": "P1",
+      "tags": [
+        "feature-flags",
+        "performance"
+      ],
+      "repo_slug": "PostHog/posthog",
+      "is_suggested_reviewer": true,
+      "created_at": "2026-11-28T10:00:00Z",
+      "work_state": "unclaimed",
+      "assignee": null,
+      "_posthogUrl": "https://us.posthog.com/project/2/inbox/reports/0a1b2c3d-0000-4000-8000-000000000001"
+    },
+    {
+      "id": "0a1b2c3d-0000-4000-8000-000000000002",
+      "title": "fix(cohorts)!: Static cohort import drops rows with a \"quoted\" id",
+      "summary_lead": "Rows whose distinct id has a double quote fail to import.",
+      "priority": "P0",
+      "tags": [
+        "Cohorts"
+      ],
+      "repo_slug": "PostHog/posthog",
+      "is_suggested_reviewer": false,
+      "created_at": "2026-11-20T08:30:00Z",
+      "work_state": "unclaimed",
+      "assignee": null,
+      "_posthogUrl": "https://us.posthog.com/project/2/inbox/reports/0a1b2c3d-0000-4000-8000-000000000002"
+    },
+    {
+      "id": "0a1b2c3d-0000-4000-8000-000000000003",
+      "title": "Realtime cohort lag: membership updates arrive late",
+      "summary_lead": "Membership changes reach the realtime cohort after up to 15 minutes.",
+      "priority": "P1",
+      "tags": [],
+      "repo_slug": "PostHog/posthog",
+      "is_suggested_reviewer": true,
+      "created_at": "2026-11-30T09:00:00Z",
+      "work_state": "unclaimed",
+      "assignee": null,
+      "_posthogUrl": "https://us.posthog.com/project/2/inbox/reports/0a1b2c3d-0000-4000-8000-000000000003"
+    },
+    {
+      "id": "0a1b2c3d-0000-4000-8000-000000000004",
+      "title": "Flag evaluation errors spike after deploy",
+      "summary_lead": "Errors from /flags rose after the last deploy.",
+      "tags": [
+        "realtime-cohorts"
+      ],
+      "repo_slug": "PostHog/posthog",
+      "is_suggested_reviewer": false,
+      "created_at": "2026-11-30T12:00:00Z",
+      "work_state": "unclaimed",
+      "assignee": null
+    },
+    {
+      "id": "0a1b2c3d-0000-4000-8000-000000000005",
+      "title": "chore: Remove the old flag cache",
+      "summary_lead": "The old cache has no readers.",
+      "priority": "P9",
+      "tags": [
+        "feature-flags"
+      ],
+      "repo_slug": "PostHog/posthog",
+      "is_suggested_reviewer": false,
+      "created_at": "2026-11-01T00:00:00Z",
+      "work_state": "unclaimed",
+      "assignee": null,
+      "_posthogUrl": "https://us.posthog.com/project/2/inbox/reports/0a1b2c3d-0000-4000-8000-000000000005"
+    },
+    {
+      "id": "0a1b2c3d-0000-4000-8000-000000000006",
+      "title": "docs: Explain flag payload limits",
+      "summary_lead": "The docs don't give the payload size limit.",
+      "priority": "P4",
+      "tags": [
+        "feature-flags"
+      ],
+      "repo_slug": "PostHog/posthog.com",
+      "is_suggested_reviewer": true,
+      "created_at": "2026-11-25T00:00:00Z",
+      "work_state": "unclaimed",
+      "assignee": null,
+      "_posthogUrl": "https://us.posthog.com/project/2/inbox/reports/0a1b2c3d-0000-4000-8000-000000000006"
+    }
+  ]
+}

@@ -13,9 +13,7 @@ func merge(_ a: Args) {
   let dismiss = a.switches.contains("--dismiss")
   if dismiss { args["dismiss"] = true }
   // sbd waits up to 120 s for `gh pr merge`.
-  let result = call("merge", args, timeout: 180)
-  if a.json { return printJSON(result) }
-  let s = summary(result)
+  guard let s = resultUnlessJSON(a, "merge", args, timeout: 180, as: SessionSummary.self) else { return }
   let pr = s.pr.map { "#\($0.number)" } ?? "the PR"
   let verb = dismiss ? "acknowledged" : (s.pr?.mergeMethod ?? .merge).pastTense
   print("\(verb) \(pr) of \(s.name)")

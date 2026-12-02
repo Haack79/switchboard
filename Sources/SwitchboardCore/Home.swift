@@ -206,6 +206,8 @@ public struct Config: Codable, Equatable, Sendable {
   public var recheck = RecheckSettings()
   /// Where the Issues view reads issues from, the team, and the Start presets.
   public var issues = IssueSettings()
+  /// The PostHog self-driving inbox reports that the Self-driving view lists.
+  public var selfDriving = SelfDrivingSettings()
 
   public init() {}
 
@@ -220,7 +222,7 @@ public struct Config: Codable, Equatable, Sendable {
       slack, planUpdates,
       quickAsk, managerSkills, sessionNames
     case manager
-    case issues, `operator`
+    case issues, `operator`, selfDriving
     case recheck = "recheckSeconds"
     case testTrashOtherVolume
   }
@@ -229,14 +231,8 @@ public struct Config: Codable, Equatable, Sendable {
   /// milliseconds or nanoseconds, and a value outside `0...maxWaitSeconds` would trap there. Such a value, or one
   /// that is not a number, logs a line and returns nil, because throwing would make sbd ignore all of config.json.
   private static func wait(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) throws -> Double? {
-    switch try c.decodeIfPresent(JSON.self, forKey: key) {
-    case nil, .null:
-      return nil
-    case .number(let seconds) where (0...maxWaitSeconds).contains(seconds):
-      return seconds
-    default:
-      logLine("skipping \(key.stringValue): its value must be a number of seconds from 0 to \(Int(maxWaitSeconds))")
-      return nil
+    try bounded(c, key, must: "a number of seconds from 0 to \(Int(maxWaitSeconds))") {
+      $0.double.flatMap { (0...maxWaitSeconds).contains($0) ? $0 : nil }
     }
   }
 
@@ -245,14 +241,20 @@ public struct Config: Codable, Equatable, Sendable {
   private static func decodeBounded(
     _ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, upTo max: Int, unit: String
   ) throws -> Int? {
-    switch try c.decodeIfPresent(JSON.self, forKey: key) {
-    case nil, .null:
-      return nil
-    case let value?:
-      if let n = value.int, (0...max).contains(n) { return n }
-      logLine("skipping \(key.stringValue): its value must be a whole number of \(unit) from 0 to \(max)")
-      return nil
+    try bounded(c, key, must: "a whole number of \(unit) from 0 to \(max)") {
+      $0.int.flatMap { (0...max).contains($0) ? $0 : nil }
     }
+  }
+
+  /// The value under `key` that `read` accepts. A missing or null key returns nil. A value that `read` refuses logs
+  /// that it must be `must` and returns nil.
+  private static func bounded<T>(
+    _ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys, must: String, _ read: (JSON) -> T?
+  ) throws -> T? {
+    guard let value = try c.decodeIfPresent(JSON.self, forKey: key), value != .null else { return nil }
+    if let accepted = read(value) { return accepted }
+    logLine("skipping \(key.stringValue): its value must be \(must)")
+    return nil
   }
 
   public init(from decoder: Decoder) throws {
@@ -344,6 +346,12 @@ public struct Config: Codable, Equatable, Sendable {
       issues = try c.decodeIfPresent(IssueSettings.self, forKey: .issues) ?? d.issues
     } catch {
       logLine("skipping issues: \(error)")
+    }
+    // A bad field resets the whole section to its defaults, as for `issues`.
+    do {
+      selfDriving = try c.decodeIfPresent(SelfDrivingSettings.self, forKey: .selfDriving) ?? d.selfDriving
+    } catch {
+      logLine("skipping selfDriving: \(error)")
     }
   }
 }

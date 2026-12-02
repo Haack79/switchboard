@@ -16,10 +16,7 @@ func refCommand(_ a: Args) {
   case .found(let found): details = found
   case .notFound(let repo, let number): die("\(repo)#\(number) not found, or your GitHub token can't see it")
   }
-  if a.json {
-    printJSON(result)
-    return
-  }
+  if a.json { return printJSON(result) }
   print(
     "\(details.repo)#\(details.number) \(details.kind.rawValue) \(details.state.rawValue)\(details.draft ? " draft" : "")"
   )

@@ -2,28 +2,35 @@ import Foundation
 import SwitchboardCore
 
 extension Service {
-  /// The `auto-mode` request. With `autoMode`, it saves the setting in config.json and applies it to the sessions
-  /// created after it. Sessions that exist keep their mode. The answer is the setting.
-  func autoModeRequest(_ args: JSON) throws -> JSON {
-    if let value = args["autoMode"] {
-      guard let on = value.bool else { throw APIError("auto mode is on or off") }
-      try saveSetting("autoMode", .bool(on))
-      defaultAutoMode = on
-      logLine(on ? "new sessions start in auto mode" : "new sessions start without auto mode")
+  /// A request that turns one top-level setting on or off. With `key`, it saves the setting in config.json, sets
+  /// `field` for the sessions created after it, and logs `on` or `off`. The answer is the setting.
+  func onOffRequest(
+    _ args: JSON, _ key: String, _ field: ReferenceWritableKeyPath<Service, Bool>, refusal: String, on: String,
+    off: String
+  ) throws -> JSON {
+    if let value = args[key] {
+      guard let isOn = value.bool else { throw APIError(refusal) }
+      try saveSetting(key, .bool(isOn))
+      self[keyPath: field] = isOn
+      logLine(isOn ? on : off)
     }
-    return .object(["autoMode": .bool(defaultAutoMode)])
+    return .object([key: .bool(self[keyPath: field])])
   }
 
-  /// The `open-shell` request. With `openShell`, it saves the setting in config.json and applies it to the work
-  /// sessions created after it. A session that exists keeps its shell open or closed. The answer is the setting.
-  func openShellRequest(_ args: JSON) throws -> JSON {
-    if let value = args["openShell"] {
-      guard let on = value.bool else { throw APIError("open shell is on or off") }
-      try saveSetting("openShell", .bool(on))
-      openShellByDefault = on
-      logLine(on ? "new sessions open a shell" : "new sessions open without a shell")
+  /// A request that sets the model of config.json's `section`. With `model`, it saves the model there, passes it to
+  /// `apply`, and logs it as `who`'s model. The answer is the model that `current` reads after the save.
+  func modelRequest(
+    _ args: JSON, _ section: String, example: String, who: String, current: () -> String,
+    apply: (String) -> Void = { _ in }
+  ) throws -> JSON {
+    if let value = args["model"] {
+      guard let model = value.string else { throw APIError("the model is a name, such as \(example)") }
+      if let problem = Manager.modelProblem(model) { throw APIError(problem) }
+      try saveSetting(section: section, "model", .string(model))
+      apply(model)
+      logLine("\(who)'s model is \(model)")
     }
-    return .object(["openShell": .bool(openShellByDefault)])
+    return .object(["model": .string(current())])
   }
 
   /// Writes one top-level setting into config.json and keeps every other setting there. It refuses to rewrite a

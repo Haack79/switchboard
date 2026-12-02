@@ -73,6 +73,7 @@ private let labeledEntries = AppShortcut.allCases.filter { $0.label != nil }
     Literal("Show Board", "2"),
     Literal("Show Issues", "3"),
     Literal("Show Loops", "4"),
+    Literal("Show Self-driving", "5"),
     Literal("Filter Sessions…", "o", [.command, .shift]),
     Literal("Back", "["),
     Literal("Forward", "]"),
@@ -127,7 +128,15 @@ private let labeledEntries = AppShortcut.allCases.filter { $0.label != nil }
 
   /// The View menu's ForEach binds each MainView through `MainView.shortcut`, under the title "Show <title>".
   @Test func theViewMenuForEachBindsTheShowEntries() {
-    #expect(MainView.allCases.map(\.shortcut) == [.showInbox, .showBoard, .showIssues, .showLoops])
+    #expect(
+      MainView.allCases.map(\.shortcut) == [.showInbox, .showBoard, .showIssues, .showLoops, .showSelfDriving])
+  }
+
+  /// ⌘5 shows Self-driving. A second menu item on ⌘5 would take the key from it.
+  @Test func onlyShowSelfDrivingBindsCommandFive() {
+    let bound = menuEntries.filter { entry in entry.keys.contains { Exact($0) == Exact("5", .command) } }
+
+    #expect(bound == [.showSelfDriving])
   }
 
   @Test(arguments: MainView.allCases)
@@ -165,8 +174,9 @@ private let labeledEntries = AppShortcut.allCases.filter { $0.label != nil }
   /// The tables in the plan's inventory assign each shortcut to one area.
   static let areas: [ShortcutArea: Set<AppShortcut>] = [
     .navigation: [
-      .showInbox, .showBoard, .showIssues, .showLoops, .filterSessions, .back, .forward, .showRecentPlaces,
-      .nextNeedingYou, .nextSession, .previousSession, .searchSessions, .quickAsk, .focusList, .keyboardShortcuts,
+      .showInbox, .showBoard, .showIssues, .showLoops, .showSelfDriving, .filterSessions, .back, .forward,
+      .showRecentPlaces, .nextNeedingYou, .nextSession, .previousSession, .searchSessions, .quickAsk, .focusList,
+      .keyboardShortcuts,
       .listNext, .listPrevious, .listOpen, .searchResultMove, .searchResultOpen, .searchClose,
     ],
     .sessions: [

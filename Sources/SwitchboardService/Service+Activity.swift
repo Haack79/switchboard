@@ -16,11 +16,6 @@ extension Service {
     return try JSON(encoding: ActivityStatus(enabled: activityOn, events: summary.count, oldest: summary.oldest))
   }
 
-  func activityClear() throws -> JSON {
-    try store.clearActivity()
-    return try activityRequest([:])
-  }
-
   /// `durationMs` limits the report to the rows from that many milliseconds before now onward.
   func activityReport(_ args: JSON) throws -> JSON {
     let since = try sinceMs(args)
@@ -69,15 +64,13 @@ extension Service {
   /// differ on each send.
   func recordSendActivity(_ session: String?, _ text: String, via: String, _ delivery: Delivery?, targets: Int? = nil) {
     guard activityOn else { return }
-    do {
+    logFailure("can't store a send in the activity log") {
       var data: [String: JSON] = [
         "via": .string(via), "length": .number(Double(text.count)), "textHash": .string(try textHash(text)),
       ]
       if let delivery { data["delivery"] = .string(delivery.rawValue) }
       if let targets { data["targets"] = .number(Double(targets)) }
       try store.append(activity: ActivityEvent(t: nowMs(), kind: "send", session: session, data: .object(data)))
-    } catch {
-      logLine("can't store a send in the activity log: \(error)")
     }
   }
 
@@ -112,8 +105,6 @@ extension Service {
   func pruneActivityIfDue(now: Int64) {
     guard now - activityPruned >= ActivityLog.pruneEveryMs else { return }
     activityPruned = now
-    do { try store.pruneActivity(before: now - ActivityLog.retentionMs) } catch {
-      logLine("can't prune the activity log: \(error)")
-    }
+    logFailure("can't prune the activity log") { try store.pruneActivity(before: now - ActivityLog.retentionMs) }
   }
 }

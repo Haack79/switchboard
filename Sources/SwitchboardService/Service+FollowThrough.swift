@@ -275,12 +275,10 @@ extension Service {
         try setActionStatus(holder, waitId, status)
         if let message, let subject, key != old.messageKey {
           // A failed send leaves the key unset, so the next hold sends the message again.
-          do {
-            _ = try send(subject, message, by: .sbd, trigger: .wait)
+          logFailure("can't send the hold message of wait \(waitId) to \(subject)") {
+            _ = try deliver(subject, message, by: .sbd, trigger: .wait)
             status.messageKey = key
             try setActionStatus(holder, waitId, status)
-          } catch {
-            logLine("can't send the hold message of wait \(waitId) to \(subject): \(error)")
           }
         }
       case .rearm:
@@ -299,7 +297,7 @@ extension Service {
           let text = wait.judgmentMessage(
             question: question, holder: Wait.SessionTarget(id: holder, name: session.name),
             byOperator: session.kind == .operator, approvable: approval != nil, reply: reply)
-          _ = try send(holder, text, by: .sbd, trigger: .wait, extra: handedFromData(holder, wait))
+          _ = try deliver(holder, text, by: .sbd, trigger: .wait, extra: handedFromData(holder, wait))
         } catch {
           logLine("can't ask about wait \(waitId) of \(holder): \(error)")
           holdAfterFailure(holder, waitId, question)

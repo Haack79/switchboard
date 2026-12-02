@@ -78,6 +78,8 @@ extension SessionFacts {
         ackBeforeLast = nil
       }
       acknowledgment = nil
+    // A new pause or reminder raises a new reminder, whose reason can repeat the acknowledged one.
+    case "paused", "pause-reminder": acknowledgment = nil
     default: if let before, openPrompts.opened(since: before) { acknowledgment = nil }
     }
   }

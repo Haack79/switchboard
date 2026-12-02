@@ -292,8 +292,7 @@ struct HoverCardBody: View {
         ForEach(Array(content.details.enumerated()), id: \.offset) { _, line in
           Text(verbatim: line).lineLimit(1).truncationMode(.middle)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
       }
       if let pr = content.pr {
         HStack(spacing: 5) {

@@ -73,6 +73,7 @@ enum PlannedScope {
   /// Every op of `handle` and `dispatch` that the plan refuses from a host. `accounts` is here although the plan
   /// names only `account-*`, because it lists this Mac's accounts. The `activity`, `draft`, `issues`, and
   /// `live-next`, and `slash-commands` ops came from main after the plan, and the table denies every op it doesn't name.
+  /// The `selfdriving` ops read a PostHog key from this Mac's Keychain. `selfdriving-run` also starts a cloud task.
   static let refused: [String] = [
     "rm", "cleanup", "rm-done", "send-group", "send-pending", "group-ls", "group-add", "group-rm", "group-move",
     "group-note", "group-describe", "group-link-add", "group-link-rm", "group-account", "group-suggest", "manager",
@@ -81,7 +82,8 @@ enum PlannedScope {
     "chat-log", "chat-ls", "slash-commands", "removed-ls", "manager-pin", "manager-end", "manager-hint",
     "manager-model",
     "item-context", "manager-mcp-request",
-    "operator", "operator-report", "operator-reports", "quick-ask", "ref-details", "pause", "snooze", "unsnooze",
+    "operator", "operator-report", "operator-reports", "quick-ask", "ref-details", "pause", "pause-reminder",
+    "pause-keep-waiting", "snooze", "unsnooze",
     "highlight", "parent", "schedule", "wait-approve",
     "schedules", "remove-schedule", "pause-schedule", "edit-schedule", "run-schedule", "schedule-log",
     "schedule-pending", "rm-plan",
@@ -108,6 +110,7 @@ enum PlannedScope {
     "draft-post", "draft-check",
     "issues", "issues-refresh", "issues-start", "issues-clone", "issues-source-add", "issues-source-rm",
     "issues-settings", "issues-dismiss", "link-open", "wait-check",
+    "selfdriving", "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-settings",
   ]
 
   /// The ops that `handleHostRequest` sends on their own path before the table: `hook` to `handleHostHook`, and
@@ -552,12 +555,11 @@ private func refuses(_ text: String?, _ body: () throws -> Request) -> (Bool, St
     #expect(ops.isDisjoint(with: ["images", "read", "proposal", "check", "published", "allow", "deny"]))
     #expect(
       files.isSuperset(of: [
-        "SwitchboardService/Service.swift", "SwitchboardService/Service+Followups.swift",
-        "SwitchboardService/Service+Decisions.swift", "SwitchboardService/Service+Groups.swift",
+        "SwitchboardService/Service.swift", "SwitchboardService/Service+Decisions.swift",
+        "SwitchboardService/Service+Groups.swift",
         "SwitchboardService/Service+Triage.swift", "SwitchboardService/Service+PlanArtifacts.swift",
         "SwitchboardService/Service+PlanUpdates.swift", "SwitchboardService/Service+Plans.swift",
         "SwitchboardService/Service+Waits.swift", "SwitchboardService/Service+Issues.swift",
-        "SwitchboardService/Service+DraftReplies.swift",
       ]))
   }
 
