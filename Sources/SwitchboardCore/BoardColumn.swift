@@ -82,7 +82,8 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
         column: .waiting, since: stateSince, line: pause.line(due: pauseDue), holder: yours ? .you : .session)
     }
     let oldest = waits.min { $0.created < $1.created }
-    // The Board reads only each hold's line and holder, which depend neither on the time nor on other sessions.
+    // The Board reads only each hold's line and holder, which depend neither on the time, other sessions, nor the
+    // session's kind.
     let on = waitingOn(Attention.holds(kind: .work, waits: waits, facts, now: stateSince, stateOf: { _ in nil }))
     let yours = setAside || [.needsYou, .readyToMerge, .canContinue, .stale].contains(state)
     return BoardPlacement(

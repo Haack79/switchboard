@@ -28,22 +28,35 @@ import Testing
     #expect(holds.map(\.kind) == [.wait, .dependency, .job, .pr])
   }
 
-  @Test func theInboxAndTheBoardEachTakeTheFirstHoldTheyShow() {
+  @Test func theInboxAndTheBoardEachTakeTheFirstHoldTheyShow() throws {
     let (s, f) = held()
     let holds = Attention.holds(s, f, now: now, stateOf: { _ in nil })
+    let first = try #require(holds.first)
 
-    #expect(Attention.rules(s, f, now: now, stateOf: { _ in nil }).reason == holds[0].verdict?.reason)
-    #expect(BoardColumn.waitingOn(holds)?.line == holds[0].line)
+    #expect(Attention.rules(s, f, now: now, stateOf: { _ in nil }).reason == first.verdict?.reason)
+    #expect(BoardColumn.waitingOn(holds)?.line == first.line)
   }
 
-  @Test func theBoardSkipsAHoldWithoutALine() {
+  @Test func theInboxSkipsAHoldWithoutAVerdict() {
+    var (s, f) = held()
+    s.waits = nil
+    f.lastReply = "Want me to push?"
+
+    #expect(
+      Attention.rules(s, f, now: now, stateOf: { _ in nil })
+        == Verdict(state: .waiting, reason: "waiting on 1 background job"))
+  }
+
+  @Test func theBoardSkipsAHoldWithoutALine() throws {
     var (s, f) = held()
     s.waits = nil
     f.waitOutcome = "CI passed"
 
     let holds = Attention.holds(s, f, now: now, stateOf: { _ in nil })
 
-    #expect(holds[0].kind == .wait && holds[0].line == nil)
+    let first = try #require(holds.first)
+
+    #expect(first.kind == .wait && first.line == nil)
     #expect(BoardColumn.waitingOn(holds)?.holder == .session)
   }
 
