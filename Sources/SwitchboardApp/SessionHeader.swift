@@ -20,8 +20,7 @@ struct SessionHeader: View {
           .textSelection(.enabled)
         StateBadge(state: session.state).fixedSize()
         Text(SessionHeaderLine.caption(for: session))
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
           .fixedSize()
           .textSelection(.enabled)
         Spacer(minLength: 8)
@@ -41,8 +40,7 @@ struct SessionHeader: View {
       HStack(spacing: 8) {
         ForEach(SessionHeaderLine.links(for: session), id: \.kind) { link($0) }
       }
-      .font(.caption)
-      .foregroundStyle(.secondary)
+      .secondaryCaption()
       CleanupNote(session: session).textSelection(.enabled)
       BranchSwitchNote(session: session).textSelection(.enabled)
     }

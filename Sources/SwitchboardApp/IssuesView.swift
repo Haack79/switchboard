@@ -193,9 +193,8 @@ private struct IssueRow: View {
     HStack(alignment: .top, spacing: 8) {
       VStack(alignment: .leading, spacing: 2) {
         Text(issue.title).fontWeight(.medium).lineLimit(2)
-        Text([issue.ref, ago(isoMs(issue.updatedAt))].joined(separator: " · "))
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        Text([issue.ref, ago(Transcript.milliseconds(issue.updatedAt) ?? 0)].joined(separator: " · "))
+          .secondaryCaption()
           .lineLimit(1)
         if !issue.labels.isEmpty {
           Text(issue.labels.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -226,9 +225,6 @@ private struct IssueRow: View {
   }
 }
 
-/// The time in ms of an ISO 8601 time from GitHub, or 0 when it doesn't parse.
-private func isoMs(_ text: String) -> Int64 { Transcript.milliseconds(text) ?? 0 }
-
 /// The selected issue: its title, labels, assignees, body, and Start.
 private struct IssueDetail: View {
   @EnvironmentObject var model: BoardModel
@@ -251,8 +247,7 @@ private struct IssueDetail: View {
           Text(
             (issue.labels + issue.assignees.map { "@\($0)" }).joined(separator: " · ")
           )
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          .secondaryCaption()
         }
         if row.bucket == .workedOn, let session = row.session {
           Button("Open Session") { model.selection = session }
@@ -320,8 +315,7 @@ struct IssueStart: View {
         Text(
           "Starts in manual mode, because \(row.issue.author.map { "@\($0)" } ?? "an unknown author") isn't you or on your team."
         )
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryCaption()
       }
       if let error = model.issueErrors[row.id] {
         VStack(alignment: .leading, spacing: 4) {

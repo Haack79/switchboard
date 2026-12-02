@@ -5,20 +5,13 @@ import SwitchboardCore
 import UserNotifications
 
 /// The views that the detail pane shows while no session is selected.
-enum MainView: CaseIterable {
+enum MainView: String, CaseIterable {
   case inbox
   case board
   case issues
   case loops
 
-  var title: String {
-    switch self {
-    case .inbox: "Inbox"
-    case .board: "Board"
-    case .issues: "Issues"
-    case .loops: "Loops"
-    }
-  }
+  var title: String { rawValue.capitalized }
 
   var symbol: String {
     switch self {
@@ -1140,23 +1133,20 @@ final class BoardModel: ObservableObject {
   /// sbd launches on `open` only while claude is stopped, so the keys that arrive before the summary shows
   /// claude starting do nothing. A second `resume` would fail with "already running".
   func wake(_ id: String) {
-    guard waking.insert(id).inserted else { return }
-    perform("open", ["session": .string(id)], finally: { self.waking.remove(id) })
+    performOnce(id, in: \.waking, "open", ["session": .string(id)])
   }
   /// Starts a queued session now. When the live cap is full, sbd stops the
   /// lowest-priority idle session to make room. When the start still waits,
   /// the error banner shows why.
   func startNow(_ id: String) {
-    guard startingNow.insert(id).inserted else { return }
-    perform(
-      "live-next", ["session": .string(id)],
+    performOnce(
+      id, in: \.startingNow, "live-next", ["session": .string(id)],
       then: { result in
         guard let status = try? JSONCoding.convert(result, to: LiveStatus.self),
           let start = status.queued.first(where: { $0.session == id })
         else { return }
         self.actionError = "Start Now: \(start.reason ?? "the start still waits for a slot")"
-      },
-      finally: { self.startingNow.remove(id) })
+      })
   }
   static let stopHelp =
     "Stop claude now. It resumes when you click or type in its terminal, send it a message, or open the session again."
@@ -1251,13 +1241,22 @@ final class BoardModel: ObservableObject {
     _ args: [String: JSON], on queue: DispatchQueue? = nil, answered: ((JSON) -> Void)? = nil,
     remove: @escaping (BoardModel) -> Void
   ) {
-    guard self[keyPath: answering].insert(id).inserted else { return }
-    perform(
-      op, args, on: queue,
+    performOnce(
+      id, in: answering, op, args, on: queue,
       then: { result in
         remove(self)
         answered?(result)
-      }, finally: { self[keyPath: answering].remove(id) })
+      })
+  }
+
+  /// Sends `op` unless a request for `key` is still in flight. `pending` holds `key` until sbd answers. A second
+  /// press does nothing until then.
+  func performOnce<Key: Hashable>(
+    _ key: Key, in pending: ReferenceWritableKeyPath<BoardModel, Set<Key>>, _ op: String, _ args: [String: JSON],
+    on queue: DispatchQueue? = nil, then: ((JSON) -> Void)? = nil, failed: ((Error) -> Void)? = nil
+  ) {
+    guard self[keyPath: pending].insert(key).inserted else { return }
+    perform(op, args, on: queue, then: then, failed: failed, finally: { self[keyPath: pending].remove(key) })
   }
   func applyProposal(_ id: String) { answerProposal(id, "plan-apply", on: planWrites) }
   func rejectProposal(_ id: String) { answerProposal(id, "plan-reject") }
@@ -1274,11 +1273,9 @@ final class BoardModel: ObservableObject {
   /// refresh lists the plan again.
   func followUp(plan: String, row: String) {
     let key = followUpKey(plan: plan, row: row)
-    guard followingUp.insert(key).inserted else { return }
-    perform(
-      "plan-followup", ["plan": .string(plan), "row": .string(row)],
-      then: { _ in self.changePlan(plan) { $0.canFollowUp.removeAll { ($0.ref ?? $0.text) == row } } },
-      finally: { self.followingUp.remove(key) })
+    performOnce(
+      key, in: \.followingUp, "plan-followup", ["plan": .string(plan), "row": .string(row)],
+      then: { _ in self.changePlan(plan) { $0.canFollowUp.removeAll { ($0.ref ?? $0.text) == row } } })
   }
 
   /// Changes the plan's summary in each group that lists it, before the
@@ -1295,14 +1292,13 @@ final class BoardModel: ObservableObject {
   /// Applies or rejects an artifact plan's pending update. Apply asks the
   /// group's chat to publish it.
   func answerArtifact(plan: String, apply: Bool) {
-    guard answeringArtifacts.insert(plan).inserted else { return }
-    perform(
-      apply ? "plan-artifact-apply" : "plan-artifact-reject", ["plan": .string(plan)],
+    let op = apply ? "plan-artifact-apply" : "plan-artifact-reject"
+    performOnce(
+      plan, in: \.answeringArtifacts, op, ["plan": .string(plan)],
       then: { result in
         guard let doc = try? JSONCoding.convert(result, to: PlanDocument.self) else { return }
         self.changePlan(plan) { $0 = PlanSummary(doc) }
-      },
-      finally: { self.answeringArtifacts.remove(plan) })
+      })
   }
 
   /// Attaches the artifact as a plan of the group. The group's chat reads it, which may start the chat. The
@@ -1310,17 +1306,15 @@ final class BoardModel: ObservableObject {
   /// refresh already did, so the row shows "Plan" as soon as its button turns back on.
   func useArtifactAsPlan(url: String, group: String) {
     let key = usingAsPlanKey(url: url, group: group)
-    guard usingAsPlan.insert(key).inserted else { return }
-    perform(
-      "plan-attach", ["doc": .string(url), "group": .string(group)], on: planWrites,
+    performOnce(
+      key, in: \.usingAsPlan, "plan-attach", ["doc": .string(url), "group": .string(group)], on: planWrites,
       then: { result in
         guard let doc = try? JSONCoding.convert(result, to: PlanDocument.self),
           let g = self.groups.firstIndex(where: { $0.id == group }),
           self.groups[g].plans?.contains(where: { $0.id == doc.id }) != true
         else { return }
         self.groups[g].plans = (self.groups[g].plans ?? []) + [PlanSummary(doc)]
-      },
-      finally: { self.usingAsPlan.remove(key) })
+      })
   }
 
   func isUsingAsPlan(url: String, group: String) -> Bool {
@@ -1339,12 +1333,13 @@ final class BoardModel: ObservableObject {
     _ id: String, _ text: String, images: [(name: String, data: Data)] = [], ref: String? = nil,
     runHere: Bool = false, sent: (() -> Void)? = nil
   ) {
-    guard sending.insert(id).inserted else { return }
+    // The images' base64 text is large. A repeat press returns before the send builds it.
+    guard !sending.contains(id) else { return }
     var args: [String: JSON] = ["session": .string(id), "text": .string(text), "via": "field"]
     if let ref { args["ref"] = .string(ref) }
     if runHere { args["runHere"] = true }
     if !images.isEmpty { args["images"] = .array(images.map { Attachments.json(name: $0.name, data: $0.data) }) }
-    perform("send", args, then: { _ in sent?() }, finally: { self.sending.remove(id) })
+    performOnce(id, in: \.sending, "send", args, then: { _ in sent?() })
   }
 
   /// Opens the window when the user has closed it. The always-present menu bar item sets this.
@@ -1524,8 +1519,7 @@ final class BoardModel: ObservableObject {
   }
 
   func merge(_ id: String) {
-    guard merging.insert(id).inserted else { return }
-    perform("merge", ["session": .string(id)], on: merges, finally: { self.merging.remove(id) })
+    performOnce(id, in: \.merging, "merge", ["session": .string(id)], on: merges)
   }
 
   /// Takes the session's item out of the Inbox, or with `undo` puts it back.
@@ -1607,11 +1601,11 @@ final class BoardModel: ObservableObject {
   /// Submits a multi-select card's ticked options, by number, as one reply.
   func choose(_ session: String, ref: String, picks: [String]) {
     let key = "\(session)/picks"
-    guard !picks.isEmpty, choosing.insert(key).inserted else { return }
+    guard !picks.isEmpty else { return }
     let args: [String: JSON] = [
       "session": .string(session), "options": .array(picks.map(JSON.string)), "ref": .string(ref),
     ]
-    perform("choose", args, finally: { self.choosing.remove(key) })
+    performOnce(key, in: \.choosing, "choose", args)
   }
 
   /// The step set for the list with `ref`. A list with another ref has no step, so a new list starts on its first
@@ -1671,9 +1665,8 @@ final class BoardModel: ObservableObject {
   private func decide(
     _ session: String, _ op: String, _ args: [String: JSON], key: String, then: (() -> Void)? = nil
   ) {
-    guard deciding.insert(key).inserted else { return }
-    perform(
-      op, args,
+    performOnce(
+      key, in: \.deciding, op, args,
       then: { value in
         self.decisionErrors[session] = nil
         // sbd answers with the updated list. A pick made before the next refresh lands builds on it.
@@ -1682,8 +1675,7 @@ final class BoardModel: ObservableObject {
         }
         then?()
       },
-      failed: { self.decisionErrors[session] = "\($0)" },
-      finally: { self.deciding.remove(key) })
+      failed: { self.decisionErrors[session] = "\($0)" })
   }
 
   /// Reads the session's newest events for its card's details.
@@ -1948,19 +1940,17 @@ final class BoardModel: ObservableObject {
   /// `sb draft post` would. A second press does nothing until sbd answers the first.
   func postDraft(_ session: String, ref: String, number: Int, text: String) {
     let key = MessageDrafts.replyKey(session: session, ref: ref, number: number)
-    guard postingDrafts.insert(key).inserted else { return }
     let args: [String: JSON] = [
       "session": .string(session), "ref": .string(ref), "draft": .number(Double(number)), "text": .string(text),
     ]
-    perform(
-      "draft-post", args, on: merges,
+    performOnce(
+      key, in: \.postingDrafts, "draft-post", args, on: merges,
       then: { _ in
         self.draftErrors[key] = nil
         let field = self.replyField(session: session, ref: ref, number: number)
         if field.text == text { field.text = "" }
       },
-      failed: { self.draftErrors[key] = "\($0)" },
-      finally: { self.postingDrafts.remove(key) })
+      failed: { self.draftErrors[key] = "\($0)" })
   }
 
   /// Asks sbd to read the draft's GitHub comment again, or to look for the reply of a post whose outcome it
@@ -1968,12 +1958,9 @@ final class BoardModel: ObservableObject {
   /// until sbd answers the first.
   func checkDraft(_ session: String, ref: String, number: Int) {
     let key = MessageDrafts.replyKey(session: session, ref: ref, number: number)
-    guard checkingDrafts.insert(key).inserted else { return }
-    perform(
-      "draft-check", ["session": .string(session), "draft": .number(Double(number))], on: merges,
-      then: { _ in self.draftErrors[key] = nil },
-      failed: { self.draftErrors[key] = "\($0)" },
-      finally: { self.checkingDrafts.remove(key) })
+    performOnce(
+      key, in: \.checkingDrafts, "draft-check", ["session": .string(session), "draft": .number(Double(number))],
+      on: merges, then: { _ in self.draftErrors[key] = nil }, failed: { self.draftErrors[key] = "\($0)" })
   }
 
   func draft(for card: Card) -> CardView.Draft {
@@ -2093,8 +2080,7 @@ final class BoardModel: ObservableObject {
   /// The session stays, so the selection stays too. sbd reruns every check
   /// first. A refusal shows in the banner.
   func cleanup(_ s: SessionSummary) {
-    guard cleaningUp.insert(s.id).inserted else { return }
-    perform("cleanup", ["session": .string(s.id)], finally: { self.cleaningUp.remove(s.id) })
+    performOnce(s.id, in: \.cleaningUp, "cleanup", ["session": .string(s.id)])
   }
 
   /// Removes the session and its worktree. sbd refuses, and removes nothing,
@@ -2113,10 +2099,9 @@ final class BoardModel: ObservableObject {
   /// `path` is the checkout to start in, for a follow-up whose checkout sbd
   /// can't find.
   func startFollowup(_ id: String, path: String? = nil) {
-    guard starting.insert(id).inserted else { return }
     var args: [String: JSON] = ["session": .string(id)]
     if let path { args["path"] = .string(path) }
-    perform("followup-start", args, finally: { self.starting.remove(id) })
+    performOnce(id, in: \.starting, "followup-start", args)
   }
 
   /// Puts the session's repository first in `knownRepos` at once. A New Session sheet opened before `new`

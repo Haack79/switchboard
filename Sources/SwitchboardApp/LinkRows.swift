@@ -14,16 +14,7 @@ extension LinkKind {
     }
   }
 
-  var label: String {
-    switch self {
-    case .slack: "Slack"
-    case .linear: "Linear"
-    case .notion: "Notion"
-    case .google: "Google"
-    case .grafana: "Grafana"
-    case .web: "Web"
-    }
-  }
+  var label: String { rawValue.capitalized }
 }
 
 /// What a list of links shows: one row per link, newest first. The side panel lists a session's links. A Board

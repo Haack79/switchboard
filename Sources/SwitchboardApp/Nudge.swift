@@ -188,15 +188,12 @@ struct NudgeButton: View {
   @State private var presented = false
 
   var body: some View {
-    Button {
+    CardIconButton(
+      systemImage: "hand.wave", label: session.nudgeButtonLabel,
+      help: "Draft a message that asks the reviewers to take a look"
+    ) {
       presented.toggle()
-    } label: {
-      Image(systemName: "hand.wave")
     }
-    .buttonStyle(.borderless)
-    .foregroundStyle(.secondary)
-    .accessibilityLabel(session.nudgeButtonLabel)
-    .help("Draft a message that asks the reviewers to take a look")
     .popover(isPresented: $presented, arrowEdge: .bottom) {
       if let text = Nudge.text(for: session, now: nowMs()), let pr = session.pr {
         NudgeDraftView(title: "Nudge for #\(pr.number)", generated: text)

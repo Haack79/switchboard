@@ -152,50 +152,22 @@ extension MarkdownText {
   }
 }
 
-private struct SessionNamesKey: EnvironmentKey {
-  static let defaultValue = SessionNames.empty
-}
-
-private struct ReferenceRepoKey: EnvironmentKey {
-  static let defaultValue: String? = nil
-}
-
-private struct ReferenceRectsKey: EnvironmentKey {
-  static let defaultValue: ReferenceRects? = nil
-}
-
-private struct ReferenceCardKey: EnvironmentKey {
-  static let defaultValue: HoverCard<ReferenceCardID>? = nil
-}
-
 extension EnvironmentValues {
   /// The directory that `InlineText` resolves session ids with. A host that
   /// never sets it draws the ids as written.
-  var sessionNames: SessionNames {
-    get { self[SessionNamesKey.self] }
-    set { self[SessionNamesKey.self] = newValue }
-  }
+  @Entry var sessionNames = SessionNames.empty
 
   /// The `owner/name` that a bare `#123` in `InlineText` refers to. Only a
   /// view about one session sets it. Without it, or with a name that is not
   /// a valid repository, a bare `#123` draws as plain text.
-  var referenceRepo: String? {
-    get { self[ReferenceRepoKey.self] }
-    set { self[ReferenceRepoKey.self] = newValue }
-  }
+  @Entry var referenceRepo: String? = nil
 
   /// Where `InlineText` records the rects of its references. Tests set it to
   /// read them. Without it, each text keeps its own.
-  var referenceRects: ReferenceRects? {
-    get { self[ReferenceRectsKey.self] }
-    set { self[ReferenceRectsKey.self] = newValue }
-  }
+  @Entry var referenceRects: ReferenceRects? = nil
 
   /// The card that opens while the pointer rests on a reference in `InlineText`.
-  var referenceCard: HoverCard<ReferenceCardID>? {
-    get { self[ReferenceCardKey.self] }
-    set { self[ReferenceCardKey.self] = newValue }
-  }
+  @Entry var referenceCard: HoverCard<ReferenceCardID>? = nil
 }
 
 extension View {

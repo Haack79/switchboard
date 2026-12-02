@@ -31,8 +31,7 @@ struct IssueBadge: View {
           Text(verbatim: label)
         }
       }
-      .font(.caption)
-      .foregroundStyle(.secondary)
+      .secondaryCaption()
       .lineLimit(1)
       .truncationMode(.middle)
       .help(Self.tooltip(for: issues, prRepo: prRepo))

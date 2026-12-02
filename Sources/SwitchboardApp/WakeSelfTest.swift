@@ -50,21 +50,15 @@ enum WakeSelfTest {
       window.makeFirstResponder(pane)
       for _ in 0..<3 {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-          NSEvent.keyEvent(
-            with: type, location: .zero, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
-            context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false,
-            keyCode: TerminalSelfTest.code(for: "a")
-          ).map { NSApp.postEvent($0, atStart: false) }
+          NSEvent.key(type, "a", code: TerminalSelfTest.code(for: "a"), timestamp: time, in: window)
+            .map { NSApp.postEvent($0, atStart: false) }
         }
       }
     case .click, .drag:
       let down = pane.convert(NSPoint(x: pane.bounds.midX, y: pane.bounds.midY), to: nil)
       let up = input == .drag ? NSPoint(x: down.x + 40, y: down.y) : down
       for (type, point) in [(NSEvent.EventType.leftMouseDown, down), (.leftMouseUp, up)] {
-        NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ).map { NSApp.postEvent($0, atStart: false) }
+        NSEvent.mouse(type, at: point, timestamp: time, in: window).map { NSApp.postEvent($0, atStart: false) }
       }
     }
   }

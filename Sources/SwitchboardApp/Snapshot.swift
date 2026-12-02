@@ -68,7 +68,8 @@ enum Snapshot {
         model.openNewSession()
       }
     }
-    if env["SB_SHEET"] == "search" { openSearch(model) }
+    // The panel ranks the sessions it sees when it opens. The hook waits for the first list.
+    if env["SB_SHEET"] == "search" { poll(until: { !model.sessions.isEmpty }) { model.showingSearch = true } }
     if env["SB_SHEET"] == "loop" { whenListed(model) { model.loopEditor = .new } }
     if env["SB_ACCOUNTS"] == "open" {
       openAccounts(
@@ -120,28 +121,28 @@ enum Snapshot {
     }
   }
 
-  /// Runs `then` once sbd has listed the sessions.
-  private static func whenListed(_ model: BoardModel, then: @escaping () -> Void) {
+  /// Runs `then` once `ready` returns true. It checks every 0.2 s.
+  private static func poll(until ready: @escaping () -> Bool, then: @escaping () -> Void) {
     Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
       MainActor.assumeIsolated {
-        guard !model.allSessions.isEmpty else { return }
+        guard ready() else { return }
         timer.invalidate()
         then()
       }
     }
   }
 
+  /// Runs `then` once sbd has listed the sessions.
+  private static func whenListed(_ model: BoardModel, then: @escaping () -> Void) {
+    poll(until: { !model.allSessions.isEmpty }, then: then)
+  }
+
   /// Goes to each place in turn as the user would, once sbd lists the sessions, so each one records a history
   /// entry. A place is a session id, `inbox`, `board`, `issues`, or `loops`. Then it goes back `back` times and opens Recent Places.
   private static func visit(_ places: [String], _ model: BoardModel, back: Int, openList: Bool) {
     var steps: [@MainActor @Sendable () -> Void] = places.map { place in
-      switch place {
-      case "inbox": { model.show(.inbox) }
-      case "board": { model.show(.board) }
-      case "issues": { model.show(.issues) }
-      case "loops": { model.show(.loops) }
-      default: { model.selection = place }
-      }
+      guard let view = MainView(rawValue: place) else { return { model.selection = place } }
+      return { model.show(view) }
     }
     let goBack: @MainActor @Sendable () -> Void = { model.goBack() }
     steps += Array(repeating: goBack, count: back)
@@ -153,46 +154,28 @@ enum Snapshot {
     }
   }
 
-  /// The panel ranks the sessions it sees when it opens, so the hook waits for the first list.
-  private static func openSearch(_ model: BoardModel) {
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
-      MainActor.assumeIsolated {
-        guard !model.sessions.isEmpty else { return }
-        timer.invalidate()
-        model.showingSearch = true
-      }
-    }
-  }
-
   /// The account menu exists only once the accounts are read, so the hook
   /// waits for them before it opens the menu.
   private static func openAccounts(_ model: BoardModel, choose name: String?, move: Bool, confirm answer: String?) {
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
-      MainActor.assumeIsolated {
-        guard !model.accounts.isEmpty, !model.usage.isEmpty else { return }
-        timer.invalidate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showingAccounts = true }
-        let account = model.accounts.first { $0.name == name }
-        guard account != nil || move else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-          if let account { model.useAccount(account.folder) } else if let plan = model.movable { model.offerMove(plan) }
-        }
-        guard let answer else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
-          if let change = model.switchingAccount { model.confirmAccountSwitch(change, move: answer == "move") }
-        }
+    poll(until: { !model.accounts.isEmpty && !model.usage.isEmpty }) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showingAccounts = true }
+      let account = model.accounts.first { $0.name == name }
+      guard account != nil || move else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        if let account { model.useAccount(account.folder) } else if let plan = model.movable { model.offerMove(plan) }
+      }
+      guard let answer else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+        if let change = model.switchingAccount { model.confirmAccountSwitch(change, move: answer == "move") }
       }
     }
   }
 
   /// The move needs the session and the accounts, so the hook waits for both.
   private static func requestAccountMove(_ model: BoardModel, id: String, account name: String) {
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { timer in
-      MainActor.assumeIsolated {
-        guard model.summary(id) != nil, let account = model.accounts.first(where: { $0.name == name }) else { return }
-        timer.invalidate()
-        model.requestAccountMove(id, to: account.folder)
-      }
+    let account = { model.accounts.first { $0.name == name } }
+    poll(until: { model.summary(id) != nil && account() != nil }) {
+      if let account = account() { model.requestAccountMove(id, to: account.folder) }
     }
   }
 

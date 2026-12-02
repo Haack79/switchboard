@@ -29,14 +29,14 @@ struct DecisionCard: View {
         let text = Self.summaryText(item, reply: reply)
         switch Self.summaryLayout(summary: text, callouts: item.callouts, listOpen: list != nil) {
         case .firstLine:
-          if let line = text.split(separator: "\n").first { summary(String(line)) }
+          if let line = text.split(separator: "\n").first { MarkdownView(text: String(line)) }
         case .columns:
           SummaryCalloutColumns {
-            summary(text)
+            MarkdownView(text: text)
             callouts
           }
         case .stack:
-          if !text.isEmpty { summary(text) }
+          if !text.isEmpty { MarkdownView(text: text) }
           if !item.callouts.isEmpty { callouts }
         }
         switch reply.presentation {
@@ -145,10 +145,6 @@ struct DecisionCard: View {
   /// its card then shows the call.
   static func detailsHoldCall(cardSession: String, cardRef: String, of item: TriageItem, session: String) -> Bool {
     cardSession == session && cardRef == item.ref && item.details.toolInput != nil
-  }
-
-  private func summary(_ text: String) -> some View {
-    MarkdownView(text: text)
   }
 
   private var callouts: some View {
@@ -479,14 +475,14 @@ struct CardDetails: View {
           switch part {
           case .toolInput:
             if let input = details.toolInput {
-              section(details.targets.isEmpty ? "Tool call: \(input.tool)" : "Message") {
+              CaptionedSection(caption: details.targets.isEmpty ? "Tool call: \(input.tool)" : "Message") {
                 ToolInputBox(text: input.text, markdown: input.markdown, maxHeight: 200)
               }
             }
           case .targets:
-            section("Sends to") { ForEach(details.targets, id: \.self) { InlineText(plain: $0) } }
+            CaptionedSection(caption: "Sends to") { ForEach(details.targets, id: \.self) { InlineText(plain: $0) } }
           case .callouts:
-            section("Callouts") {
+            CaptionedSection(caption: "Callouts") {
               ForEach(Array(callouts.enumerated()), id: \.offset) { CalloutView(callout: $1) }
             }
           case .transcript:
@@ -501,16 +497,18 @@ struct CardDetails: View {
             }
           case .pullRequest:
             if let pr = session.pr {
-              section("Pull request") {
+              CaptionedSection(caption: "Pull request") {
                 if let url = pr.link { Link("\(pr.line): \(pr.title)", destination: url) } else { Text(pr.line) }
               }
             }
           case .waits:
-            section("Waits") { ForEach(session.waits, id: \.id) { InlineText($0.lineText(names: names)) } }
+            CaptionedSection(caption: "Waits") {
+              ForEach(session.waits, id: \.id) { InlineText($0.lineText(names: names)) }
+            }
           case .lastReply:
             if let text = Self.lastReply(context: context, reply: reply) { LastReplySection(text: text) }
           case .recentEvents:
-            section("Recent events") {
+            CaptionedSection(caption: "Recent events") {
               ForEach(events, id: \.id) { e in
                 Text("\(ago(e.t)) · \(e.kind)").font(.caption.monospaced()).foregroundStyle(.secondary)
               }
@@ -583,10 +581,6 @@ struct CardDetails: View {
     }
     .onAppear(perform: scrollToNewestStepIfAsked)
   }
-
-  private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-    CaptionedSection(caption: title, content: content)
-  }
 }
 
 /// Content under a caption, as Details shows each of its parts.
@@ -632,16 +626,9 @@ struct ReplyDisclosure: View {
   }
 }
 
-private struct DetailScrollKey: EnvironmentKey {
-  static let defaultValue: ScrollViewProxy? = nil
-}
-
 extension EnvironmentValues {
   /// The Inbox's detail pane, which scrolls the whole card. A text box in it drops its own height cap.
-  var detailScroll: ScrollViewProxy? {
-    get { self[DetailScrollKey.self] }
-    set { self[DetailScrollKey.self] = newValue }
-  }
+  @Entry var detailScroll: ScrollViewProxy? = nil
 }
 
 /// One of Claude's steps: its text as Markdown, or a tool call on one line.
