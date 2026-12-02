@@ -6,6 +6,8 @@ public protocol Conversation: Sendable {
   var path: String { get }
   var machine: any Machine { get }
 
+  init(path: String, machine: any Machine)
+
   /// The file of the conversation `id` in the account folder `account` on `machine`. `cwd` is the folder that the
   /// conversation started in. `folders` gets a folder of the account and returns the names of the folders in it
   /// that the search may look in.

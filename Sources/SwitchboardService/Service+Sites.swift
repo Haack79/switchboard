@@ -56,11 +56,6 @@ extension Service {
   /// The host's `claude` key, or `claude`.
   func claudeCommand(onHost host: String) -> String { config.hosts[host]?.claude ?? "claude" }
 
-  /// The last word of the claude command at the session's site.
-  func claudeProgram(for session: Session) -> String {
-    (claudeCommand(for: session) as NSString).lastPathComponent
-  }
-
   /// The last word of the host's claude command.
   private func claudeProgram(onHost host: String) -> String {
     (claudeCommand(onHost: host) as NSString).lastPathComponent
@@ -103,7 +98,7 @@ extension Service {
   func stopClaude(_ id: String, _ pid: Int) throws {
     guard let session = entries[id]?.session else { throw APIError("no session \(id)") }
     try site(for: session).stopClaude(
-      pid, below: paneRow(id, .claude)?.pid ?? 0, program: claudeProgram(for: session))
+      pid, below: paneRow(id, .claude)?.pid ?? 0, program: program(for: session))
   }
 
   /// The host of the session that owns the pane, or nil for a pane on this Mac.

@@ -111,9 +111,12 @@ extension Service {
       guard args["answers"] == nil, args["behavior"]?.string == "allow" else {
         throw APIError("card \(card.id): \(extra.argument) goes only with a behavior of allow")
       }
-      if let refusal = card.refusal(extra, sessionName: entries[card.session]?.session.name) {
-        throw refused(refusal, extra)
+      let session = entries[card.session]?.session
+      if let session, !adapter(for: session).features.contains(extra.feature) {
+        throw refused(
+          "\(sessionMention(name: session.name, id: session.id))'s agent has no \(extra.withoutPhrase)", extra)
       }
+      if let refusal = card.refusal(extra, sessionName: session?.name) { throw refused(refusal, extra) }
     }
     switch card.kind {
     case .send: return try answerGroupMessage(card, args, origin: origin)

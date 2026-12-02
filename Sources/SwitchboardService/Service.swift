@@ -1077,7 +1077,7 @@ public final class Service {
     if let ancestry, let peer = ancestry.all.first?.pid, let conversation = payload["session_id"]?.string,
       conversation != session.claudeSessionId,
       Service.isOtherClaude(
-        peer: peer, in: ancestry, program: claudeProgram(for: session),
+        peer: peer, in: ancestry, program: program(for: session),
         shellPane: livePanePids(id, panes: [.shell]).first)
     {
       if kind == "SessionStart" {
@@ -1087,7 +1087,8 @@ public final class Service {
       return nil
     }
     // The facts replay from the log, so the event itself names the account whose login may have failed.
-    if kind == "StopFailure", case .object(var fields) = payload {
+    if kind == "StopFailure", adapter(for: session).features.contains(.stopFailure), case .object(var fields) = payload
+    {
       fields["account"] = .string(claudeAccount(of: id).key)
       payload = .object(fields)
     }
@@ -1624,14 +1625,14 @@ public final class Service {
       return (try? newPaneEnv(id)) ?? ["SB_SESSION_ID": id]
     }
     var env = ["SB_SESSION_ID": id, "SB_HOME": home.path]
-    // CLAUDE_CONFIG_DIR picks the Claude account. A session runs under the
-    // account it recorded. A session without one, stored by an older sbd,
-    // uses sbd's account unless config.env, or the session's saved launch settings, set another.
-    if let dir = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] { env["CLAUDE_CONFIG_DIR"] = dir }
-    for (key, value) in (entries[id]?.session.launchSettings).merged(env: config.env) {
+    let session = entries[id]?.session
+    for (key, value) in (session?.launchSettings).merged(env: config.env) {
       env[key] = value.expandingTilde
     }
-    if let account = entries[id]?.session.claudeConfigDir { ClaudeAccount(folder: account).apply(to: &env) }
+    // A session runs under the account it recorded. A session without one, stored by an older sbd, uses the account
+    // that config.env, the session's saved launch settings, or sbd's own environment picks.
+    let adapter = session.map(self.adapter(for:)) ?? ClaudeAdapter()
+    adapter.env(&env, account: session?.claudeConfigDir)
     return env
   }
 
@@ -1692,6 +1693,7 @@ public final class Service {
       trustOwnFolder(id)
     }
     var session = entries[id]!.session
+    let adapter = self.adapter(for: session)
     let resume = try hasTranscript(session)
     // A resume keeps the saved config, so a key deleted from config.env still reaches the conversation that started
     // with it.
@@ -1699,37 +1701,23 @@ public final class Service {
       try update(id) { $0.launchSettings = config.launchSettings }
       session = entries[id]!.session
     }
-    let settings: String
-    if local {
-      try writeClaudeSettings(id, session)
-      settings = home.claudeSettings(id)
-    } else {
-      settings = "\(try site(for: session).sbFolder())/claude-settings.json"
-    }
+    let hooks = try adapter.installHooks(id, session, in: self)
     let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
-    let mcpArgs = local ? launchMCPArgs(id, session) : []
     let model = SessionModel.launch(
       kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model)
-    let appendedPrompt = appendedSystemPrompt(for: session)
     let site = self.site(for: session)
     let terminals = try site.terminals()
-    let window =
-      switch session.kind {
-      case .manager: config.manager.autoCompactWindow
-      case .operator: operatorSettings.autoCompactWindow
-      case .work, .chat: 0
-      }
-    let spec = LaunchSpec(
-      resume: resume, conversation: session.claudeSessionId, settings: settings, mcpArgs: mcpArgs,
-      noChrome: local && session.kind == .operator, model: model,
-      claudeArgs: local ? session.launchSettings.args(current: config.claudeArgs) : [],
-      permissionMode: mode, appendedPrompt: appendedPrompt, prompt: prompt, baseEnv: try newPaneEnv(id),
-      autoCompactWindow: window)
+    let spec = adapter.launch(
+      id, session,
+      AgentLaunch(
+        resume: resume, hooks: hooks, permissionMode: mode, model: model,
+        appendedPrompt: appendedSystemPrompt(for: session), prompt: prompt, env: try newPaneEnv(id)),
+      in: self)
     // On a host, `$SB_HOME/bin` goes first on PATH, so claude and its tools run the host's `sb` wrapper.
     let path = local ? "" : #"export PATH="$SB_HOME/bin:$PATH""# + "\n"
     try writeLauncher(
       path + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
-        + ([claudeCommand(for: session)] + spec.args).map(shellQuote).joined(separator: " ") + "\n",
+        + ([adapter.command(for: session, in: self)] + spec.args).map(shellQuote).joined(separator: " ") + "\n",
       for: id, at: site)
     let command =
       "\(terminals.shell) \(Service.claudeShellFlags.joined(separator: " ")) 'source \"$SB_HOME/sessions/$SB_SESSION_ID/claude.sh\"'"
@@ -1791,11 +1779,12 @@ public final class Service {
   /// session's last SessionStart named. For a session on a host, this reads nothing of the state queue.
   func transcriptFile(_ session: Session, named: String?, on machine: any Machine) throws -> (any Conversation)? {
     guard session.started else { return nil }
-    if let path = named, ClaudeTranscript.isFile(path, of: session.claudeSessionId) {
-      let transcript = ClaudeTranscript(path: path, machine: machine)
+    let conversation = adapter(for: session).conversation
+    if let path = named, conversation.isFile(path, of: session.claudeSessionId) {
+      let transcript = conversation.init(path: path, machine: machine)
       return transcript.exists ? transcript : nil
     }
-    return ClaudeTranscript.find(
+    return conversation.find(
       session.claudeSessionId, account: try conversationAccount(of: session), cwd: session.cwd, on: machine)
   }
 
@@ -2042,9 +2031,11 @@ public final class Service {
     entries[id]?.inFlight = InFlight(pastedAt, startsTurn: !SlashCommand.isBuiltIn(prompt: text))
     let site = try? site(of: id)
     let terminals = try? site?.terminals()
+    let readsPromptBox = entries[id].map { adapter(for: $0.session).features.contains(.promptBox) } ?? true
     pasteQueue.async { [self] in
       waitAtGate("hold-paste")
-      guard let site, let terminals, (try? site.screen(name, colors: true)).map(ClaudeScreen.promptIsEmpty) == true
+      guard let site, let terminals,
+        !readsPromptBox || (try? site.screen(name, colors: true)).map(ClaudeScreen.promptIsEmpty) == true
       else {
         queue.async { [self] in
           if entries[id]?.heldText != text {
@@ -3252,7 +3243,7 @@ public final class Service {
   /// Writes the --settings file of a local session's claude. A claude that an
   /// earlier sbd started reads <SB_HOME>/claude-settings.json. sbd leaves that
   /// file in place. Its hooks keep working until that claude's next launch.
-  private func writeClaudeSettings(_ id: String, _ session: Session) throws {
+  func writeClaudeSettings(_ id: String, _ session: Session) throws {
     try FileManager.default.createDirectory(atPath: home.sessionFolder(id), withIntermediateDirectories: true)
     var settings = Service.hookSettings(command: "\(shellQuote(sbPath)) hook")
     if !memoryPinOff, let base = memoryBase(session) {

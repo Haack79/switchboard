@@ -103,8 +103,8 @@ func choose(_ a: Args) {
   }
   if let text { args["text"] = .string(text) }
   // A choice can allow, answer, merge, or request a review. `allow`, `answer`, `merge`, and `review` refuse those
-  // inside Claude Code.
-  if ProcessInfo.processInfo.environment["CLAUDECODE"] != nil { args["insideClaude"] = true }
+  // inside an agent.
+  if insideAgent() { args["insideClaude"] = true }
   // A merge option waits up to two minutes for `gh pr merge`, as `sb merge` does.
   let result = call("choose", args, timeout: 180)
   if a.json { printJSON(result) } else { print(result["delivery"]?.string ?? "answered") }
@@ -146,7 +146,7 @@ func summaryCommand(_ a: Args) {
   case "set":
     let env = ProcessInfo.processInfo.environment
     // A card's buttons send text as the user, so Claude in one session doesn't write another's card.
-    if env["CLAUDECODE"] != nil, a.positional.count > 1 {
+    if insideAgent(), a.positional.count > 1 {
       die("inside Claude Code, summary set writes only this session's card. Leave out the session")
     }
     guard let session = a.positional.dropFirst().first ?? env["SB_SESSION_ID"] else {

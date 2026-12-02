@@ -211,11 +211,12 @@ extension Service {
     // A host whose site is not ready has no known folder, so the finder searches nothing.
     let account = try? conversationAccount(of: session)
     let machine = site(for: session).machine
-    let known = e.facts.transcriptPath.map { ClaudeTranscript(path: $0, machine: machine) }
+    let conversation = adapter(for: session).conversation
+    let known = e.facts.transcriptPath.map { conversation.init(path: $0, machine: machine) }
     return {
       if let known, known.exists { return known }
       guard session.started, let account else { return nil }
-      return ClaudeTranscript.find(session.claudeSessionId, account: account, cwd: session.cwd, on: machine)
+      return conversation.find(session.claudeSessionId, account: account, cwd: session.cwd, on: machine)
     }
   }
 

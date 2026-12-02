@@ -282,12 +282,13 @@ final class Instance {
   }
 
   /// The environment of an sb command with this instance's SB_HOME.
-  /// CLAUDECODE and SB_SESSION_ID mark a command that Claude runs in a
+  /// CLAUDECODE, CODEX_THREAD_ID, and SB_SESSION_ID mark a command that an agent runs in a
   /// session, so they come only from `extra`.
   func environment(_ extra: [String: String] = [:]) -> [String: String] {
     var env = ProcessInfo.processInfo.environment
     env["SB_HOME"] = home.path
     env["CLAUDECODE"] = nil
+    env["CODEX_THREAD_ID"] = nil
     env["SB_SESSION_ID"] = nil
     env["CODEX_HOME"] = nil
     env.merge(extra) { $1 }

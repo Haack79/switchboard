@@ -70,7 +70,9 @@ extension Service {
   private func dueTurnChecks(now: Int64) -> [TurnChecks] {
     var due: [TurnChecks] = []
     for id in entries.keys.sorted() {
-      guard let e = entries[id], e.facts.live, e.facts.turnRunning, case .running = claudeState(id) else { continue }
+      guard let e = entries[id], adapter(for: e.session).features.contains(.idleProbe), e.facts.live,
+        e.facts.turnRunning, case .running = claudeState(id)
+      else { continue }
       let activity = e.facts.lastActivity
       guard entries[id]?.turnProbe.check(activity: activity, now: now) == true else { continue }
       let site = self.site(for: e.session)
