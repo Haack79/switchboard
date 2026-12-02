@@ -165,8 +165,8 @@ final class GitHubPoller {
     var made: Set<String>?
     /// The size of HEAD's reflog when the poller last read it.
     var reflogSize: UInt64?
-    /// The remote that `GitHub.baseRemote` picks from the repo's config when HEAD was last on a branch.
-    var baseRemote: String?
+    /// The remote that `GitHub.prRemote` picks from the repo's config when HEAD was last on a branch.
+    var prRemote: String?
   }
 
   /// The branch that a session's commit counts compare HEAD with.
@@ -198,8 +198,8 @@ final class GitHubPoller {
 
   /// The folder's count of commits ahead of and behind its base branch.
   struct DivergenceRead {
-    /// The count's target, the base ref, the HEAD file, the reflog's size, the base ref's loose file, and the packed
-    /// refs' modification time when git last counted. A change to any of them makes the poller count again.
+    /// The count's target, the base ref, the HEAD file, the reflog's size, the loose files of HEAD's branch and of
+    /// the base ref, and the packed refs' modification time when git last counted. A change to any of them makes the poller count again.
     var stamp: [String]?
     var at: Int64?
     var counted: CountedDivergence?
@@ -560,7 +560,7 @@ final class GitHubPoller {
         }
       }
       let config = configs[repo] ?? [:]
-      b.baseRemote = GitHub.baseRemote(config: config)
+      b.prRemote = GitHub.prRemote(branch: branch, config: config)
       key = GitHub.branchKey(branch: branch, config: config) { remote in
         GitHub.defaultBranch(of: remote, common: common, read: read)
       }
@@ -578,15 +578,15 @@ final class GitHubPoller {
     }
   }
 
-  /// Counts the commits between HEAD and the base branch on the remote that `GitHub.baseRemote` picks. The base
+  /// Counts the commits between HEAD and the base branch on the remote that `GitHub.prRemote` picks. The base
   /// branch is the open PR's base, else the remote's default branch. A session with a finished PR gets no count. git
-  /// runs only when HEAD, its reflog, or the base ref changed, and once per idle interval besides.
+  /// runs only when HEAD, its branch, its reflog, or the base ref changed, and once per idle interval besides.
   private func refreshDivergence(
     _ d: inout DivergenceRead, _ b: Branch, _ s: Watched, at site: any SessionSite, all: Bool, now: Int64
   ) {
     let machine = site.machine
     guard s.kind == .work, let target = DivergenceBase(s.facts.pr), let gitDir = b.gitDir, let common = b.commonDir,
-      let head = b.head, let remote = b.baseRemote,
+      let head = b.head, let remote = b.prRemote,
       let base = target.prBranch
         ?? GitHub.defaultBranch(of: remote, common: common, read: machine.text)
     else {
@@ -596,7 +596,8 @@ final class GitHubPoller {
     let ref = "refs/remotes/\(remote)/\(base)"
     let stamp = [
       "\(target)", ref, head, machine.size("\(gitDir)/logs/HEAD").map { "\($0)" } ?? "",
-      machine.text("\(common)/\(ref)") ?? "",
+      // A repo with reflogs turned off records a commit only in the branch's ref.
+      b.name.flatMap { machine.text("\(common)/refs/heads/\($0)") } ?? "", machine.text("\(common)/\(ref)") ?? "",
       machine.modified("\(common)/packed-refs").map { "\($0.timeIntervalSince1970)" } ?? "",
     ]
     guard all || stamp != d.stamp || GitHub.elapsed(since: d.at, settings.idleMs, now: now) else { return }

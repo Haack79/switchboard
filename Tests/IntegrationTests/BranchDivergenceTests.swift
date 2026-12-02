@@ -35,6 +35,40 @@ import Testing
     #expect(try sbd.get(s.id).divergence == BranchDivergence(base: "origin/main", ahead: 1, behind: 2))
   }
 
+  /// Without origin, upstream, or a remote that gh marked as the base, the PR is in the push remote's repo, so the count
+  /// compares HEAD with that remote's default branch.
+  @Test func aRemoteWithAnotherNameServesAsTheBase() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    let s = try sbd.session(in: "PostHog/charts", branch: "haacked/behind")
+    _ = try sbd.git(s.cwd, "remote", "rename", "origin", "github")
+    _ = try sbd.git(s.cwd, "config", "branch.haacked/behind.remote", "github")
+    _ = try sbd.git(s.cwd, "update-ref", "refs/remotes/github/main", "main")
+    _ = try sbd.git(s.cwd, "symbolic-ref", "refs/remotes/github/HEAD", "refs/remotes/github/main")
+    try advance("refs/remotes/github/main", in: s.cwd)
+    try sbd.poll(all: true)
+
+    #expect(try sbd.get(s.id).divergence == BranchDivergence(base: "github/main", ahead: 0, behind: 1))
+  }
+
+  /// A commit in a repo whose reflogs are off changes only the branch's ref, which the next poll still sees.
+  @Test func aCommitWithoutAReflogCountsOnTheNextPoll() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.withGitHub(github)
+    let s = try sbd.session(in: "PostHog/charts", branch: "haacked/behind")
+    try trackMain(sbd, s)
+    _ = try sbd.git(s.cwd, "config", "core.logAllRefUpdates", "false")
+    try FileManager.default.removeItem(atPath: "\(s.cwd)/.git/logs")
+    try sbd.poll(all: true)
+    #expect(try sbd.get(s.id).divergence == BranchDivergence(base: "origin/main", ahead: 0, behind: 0))
+
+    try Repos.commit(s.cwd, "mine")
+    #expect(!FileManager.default.fileExists(atPath: "\(s.cwd)/.git/logs/HEAD"))
+    try sbd.poll()
+
+    #expect(try sbd.get(s.id).divergence == BranchDivergence(base: "origin/main", ahead: 1, behind: 0))
+  }
+
   @Test func aFolderWithoutARemoteDefaultBranchHasNoCount() throws {
     let github = try FakeGitHub()
     let sbd = try Instance.withGitHub(github)

@@ -182,20 +182,32 @@ extension GitHub {
   /// when the push remote isn't on GitHub, or when the branch is the push
   /// remote's default branch.
   public static func branchKey(branch: String, config: [String: String], remoteHead: (String) -> String?) -> PRKey? {
-    let b = "branch.\(branch)"
-    var push = config["\(b).pushremote"] ?? config["remote.pushdefault"] ?? config["\(b).remote"] ?? "origin"
-    var upstream = upstreamName(of: branch, config: config) ?? branch
-    // "." means that the branch tracks a local branch.
-    if push == "." {
-      push = "origin"
-      upstream = branch
-    }
+    let tracksLocal = rawPushRemote(branch: branch, config: config) == "."
+    let push = pushRemote(branch: branch, config: config)
+    let upstream = tracksLocal ? branch : upstreamName(of: branch, config: config) ?? branch
     guard let head = config["remote.\(push).url"].flatMap(repo(remoteURL:)), remoteHead(push) != upstream else {
       return nil
     }
     // A branch pushed to a fork has its PR in the base remote's repo.
     let baseRepo = baseRemote(config: config).flatMap { config["remote.\($0).url"] }.flatMap(repo(remoteURL:)) ?? head
     return .branch(repo: baseRepo, branch: upstream, owner: String(head.split(separator: "/")[0]))
+  }
+
+  /// The remote that git pushes `branch` to. A branch that tracks a local branch pushes to origin.
+  public static func pushRemote(branch: String, config: [String: String]) -> String {
+    let push = rawPushRemote(branch: branch, config: config)
+    return push == "." ? "origin" : push
+  }
+
+  /// The push remote as git's config names it. "." means that the branch tracks a local branch.
+  private static func rawPushRemote(branch: String, config: [String: String]) -> String {
+    let b = "branch.\(branch)"
+    return config["\(b).pushremote"] ?? config["remote.pushdefault"] ?? config["\(b).remote"] ?? "origin"
+  }
+
+  /// The remote that holds the repo of `branch`'s PR, as `branchKey` picks it: `baseRemote`, else the push remote.
+  public static func prRemote(branch: String, config: [String: String]) -> String {
+    baseRemote(config: config) ?? pushRemote(branch: branch, config: config)
   }
 
   /// The remote whose repo gh opens PRs in: the remote that `gh repo set-default` marked, then upstream, then origin.

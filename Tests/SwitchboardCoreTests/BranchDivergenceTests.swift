@@ -47,3 +47,30 @@ import Testing
     #expect(GitHub.baseRemote(config: ["remote.fork.url": "https://github.com/fork/posthog.git"]) == nil)
   }
 }
+
+/// The remote that holds the repo of a branch's PR, which the commit counts compare HEAD on.
+@Suite struct GitHubPRRemote {
+  @Test func theBaseRemoteComesFirst() {
+    let config = GitHubBaseRemote.urls.merging(["branch.haacked/x.remote": "fork"]) { $1 }
+    #expect(GitHub.prRemote(branch: "haacked/x", config: config) == "upstream")
+  }
+
+  /// `branchKey` finds the PR in the push remote's repo when no remote is a base, so the counts use that remote too.
+  @Test func withoutABaseRemoteThePushRemoteServes() {
+    let config = ["remote.github.url": "https://github.com/PostHog/posthog.git", "branch.haacked/x.remote": "github"]
+    #expect(GitHub.prRemote(branch: "haacked/x", config: config) == "github")
+  }
+
+  @Test func theBranchsPushRemoteComesBeforeItsRemote() {
+    let config = [
+      "remote.github.url": "https://github.com/PostHog/posthog.git",
+      "remote.mine.url": "https://github.com/me/posthog.git",
+      "branch.haacked/x.remote": "github", "branch.haacked/x.pushremote": "mine",
+    ]
+    #expect(GitHub.prRemote(branch: "haacked/x", config: config) == "mine")
+  }
+
+  @Test func aBranchThatTracksALocalBranchUsesOrigin() {
+    #expect(GitHub.prRemote(branch: "haacked/x", config: ["branch.haacked/x.remote": "."]) == "origin")
+  }
+}
