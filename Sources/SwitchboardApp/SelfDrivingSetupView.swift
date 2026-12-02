@@ -1,14 +1,14 @@
 import SwiftUI
 import SwitchboardCore
 
-/// Settings ▸ Self-driving: whether the view shows, the PostHog project, the teams whose reports it lists, the
+/// Settings ▸ Self-driving: whether the view shows, the PostHog project, the reviewers whose reports it lists, the
 /// flags filter's tags, and how to add the key.
 struct SelfDrivingSetupView: View {
   /// The fields' text as the pane last loaded or saved it.
   struct Fields: Equatable {
     var enabled = false
     var projectId = ""
-    /// One team UUID per line.
+    /// One reviewer's user UUID per line.
     var reviewers = ""
     /// Separated by commas, as `IssueSetupView.text` writes them.
     var tags = ""
@@ -36,14 +36,14 @@ struct SelfDrivingSetupView: View {
       GroupBox("PostHog") {
         VStack(alignment: .leading, spacing: 6) {
           TextField("Project ID", text: $fields.projectId)
-          Text("Team UUIDs, one per line").font(.caption).foregroundStyle(.secondary)
+          Text("Reviewers' user UUIDs, one per line").font(.caption).foregroundStyle(.secondary)
           TextEditor(text: $fields.reviewers)
             .font(.system(.body, design: .monospaced))
             .frame(height: 64)
-            .accessibilityLabel("Team UUIDs")
+            .accessibilityLabel("Reviewers")
           TextField("Tags", text: $fields.tags, prompt: Text("Tags, separated by commas"))
           Text(
-            "The view lists the reports that PostHog suggests for these teams. Its flags filter keeps the reports with one of these tags."
+            "The view lists the reports that PostHog suggests for these reviewers. Its flags filter keeps the reports with one of these tags."
           )
           .font(.caption).foregroundStyle(.secondary)
         }

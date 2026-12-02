@@ -1,10 +1,10 @@
 import Foundation
 
-/// config.json's `selfDriving` section: the PostHog project and teams whose self-driving inbox reports sbd lists.
+/// config.json's `selfDriving` section: the PostHog project and reviewers whose self-driving inbox reports sbd lists.
 public struct SelfDrivingSettings: Codable, Equatable, Sendable {
   public var enabled = false
   public var projectId = 2
-  /// The UUIDs of the PostHog teams whose suggested reports the list holds.
+  /// The user UUIDs of the PostHog people whose suggested reports the list holds.
   public var reviewers: [String] = []
   /// The report tags that the app's "flags" filter keeps.
   public var tags = ["feature-flags", "cohorts", "realtime-cohorts"]
@@ -48,7 +48,7 @@ public struct InboxReport: Codable, Equatable, Identifiable, Sendable {
   public var tags: [String]
   /// owner/name
   public var repoSlug: String?
-  /// Whether one of the configured teams is a suggested reviewer of the report.
+  /// Whether one of the configured reviewers is a suggested reviewer of the report.
   public var isSuggestedReviewer: Bool
   /// An ISO 8601 time, as PostHog sends it.
   public var createdAt: String?
@@ -242,7 +242,7 @@ public enum SelfDriving {
 
   /// What sbd and sb say while the settings hide the view.
   public static let offHint =
-    "Self-driving is off. Turn it on with: sb self-driving settings --enable --project <id> --reviewer <team UUID>"
+    "Self-driving is off. Turn it on with: sb self-driving settings --enable --project <id> --reviewer <user UUID>"
 
   /// The page where the user makes a personal API key.
   public static func keyURL(appURL: String) -> String { "\(appURL)/settings/user-api-keys" }

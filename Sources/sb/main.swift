@@ -599,15 +599,15 @@ let usage = """
                                   the cached issues first, else GitHub. #N needs
                                   --repo
 
-  Self-driving, PostHog's self-driving inbox reports for your teams:
+  Self-driving, PostHog's self-driving inbox reports for your reviewers:
     self-driving                  list the cached reports by priority, then age
     self-driving show <id>        read one report from PostHog: its state and
                                   summary
     self-driving refresh          read the list from PostHog now
     self-driving settings [--enable] [--project N] [--reviewer UUID]...
                          [--tag T]...
-                                  show or set the project, the teams whose
-                                  reports it lists, and the tags of the flags
+                                  show or set the project, the reviewers
+                                  (user UUIDs) whose reports it lists, and the tags of the flags
                                   filter. The key lives in the login Keychain
                                   as switchboard-posthog
 

@@ -71,10 +71,10 @@ extension Service {
     }
     if let value = args["reviewers"] {
       guard let reviewers = value.strings?.map({ $0.trimmingCharacters(in: .whitespaces) }) else {
-        throw APIError("reviewers is a list of PostHog team UUIDs")
+        throw APIError("reviewers is a list of PostHog user UUIDs")
       }
       if let bad = reviewers.first(where: { UUID(uuidString: $0) == nil }) {
-        throw APIError("\(bad) isn't a PostHog team UUID")
+        throw APIError("\(bad) isn't a PostHog user UUID")
       }
       changes["reviewers"] = .array(reviewers.map(JSON.string))
     }

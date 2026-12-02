@@ -3,13 +3,9 @@ import SwitchboardCore
 
 /// A client for PostHog's MCP endpoint. Each operation opens a fresh MCP session (initialize, then
 /// `notifications/initialized`) and makes exactly one `tools/call` of `exec`. Nothing is retried, so a failed run
-/// is never sent twice. Every request of one operation shares one deadline: each request's timeout is the time left,
-/// and no request is sent once none is left. URLSession's timeout counts only idle time, so the default transport
-/// also cancels a request that runs past it.
+/// is never sent twice. Every request of one operation shares one `PostHogHTTP` deadline.
 struct PostHogClient {
-  /// Sends a request and answers its status, its headers, and its body. The header names are lowercase, as
-  /// `httpRequest` gives them.
-  typealias Transport = (URLRequest) throws -> (Int, [String: String], Data)
+  typealias Transport = PostHogHTTP.Transport
 
   let url: URL
   let projectId: Int
@@ -67,13 +63,13 @@ struct PostHogClient {
 private struct MCPOperation {
   let client: PostHogClient
   let tool: String
-  let end: Date
+  let http: PostHogHTTP
   var session: String?
 
   init(client: PostHogClient, tool: String) {
     self.client = client
     self.tool = tool
-    end = Date().addingTimeInterval(client.deadline)
+    http = PostHogHTTP(key: client.key, transport: client.transport, deadline: client.deadline)
   }
 
   mutating func call(_ args: JSON) throws -> JSON {
@@ -93,29 +89,16 @@ private struct MCPOperation {
     return output
   }
 
-  /// Sends one request and returns the JSON-RPC result, or null for a notification. The body is redacted before it is
-  /// read, so no error text holds the key.
+  /// Sends one request and returns the JSON-RPC result, or null for a notification.
   private func send(_ message: JSON, id: Int?) throws -> (JSON, [String: String]) {
-    let left = end.timeIntervalSinceNow
-    guard left > 0 else {
-      throw SelfDrivingError(code: .other, message: "PostHog did not answer within \(Int(client.deadline)) s")
-    }
-    var request = URLRequest(url: client.url, timeoutInterval: left)
+    var request = URLRequest(url: client.url)
     request.httpMethod = "POST"
     for (name, value) in PostHogMCP.headers(key: client.key, projectId: client.projectId, tool: tool, session: session)
     {
       request.setValue(value, forHTTPHeaderField: name)
     }
     request.httpBody = Data(message.text.utf8)
-    let status: Int
-    let headers: [String: String]
-    let data: Data
-    do {
-      (status, headers, data) = try client.transport(request)
-    } catch {
-      throw SelfDrivingError(code: .other, message: "the request to PostHog failed: \(error.localizedDescription)")
-    }
-    let body = PostHogMCP.redact(String(decoding: data, as: UTF8.self), key: client.key)
+    let (status, headers, body) = try http.send(request)
     guard (200..<300).contains(status) else { throw PostHogMCP.classify(status: status, text: body) }
     guard let id else { return (.null, headers) }
     return (try PostHogMCP.reply(body: Data(body.utf8), contentType: headers["content-type"], id: id), headers)
