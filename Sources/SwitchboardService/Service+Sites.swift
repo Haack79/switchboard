@@ -47,6 +47,9 @@ extension Service {
   /// The last word of the claude command, which names claude's process on this Mac.
   var claudeProgram: String { (config.claude as NSString).lastPathComponent }
 
+  /// The last word of the codex command, which names codex's process on this Mac.
+  var codexProgram: String { (config.codex as NSString).lastPathComponent }
+
   /// The claude command at the session's site.
   func claudeCommand(for session: Session) -> String {
     guard let host = session.host else { return config.claude }

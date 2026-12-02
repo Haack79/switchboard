@@ -60,7 +60,10 @@ extension Service {
     session.group = try groupOfNew(group, parent: parent)
     // Without a group account, a named account, or a parent, the follow-up
     // takes the active account when it starts.
-    session.claudeConfigDir = try accountForNew(named: account, parent: parent, for: session)
+    switch try accountForNew(named: account, parent: parent, for: session) {
+    case .codex(let codex): throw APIError(Self.codexRefusal(codex.name))
+    case let account: session.claudeConfigDir = account?.folder
+    }
     session.followup = followup
     session.setStartModes(auto: autoMode, plan: planMode, manual: manualMode, defaultAuto: defaultAutoMode)
     try save(session)

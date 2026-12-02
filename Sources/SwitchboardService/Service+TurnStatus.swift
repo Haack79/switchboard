@@ -94,9 +94,13 @@ extension Service {
   /// account that claude uses, which a shell profile or a wrapper can pick.
   /// Before a SessionStart, the account is the one that the pane sets.
   /// A session on a host runs under that host's login, which is no account of this Mac. Its answer names the
-  /// host and is no folder. A folder that `codexName` names is `.codex`.
+  /// host and is no folder. A folder that `codexName` names is `.codex`, and so is the account of a Codex session,
+  /// whose stored account is its CODEX_HOME.
   func claudeAccount(of id: String) -> SessionAccount {
     if let host = entries[id]?.session.host { return .host(host) }
+    if let session = entries[id]?.session, session.agent == .codex {
+      return .codex(CodexAccount(folder: session.claudeConfigDir ?? ""))
+    }
     let folder = localAccountFolder(of: id)
     return claudeAccount(folder: folder).map(SessionAccount.local) ?? .codex(CodexAccount(folder: folder))
   }
@@ -131,7 +135,7 @@ extension Service {
 /// under that host's login, which is no account of this Mac.
 enum SessionAccount: Hashable {
   case local(ClaudeAccount)
-  /// A folder that became a Codex account, which no Claude-only consumer may use.
+  /// A Codex session's account, or a folder that became a Codex account. No Claude-only consumer may use it.
   case codex(CodexAccount)
   case host(String)
 

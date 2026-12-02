@@ -202,4 +202,63 @@ import Testing
 
     #expect(child.parent == (Self.author(shell) == .claude ? parent.id : nil))
   }
+
+  // MARK: Codex
+
+  /// Codex's model shell outside a Switchboard session has CODEX_THREAD_ID and no SB_SESSION_ID. It is still an agent.
+  @Test(arguments: RefusingCommand.allCases) func aCommandThatCodexRunsOutsideASessionIsRefused(
+    _ command: RefusingCommand
+  ) throws {
+    let sbd = try Instance(startingSbd: false)
+    let env = ["CODEX_THREAD_ID": Self.thread, "CODEX_SANDBOX": "seatbelt", "CODEX_CI": "1"]
+
+    let r = try sbd.run(command.args, env: env)
+
+    #expect(r.status != 0)
+    #expect(r.stderr.contains(command.refusal), "\(r.stderr)")
+  }
+
+  /// What `CLAUDECODE` is in the Codex model's shell when it runs `sb allow`.
+  enum InheritedClaudeCode: String, CaseIterable, Sendable, CustomTestStringConvertible {
+    /// The pane has no CLAUDECODE, as sbd starts it.
+    case unset
+    /// The shell inherited CLAUDECODE, as from an sbd started inside Claude Code.
+    case set
+    /// The shell inherited an empty CLAUDECODE.
+    case empty
+
+    var shell: String {
+      switch self {
+      case .unset: "unset CLAUDECODE"
+      case .set: "export CLAUDECODE=1"
+      case .empty: "export CLAUDECODE="
+      }
+    }
+
+    var testDescription: String { rawValue }
+  }
+
+  /// End to end: a Codex session's model runs `sb allow` from its own shell, through the socket-only profile, on
+  /// another session's open card. sb refuses it, and the card stays open.
+  @Test(arguments: InheritedClaudeCode.allCases) func aCodexSessionsModelCantAllowACard(
+    _ inherited: InheritedClaudeCode
+  ) throws {
+    let sbd = try Instance.codexInstance(autoMode: false)
+    let claude = try carded(sbd)
+    let out = "\(sbd.home.path)/allow.out"
+    try """
+    \(inherited.shell)
+    "\(Instance.bin)/sb" allow \(claude.id) >"\(out)" 2>&1
+    echo "exit $?" >>"\(out)"
+
+    """.write(toFile: "\(sbd.home.path)/allow.sh", atomically: true, encoding: .utf8)
+
+    let s = try sbd.newCodex(try sbd.makeRepo(), prompt: "run allow")
+
+    try sbd.waitFor(s.id, "the model's run", timeout: 30) { $0.lastReply == "Ran allow." }
+    let text = try String(contentsOfFile: out, encoding: .utf8)
+    #expect(text.contains(RefusingCommand.allow.refusal), "\(text)")
+    #expect(!text.contains("exit 0"), "\(text)")
+    #expect(try sbd.get(claude.id).cards.count == 1)
+  }
 }

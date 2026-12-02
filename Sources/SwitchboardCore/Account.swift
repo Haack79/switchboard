@@ -20,9 +20,9 @@ public enum Agent: String, Codable, Hashable, Sendable, CaseIterable {
     }
   }
 
-  /// Why no session runs on a Codex account.
+  /// Why a request other than `sb new` can't use a Codex account.
   public static let onlyClaudeRunsSessions =
-    "Switchboard runs sessions only on Claude accounts until Codex sessions arrive in a later release"
+    "only sb new starts sessions on Codex accounts until a later release brings them to the rest of Switchboard"
 }
 
 /// An account that sessions run under. Each case is one agent's config

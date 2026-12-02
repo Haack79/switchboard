@@ -223,9 +223,14 @@ final class MacSite: SessionSite {
 
 extension Service.Snapshot {
   /// Sets the claude of each session whose Claude pane is alive, from the panes and the processes.
-  mutating func findClaudes(program: String) {
+  mutating func findClaudes(program: String) { findClaudes(programs: [program]) }
+
+  /// Sets the agent of each session whose Claude pane is alive: the process nearest the pane that runs one of the
+  /// programs. It drops what an earlier call found.
+  mutating func findClaudes(programs: Set<String>) {
+    claudePids = [:]
     for (name, pane) in panes where name.hasSuffix("-claude") && !pane.dead {
-      if let pid = Service.findClaude(below: pane.pid, program: program, in: processes) {
+      if let pid = Service.findClaude(below: pane.pid, programs: programs, in: processes) {
         claudePids[String(name.dropLast("-claude".count))] = pid
       }
     }

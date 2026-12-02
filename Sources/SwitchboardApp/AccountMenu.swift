@@ -21,7 +21,7 @@ struct AccountRow: Identifiable, Equatable {
   var canChoose: Bool { account.agent.runsSessions && !account.active && !signedOut }
   var disabledReason: String? {
     guard account.agent.runsSessions else {
-      return "A \(account.agent.displayName) account. \(Agent.onlyClaudeRunsSessions)."
+      return "A \(account.agent.displayName) account: \(Agent.onlyClaudeRunsSessions)."
     }
     return signedOut ? "New sessions can't use it until it signs in." : nil
   }

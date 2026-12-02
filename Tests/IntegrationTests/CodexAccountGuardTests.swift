@@ -56,19 +56,27 @@ import Testing
 
   // MARK: Named accounts
 
-  @Test func newRefusesACodexAccountByNameOrFolder() throws {
+  /// Stage 6: each way to name the Codex account starts a Codex session there, and claude never runs in its folder.
+  @Test func newStartsACodexSessionOnACodexAccountByNameOrFolder() throws {
     let sbd = try instance()
     let folder = codexFolder(sbd)
     let before = [folder: sbd.tree(folder)]
 
-    for ref in refs(sbd) {
-      let r = try sbd.run(["new", "--json", "--account", ref, "--prompt", "hello", sbd.work])
-      #expect(r.status != 0, "sb new --account \(ref) succeeded: \(r.stdout)")
-      #expect(r.stderr.contains("Codex"), "\(ref): \(r.stderr)")
-      #expect(failure(sbd, "new", ["path": .string(sbd.work), "account": .string(ref)]) != "no error", "\(ref)")
+    for (i, ref) in refs(sbd).enumerated() {
+      let r = try sbd.run(["new", "--json", "--name", "cx\(i)", "--account", ref, "--prompt", "hello", sbd.work])
+      #expect(r.status == 0, "sb new --account \(ref) failed: \(r.stderr)")
+      let s = JSON.parse(r.stdout)
+      #expect(s?["agent"]?.string == "codex", "\(ref): \(r.stdout)")
+      #expect(s?["account"]?.string.map(real) == real(folder), "\(ref): \(r.stdout)")
+      let api = try? sbd.client.call(
+        "new", ["path": .string(sbd.work), "account": .string(ref), "name": .string("api\(i)")])
+      #expect(api?["agent"]?.string == "codex", "\(ref): \(api?.text ?? "the new request failed")")
     }
 
-    #expect(try sbd.client.sessions().isEmpty)
+    _ = try sbd.waitFor("each Codex session's reply", timeout: 60, fetch: { try sbd.client.sessions() }) { sessions in
+      let prompted = sessions.filter { $0.name.hasPrefix("cx") }
+      return prompted.count == refs(sbd).count && prompted.allSatisfy { $0.lastReply == "Done: hello" }
+    }
     sbd.expectClaudeNeverRan(in: [folder], before: before)
   }
 

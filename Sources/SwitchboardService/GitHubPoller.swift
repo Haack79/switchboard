@@ -184,6 +184,7 @@ final class GitHubPoller {
     var id: String
     var cwd: String
     var claudeSessionId: String
+    var agent: Agent
     /// Nil while the session's host is not ready.
     var configDir: String?
     /// The site that holds the session's folder and transcript.
@@ -329,7 +330,7 @@ final class GitHubPoller {
     let sessions: [Watched] = service.queue.sync {
       service.entries.map { id, e in
         Watched(
-          id: id, cwd: e.session.cwd, claudeSessionId: e.session.claudeSessionId,
+          id: id, cwd: e.session.cwd, claudeSessionId: e.session.claudeSessionId, agent: e.session.agent ?? .claude,
           configDir: try? service.conversationAccount(of: e.session),
           site: service.site(for: e.session), branch: e.branch, kind: e.session.kind, facts: e.facts)
       }
@@ -461,7 +462,10 @@ final class GitHubPoller {
       t.transcript.folder = nil
       t.transcript.path = nil
     }
-    readTranscript(&t.transcript, configDir: s.configDir, cwd: s.cwd, at: site, projects: &shared.projects)
+    // A Codex rollout holds no pr-link lines, so only the branch lookup finds a Codex session's PR.
+    if s.agent == .claude {
+      readTranscript(&t.transcript, configDir: s.configDir, cwd: s.cwd, at: site, projects: &shared.projects)
+    }
     tracked[s.id] = t
   }
 

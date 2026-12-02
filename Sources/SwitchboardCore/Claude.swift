@@ -315,7 +315,8 @@ public enum Transcript {
   /// When the walk passes `markSearchBytes` before it reaches the mark's start, nothing is marked. The answer is
   /// the newest `limit` messages, or more when the marked message is older, back to and including it.
   public static func messages(
-    _ path: String, limit: Int, mark: SentMark? = nil, on machine: any Machine
+    _ path: String, limit: Int, mark: SentMark? = nil, on machine: any Machine,
+    parse: (Data) -> ChatMessage? = Transcript.message
   ) -> [ChatMessage] {
     // `prefix` traps on a negative length, and a client can send any limit.
     let limit = max(1, limit)
@@ -325,7 +326,7 @@ public enum Transcript {
     var gaveUp = false
     var stopped = false
     let complete = eachLineFromEnd(path, before: end, on: machine) { line, offset in
-      if let message = message(line) { found.append((message, offset)) }
+      if let message = parse(line) { found.append((message, offset)) }
       if let mark, !reached {
         if offset < mark.from {
           reached = true
@@ -355,12 +356,13 @@ public enum Transcript {
   /// at byte `offset` or later. It is false when the file is shorter than
   /// `offset`, because then it is not the file that `offset` measured.
   public static func hasUserMessage(
-    _ path: String, holding text: String, from offset: UInt64, on machine: any Machine
+    _ path: String, holding text: String, from offset: UInt64, on machine: any Machine,
+    parse: (Data) -> ChatMessage? = Transcript.message
   ) -> Bool {
     guard let data = machine.read(path, from: offset, count: nil) else { return false }
     let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
     return data.split(separator: UInt8(ascii: "\n")).contains {
-      guard let m = message(Data($0)), m.role == .user else { return false }
+      guard let m = parse(Data($0)), m.role == .user else { return false }
       return m.text.contains(wanted)
     }
   }
@@ -429,7 +431,7 @@ public enum Transcript {
 
   /// A user or assistant line of the main conversation that has text. A
   /// user line that holds only tool results has none.
-  static func message(_ line: Data) -> ChatMessage? {
+  @usableFromInline static func message(_ line: Data) -> ChatMessage? {
     guard let line = TranscriptLine(line), line.isMainConversation,
       let role = line.type.flatMap(ChatMessage.Role.init(rawValue:))
     else { return nil }

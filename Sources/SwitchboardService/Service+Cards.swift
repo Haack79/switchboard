@@ -114,7 +114,8 @@ extension Service {
       let session = entries[card.session]?.session
       if let session, !adapter(for: session).features.contains(extra.feature) {
         throw refused(
-          "\(sessionMention(name: session.name, id: session.id))'s agent has no \(extra.withoutPhrase)", extra)
+          "\(sessionMention(name: session.name, id: session.id)) runs \((session.agent ?? .claude).displayName), which has no \(extra.withoutPhrase)",
+          extra)
       }
       if let refusal = card.refusal(extra, sessionName: session?.name) { throw refused(refusal, extra) }
     }
@@ -211,7 +212,7 @@ extension Service {
     // The hook's thread notices a closed request only every 0.25 s, so this
     // checks again first.
     if let request = held[card.id], !request.hookGone() {
-      request.resolve(reply.decision.hookOutput)
+      request.resolve(hookOutput(reply.decision, for: id))
       if extra == .autoMode { try update(id) { $0.autoMode = true } }
       return answered("hook")
     }
@@ -238,6 +239,11 @@ extension Service {
       }
       return result
     }
+  }
+
+  /// What the session's held PermissionRequest hook prints for the decision, in its agent's form.
+  private func hookOutput(_ decision: Decision, for id: String) -> JSON {
+    entries[id].map { adapter(for: $0.session).hookOutput(decision) } ?? decision.hookOutput
   }
 
   private func refused(_ reason: String, _ extra: AllowExtra) -> APIError {
@@ -276,7 +282,7 @@ extension Service {
   /// Denies the question's held request with a message that tells Claude to
   /// end its turn. The card stays, and its answer resumes the session.
   private func deferQuestion(_ card: Card, _ request: HeldRequest) {
-    request.resolve(Decision.deny(message: Card.deferMessage).hookOutput)
+    request.resolve(hookOutput(.deny(message: Card.deferMessage), for: card.session))
     record(card.session, "deferred", ["card": .number(Double(card.id))])
   }
 }

@@ -72,6 +72,8 @@ public final class Service {
     /// When the tick last saw a background job under claude. A job sends no
     /// hooks while it runs, so the idle wait counts from here too.
     var lastJobSeen: Int64 = 0
+    /// What sbd read of a hookless Codex session's rollouts.
+    var codexFollow: CodexFollow?
     /// The branch that sbd shows: the folder's checked-out branch once the poller reads one.
     /// Cleanup and branch deletion read `session.branch` instead.
     var branch: String? { facts.branch ?? session.branch }
@@ -1086,6 +1088,17 @@ public final class Service {
       }
       return nil
     }
+    // Codex reports permission_mode default in every mode, so the mode that the launch recorded stands. In auto
+    // mode Codex's reviewer decides each request, so sbd hands the request back at once and opens no card. An
+    // allow from sbd would skip the reviewer.
+    if session.agent == .codex, case .object(var fields) = payload {
+      fields["permission_mode"] = nil
+      fields["permission_suggestions"] = nil
+      if kind == "PermissionRequest", entries[id]?.facts.permissionMode == PermissionMode.auto {
+        fields[Card.releasedKey] = true
+      }
+      payload = .object(fields)
+    }
     // The facts replay from the log, so the event itself names the account whose login may have failed.
     if kind == "StopFailure", adapter(for: session).features.contains(.stopFailure), case .object(var fields) = payload
     {
@@ -1161,7 +1174,7 @@ public final class Service {
       if !context.isEmpty { answer = ParentDigest.hookOutput(context.joined(separator: "\n\n"), event: kind) }
     case "PreToolUse":
       answer = managerSkillToolGate(id, payload, stamp: stamp) ?? answer
-    case "Stop", "StopFailure":
+    case "Stop", "StopFailure", "Interrupt":
       deliverPending(id, after: 0.5)
       if session.kind == .manager { recordContext(id) }
     case "Notification" where payload["notification_type"]?.string == "idle_prompt":
@@ -1453,7 +1466,11 @@ public final class Service {
       var probe = Session(id: "", name: "", cwd: "", branch: nil, claudeSessionId: "", model: nil, created: 0)
       probe.parent = args.parent.flatMap { try? lookup(["session": .string($0)]) }
       probe.group = try groupOfNew(args.group, parent: probe.parent)
-      _ = try accountForNew(named: args.account, parent: probe.parent, for: probe)
+      let account = try accountForNew(named: args.account, parent: probe.parent, for: probe)
+      if case .codex = account, let refusal = Self.codexNewRefusal(group: probe.group, planMode: args.planMode == true)
+      {
+        throw APIError(refusal)
+      }
     }
     let folder = try prepareFolder(args, at: mac)
     let main = try? mainCheckout(of: folder.cwd)
@@ -1569,9 +1586,19 @@ public final class Service {
       try site(for: session).requireReady()
     } else {
       // After `configure`, which sets a chat's group. `configure` may also set an account folder that no name resolves.
-      session.claudeConfigDir =
-        try accountForNew(named: args.account, parent: session.parent, for: session) ?? session.claudeConfigDir
-        ?? activeAccount.folder
+      let account = try accountForNew(named: args.account, parent: session.parent, for: session)
+      session.claudeConfigDir = account?.folder ?? session.claudeConfigDir ?? activeAccount.folder
+      if case .codex = account {
+        guard session.kind == .work else { throw APIError("the Manager and a chat run only on Claude accounts") }
+        session.agent = .codex
+        // Codex names its thread at the first prompt, and SessionStart or the thread scan records it.
+        session.claudeSessionId = ""
+        // A Claude model would make codex fail, so only a model that the caller named reaches it.
+        session.model = args.model
+        if let refusal = Self.codexNewRefusal(group: session.group, planMode: false) ?? codexSessionRefusal(session) {
+          throw APIError(refusal)
+        }
+      }
     }
     entries[id] = Entry(session: session)
     try store.save(session)
@@ -1669,7 +1696,7 @@ public final class Service {
       switch session.kind {
       case .manager: Manager.conversationPrompt
       case .operator: Manager.operatorPrompt
-      case .work, .chat: config.triage.systemPrompt
+      case .work, .chat: config.triage.systemPrompt(for: session.agent ?? .claude)
       }
     let parts = [text.isEmpty ? nil : text, groupPromptBlock(for: session)].compactMap { $0 }
     return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
@@ -1701,16 +1728,15 @@ public final class Service {
       try update(id) { $0.launchSettings = config.launchSettings }
       session = entries[id]!.session
     }
-    let hooks = try adapter.installHooks(id, session, in: self)
     let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
     let model = SessionModel.launch(
       kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model)
     let site = self.site(for: session)
     let terminals = try site.terminals()
-    let spec = adapter.launch(
+    let spec = try adapter.launch(
       id, session,
       AgentLaunch(
-        resume: resume, hooks: hooks, permissionMode: mode, model: model,
+        resume: resume, permissionMode: mode, model: model,
         appendedPrompt: appendedSystemPrompt(for: session), prompt: prompt, env: try newPaneEnv(id)),
       in: self)
     // On a host, `$SB_HOME/bin` goes first on PATH, so claude and its tools run the host's `sb` wrapper.
@@ -1788,22 +1814,27 @@ public final class Service {
       session.claudeSessionId, account: try conversationAccount(of: session), cwd: session.cwd, on: machine)
   }
 
-  /// The folder of the account that holds the session's conversations. On this Mac it is `claudeAccount(of:)`'s
-  /// folder, which follows the transcript that SessionStart named. On a host it is `~/.claude` there. For a host
-  /// session it does not read `entries`, so a host's queue may call it. It throws `HostUnread` while the host's
-  /// site is not ready.
+  /// The folder of the account that holds the session's conversations. A Codex session's is its CODEX_HOME. A
+  /// Claude session's on this Mac is `claudeAccount(of:)`'s folder, which follows the transcript that
+  /// SessionStart named. On a host it is `~/.claude` there. For a host session it does not read `entries`, so a
+  /// host's queue may call it. It throws `HostUnread` while the host's site is not ready.
   func conversationAccount(of session: Session) throws -> String {
-    session.host == nil ? claudeAccount(of: session.id).key : try hostClaudeFolder(session)
+    if session.agent == .codex { return session.claudeConfigDir ?? "" }
+    return session.host == nil ? claudeAccount(of: session.id).key : try hostClaudeFolder(session)
   }
 
   /// Whether claude sits at its prompt, ready for a paste: this launch's
   /// claude reported SessionStart at least `pasteSettleSeconds` ago, no turn runs, and no
   /// message is on its way. A claude that shows a dialog at startup, such as
   /// the workspace trust dialog, has not reported SessionStart. A paused session takes no paste.
+  /// Codex sends SessionStart only at a thread's first prompt, so a Codex session that took no prompt since its
+  /// launch counts from the launch once the tick marks it running.
   private func readyForPaste(_ id: String, now: Int64) -> Bool {
-    guard let e = entries[id], Pause.blocker(e.session) == nil, e.facts.live, !e.facts.turnRunning,
-      let start = e.facts.lastStart
-    else { return false }
+    guard let e = entries[id], Pause.blocker(e.session) == nil, e.facts.live, !e.facts.turnRunning else {
+      return false
+    }
+    let waitsForThread = e.session.agent == .codex && !e.facts.startedSinceLaunch && e.facts.promptOnItsWaySince == nil
+    guard let start = waitsForThread ? e.facts.lastLaunch : e.facts.lastStart else { return false }
     if let launch = e.facts.lastLaunch, start < launch { return false }
     if let sent = e.inFlight?.since, now - sent < Service.inFlightMs { return false }
     return now - start >= pasteSettleMs
@@ -1990,11 +2021,13 @@ public final class Service {
     /// The transcript and its size when the paste started.
     var transcript: String?
     var offset: UInt64
+    /// The kind of the session agent's conversation file.
+    var conversation: any Conversation.Type
 
     /// Whether the transcript at `path` holds the message in a user message after the paste started.
     func landed(in path: String?, on machine: any Machine) -> Bool {
       guard started, let path else { return false }
-      return ClaudeTranscript(path: path, machine: machine).hasUserMessage(holding: pasted, from: offset)
+      return conversation.init(path: path, machine: machine).hasUserMessage(holding: pasted, from: offset)
     }
   }
 
@@ -2011,7 +2044,8 @@ public final class Service {
       return UncertainPaste(
         text: text, pasted: pastedText(text, id),
         started: pasting != nil, transcript: pasting?.data["transcript"]?.string,
-        offset: UInt64(pasting?.data["transcript_bytes"]?.int ?? 0))
+        offset: UInt64(pasting?.data["transcript_bytes"]?.int ?? 0),
+        conversation: entries[id].map { adapter(for: $0.session).conversation } ?? ClaudeTranscript.self)
     }
   }
 
@@ -2875,16 +2909,29 @@ public final class Service {
   /// Reads the panes and the processes. It reads no Service state, so it runs
   /// off the state queue. It returns nil when tmux can't list the panes. An
   /// empty list would make sbd start the panes that it already has.
-  func buildSnapshot() -> Snapshot? { try? mac.readSnapshot(claudeProgram: claudeProgram) }
+  func buildSnapshot() -> Snapshot? {
+    guard var snapshot = try? mac.readSnapshot(claudeProgram: claudeProgram) else { return nil }
+    // A Codex session's pane runs codex, which only this Mac runs. A codex can run claude, and a claude can run
+    // codex, so the program nearest the pane is the pane's agent.
+    snapshot.findClaudes(programs: [claudeProgram, codexProgram])
+    return snapshot
+  }
 
   /// The process nearest the pane's shell whose command names the claude
   /// command. A forked child of claude keeps its command line, so the nearest
   /// one is claude itself.
   static func findClaude(below pane: Int, program: String, in processes: ProcessTable) -> Int? {
+    findClaude(below: pane, programs: [program], in: processes)
+  }
+
+  /// The process nearest the pane's shell whose command names one of the programs.
+  static func findClaude(below pane: Int, programs: Set<String>, in processes: ProcessTable) -> Int? {
     var level = [pane]
     while !level.isEmpty {
       let kids = level.flatMap { processes.children(of: $0) }
-      if let match = kids.first(where: { runs(processes.command(of: $0.pid) ?? "", program: program) }) {
+      if let match = kids.first(where: { kid in
+        programs.contains { runs(processes.command(of: kid.pid) ?? "", program: $0) }
+      }) {
         return match.pid
       }
       level = kids.map(\.pid)
@@ -2967,10 +3014,17 @@ public final class Service {
   }
 
   /// The number of background jobs. A job is a child of claude that leads its
-  /// own process group, as a background Bash job does.
+  /// own process group, as a background Bash job does. An agent's own helper is no job.
   func backgroundJobs(_ pid: Int, in processes: ProcessTable) -> Int {
-    processes.children(of: pid).filter { $0.pgid == $0.pid }.count
+    processes.children(of: pid).filter { kid in
+      kid.pgid == kid.pid
+        && !Self.agentHelpers.contains { Self.runs(processes.command(of: kid.pid) ?? "", program: $0) }
+    }.count
   }
+
+  /// The programs that an agent starts in their own process groups for its whole life. Codex runs
+  /// codex-code-mode-host.
+  static let agentHelpers = ["codex-code-mode-host"]
 
   /// Records the job count when it differs from the one in the session's facts.
   func recordJobs(_ id: String, _ count: Int) {
@@ -2988,6 +3042,7 @@ public final class Service {
       superviseHosts(now: now)
       superviseSites(now: now)
       closeExitedShells()
+      superviseCodexSessions(now: now)
       // Pauses, removals, and conversations' activity change the owners of the operator's items without an event.
       syncOperatorItems()
       for id in entries.keys.sorted() {
@@ -2999,6 +3054,11 @@ public final class Service {
           // claude whose SessionStart arrived and whose SessionEnd followed
           // is exiting, and stays not live.
           if live || entries[id]?.facts.startedSinceLaunch == true {
+            entries[id]?.unreportedSince = nil
+          } else if let e = entries[id], e.session.agent == .codex, e.facts.promptOnItsWaySince == nil {
+            // Codex sends SessionStart only at a thread's first prompt, so a codex that took no prompt is live once
+            // the tick sees it.
+            record(id, "running")
             entries[id]?.unreportedSince = nil
           } else if let since = entries[id]?.unreportedSince {
             if now - since > Service.unreportedMs {
@@ -3077,6 +3137,7 @@ public final class Service {
     endIdleTurns()
     closeGoneDialogs()
     noteTrustDialogs()
+    followCodexRollouts()
   }
 
   var stopPolicy: StopPolicy { StopPolicy(idleStopSeconds: config.idleStopSeconds) }
@@ -3174,6 +3235,7 @@ public final class Service {
     out.followup = s.followup
     out.created = s.created
     out.account = s.claudeConfigDir
+    out.agent = s.agent ?? .claude
     out.cleanup = facts.cleanup
     out.group = s.group
     if let group = s.group.flatMap({ groups[$0] }) {
@@ -3245,7 +3307,7 @@ public final class Service {
   /// file in place. Its hooks keep working until that claude's next launch.
   func writeClaudeSettings(_ id: String, _ session: Session) throws {
     try FileManager.default.createDirectory(atPath: home.sessionFolder(id), withIntermediateDirectories: true)
-    var settings = Service.hookSettings(command: "\(shellQuote(sbPath)) hook")
+    var settings = Service.hookSettings(command: hookCommand)
     if !memoryPinOff, let base = memoryBase(session) {
       settings["autoMemoryDirectory"] = .string(ClaudeFolder.memoryDirectory(base))
     }
@@ -3271,12 +3333,20 @@ public final class Service {
     return (try? mac.realPath(s.cwd)) ?? s.cwd
   }
 
+  /// The command of every hook of a local session, which runs this build's `sb hook`.
+  var hookCommand: String { "\(shellQuote(sbPath)) hook" }
+
+  /// The folder that Codex keys a local session's project trust by: `memoryBase`, because Codex also names a
+  /// linked worktree by its main checkout, else the folder's real path. It may run git as `memoryBase` does.
+  func codexProject(_ s: Session) -> String { memoryBase(s) ?? (try? mac.realPath(s.cwd)) ?? s.cwd }
+
   /// Makes later launches leave out `autoMemoryDirectory` when claude started a conversation of a local
   /// session in a folder that `ClaudeFolder.name` doesn't give for its cwd. A resumed conversation keeps the
   /// folder it started in, so only a new one shows how claude names folders. It checks how claude names a
   /// folder, not which folder claude names the memory folder after.
   private func checkFolderRule(_ session: Session, _ payload: JSON) {
-    guard !memoryPinOff, session.host == nil, ["startup", "clear"].contains(payload["source"]?.string),
+    guard !memoryPinOff, session.host == nil, session.agent != .codex,
+      ["startup", "clear"].contains(payload["source"]?.string),
       let transcript = payload["transcript_path"]?.string
     else { return }
     let cwd = payload["cwd"]?.string ?? session.cwd
