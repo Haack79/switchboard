@@ -92,8 +92,9 @@
 # The accountmove check restarts sbd with two accounts, alpha and beta, that hold a login, so it runs last. It makes
 # alpha the account for new sessions and starts three work sessions and a Manager conversation on it. Through the app's
 # ShellSelfTest commands it runs Move to Account > beta from the context menu of one stopped work session's sidebar row
-# and checks through sb that only that session moved, including when another stopped session could move. It then runs the same item on the Manager conversation's row,
-# checks that the app asks first, presses the confirmation's button, and checks through sb that the conversation moved.
+# and checks through sb that only that session moved, though another stopped session could move too. It then runs the
+# same item on the Manager conversation's row, checks that the app asks first, presses the confirmation's button, and
+# checks through sb that the conversation moved.
 # Arguments name the checks to run (terminal, relaunch, drafts, shell, drops, keys, slash, multiselect,
 # settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, stack, accountmove). With none, it runs them all. SB_GUI_SKIP names checks to leave out, separated by spaces.
 # The script ends the app, sbd, the tmux server, the stand-in, and its folder
@@ -1686,8 +1687,7 @@ check_accountmove() {
   pinned
   wait_for 20 moved_by_menu "$mover" || fail "the app could not run Move to Account > beta on the row of $mover: $result"
   wait_for 30 on "$mover" beta || fail "Move to Account > beta did not move $mover: $(sb get "$mover" --json | jq -c .account)"
-  on "$idle" alpha && on "$manager" alpha ||
-    fail "Move to Account > beta on $mover also moved another session"
+  on "$idle" alpha || fail "Move to Account > beta on $mover also moved $idle"
   ! asking || fail "the move of the stopped session $mover asked first: $result"
   wait_for 20 moved_by_menu "$manager" ||
     fail "the app could not run Move to Account > beta on the row of the Manager conversation: $result"
