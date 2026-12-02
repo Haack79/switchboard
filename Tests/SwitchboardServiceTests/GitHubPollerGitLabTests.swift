@@ -445,14 +445,88 @@ import os
     #expect(pause <= nowMs() + 3_600_000)
   }
 
-  @Test func anOutagePauseDoublesUpToACapAndResetsOnAnAnswer() throws {
+  @Test func failuresDuringOnePauseCountAsOneOutage() throws {
     let h = try signedIn()
     let client = h.poller.gitlabClient
-    let pauses = (0..<6).map { _ in client.recordOutage("gitlab.com") }
+    let pauses = (0..<4).map { _ in client.recordOutage("gitlab.com") }
+    #expect(pauses[0] == 60_000)
+    #expect(pauses.allSatisfy { $0 <= 60_000 })
+    #expect(client.recordOutage("gitlab.example.com") == 60_000)
+  }
+
+  @Test func eachOutageAfterThePauseEndsDoublesTheNextUpToACapAndAnAnswerResetsIt() throws {
+    let h = try signedIn()
+    let client = h.poller.gitlabClient
+    var now: Int64 = 1_000_000
+    var pauses: [Int64] = []
+    for _ in 0..<6 {
+      let pause = client.recordOutage("gitlab.com", now: now)
+      pauses.append(pause)
+      now += pause + 1
+    }
     #expect(pauses == [60_000, 120_000, 240_000, 480_000, 900_000, 900_000])
     client.recordAnswer("gitlab.com")
-    #expect(client.recordOutage("gitlab.com") == 60_000)
-    #expect(client.recordOutage("gitlab.example.com") == 60_000)
+    #expect(client.recordOutage("gitlab.com", now: now) == 60_000)
+  }
+
+  /// The GitHub status read fails after the lookup, so its `catch` runs. The merge request's page never goes into
+  /// that query, and the merge request is still read.
+  @Test func aStatusReadFailureNeverSendsAMergeRequestToGitHubAndStillReadsIt() throws {
+    let h = try signedIn()
+    let github = cachePR()
+    let mergeRequest = openPR(number: 4, head: "feature", base: "main", gitlab: true)
+    h.poller.store(github, comments: [], polled: 1)
+    h.poller.store(mergeRequest, comments: [], polled: 1)
+    h.service.queue.sync {
+      var gh = Service.Entry(session: session("gh", cwd: h.home.path))
+      gh.facts.pr = github
+      h.service.entries["gh"] = gh
+      var gl = Service.Entry(session: session("gl", cwd: h.home.path))
+      gl.facts.pr = mergeRequest
+      h.service.entries["gl"] = gl
+    }
+    var statusReads = 0
+    var leaked = false
+    let transport: (URLRequest) throws -> (Int, [String: String], Data) = { req in
+      let url = try #require(req.url)
+      if url.host == "127.0.0.1" {
+        let body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+        if body.contains("query Status") {
+          statusReads += 1
+          leaked = leaked || body.contains(page)
+        }
+        throw APIError("github down")
+      }
+      return try gitlabReply(url)
+    }
+    h.poller.client.transport = transport
+    h.poller.gitlabClient.transport = transport
+
+    let result = h.poller.poll(all: true)
+
+    #expect(statusReads == 1)
+    #expect(!leaked)
+    #expect(result["error"]?.string?.contains("github down") == true)
+    #expect(h.poller.prs[page]?.pr.headSha == "abc")
+  }
+
+  @Test func aDependsOnLineNeverTakesItsSessionFromAMergeRequestOfTheSamePath() throws {
+    let h = try signedIn()
+    var github = openPR(number: 8, head: "stacked", base: "main", gitlab: false)
+    github.dependsOn = [DependencyRef(repo: "acme/widgets", number: 4)]
+    let mergeRequest = openPR(number: 4, head: "feature", base: "main", gitlab: true)
+    let site = h.service.site(for: session("s", cwd: h.home.path))
+    var facts = SessionFacts()
+    facts.pr = github
+    let watch = GitHubPoller.Watched(
+      id: "gh", cwd: h.home.path, claudeSessionId: "u-gh", configDir: "", site: site, branch: nil, kind: .work,
+      facts: facts)
+
+    let edges = h.poller.dependencies(
+      of: watch, github, owned: [(id: "gl", pr: mergeRequest)], recorded: [])
+
+    #expect(edges.count == 1)
+    #expect(edges.first?.session == nil)
   }
 
   /// A transport that holds each merge request read until a second one starts, and records how many ran at once.

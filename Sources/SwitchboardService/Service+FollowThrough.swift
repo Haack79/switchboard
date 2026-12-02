@@ -408,7 +408,7 @@ extension Service {
     // and this refusal would not run.
     if let pr = facts.pr, GitLab.isMR(pr.id) {
       return .judgment(
-        question: "Merge !\(pr.number) from the session. sbd doesn't merge a GitLab merge request from a wait.")
+        question: "sbd doesn't merge a GitLab merge request from a wait. The user merges !\(pr.number) from the Inbox.")
     }
     if read.busy, let pr = facts.pr { return .hold(reason: "\(read.name) is merging #\(pr.number) or being deleted") }
     if let verdict = MergeGuard.checkFacts(mergeRepos: mergeRepos, verdict: read.verdict, facts: facts) {

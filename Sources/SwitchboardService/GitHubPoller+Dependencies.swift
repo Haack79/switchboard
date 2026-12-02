@@ -121,7 +121,7 @@ extension GitHubPoller {
         }
         continue
       }
-      let session = owned.first { ref.same(repo: $0.pr.repo, number: $0.pr.number) }?.id
+      let session = owned.first { $0.pr.gitlabHost == nil && ref.same(repo: $0.pr.repo, number: $0.pr.number) }?.id
       edges.append(Dependency(ref: ref, session: session))
     }
     return edges.map { e in
@@ -236,7 +236,7 @@ extension GitHubPoller {
     if let owner, edge.same(repo: owner.pr.repo, number: owner.pr.number) { return owner }
     return prs.values.first { read in
       guard edge.same(repo: read.pr.repo, number: read.pr.number) else { return false }
-      guard let owner else { return true }
+      guard let owner else { return read.pr.gitlabHost == nil }
       return read.pr.gitlabHost == owner.pr.gitlabHost
     }
   }

@@ -45,12 +45,13 @@ final class GitLabClient {
   /// Pauses the host after a failed request, for twice as long as the failure before it, up to 15 minutes.
   /// Returns the pause in milliseconds.
   @discardableResult
-  func recordOutage(_ host: String) -> Int64 {
+  func recordOutage(_ host: String, now: Int64 = nowMs()) -> Int64 {
     http.withLock { state in
+      if let until = state.unreachableUntil[host], until > now { return until - now }
       let streak = state.outageStreak[host, default: 0]
       state.outageStreak[host] = streak + 1
       let pause = min(Self.hostPauseMs << min(streak, 4), Self.maxOutagePauseMs)
-      state.unreachableUntil[host] = max(state.unreachableUntil[host] ?? 0, nowMs() + pause)
+      state.unreachableUntil[host] = now + pause
       return pause
     }
   }

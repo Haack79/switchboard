@@ -248,10 +248,6 @@ public final class Service {
   /// for a folder in a bare repo. A folder stays in its repo, so sbd keeps the answer. A folder outside git can
   /// become a repo, so sbd doesn't keep it.
   var memoryCheckouts: [String: String?] = [:]
-  /// The owner/name that the origin remote of each checkout names on GitHub,
-  /// or nil when it names none, with the time of the lookup. sbd reads a
-  /// checkout without one again after `checkoutRetryMs`. `failed` marks a
-  /// lookup where git couldn't read the checkout, which also stores nil.
   /// The GitHub owner/name and GitLab project path that a checkout's origin names.
   struct CheckoutOrigin {
     var github: String?
@@ -259,6 +255,8 @@ public final class Service {
     var readMs: Int64
     var failed: Bool
   }
+  /// What the origin remote of each checkout names, with the time of the lookup. sbd reads a checkout whose origin
+  /// names neither forge again after `checkoutRetryMs`. `failed` marks a lookup where git couldn't read the checkout.
   var repositories: [SitePath: CheckoutOrigin] = [:]
   /// The checkouts whose origin a lookup off the queue is reading.
   var repositoryLookups: Set<SitePath> = []
