@@ -90,9 +90,9 @@
 # and stays at most 80 pt tall, that the chip reads 2 of 4, that its popover lists the four rows with a session button
 # only on the other session's row, and that the button selects that session.
 # The accountmove check restarts sbd with two accounts, alpha and beta, that hold a login, so it runs last. It makes
-# alpha the account for new sessions and starts two work sessions and a Manager conversation on it. Through the app's
+# alpha the account for new sessions and starts three work sessions and a Manager conversation on it. Through the app's
 # ShellSelfTest commands it runs Move to Account > beta from the context menu of one stopped work session's sidebar row
-# and checks through sb that only that session moved. It then runs the same item on the Manager conversation's row,
+# and checks through sb that only that session moved, including when another stopped session could move. It then runs the same item on the Manager conversation's row,
 # checks that the app asks first, presses the confirmation's button, and checks through sb that the conversation moved.
 # Arguments name the checks to run (terminal, relaunch, drafts, shell, drops, keys, slash, multiselect,
 # settings, shortcuts, boardselect, boarddrag, wake, links, header, group, scriptcard, loops, stack, accountmove). With none, it runs them all. SB_GUI_SKIP names checks to leave out, separated by spaces.
@@ -1631,7 +1631,7 @@ if wants stack; then check_stack; fi
 
 check_accountmove() {
   check=accountmove
-  local shots="$home/shots/accountmove" alpha="$home/.claude-alpha" beta="$home/.claude-beta" stayer mover manager
+  local shots="$home/shots/accountmove" alpha="$home/.claude-alpha" beta="$home/.claude-beta" stayer idle mover manager
   local result folder
   mkdir "$shots"
   echo "Checking Move to Account…"
@@ -1656,6 +1656,8 @@ check_accountmove() {
   sb account use alpha >/dev/null
   new_session account-stays
   stayer=$session
+  new_session account-idle
+  idle=$session
   new_session account-moves
   mover=$session
   manager=$(sb manager new --name account-manager --json | jq -r .id)
@@ -1663,13 +1665,15 @@ check_accountmove() {
   # sbd moves a stopped work session without asking. The Manager conversation keeps running, and the app asks before
   # it stops a running claude.
   sb stop "$mover" >/dev/null
-  stopped() { sb get "$mover" --json | jq -e '.claudePid == null' >/dev/null; }
+  sb stop "$idle" >/dev/null
+  stopped() { sb get "$1" --json | jq -e '.claudePid == null' >/dev/null; }
   started() { sb get "$manager" --json | jq -e '.cwd != "" and .live' >/dev/null; }
-  wait_for 30 stopped || fail "sb stop did not stop the claude of $mover"
+  wait_for 30 stopped "$mover" || fail "sb stop did not stop the claude of $mover"
+  wait_for 30 stopped "$idle" || fail "sb stop did not stop the claude of $idle"
   wait_for 30 started || fail "the Manager conversation $manager did not start"
   # sbd may record /tmp as /private/tmp, so the account is compared by its folder's name.
   on() { sb get "$1" --json | jq -e --arg f "/.claude-$2" '.account | endswith($f)' >/dev/null; }
-  on "$stayer" alpha && on "$mover" alpha && on "$manager" alpha || fail "new sessions did not start on alpha"
+  on "$stayer" alpha && on "$idle" alpha && on "$mover" alpha && on "$manager" alpha || fail "new sessions did not start on alpha"
   shows() { [ "$(app where)" = "session(\"$1\")" ]; }
   # The submenu appears once the app has listed both accounts, a moment after it starts.
   moved_by_menu() { result=$(app context-menu "$1|Move to Account|beta"); [ "$result" = ran ]; }
@@ -1682,17 +1686,22 @@ check_accountmove() {
   pinned
   wait_for 20 moved_by_menu "$mover" || fail "the app could not run Move to Account > beta on the row of $mover: $result"
   wait_for 30 on "$mover" beta || fail "Move to Account > beta did not move $mover: $(sb get "$mover" --json | jq -c .account)"
+  on "$idle" alpha && on "$manager" alpha ||
+    fail "Move to Account > beta on $mover also moved another session"
   ! asking || fail "the move of the stopped session $mover asked first: $result"
   wait_for 20 moved_by_menu "$manager" ||
     fail "the app could not run Move to Account > beta on the row of the Manager conversation: $result"
   wait_for 20 asking || fail "Move to Account > beta on the Manager conversation did not ask first"
   [[ $result == *"Stop account-manager and move it to beta?"* && $result == *"|Stop and Move|"* ]] ||
     fail "the confirmation does not ask to stop the Manager conversation and move it to beta: $result"
+  on "$manager" alpha && started ||
+    fail "the Manager conversation moved or stopped before the confirmation: $(sb get "$manager" --json | jq -c '{account, live}')"
   app snapshot "$shots/confirmation.png" >/dev/null
   wait_for 10 sheet_pressed "Stop and Move" || fail "the app could not press Stop and Move in the confirmation: $result"
   wait_for 30 on "$manager" beta ||
     fail "Stop and Move did not move the Manager conversation: $(sb get "$manager" --json | jq -c .account)"
-  on "$stayer" alpha || fail "the moves also moved $stayer: $(sb get "$stayer" --json | jq -c .account)"
+  on "$stayer" alpha && on "$idle" alpha ||
+    fail "the moves also moved another session: $(sb get "$stayer" --json | jq -c .account) $(sb get "$idle" --json | jq -c .account)"
   app width restore >/dev/null
   end_app
   save_shots
