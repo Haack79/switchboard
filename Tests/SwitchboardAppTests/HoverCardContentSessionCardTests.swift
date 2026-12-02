@@ -70,12 +70,6 @@ private func cardText(_ model: BoardModel, _ referent: Referent) async throws ->
   return found
 }
 
-private func named(_ s: SessionSummary, _ name: String) -> SessionSummary {
-  var s = s
-  s.name = name
-  return s
-}
-
 private func contains(_ texts: [String], _ part: String) -> Bool { texts.contains { $0.contains(part) } }
 
 extension HoverCardContentTests {

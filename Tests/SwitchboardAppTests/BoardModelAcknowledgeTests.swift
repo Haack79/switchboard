@@ -69,14 +69,6 @@ import Testing
     #expect(model.acknowledging.isEmpty)
   }
 
-  func inboxModel(focus: String) -> BoardModel {
-    let model = appliedModel([needsItem("a"), needsItem("b"), needsItem("c")])
-    model.send = { _, _ in .null }
-    model.show(.inbox)
-    model.inboxFocus = focus
-    return model
-  }
-
   @Test func acknowledgingTheCurrentItemFocusesTheNextOne() {
     let model = inboxModel(focus: "b")
     model.acknowledge("b")

@@ -14,13 +14,6 @@ private func stoppedWork() -> SessionSummary {
   return s
 }
 
-private func ofKind(_ kind: SessionKind, live: Bool = true) -> SessionSummary {
-  var s = needsItem("s1")
-  s.kind = kind
-  s.live = live
-  return s
-}
-
 private func removal(_ state: Removal.State) -> Removal {
   var r = Removal(requested: 0, notBefore: 0, worktree: true, branch: false, remoteBranch: false, resolve: [])
   r.state = state

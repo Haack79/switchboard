@@ -123,8 +123,6 @@ private final class TypingView: NSView, NSTextInputClient {
     case swiftTermView
     case otherTextInputClient
 
-    var testDescription: String { rawValue }
-
     @MainActor func make() -> NSResponder? {
       switch self {
       case .fieldEditor:
@@ -151,8 +149,6 @@ private final class TypingView: NSView, NSTextInputClient {
   /// Board, the decision step view, and the sidebar's table.
   enum OtherResponder: String, CaseIterable, Sendable, CustomTestStringConvertible {
     case none, plainView, tableView, hostingView, window
-
-    var testDescription: String { rawValue }
 
     @MainActor func make() -> NSResponder? {
       switch self {
@@ -300,8 +296,6 @@ private final class TypingView: NSView, NSTextInputClient {
   enum Place: String, CaseIterable, Sendable, CustomTestStringConvertible {
     case inbox, inboxWithTerminal, board, boardWithTerminalFlag, boardWithMultiSelection, issues, loops
     case session, sessionWithMultiSelection, unstartedFollowup, startedFollowup, docket
-
-    var testDescription: String { rawValue }
 
     var expected: [ShortcutArea] {
       switch self {

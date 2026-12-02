@@ -108,8 +108,6 @@ enum CardPR: String, CaseIterable, CustomTestStringConvertible, Sendable {
   static let linked: [CardPR] = [.https, .httpsWithCodeOwners]
   static let unlinked: [CardPR] = [.notHttps, .none]
 
-  var testDescription: String { rawValue }
-
   var summary: PRSummary? {
     switch self {
     case .https: return pr(url: httpsURL)

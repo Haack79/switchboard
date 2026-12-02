@@ -92,8 +92,6 @@ import Testing
     case manager
     case pausedManager
 
-    var testDescription: String { rawValue }
-
     var session: SessionSummary {
       switch self {
       case .started: return GroupPauseTests.member("s1")

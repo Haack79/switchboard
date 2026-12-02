@@ -84,9 +84,6 @@ import Testing
     ["account": .string(Self.work), "sessions": [.string(id)], "stop": true, "dryRun": true]
   }
 
-  /// Waits a moment for a request that should not come.
-  func pause() async { try? await Task.sleep(nanoseconds: 200_000_000) }
-
   // MARK: An idle work session
 
   @Test func anIdleWorkSessionDryRunsThenMovesWithoutStop() async {

@@ -629,13 +629,6 @@ private func segments(plain: String, links: Bool = true) -> [InlineText.Segment]
   segments(MarkdownText(stringLiteral: plain), links: links)
 }
 
-/// The segment whose text reads `text`, from `segments`.
-private func segment(reading text: String, _ segments: [InlineText.Segment]) throws -> InlineText.Segment {
-  try #require(segments.first { String($0.text.characters) == text }, "segments: \(segments.map(\.text))")
-}
-
-private func referents(_ segments: [InlineText.Segment]) -> [Referent] { segments.compactMap(\.reference?.referent) }
-
 /// A segment as the parity tests compare it: its characters, its links, and its referent.
 private struct SeenSegment: Equatable {
   let text: String

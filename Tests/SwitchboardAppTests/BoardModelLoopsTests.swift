@@ -60,10 +60,6 @@ private func failedLoop(_ id: String) -> Schedule { scheduleFixture(id, last: fa
 
 private func pausedLoop(_ id: String) -> Schedule { scheduleFixture(id, paused: true, last: failedRun) }
 
-private func group(_ id: String, _ sessions: [String]) -> GroupSummary {
-  GroupSummary(SessionGroup(id: id, name: id, created: 0), sessions: sessions)
-}
-
 /// A model that has applied `list` and, unless `groups` is nil, sbd's answer to `group-ls`.
 @MainActor
 private func loopModel(

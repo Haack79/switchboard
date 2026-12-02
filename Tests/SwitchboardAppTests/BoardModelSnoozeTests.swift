@@ -112,14 +112,6 @@ private func wokenItem(_ id: String) -> SessionSummary {
     #expect(model.snoozing.isEmpty)
   }
 
-  private func inboxModel(focus: String) -> BoardModel {
-    let model = appliedModel([needsItem("a"), needsItem("b"), needsItem("c")])
-    model.send = { _, _ in .null }
-    model.show(.inbox)
-    model.inboxFocus = focus
-    return model
-  }
-
   @Test func theOpenSnoozePickerCountsAsASheet() throws {
     let model = offlineModel()
     try #require(!model.presentingSheet)

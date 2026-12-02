@@ -21,18 +21,6 @@ private func workingOutsideTheInbox(_ id: String) -> SessionSummary {
 @MainActor
 private func threeSessions() -> BoardModel { appliedModel(sessions(["a", "b", "c"])) }
 
-/// A PostHog session, a haacked one, and another PostHog one, under All Orgs.
-@MainActor
-private func twoOrgs() -> BoardModel {
-  let model = orgFilterModel(OrgFilter())
-  model.apply(
-    .success([
-      orgSession("ph1", "PostHog/posthog"), orgSession("hk", "haacked/switchboard"),
-      orgSession("ph2", "PostHog/posthog-js"),
-    ]), followups: nil)
-  return model
-}
-
 /// Shows the Board, selects `first`, `middle`, and `last`, and goes back to `middle`. The entries end
 /// `[Board, first, middle, last]` with the cursor on `middle`. Clearing the selection there shows the Board,
 /// which differs from both neighbors, so a replace at `middle` merges nothing and keeps the count.

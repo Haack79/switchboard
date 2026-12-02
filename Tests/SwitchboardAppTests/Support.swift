@@ -370,7 +370,6 @@ enum Mode: String, CaseIterable, CustomTestStringConvertible {
 
   var appearance: NSAppearance { NSAppearance(named: self == .light ? .aqua : .darkAqua)! }
   var other: Mode { self == .light ? .dark : .light }
-  var testDescription: String { rawValue }
 }
 
 struct RGB: Equatable {
