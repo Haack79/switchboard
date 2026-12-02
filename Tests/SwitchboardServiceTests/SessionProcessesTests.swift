@@ -37,20 +37,23 @@ import Testing
   /// Classifies with each pid's environment from `environments`, or `environment` for a pid that it leaves out.
   private func classify(
     _ users: [FolderUser], _ rows: [ProcessRow], recorded: [Int: Int64] = [:], sparing: Set<Int> = [],
-    environments: [Int: [String]] = [:], environment: [String] = Self.marked, argv: [String] = Self.args
+    environments: [Int: [String]] = [:], environment: [String] = Self.marked, argv: [String] = Self.args,
+    hidesEnvironment: Bool = true
   ) -> (own: [Int: Int64], foreign: [SessionProcesses.ForeignProcess]) {
     classify(
       users, ProcessTable(nativeRows: rows), recorded: recorded, sparing: sparing, environments: environments,
-      environment: environment, argv: argv)
+      environment: environment, argv: argv, hidesEnvironment: hidesEnvironment)
   }
 
   private func classify(
     _ users: [FolderUser], _ table: ProcessTable, recorded: [Int: Int64] = [:], sparing: Set<Int> = [],
-    environments: [Int: [String]] = [:], environment: [String] = Self.marked, argv: [String] = Self.args
+    environments: [Int: [String]] = [:], environment: [String] = Self.marked, argv: [String] = Self.args,
+    hidesEnvironment: Bool = true
   ) -> (own: [Int: Int64], foreign: [SessionProcesses.ForeignProcess]) {
     let result = SessionProcesses.classify(
       users: users, table: table, recorded: recorded, sessionId: Self.sessionId, startedSince: Self.created,
-      sparing: sparing, environment: { environments[$0] ?? environment }, argv: { _ in argv })
+      sparing: sparing, environment: { environments[$0] ?? environment }, argv: { _ in argv },
+      hidesEnvironment: { _ in hidesEnvironment })
     return (result.own, result.foreign)
   }
 
@@ -106,10 +109,29 @@ import Testing
     #expect(reason == .unreadable, "\(String(describing: reason))")
   }
 
+  /// A daemon that retitles itself zeroes its own environment strings, so the kernel hides nothing.
+  @Test func aProcessThatEmptiedItsOwnEnvironmentIsForeign() {
+    let result = classify([user()], [row()], environment: Self.hidden, hidesEnvironment: false)
+
+    #expect(result.own.isEmpty)
+    let reason = foreign(Self.pid, in: result)?.reason
+    #expect(reason == .notStartedBySession, "\(String(describing: reason))")
+  }
+
+  /// A row without a terminal device counts as one with a terminal.
+  @Test func aHiddenEnvironmentWithNoTerminalDeviceIsForeign() {
+    let result = classify([user()], [row(tty: nil)], environment: Self.hidden)
+
+    #expect(result.own.isEmpty)
+    let reason = foreign(Self.pid, in: result)?.reason
+    #expect(reason == .terminal, "\(String(describing: reason))")
+  }
+
   @Test func aZombieWithAHiddenEnvironmentIsNotOwn() {
     let result = classify([user()], [row(isZombie: true)], environment: Self.hidden)
 
     #expect(result.own.isEmpty)
+    #expect(result.foreign.isEmpty)
   }
 
   /// A table parsed from `ps` text has no start times and no terminals.
@@ -189,12 +211,14 @@ import Testing
     let result = classify([user()], [row(isZombie: true)])
 
     #expect(result.own.isEmpty)
+    #expect(result.foreign.isEmpty)
   }
 
   @Test func aUserThatTheTableDoesNotListIsNotOwn() {
     let result = classify([user(Self.pid)], [row(Self.pid + 1)])
 
     #expect(result.own[Self.pid] == nil)
+    #expect(foreign(Self.pid, in: result) == nil)
   }
 
   @Test func aProcessWithTheMarkerInATableParsedFromPsIsNotOwn() {
@@ -218,6 +242,25 @@ import Testing
     #expect(result.own.isEmpty)
     let reason = foreign(Self.pid, in: result)?.reason
     #expect(reason == .startedBefore, "\(String(describing: reason))")
+  }
+
+  /// A process that started before the session has the earlier reason, even when its parent still runs.
+  @Test func aProcessThatStartedBeforeTheSessionAndHasALiveParentGivesStartedBefore() {
+    let parent = 777
+    let early = Self.createdMicroseconds - 60_000_000
+    let result = classify([user()], [row(ppid: parent, startTime: early), row(parent, startTime: early)])
+
+    let reason = foreign(Self.pid, in: result)?.reason
+    #expect(reason == .startedBefore, "\(String(describing: reason))")
+  }
+
+  /// A process whose arguments sbd can't read gives that reason before the way it uses the folder.
+  @Test(arguments: [FolderUse.workingFolder, .program, .openFile])
+  func aProcessWhoseArgumentsCantBeReadGivesUnreadableWhateverItsUse(use: FolderUse) {
+    let result = classify([user(Self.pid, use)], [row()], environment: [], argv: [])
+
+    let reason = foreign(Self.pid, in: result)?.reason
+    #expect(reason == .unreadable, "\(String(describing: reason))")
   }
 
   /// A user's shell, an editor, and the test runner's children have a live parent. The hidden environment is the
@@ -286,6 +329,7 @@ import Testing
     let result = classify([], rows, recorded: [pane: Self.after], sparing: [pane], environment: Self.hidden)
 
     #expect(result.own.isEmpty)
+    #expect(foreign(pane, in: result)?.reason == .spared)
   }
 
   // MARK: Descendants
@@ -302,6 +346,18 @@ import Testing
     let result = classify([user(root)], rows, environment: Self.hidden)
 
     #expect(result.own == [root: Self.after, child: Self.after + 1, grandchild: Self.after + 2])
+    #expect(result.foreign.isEmpty)
+  }
+
+  /// A descendant that also uses the folder has its own reason, a live parent, and still belongs to the root.
+  @Test func aDescendantOfAnOwnRootThatWorksInTheFolderIsOwnAndNotForeign() {
+    let root = 100
+    let child = 101
+    let rows = [row(root), row(child, ppid: root, startTime: Self.after + 1)]
+
+    let result = classify([user(root), user(child)], rows, environment: Self.hidden)
+
+    #expect(result.own == [root: Self.after, child: Self.after + 1])
     #expect(result.foreign.isEmpty)
   }
 
@@ -435,6 +491,21 @@ import Testing
     #expect(text.hasSuffix("sbd sent them no signal. Stop them, then \(Self.again)."), Comment(rawValue: text))
   }
 
+  @Test func theErrorAfterTheStopNamesWhatStillRunsAndHowToTryAgain() {
+    let survivors = SessionProcesses(
+      own: [300: 1], foreign: [.init(pid: 100, user: user(100), reason: .startedBefore)])
+    let table = ProcessTable.parse("300 1 300 /bin/sleep 300\n100 1 100 /bin/sleep 100\n")
+
+    let text = survivors.failedStop(in: table, mention: Self.mention, again: Self.again)
+
+    #expect(
+      text.hasPrefix("\(Self.mention)'s processes still run after SIGTERM and SIGKILL: "), Comment(rawValue: text))
+    #expect(text.contains("300 (/bin/sleep 300)"), Comment(rawValue: text))
+    #expect(
+      text.contains("100 (/bin/sleep 100, cwd \(Self.folder), started before the session)"), Comment(rawValue: text))
+    #expect(text.hasSuffix(". Run `sb rm --worktree` again."), Comment(rawValue: text))
+  }
+
   @Test func theRefusalNamesTheFirstFiveProcessesAndCountsTheRest() {
     let pids = Array(100..<107)
     let foreign = pids.map { SessionProcesses.ForeignProcess(pid: $0, user: user($0), reason: .startedBefore) }
@@ -466,7 +537,7 @@ import Testing
     let result = SessionProcesses.classify(
       users: [user(root)], table: ProcessTable(nativeRows: rows), recorded: [:], sessionId: Self.sessionId,
       startedSince: Self.created, environment: { _ in Self.hidden },
-      argv: { $0 == master ? ["ssh: /Users/x/.ssh/cm-mini [mux]"] : Self.args })
+      argv: { $0 == master ? ["ssh: /Users/x/.ssh/cm-mini [mux]"] : Self.args }, hidesEnvironment: { _ in true })
 
     #expect(result.own[master] == nil)
     #expect(result.foreign.first { $0.pid == master }?.reason == .sshMaster)

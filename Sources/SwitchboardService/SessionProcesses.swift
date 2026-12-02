@@ -58,8 +58,8 @@ struct SessionProcesses {
   ///   `SB_SESSION_ID=<sessionId>`. The Bash tool runs each command in a new POSIX session, so the environment is the
   ///   only link between the session and a watcher that a Bash command starts.
   /// - R3: its working folder is in the folder, its parent is pid 1, it started at or after `since`, sbd can read
-  ///   its arguments, and the kernel leaves out its environment, as `ProcessTable.environment(of:)` describes. Then
-  ///   nothing in the process names the session that started it, and no live process waits on it.
+  ///   its arguments, and the kernel leaves out its environment, as `ProcessTable.hidesEnvironment(of:)` describes.
+  ///   Then nothing in the process names the session that started it, and no live process waits on it.
   ///
   /// These are never the session's own: a pid in `sparing` or `caller`, an ssh master that ControlPersist keeps,
   /// and every process of a tree whose root or any process below it has a controlling terminal, as an interactive
@@ -70,7 +70,8 @@ struct SessionProcesses {
     users: [FolderUser], table: ProcessTable, recorded: [Int: Int64], sessionId: String, startedSince since: Int64,
     sparing: Set<Int> = [], caller: Set<Int> = [],
     environment: (Int) -> [String] = { ProcessTable.environment(of: pid_t($0)) },
-    argv: (Int) -> [String] = { ProcessTable.argv(of: pid_t($0)) }
+    argv: (Int) -> [String] = { ProcessTable.argv(of: pid_t($0)) },
+    hidesEnvironment: (Int) -> Bool = { ProcessTable.hidesEnvironment(of: pid_t($0)) }
   ) -> SessionProcesses {
     let marker = "SB_SESSION_ID=\(sessionId)"
     let earliest = since * 1000
@@ -85,6 +86,7 @@ struct SessionProcesses {
       if caller.contains(pid) { return .sentThisRequest }
       if sparing.contains(pid) { return .spared }
       if let start = recorded[pid], start != 0, start == row.startTime { return nil }
+      // Only a recorded pid whose start time sbd couldn't read reaches here without a folder use.
       guard let use = uses[pid]?.use else { return .unreadable }
       if row.startTime < earliest { return .startedBefore }
       let env = environment(pid)
@@ -96,6 +98,7 @@ struct SessionProcesses {
       if !env.isEmpty { return .notStartedBySession }
       if argv(pid).isEmpty { return .unreadable }
       if use != .workingFolder { return .onlyThrough(use) }
+      if !hidesEnvironment(pid) { return .notStartedBySession }
       return nil
     }
 
@@ -145,11 +148,11 @@ struct SessionProcesses {
   }
 
   /// The error for processes that still run after sbd stopped the session's own processes.
-  func failedStop(in table: ProcessTable, cwd: String, mention: String, again: String) -> String {
+  func failedStop(in table: ProcessTable, mention: String, again: String) -> String {
     let named = Self.named(
       own.keys.sorted().map { ($0, nil, nil) } + foreign.map { ($0.pid, $0.user, $0.reason.description) }, in: table)
     return
-      "Processes from \(mention) or in \(cwd) still run after sbd sent the session's own SIGTERM and SIGKILL: \(named). Stop them, then \(again)."
+      "\(mention)'s processes still run after SIGTERM and SIGKILL: \(named). \(again.prefix(1).uppercased() + again.dropFirst())."
   }
 
   /// Names each process as `pid (command, use path, note)`, without the parts that it lacks. It names the first 5

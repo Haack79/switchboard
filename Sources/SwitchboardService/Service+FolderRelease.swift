@@ -127,7 +127,7 @@ extension Service {
     try stopLeftovers(found.sorted.own, of: session, at: site)
     let after = try sessionProcesses(session, stop, at: site)
     guard !after.sorted.isEmpty else { return }
-    throw APIError(after.sorted.failedStop(in: after.table, cwd: session.cwd, mention: session.mention, again: again))
+    throw APIError(after.sorted.failedStop(in: after.table, mention: session.mention, again: again))
   }
 
   /// A read of the site's processes, and the processes that use the session's folder sorted as

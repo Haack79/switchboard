@@ -218,4 +218,30 @@ import Testing
   @Test func aTableParsedFromPsHoldsNoTerminal() {
     #expect(ProcessTable.parse("42 1 42 /bin/sleep 100\n").row(42)?.tty == nil)
   }
+
+  // MARK: hidesEnvironment
+
+  private func procArgs(argc: Int32, path: String, args: [String], after: [UInt8] = []) -> [UInt8] {
+    withUnsafeBytes(of: argc) { Array($0) } + Array(path.utf8) + [0]
+      + args.flatMap { Array($0.utf8) + [0] } + after
+  }
+
+  /// The kernel ends the buffer with the last argument when it hides the environment, as it does for nc.
+  @Test func aBufferThatEndsWithTheLastArgumentHidesTheEnvironment() {
+    let buffer = procArgs(argc: 2, path: "/usr/bin/nc", args: ["/usr/bin/nc", "-l"])
+
+    #expect(ProcessTable.hidesEnvironment(fromProcArgs: buffer))
+  }
+
+  /// A process that overwrites its own title and environment leaves padding or apple strings after argv.
+  @Test(arguments: [[UInt8](repeating: 0, count: 64), Array("ptr_munge=x".utf8) + [0]])
+  func aBufferWithBytesAfterTheLastArgumentDoesNotHideTheEnvironment(after: [UInt8]) {
+    let buffer = procArgs(argc: 2, path: "/usr/bin/ruby", args: ["unicorn master -D", ""], after: after)
+
+    #expect(!ProcessTable.hidesEnvironment(fromProcArgs: buffer))
+  }
+
+  @Test func aBufferThatCantBeReadDoesNotHideTheEnvironment() {
+    #expect(!ProcessTable.hidesEnvironment(fromProcArgs: []))
+  }
 }

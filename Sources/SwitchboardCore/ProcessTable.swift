@@ -173,6 +173,19 @@ public struct ProcessTable: Sendable {
     return environment
   }
 
+  /// Whether the kernel left the environment out of the process's `KERN_PROCARGS2` buffer, as it does for a platform
+  /// binary. The buffer then ends with the last argument. A process that overwrote its own title and environment
+  /// leaves NUL padding or the apple strings after argv. Its environment then reads as empty, though the kernel did
+  /// not hide it.
+  public static func hidesEnvironment(of pid: pid_t) -> Bool {
+    hidesEnvironment(fromProcArgs: procArgs(of: pid))
+  }
+
+  static func hidesEnvironment(fromProcArgs buffer: [UInt8]) -> Bool {
+    let (args, rest) = argvAndRest(buffer)
+    return !args.isEmpty && rest?.isEmpty == true
+  }
+
   /// The argv in a `KERN_PROCARGS2` buffer and the bytes after it, which hold the environment. The buffer holds
   /// argc, the program path, NUL padding, argv, and then the environment. `rest` is nil unless the buffer holds
   /// every argument.
