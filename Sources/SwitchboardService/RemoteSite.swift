@@ -391,10 +391,10 @@ final class RemoteSite: SessionSite, @unchecked Sendable {
     """#
 
   /// The lines that start a remote session's `claude.sh`. `$SB_HOME/bin` goes first on PATH, so claude and its
-  /// tools run the host's `sb` wrapper. A Coder box gives its Claude login,
-  /// CLAUDE_CODE_OAUTH_TOKEN, only to ssh sessions. The box's tmux server gets no variable from the connection, so
-  /// setup copies the token to `claude-token`. A token that the pane's login shell sets wins. Each line runs in sh, bash, zsh,
-  /// and fish 3.4 or later, because the pane's shell sources the file.
+  /// tools run the host's `sb` wrapper. A Coder box gives its Claude login, CLAUDE_CODE_OAUTH_TOKEN, only to ssh
+  /// sessions. The box's tmux server gets no variable from the connection, so setup copies the token to
+  /// `claude-token`. A token that the pane's login shell sets wins. Each line runs in sh, bash, zsh, and fish 3.4
+  /// or later, because the pane's shell sources the file.
   static let launcherPreamble = #"""
     export PATH="$SB_HOME/bin:$PATH"
     [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -r "$SB_HOME/claude-token" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$SB_HOME/claude-token")"

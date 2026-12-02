@@ -692,6 +692,22 @@ private func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: So
   }
 
   @Test(.timeLimit(.minutes(1)))
+  func setupReplacesTheLastConnectionsClaudeTokenWithThisConnectionsOwn() throws {
+    try withSite(environment: { _ in "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01 new' " }) { b in
+      let path = "\(b.boxHome)/.sb/claude-token"
+      try FileManager.default.createDirectory(atPath: "\(b.boxHome)/.sb", withIntermediateDirectories: true)
+      try Data("old".utf8).write(to: URL(fileURLWithPath: path))
+      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+
+      try b.ready()
+
+      #expect(try String(contentsOfFile: path, encoding: .utf8) == "sk-ant-oat01 new")
+      let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
+      #expect(mode == 0o600)
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1)))
   func setupRemovesTheLastConnectionsClaudeTokenWhenThisConnectionHasNone() throws {
     try withSite(environment: { _ in "unset CLAUDE_CODE_OAUTH_TOKEN; " }) { b in
       try FileManager.default.createDirectory(atPath: "\(b.boxHome)/.sb", withIntermediateDirectories: true)
@@ -2998,7 +3014,7 @@ private func session(_ id: String, host: String?) -> Session {
 /// The lines that start a remote session's `claude.sh`, sourced by each shell that a box may run.
 @Suite struct LauncherPreambleTests {
   /// Sources the preamble in `shell` with SB_HOME at a new folder that holds `copied` as `claude-token`, and
-  /// returns what the shell then prints for CLAUDE_CODE_OAUTH_TOKEN and PATH.
+  /// returns what a child process of that shell then prints for CLAUDE_CODE_OAUTH_TOKEN and PATH.
   private func sourced(in shell: String, token: String?, copied: String?) throws -> (token: String?, path: String) {
     let dir = try makeShortTempFolder()
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -3007,7 +3023,11 @@ private func session(_ id: String, host: String?) -> Session {
     var env = ["SB_HOME": dir, "PATH": "/usr/bin:/bin", "HOME": dir]
     env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     let r = try runCommand(
-      shell, ["-c", #". "$SB_HOME/claude.sh"; printf '%s\n%s\n' "${CLAUDE_CODE_OAUTH_TOKEN-<unset>}" "$PATH""#],
+      shell,
+      [
+        "-c",
+        #". "$SB_HOME/claude.sh"; /bin/sh -c 'printf "%s\n%s\n" "${CLAUDE_CODE_OAUTH_TOKEN-<unset>}" "$PATH"'"#,
+      ],
       env: env, timeout: 10)
     #expect(r.status == 0, "\(r.stderr)")
     let lines = r.stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
