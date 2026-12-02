@@ -17,6 +17,7 @@ struct SessionProcesses {
     case unreadable
     case onlyThrough(FolderUse)
     case liveParent(Int)
+    case startedDuringRead
 
     var description: String {
       switch self {
@@ -30,6 +31,7 @@ struct SessionProcesses {
       case .unreadable: "sbd can't read its arguments or its start time"
       case .onlyThrough(let use): "uses the folder only as its \(use.rawValue)"
       case .liveParent(let pid): "its parent \(pid) still runs"
+      case .startedDuringRead: "it started while sbd read the folder"
       }
     }
   }
@@ -50,7 +52,8 @@ struct SessionProcesses {
 
   /// Sorts the processes in `recorded` and `users`. `recorded` holds the processes that `beginPaneStop` found below
   /// the session's panes, with their start times. `users` are the processes that use the session's folder, as
-  /// `Processes.using` defines it. `since` is the session's `created`, in milliseconds since the epoch.
+  /// `Processes.using` defines it. `since` is the session's `created`, in milliseconds since the epoch. `before` is
+  /// a table that sbd read before `users`, and `table` is one that it read after them.
   ///
   /// A process is the session's own when one of these rules holds for it, and so is every process below it:
   /// - R1: `recorded` holds it with the start time that the table holds now.
@@ -65,13 +68,22 @@ struct SessionProcesses {
   /// and every process of a tree whose root or any process below it has a controlling terminal, as an interactive
   /// shell or a tmux server does. A row without a terminal device counts as one with a terminal. A table parsed
   /// from `ps` holds start time 0 and no terminal device, so it gives no own process. A zombie, a pid that the table
-  /// does not list, and a recorded pid whose start time changed have exited.
+  /// does not list, and a recorded pid whose start time changed have exited. A folder user that `before` does not
+  /// list with the start time that `table` holds is never the session's own either, because its pid may have named
+  /// another process when sbd saw it use the folder. A failed read gives an empty table, so with an empty `table`
+  /// every process in `users` and `recorded` is foreign.
   static func classify(
-    users: [FolderUser], table: ProcessTable, recorded: [Int: Int64], sessionId: String, startedSince since: Int64,
-    sparing: Set<Int> = [], caller: Set<Int> = [],
+    users: [FolderUser], before: ProcessTable? = nil, table: ProcessTable, recorded: [Int: Int64], sessionId: String,
+    startedSince since: Int64, sparing: Set<Int> = [], caller: Set<Int> = [],
     environment: (Int) -> ProcessTable.Environment = { ProcessTable.environment(of: pid_t($0)) },
     argv: (Int) -> [String] = { ProcessTable.argv(of: pid_t($0)) }
   ) -> SessionProcesses {
+    guard !table.all.isEmpty else {
+      var first: [Int: FolderUser] = [:]
+      for user in users where first[user.pid] == nil { first[user.pid] = user }
+      let pids = Set(first.keys).union(recorded.keys).sorted()
+      return SessionProcesses(foreign: pids.map { ForeignProcess(pid: $0, user: first[$0], reason: .unreadable) })
+    }
     let marker = "SB_SESSION_ID=\(sessionId)"
     let earliest = since * 1000
     let live = { (pid: Int) -> ProcessRow? in table.row(pid).flatMap { $0.isZombie ? nil : $0 } }
@@ -85,6 +97,7 @@ struct SessionProcesses {
       if caller.contains(pid) { return .sentThisRequest }
       if sparing.contains(pid) { return .spared }
       if let start = recorded[pid], start != 0, start == row.startTime { return nil }
+      if let before, uses[pid] != nil, before.row(pid)?.startTime != row.startTime { return .startedDuringRead }
       // Only a recorded pid whose start time sbd couldn't read reaches here without a folder use.
       guard let use = uses[pid]?.use else { return .unreadable }
       if row.startTime < earliest { return .startedBefore }

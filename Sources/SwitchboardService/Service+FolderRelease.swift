@@ -131,16 +131,17 @@ extension Service {
   }
 
   /// A read of the site's processes, and the processes that use the session's folder sorted as
-  /// `SessionProcesses.classify` describes. The folder's users are read first, so the table lists each that still
-  /// runs.
+  /// `SessionProcesses.classify` describes. sbd reads the processes before and after the folder's users, so the
+  /// second table lists each user that still runs.
   private func sessionProcesses(_ session: Session, _ stop: PaneStop, at site: any SessionSite) throws -> (
     sorted: SessionProcesses, table: ProcessTable
   ) {
+    let before = try site.processes()
     let users = try site.folderUsers(session.cwd)
     let table = try site.processes()
     let sorted = SessionProcesses.classify(
-      users: users, table: table, recorded: stop.processes, sessionId: session.id, startedSince: session.created,
-      sparing: stop.spared, caller: stop.caller)
+      users: users, before: before, table: table, recorded: stop.processes, sessionId: session.id,
+      startedSince: session.created, sparing: stop.spared, caller: stop.caller)
     return (sorted, table)
   }
 

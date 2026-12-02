@@ -35,20 +35,23 @@ import Testing
 
   /// Classifies with each pid's environment from `environments`, or `environment` for a pid that it leaves out.
   private func classify(
-    _ users: [FolderUser], _ rows: [ProcessRow], recorded: [Int: Int64] = [:], sparing: Set<Int> = [],
-    environments: [Int: ProcessTable.Environment] = [:], environment: ProcessTable.Environment = Self.marked
+    _ users: [FolderUser], _ rows: [ProcessRow], before: [ProcessRow]? = nil, recorded: [Int: Int64] = [:],
+    sparing: Set<Int> = [], environments: [Int: ProcessTable.Environment] = [:],
+    environment: ProcessTable.Environment = Self.marked
   ) -> (own: [Int: Int64], foreign: [SessionProcesses.ForeignProcess]) {
     classify(
-      users, ProcessTable(nativeRows: rows), recorded: recorded, sparing: sparing, environments: environments,
-      environment: environment)
+      users, ProcessTable(nativeRows: rows), before: before.map { ProcessTable(nativeRows: $0) }, recorded: recorded,
+      sparing: sparing, environments: environments, environment: environment)
   }
 
   private func classify(
-    _ users: [FolderUser], _ table: ProcessTable, recorded: [Int: Int64] = [:], sparing: Set<Int> = [],
-    environments: [Int: ProcessTable.Environment] = [:], environment: ProcessTable.Environment = Self.marked
+    _ users: [FolderUser], _ table: ProcessTable, before: ProcessTable? = nil, recorded: [Int: Int64] = [:],
+    sparing: Set<Int> = [], environments: [Int: ProcessTable.Environment] = [:],
+    environment: ProcessTable.Environment = Self.marked
   ) -> (own: [Int: Int64], foreign: [SessionProcesses.ForeignProcess]) {
     let result = SessionProcesses.classify(
-      users: users, table: table, recorded: recorded, sessionId: Self.sessionId, startedSince: Self.created,
+      users: users, before: before, table: table, recorded: recorded, sessionId: Self.sessionId,
+      startedSince: Self.created,
       sparing: sparing, environment: { environments[$0] ?? environment }, argv: { _ in Self.args })
     return (result.own, result.foreign)
   }
@@ -223,6 +226,52 @@ import Testing
     let result = classify([user()], table)
 
     #expect(result.own.isEmpty)
+  }
+
+  // MARK: Two reads of the table
+
+  @Test func aFolderUserWithTheSameStartTimeInBothReadsIsOwn() {
+    let result = classify([user()], [row()], before: [row()], environment: Self.hidden)
+
+    #expect(result.own == [Self.pid: Self.after])
+  }
+
+  /// A pid that the earlier read lists with another start time named another process during the folder read.
+  @Test func aFolderUserWhosePidHadAnotherStartTimeInTheEarlierReadIsForeign() {
+    let result = classify(
+      [user()], [row()], before: [row(startTime: Self.after - 1)], environment: Self.hidden)
+
+    #expect(result.own.isEmpty)
+    let reason = foreign(Self.pid, in: result)?.reason
+    #expect(reason == .startedDuringRead, "\(String(describing: reason))")
+  }
+
+  /// An empty earlier read lists no pid, so it counts as a failed read.
+  @Test(arguments: [[ProcessRow](), [ProcessRow(pid: 1, ppid: 0, pgid: 1, startTime: 1)]])
+  func aFolderUserThatTheEarlierReadDoesNotListIsForeign(before: [ProcessRow]) {
+    let result = classify([user()], [row()], before: before, environment: Self.hidden)
+
+    #expect(result.own.isEmpty)
+    let reason = foreign(Self.pid, in: result)?.reason
+    #expect(reason == .startedDuringRead, "\(String(describing: reason))")
+  }
+
+  /// R1 doesn't depend on the folder read, so a recorded process that also uses the folder stays own.
+  @Test func aRecordedProcessThatStartedDuringTheReadIsStillOwn() {
+    let result = classify([user()], [row()], before: [], recorded: [Self.pid: Self.after], environment: Self.hidden)
+
+    #expect(result.own == [Self.pid: Self.after])
+  }
+
+  /// A failed read gives an empty table, so sbd can't tell whether any process still runs.
+  @Test func anEmptyTableMakesEveryFolderUserAndRecordedProcessForeign() {
+    let job = 300
+    let result = classify([user(), user()], [], recorded: [job: Self.after], environment: Self.hidden)
+
+    #expect(result.own.isEmpty)
+    #expect(result.foreign.map(\.pid) == [job, Self.pid])
+    #expect(result.foreign.allSatisfy { $0.reason == .unreadable })
+    #expect(foreign(Self.pid, in: result)?.user == user())
   }
 
   // MARK: Reason order
