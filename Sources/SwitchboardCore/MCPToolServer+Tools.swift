@@ -194,7 +194,8 @@ extension MCPToolServer {
       [
         "project": project,
         "link": string(
-          "The link's id: the `link` of an artifact of the project in `list_projects`, whose projects are in `groups`."),
+          "The link's id: the `link` of an artifact of the project in the `list_projects` answer, where the projects are in `groups`."
+        ),
       ],
       required: ["link"]),
     Tool(

@@ -3,7 +3,7 @@ import Testing
 
 @testable import SwitchboardCore
 
-/// The names and schemas that `sb mcp-server` lists now that groups are projects. sbd's ops and the keys of its
+/// The names and schemas that `sb mcp-server` lists. sbd's ops and the keys of its
 /// answers keep the word group, so only what the model reads and sends changes.
 @Suite struct MCPProjectToolSchemaTests {
   static let projectTools = [
@@ -19,9 +19,7 @@ import Testing
     "send_to_project", "remove_project", "move_to_project", "add_project_note", "add_project_artifact",
     "remove_project_artifact", "pause", "resume",
   ]
-  static let allNames = MCPToolServer.allTools.map(\.name)
-
-  var names: Set<String> { Set(MCPToolServer.allTools.map(\.name)) }
+  static let names = MCPToolServer.allTools.map(\.name)
 
   func tool(_ name: String) throws -> JSON {
     try #require(MCPToolServer.allTools.first { $0.name == name }?.json, "no tool \(name)")
@@ -37,23 +35,19 @@ import Testing
   func required(_ schema: JSON?) -> [String] { (schema?["required"]?.array ?? []).compactMap(\.string) }
 
   @Test(arguments: projectTools) func theToolsHoldEachProjectTool(_ name: String) {
-    #expect(names.contains(name))
+    #expect(Self.names.contains(name))
   }
 
   @Test(arguments: groupTools) func theToolsHoldNoGroupTool(_ name: String) {
-    #expect(!names.contains(name))
+    #expect(!Self.names.contains(name))
   }
 
   /// A stale name in the set would let a scoped server list and run the renamed tool.
-  @Test func theToolsThatSpanProjectsAreAllTools() {
-    #expect(MCPToolServer.unscopedOnly.isSubset(of: names), "\(MCPToolServer.unscopedOnly.subtracting(names))")
-  }
-
   @Test func theToolsThatSpanProjectsAreAddRemoveAndSuggestProjects() {
     #expect(MCPToolServer.unscopedOnly == ["add_project", "remove_project", "suggest_projects"])
   }
 
-  @Test(arguments: allNames) func noSchemaTakesAGroupOrUngroupedKey(_ name: String) throws {
+  @Test(arguments: names) func noSchemaTakesAGroupOrUngroupedKey(_ name: String) throws {
     let found = keys(try tool(name)["inputSchema"])
 
     #expect(!found.contains("group"), "\(found)")
@@ -83,7 +77,7 @@ import Testing
   }
 
   /// A description that names an old tool sends the model to a tool that the list no longer holds.
-  @Test(arguments: allNames) func noToolTextNamesAGroupTool(_ name: String) throws {
+  @Test(arguments: names) func noToolTextNamesAGroupTool(_ name: String) throws {
     let text = try tool(name).text
 
     for old in Self.groupTools {
@@ -93,7 +87,7 @@ import Testing
 
   /// Backticks mark the answer keys that still read group, such as `groups` in `list_projects`. Every other
   /// mention says project.
-  @Test(arguments: allNames) func noToolTextSaysGroupOutsideAnAnswerKey(_ name: String) throws {
+  @Test(arguments: names) func noToolTextSaysGroupOutsideAnAnswerKey(_ name: String) throws {
     let text = try tool(name).text.replacingOccurrences(of: "`[^`]*`", with: "", options: .regularExpression)
 
     let match = text.range(of: #"\b(groups?|ungrouped)\b"#, options: [.regularExpression, .caseInsensitive])
@@ -101,7 +95,7 @@ import Testing
     #expect(match == nil, "\(name): \(match.map { String(text[$0.lowerBound...].prefix(80)) } ?? "")")
   }
 
-  /// Decision 16 of the plan: the answers keep their group keys, so the descriptions name them.
+  /// The answers keep their group keys, so the descriptions name them.
   @Test(
     arguments: [
       ("list_projects", "`groups`"), ("get_session", "`group`"), ("send_to_project", "`group`"),
@@ -111,10 +105,6 @@ import Testing
     let text = try tool(name).text
 
     #expect(text.contains(key), "\(name): \(text)")
-  }
-
-  @Test func removeProjectArtifactSaysThatListProjectsListsTheLink() throws {
-    #expect(try tool("remove_project_artifact").text.contains("`list_projects`"))
   }
 
   @Test func sbdKeysNamesTheProjectArgumentsAsSbdDoes() {
@@ -138,6 +128,25 @@ import Testing
 
     #expect(both == ["group": "Flags"])
     #expect(old == [:])
+  }
+
+  @Test func sbdKeysRenamesTheProjectOfATopupAndDropsItsOldGroup() {
+    let request = MCPToolServer.sbdKeys([
+      "every": "1h", "topup": ["project": "Flags", "group": "Billing", "repo": "acme/widgets"],
+    ])
+
+    #expect(request == ["every": "1h", "topup": ["group": "Flags", "repo": "acme/widgets"]])
+  }
+
+  /// sbd refuses a `topup` that is not an object. A rewrite into something else could turn it into a plain schedule.
+  @Test(arguments: [JSON.string("Flags"), .array(["Flags"]), .number(1)])
+  func sbdKeysPassesATopupThatIsNotAnObjectOnUnchanged(_ topup: JSON) {
+    #expect(MCPToolServer.sbdKeys(["topup": topup]) == ["topup": topup])
+  }
+
+  @Test(arguments: [JSON.null, .string("Flags"), .array([["project": "Flags"]])])
+  func sbdKeysPassesArgumentsThatAreNotAnObjectOnUnchanged(_ args: JSON) {
+    #expect(MCPToolServer.sbdKeys(args) == args)
   }
 
   /// The model reads this rule in every `send_to_project` answer and calls the tool it names.

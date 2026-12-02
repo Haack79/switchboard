@@ -14,6 +14,10 @@ import Testing
       .subtracting(MCPToolServerTests.managerOnly)
     #expect(names.count == expected.count)
     #expect(Set(names) == expected)
+    let instructions = try #require(mcp.initialized["instructions"]?.string)
+    #expect(instructions.contains("only the sessions in project Flags"), "\(instructions)")
+    #expect(instructions.contains("send_to_project"), "\(instructions)")
+    #expect(!instructions.lowercased().contains("group"), "\(instructions)")
   }
 
   /// The tools that a scope leaves out, with arguments that would succeed without one.
@@ -40,6 +44,8 @@ import Testing
     let result = try mcp.call(tool.rawValue, tool.args(s))
 
     #expect(result.isError)
+    #expect(result.text.contains("acts on other projects, so a server for project Flags"), "\(result.text)")
+    #expect(!result.text.lowercased().contains("group"), "\(result.text)")
     #expect(try groupList(sbd) == before)
   }
 
@@ -168,6 +174,7 @@ import Testing
       "add_project_note", ["project": .string(name(s.other.id, s.other.name, how)), "text": "Ask Ana first."])
 
     #expect(result.isError)
+    #expect(result.text.contains("is not project Flags"), "\(result.text)")
     #expect(try groupList(sbd).groups.first { $0.id == s.other.id }?.notes.isEmpty == true)
   }
 
@@ -210,7 +217,7 @@ import Testing
 
   // MARK: Artifacts
 
-  /// A scoped server's `list_projects` carries its group's artifacts and no other group's.
+  /// A scoped server's `list_projects` carries its project's artifacts and no other project's.
   @Test func aScopedListGroupsCarriesOnlyTheScopesArtifacts() throws {
     let sbd = try Instance()
     let s = try scope(sbd)

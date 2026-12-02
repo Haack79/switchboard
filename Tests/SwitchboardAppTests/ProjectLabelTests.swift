@@ -4,9 +4,9 @@ import Testing
 
 @testable import SwitchboardApp
 
-/// Whether `text` holds the word "group", "groups", or "ungrouped" in any case.
+/// Whether the text holds "group", "groups", or "ungrouped" as a word, in any case.
 private func namesGroup(_ text: String) -> Bool {
-  text.lowercased().split { !$0.isLetter }.contains { ["group", "groups", "ungrouped"].contains($0) }
+  text.range(of: #"(?i)\b(groups?|ungrouped)\b"#, options: .regularExpression) != nil
 }
 
 /// The app's words for a named set of sessions say "project". Swift identifiers and stored keys keep "group".
@@ -79,7 +79,7 @@ private func namesGroup(_ text: String) -> Bool {
     #expect(AppShortcut.entry(menuTitle: "New Project") == .newGroup)
   }
 
-  /// The menu no longer shows "New Group", so a leftover claim on it would leave ⇧⌘G unbound.
+  /// The menu shows "New Project", so a leftover claim on it would leave ⇧⌘G unbound.
   @Test func theOldNewGroupTitleFindsNoEntry() {
     #expect(AppShortcut.entry(menuTitle: "New Group") == nil)
   }

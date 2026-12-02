@@ -2,10 +2,11 @@ import Foundation
 import SwitchboardCore
 import Testing
 
-/// \`sb project …\`, \`--project\`, and \`--no-project\`, and the old spellings \`sb group …\`, \`--group\`, and
-/// \`--ungrouped\`. sb reads each old spelling as an alias of its new name. An alias gives the same result as the new
+/// `sb project …`, `--project`, and `--no-project`, and the old spellings `sb group …`, `--group`, and
+/// `--ungrouped`. sb reads each old spelling as an alias of its new name. An alias gives the same result as the new
 /// name and writes nothing to stderr. An argument that sb reads as literal text, or as the value of another flag,
-/// stays as typed.
+/// stays as typed. `Args.init` maps every alias in one place, so only `ls` and `mcp-server` check both spellings,
+/// and each other command runs with `--project`.
 @Suite(.blocking(timeLimit: .seconds(180))) struct ProjectCLIAliasTests {
   /// The two spellings of the valued flag that names a project.
   static let projectFlags = ["--group", "--project"]
@@ -24,7 +25,7 @@ import Testing
     return r.stdout
   }
 
-  /// Alpha holds \`a\`, Beta holds \`b\`, and \`loose\` is in no project.
+  /// Alpha holds `a`, Beta holds `b`, and `loose` is in no project.
   struct Two {
     let sbd: Instance
     let alpha: GroupSummary
@@ -47,7 +48,7 @@ import Testing
     return Two(sbd: sbd, alpha: alpha, beta: beta, a: a, b: b, loose: loose)
   }
 
-  /// The fixture's names that \`sb ls --json <args>\` lists. A session the fixture didn't make is left out.
+  /// The fixture's names that `sb ls --json <args>` lists. A session the fixture didn't make is left out.
   func listed(_ t: Two, _ args: [String]) throws -> Set<String> {
     Set(try decode([SessionSummary].self, quiet(t.sbd, ["ls", "--json"] + args)).compactMap { t.names[$0.id] })
   }
@@ -82,37 +83,36 @@ import Testing
     }
   }
 
-  @Test(arguments: projectFlags) func lsWithAnUnknownProjectExitsNonZero(_ flag: String) throws {
+  @Test func lsWithAnUnknownProjectExitsNonZero() throws {
     let t = try two()
 
-    let r = try t.sbd.run(["ls", "--json", flag, "Nope"])
-
-    #expect(r.status != 0, "\(r.stdout)")
+    for flag in Self.projectFlags {
+      do {
+        let r = try t.sbd.run(["ls", "--json", flag, "Nope"])
+        #expect(r.status != 0, "\(flag): \(r.stdout)")
+      } catch {
+        Issue.record("\(flag): \(error)")
+      }
+    }
   }
 
   // MARK: Command words
 
-  @Test func everyCommandWordPrintsTheSameProjectList() throws {
+  @Test func everyCommandWordListsAndShowsTheSameProjects() throws {
     let t = try two()
 
     let texts = try Self.commandWords.map { try quiet(t.sbd, [$0, "ls"]) }
     let jsons = try Self.commandWords.map { try quiet(t.sbd, [$0, "ls", "--json"]) }
     let bare = try Self.commandWords.map { try quiet(t.sbd, [$0]) }
+    let shown = try Self.commandWords.map { try quiet(t.sbd, [$0, "show", t.alpha.id]) }
+    let shownJSON = try Self.commandWords.map { try quiet(t.sbd, [$0, "show", "--json", t.alpha.id]) }
 
     #expect(Set(texts).count == 1, "\(texts)")
     #expect(Set(jsons).count == 1, "\(jsons)")
     #expect(Set(bare) == Set(texts), "\(bare)")
-  }
-
-  @Test func everyCommandWordShowsTheSameProject() throws {
-    let t = try two()
-
-    let texts = try Self.commandWords.map { try quiet(t.sbd, [$0, "show", t.alpha.id]) }
-    let jsons = try Self.commandWords.map { try quiet(t.sbd, [$0, "show", "--json", t.alpha.id]) }
-
-    #expect(Set(texts).count == 1, "\(texts)")
-    #expect(Set(jsons).count == 1, "\(jsons)")
-    #expect(try decode(GroupSummary.self, jsons[2]).id == t.alpha.id)
+    #expect(Set(shown).count == 1, "\(shown)")
+    #expect(Set(shownJSON).count == 1, "\(shownJSON)")
+    #expect(try decode(GroupSummary.self, shownJSON[2]).id == t.alpha.id)
   }
 
   @Test func projectLsNamesTheLastRowNoProject() throws {
@@ -125,33 +125,37 @@ import Testing
     #expect(!text.contains("Ungrouped"), "\(text)")
   }
 
-  @Test(arguments: commandWords) func anUnknownSubcommandPrintsTheProjectUsage(_ word: String) throws {
+  @Test func anUnknownSubcommandPrintsTheProjectUsage() throws {
     let sbd = try Instance()
 
-    let r = try sbd.run([word, "bogus"])
-
-    #expect(r.status != 0)
-    #expect(r.stderr.contains("sb project"), "\(r.stderr)")
-    #expect(!r.stderr.lowercased().contains("group"), "\(r.stderr)")
+    for word in Self.commandWords {
+      do {
+        let r = try sbd.run([word, "bogus"])
+        #expect(r.status != 0, "\(word)")
+        #expect(r.stderr.contains("sb project"), "\(word): \(r.stderr)")
+        #expect(!r.stderr.lowercased().contains("group"), "\(word): \(r.stderr)")
+      } catch {
+        Issue.record("\(word): \(error)")
+      }
+    }
   }
 
   // MARK: project move
 
-  @Test(arguments: commandWords) func moveToAProjectWorksUnderEveryCommandWord(_ word: String) throws {
+  @Test func projectMoveMovesTheSessionIntoTheProject() throws {
     let t = try two()
 
     let moved = try decode(
-      [SessionSummary].self, quiet(t.sbd, [word, "move", "--json", t.loose.id, "--to", "Alpha"]))
+      [SessionSummary].self, quiet(t.sbd, ["project", "move", "--json", t.loose.id, "--to", "Alpha"]))
 
     #expect(moved.map(\.group) == [t.alpha.id])
     #expect(try t.sbd.get(t.loose.id).group == t.alpha.id)
   }
 
-  @Test(arguments: ["group", "project"], noProjectFlags)
-  func moveWithNoProjectTakesTheSessionOutOfItsProject(_ word: String, _ flag: String) throws {
+  @Test func moveWithNoProjectTakesTheSessionOutOfItsProject() throws {
     let t = try two()
 
-    let moved = try decode([SessionSummary].self, quiet(t.sbd, [word, "move", "--json", t.a.id, flag]))
+    let moved = try decode([SessionSummary].self, quiet(t.sbd, ["project", "move", "--json", t.a.id, "--no-project"]))
 
     #expect(moved.map(\.id) == [t.a.id])
     #expect(moved.map(\.group) == [nil])
@@ -160,20 +164,21 @@ import Testing
 
   // MARK: new
 
-  @Test(arguments: projectFlags) func newWithAProjectFlagJoinsTheProject(_ flag: String) throws {
+  @Test func newWithAProjectFlagJoinsTheProject() throws {
     let t = try two()
 
-    let s = try decode(SessionSummary.self, quiet(t.sbd, ["new", "--json", flag, "Alpha", "--name", "n", t.sbd.work]))
+    let s = try decode(
+      SessionSummary.self, quiet(t.sbd, ["new", "--json", "--project", "Alpha", "--name", "n", t.sbd.work]))
 
     #expect(s.group == t.alpha.id)
     #expect(try t.sbd.get(s.id).group == t.alpha.id)
   }
 
-  /// The Operator's stored commands put the flag after the folder, as `sb new <folder> --group <id>`.
-  @Test(arguments: projectFlags) func newWithAProjectFlagAfterTheFolderJoinsTheProject(_ flag: String) throws {
+  /// The Operator's stored commands put the old flag after the folder, as `sb new <folder> --group <id>`.
+  @Test func newWithAGroupFlagAfterTheFolderJoinsTheProject() throws {
     let t = try two()
 
-    let s = try decode(SessionSummary.self, quiet(t.sbd, ["new", t.sbd.work, flag, t.alpha.id, "--json"]))
+    let s = try decode(SessionSummary.self, quiet(t.sbd, ["new", t.sbd.work, "--group", t.alpha.id, "--json"]))
 
     #expect(s.group == t.alpha.id)
   }
@@ -199,11 +204,11 @@ import Testing
     }
   }
 
-  @Test(arguments: projectFlags) func newWithAnUnknownProjectExitsNonZeroAndStartsNothing(_ flag: String) throws {
+  @Test func newWithAnUnknownProjectExitsNonZeroAndStartsNothing() throws {
     let sbd = try Instance()
     let before = try sbd.client.sessions().count
 
-    let r = try sbd.run(["new", "--json", flag, "Nope", sbd.work])
+    let r = try sbd.run(["new", "--json", "--project", "Nope", sbd.work])
 
     #expect(r.status != 0, "\(r.stdout)")
     #expect(try sbd.client.sessions().count == before)
@@ -211,14 +216,15 @@ import Testing
 
   // MARK: send
 
-  @Test(arguments: projectFlags) func sendWithAProjectFlagSendsToEachMember(_ flag: String) throws {
+  @Test func sendWithAProjectFlagSendsToEachMember() throws {
     let sbd = try Instance()
     let a = try sbd.new(name: "alpha")
     let b = try sbd.new(name: "bravo")
     let outside = try sbd.new(name: "outside")
     _ = try addGroup(sbd, "Flags", a.id, b.id)
 
-    let result = try decode(GroupSend.self, quiet(sbd, ["send", "--json", flag, "Flags", "--yes", "Rebase on main."]))
+    let result = try decode(
+      GroupSend.self, quiet(sbd, ["send", "--json", "--project", "Flags", "--yes", "Rebase on main."]))
 
     #expect(result.sent)
     #expect(Set(result.targets.map(\.id)) == [a.id, b.id])
@@ -229,12 +235,12 @@ import Testing
 
   // MARK: pause and resume
 
-  @Test(arguments: projectFlags) func pauseWithAProjectFlagPausesEachMember(_ flag: String) throws {
+  @Test func pauseWithAProjectFlagPausesEachMember() throws {
     let sbd = try Instance()
     let live = try sbd.liveIdle("busy")
     let g = try sbd.addGroup("Flags", [live.id])
 
-    let report = try #require(JSON.parse(try quiet(sbd, ["pause", flag, "Flags", "--reason", "x", "--json"])))
+    let report = try #require(JSON.parse(try quiet(sbd, ["pause", "--project", "Flags", "--reason", "x", "--json"])))
 
     #expect(report["group"]?.string == g.id, "\(report.text)")
     #expect(sbd.results(report) == [live.id: "paused"], "\(report.text)")
@@ -242,36 +248,37 @@ import Testing
     #expect(try sbd.get(live.id).reason == "Paused by you: x")
   }
 
-  @Test(arguments: projectFlags) func resumeWithAProjectFlagResumesEachPausedMember(_ flag: String) throws {
+  @Test func resumeWithAProjectFlagResumesEachPausedMember() throws {
     let sbd = try Instance()
     let paused = try sbd.pausedStopped("held")
     let g = try sbd.addGroup("Flags", [paused.id])
 
-    let report = try #require(JSON.parse(try quiet(sbd, ["resume", flag, "Flags", "--json"])))
+    let report = try #require(JSON.parse(try quiet(sbd, ["resume", "--project", "Flags", "--json"])))
 
     #expect(report["group"]?.string == g.id, "\(report.text)")
     #expect(Set(sbd.results(report).keys) == [paused.id], "\(report.text)")
     #expect(try sbd.pauseField(paused.id) == nil)
   }
 
-  @Test(arguments: projectFlags) func aPauseWithBothASessionAndAProjectFlagIsRefused(_ flag: String) throws {
+  @Test func aPauseWithBothASessionAndAProjectFlagIsRefused() throws {
     let sbd = try Instance()
     let live = try sbd.liveIdle("busy")
     _ = try sbd.addGroup("Flags", [live.id])
 
-    let r = try sbd.run(["pause", live.id, flag, "Flags", "--json"])
+    let r = try sbd.run(["pause", live.id, "--project", "Flags", "--json"])
 
     #expect(r.status != 0, "\(r.stdout)")
     #expect(try sbd.pauseField(live.id) == nil)
   }
 
-  /// \`--keep-waiting\` changes only the answer of a pause, so it refuses every other \`pause\` flag.
-  @Test(arguments: projectFlags) func keepWaitingRefusesAProjectFlag(_ flag: String) throws {
+  /// `--keep-waiting` changes only the answer of a pause, so it refuses every other `pause` flag. The refusal names the
+  /// new flag even when the command line gives the old one.
+  @Test func keepWaitingRefusesAGroupFlagNamingTheProjectFlag() throws {
     let sbd = try Instance()
     let s = try sbd.new(name: "held")
     _ = try sbd.addGroup("Flags", [s.id])
 
-    let r = try sbd.run(["pause", s.id, "--keep-waiting", flag, "Flags"])
+    let r = try sbd.run(["pause", s.id, "--keep-waiting", "--group", "Flags"])
 
     #expect(r.status != 0, "\(r.stdout)")
     #expect(r.stderr.contains("doesn't go with --project"), "\(r.stderr)")
@@ -281,22 +288,23 @@ import Testing
 
   let topup = TopupGateTests()
 
-  /// \`sb schedule <op> --every 30m --topup <flag> Queue --repo … --target 1 --template-file … --rubric-file … --json\`.
-  func topupArgs(_ op: String, _ files: TopupGateTests.GateFiles, flag: String?) -> [String] {
-    let project = flag.map { [$0, TopupGateTests.groupName] } ?? []
+  /// `sb schedule <op> --every 30m --topup [--project Queue] --repo … --target 1 --template-file … --rubric-file …
+  /// --json`.
+  func topupArgs(_ op: String, _ files: TopupGateTests.GateFiles, project: Bool) -> [String] {
+    let project = project ? ["--project", TopupGateTests.groupName] : []
     return ["schedule", op, "--every", "30m", "--topup"] + project + [
       "--repo", TopupGateTests.repo, "--target", "1", "--template-file", files.template, "--rubric-file",
       files.rubric, TopupGateTests.prompt, "--json",
     ]
   }
 
-  @Test(arguments: projectFlags) func aTopupWithAProjectFlagStoresTheProjectsIdInItsGate(_ flag: String) throws {
+  @Test func aTopupWithAProjectFlagStoresTheProjectsIdInItsGate() throws {
     let sbd = try Instance()
     let g = try topup.addGroup(sbd)
     let op = try topup.operatorHelpers.openOperator(sbd)
 
     let row = try JSONCoding.decode(
-      ScheduleRow.self, from: quiet(sbd, topupArgs(op.id, try topup.gateFiles(sbd), flag: flag)))
+      ScheduleRow.self, from: quiet(sbd, topupArgs(op.id, try topup.gateFiles(sbd), project: true)))
 
     #expect(row.schedule.gate?.group == g.id, "\(row.schedule)")
   }
@@ -306,21 +314,21 @@ import Testing
     _ = try topup.addGroup(sbd)
     let op = try topup.operatorHelpers.openOperator(sbd)
 
-    let r = try sbd.run(topupArgs(op.id, try topup.gateFiles(sbd), flag: nil))
+    let r = try sbd.run(topupArgs(op.id, try topup.gateFiles(sbd), project: false))
 
     #expect(r.status != 0, Comment(rawValue: r.stdout))
     #expect(r.stderr.contains("--project"), Comment(rawValue: r.stderr))
     #expect(try sbd.get(op.id).schedules == nil)
   }
 
-  /// Without \`--topup\`, sb would otherwise drop the flag or join its value to the prompt of a plain schedule.
-  @Test(arguments: projectFlags) func aProjectFlagWithoutTopupFails(_ flag: String) throws {
+  /// Without `--topup`, sb would otherwise drop the flag or join its value to the prompt of a plain schedule.
+  @Test func aProjectFlagWithoutTopupFails() throws {
     let sbd = try Instance()
     _ = try topup.addGroup(sbd)
     let op = try topup.operatorHelpers.openOperator(sbd)
 
     let r = try sbd.run(
-      ["schedule", op.id, "--every", "30m", flag, TopupGateTests.groupName, TopupGateTests.prompt, "--json"])
+      ["schedule", op.id, "--every", "30m", "--project", TopupGateTests.groupName, TopupGateTests.prompt, "--json"])
 
     #expect(r.status != 0, Comment(rawValue: r.stdout))
     #expect(try sbd.get(op.id).schedules == nil)
@@ -337,32 +345,32 @@ import Testing
     return (github, sbd, flags)
   }
 
-  @Test(arguments: projectFlags) func planAttachWithAProjectFlagGivesThePlanToTheProject(_ flag: String) throws {
+  @Test func planAttachWithAProjectFlagGivesThePlanToTheProject() throws {
     let (_, sbd, flags) = try planned()
 
-    let out = try quiet(sbd, ["plan", "attach", "--json", sbd.planFile, flag, "Flags"])
+    let out = try quiet(sbd, ["plan", "attach", "--json", sbd.planFile, "--project", "Flags"])
 
     let id = try #require(JSON.parse(out)?["id"]?.string, "\(out)")
     #expect(try sbd.plan(id).group == flags.id)
   }
 
-  @Test(arguments: projectFlags) func planLsWithAProjectFlagListsOnlyThatProjectsPlans(_ flag: String) throws {
+  @Test func planLsWithAProjectFlagListsOnlyThatProjectsPlans() throws {
     let (_, sbd, _) = try planned()
     let s = try sbd.new(name: "owner")
     let onProject = try sbd.attachPlan(sbd.planFile, group: "Flags")
     _ = try sbd.attachPlan(sbd.planFile, session: s.id)
 
-    let out = try quiet(sbd, ["plan", "ls", "--json", flag, "Flags"])
+    let out = try quiet(sbd, ["plan", "ls", "--json", "--project", "Flags"])
 
     #expect(try #require(JSON.parse(out)?.array).compactMap { $0["id"]?.string } == [onProject])
   }
 
-  @Test(arguments: projectFlags) func planProposalsWithAProjectFlagReadsThatProject(_ flag: String) throws {
+  @Test func planProposalsWithAProjectFlagReadsThatProject() throws {
     let (_, sbd, _) = try planned()
     _ = try sbd.attachPlan(sbd.planFile, group: "Flags")
 
-    let known = try quiet(sbd, ["plan", "proposals", "--json", flag, "Flags"])
-    let unknown = try sbd.run(["plan", "proposals", "--json", flag, "Nope"])
+    let known = try quiet(sbd, ["plan", "proposals", "--json", "--project", "Flags"])
+    let unknown = try sbd.run(["plan", "proposals", "--json", "--project", "Nope"])
 
     #expect(JSON.parse(known)?.array != nil, "\(known)")
     #expect(unknown.status != 0, "\(unknown.stdout)")
@@ -370,21 +378,21 @@ import Testing
 
   // MARK: docket
 
-  @Test(arguments: projectFlags) func docketWithAProjectFlagPutsTheReviewInTheProject(_ flag: String) throws {
+  @Test func docketWithAProjectFlagPutsTheReviewInTheProject() throws {
     let docket = try DocketHome()
     let sbd = try Instance(config: docket.config)
     let flags = try addGroup(sbd, "Flags")
 
-    let s = try decode(SessionSummary.self, quiet(sbd, ["docket", "--json", flag, "Flags", "o/r#1"]))
+    let s = try decode(SessionSummary.self, quiet(sbd, ["docket", "--json", "--project", "Flags", "o/r#1"]))
 
     #expect(s.group == flags.id)
   }
 
-  @Test(arguments: projectFlags) func docketWithAnUnknownProjectIsRefusedBeforeDocketRuns(_ flag: String) throws {
+  @Test func docketWithAnUnknownProjectIsRefusedBeforeDocketRuns() throws {
     let docket = try DocketHome()
     let sbd = try Instance(config: docket.config)
 
-    let r = try sbd.run(["docket", "--json", flag, "nosuch", "o/r#1"])
+    let r = try sbd.run(["docket", "--json", "--project", "nosuch", "o/r#1"])
 
     #expect(r.status != 0, "\(r.stdout)")
     #expect(docket.calls().isEmpty)
@@ -392,123 +400,153 @@ import Testing
 
   // MARK: mcp-server
 
-  /// \`sb mcp-server [<flag> <project>]\` against the instance's sbd.
+  /// `sb mcp-server [<flag> <project>]` against the instance's sbd.
   func server(_ sbd: Instance, _ scope: [String]) throws -> MCPClient {
     try MCPClient(command: "\(Instance.bin)/sb", args: ["mcp-server"] + scope, env: sbd.environment())
   }
 
-  /// A running project chat's claude respawns its server from the stored \`mcp-server --group <id>\`, so that
+  /// A running project chat's claude respawns its server from the stored `mcp-server --group <id>`, so that
   /// spelling must give a scoped server too.
-  @Test(arguments: projectFlags) func aServerWithAProjectFlagLeavesOutTheToolsThatSpanProjects(_ flag: String) throws {
-    let sbd = try Instance()
-    let flags = try addGroup(sbd, "Flags")
-
-    let all = Set(try server(sbd, []).toolNames())
-    let scoped = Set(try server(sbd, [flag, flags.id]).toolNames())
-
-    #expect(MCPToolServerTests.unscopedOnly.isSubset(of: all))
-    #expect(scoped.isDisjoint(with: MCPToolServerTests.unscopedOnly), "\(scoped.sorted())")
-    #expect(scoped == all.subtracting(MCPToolServerTests.unscopedOnly).subtracting(MCPToolServerTests.managerOnly))
-  }
-
-  @Test(arguments: projectFlags) func aServerWithAProjectFlagListsOnlyTheProjectsSessions(_ flag: String) throws {
+  @Test func aServerWithAProjectFlagIsScopedToTheProject() throws {
     let t = try two()
-    let mcp = try server(t.sbd, [flag, t.alpha.id])
+    let all = Set(try server(t.sbd, []).toolNames())
+    let expected = all.subtracting(MCPToolServerTests.unscopedOnly).subtracting(MCPToolServerTests.managerOnly)
+    #expect(MCPToolServerTests.unscopedOnly.isSubset(of: all))
 
-    let list = try #require(try mcp.call("list_sessions").json?.array)
+    for flag in Self.projectFlags {
+      do {
+        let mcp = try server(t.sbd, [flag, t.alpha.id])
+        let scoped = Set(try mcp.toolNames())
+        let list = try #require(try mcp.call("list_sessions").json?.array, "\(flag)")
+        let ids = Set(list.compactMap { $0["id"]?.string })
 
-    let ids = Set(list.compactMap { $0["id"]?.string })
-    #expect(ids.contains(t.a.id), "\(ids)")
-    #expect(!ids.contains(t.b.id), "\(ids)")
-    #expect(!ids.contains(t.loose.id), "\(ids)")
+        #expect(scoped == expected, "\(flag): \(scoped.sorted())")
+        #expect(ids.contains(t.a.id), "\(flag): \(ids)")
+        #expect(!ids.contains(t.b.id), "\(flag): \(ids)")
+        #expect(!ids.contains(t.loose.id), "\(flag): \(ids)")
+      } catch {
+        Issue.record("\(flag): \(error)")
+      }
+    }
   }
 
   /// A project flag with no value must stop the server, not start one with no scope.
-  @Test(arguments: projectFlags) func aServerWithAProjectFlagButNoValueExitsNonZero(_ flag: String) throws {
+  @Test func aServerWithAProjectFlagButNoValueExitsNonZero() throws {
     let sbd = try Instance()
 
-    let r = try sbd.run(["mcp-server", flag], timeout: 30)
-
-    #expect(r.status != 0, "\(r.stdout)")
-    #expect(r.stderr.contains("needs a value"), "\(r.stderr)")
+    for flag in Self.projectFlags {
+      do {
+        let r = try sbd.run(["mcp-server", flag], timeout: 30)
+        #expect(r.status != 0, "\(flag): \(r.stdout)")
+        #expect(r.stderr.contains("needs a value"), "\(flag): \(r.stderr)")
+      } catch {
+        Issue.record("\(flag): \(error)")
+      }
+    }
   }
 
   // MARK: Literal text
 
-  @Test(arguments: projectFlags + noProjectFlags) func renameKeepsAProjectFlagInTheName(_ flag: String) throws {
+  /// Every spelling of the project flags, because the alias must stop where the literal text starts.
+  static let allFlags = projectFlags + noProjectFlags
+
+  /// Runs `body` once for each flag, and records a failure under the flag's name.
+  func eachFlag(_ body: (String) throws -> Void) {
+    for flag in Self.allFlags {
+      do {
+        try body(flag)
+      } catch {
+        Issue.record("\(flag): \(error)")
+      }
+    }
+  }
+
+  @Test func renameKeepsAProjectFlagInTheName() throws {
     let sbd = try Instance()
     let s = try sbd.new(name: "alpha")
     _ = try addGroup(sbd, "Flags")
 
-    try quiet(sbd, ["rename", s.id, "new", flag, "Flags"])
+    eachFlag { flag in
+      try quiet(sbd, ["rename", s.id, "new", flag, "Flags"])
 
-    #expect(try sbd.get(s.id).name == "new \(flag) Flags")
-    #expect(try sbd.get(s.id).group == nil)
+      #expect(try sbd.get(s.id).name == "new \(flag) Flags")
+      #expect(try sbd.get(s.id).group == nil, "\(flag)")
+    }
   }
 
-  @Test(arguments: projectFlags + noProjectFlags) func sessionNoteKeepsAProjectFlagInItsText(_ flag: String) throws {
+  @Test func sessionNoteKeepsAProjectFlagInItsText() throws {
     let sbd = try Instance()
     let s = try sbd.new(name: "alpha")
     _ = try addGroup(sbd, "Flags")
 
-    try quiet(sbd, ["note", s.id, "a", flag, "Flags"])
+    eachFlag { flag in _ = try quiet(sbd, ["note", s.id, "a", flag, "Flags"]) }
 
-    #expect(try sbd.get(s.id).notes.map(\.text) == ["a \(flag) Flags"])
+    #expect(try sbd.get(s.id).notes.map(\.text) == Self.allFlags.map { "a \($0) Flags" })
     #expect(try sbd.get(s.id).group == nil)
   }
 
-  @Test(arguments: projectFlags + noProjectFlags) func sendKeepsAProjectFlagInItsText(_ flag: String) throws {
+  @Test func sendKeepsAProjectFlagInItsText() throws {
     let sbd = try Instance()
     let s = try sbd.new(name: "alpha")
     _ = try addGroup(sbd, "Flags")
 
-    try quiet(sbd, ["send", s.id, "hi", flag, "Flags"])
+    eachFlag { flag in _ = try quiet(sbd, ["send", s.id, "hi", flag, "Flags"]) }
 
-    #expect(try sent(sbd, s.id) == ["hi \(flag) Flags"])
+    #expect(try sent(sbd, s.id) == Self.allFlags.map { "hi \($0) Flags" })
     #expect(try sbd.get(s.id).group == nil)
   }
 
-  @Test(arguments: commandWords, projectFlags + noProjectFlags)
-  func noteKeepsAProjectFlagInItsText(_ word: String, _ flag: String) throws {
+  @Test func noteKeepsAProjectFlagInItsText() throws {
     let sbd = try Instance()
     _ = try addGroup(sbd, "Flags")
 
-    let noted = try decode(GroupSummary.self, quiet(sbd, [word, "note", "--json", "Flags", "a", flag, "b"]))
+    eachFlag { flag in
+      let noted = try decode(GroupSummary.self, quiet(sbd, ["project", "note", "--json", "Flags", "a", flag, "b"]))
 
-    #expect(noted.notes.map(\.text) == ["a \(flag) b"])
+      #expect(noted.notes.last?.text == "a \(flag) b")
+    }
   }
 
-  @Test(arguments: commandWords, projectFlags + noProjectFlags)
-  func describeKeepsAProjectFlagInItsText(_ word: String, _ flag: String) throws {
+  @Test func describeKeepsAProjectFlagInItsText() throws {
     let sbd = try Instance()
     _ = try addGroup(sbd, "Flags")
 
-    let described = try decode(
-      GroupSummary.self, quiet(sbd, [word, "describe", "--json", "Flags", "a", flag, "b"]))
+    eachFlag { flag in
+      let described = try decode(
+        GroupSummary.self, quiet(sbd, ["project", "describe", "--json", "Flags", "a", flag, "b"]))
 
-    #expect(described.description == "a \(flag) b")
+      #expect(described.description == "a \(flag) b")
+    }
   }
 
-  @Test(arguments: commandWords) func describeClearUnderEveryCommandWordClearsTheDescription(_ word: String) throws {
+  @Test func describeClearUnderEveryCommandWordClearsTheDescription() throws {
     let sbd = try Instance()
     _ = try addGroup(sbd, "Flags")
-    try quiet(sbd, ["group", "describe", "Flags", "Ships the flag cache."])
 
-    let cleared = try decode(GroupSummary.self, quiet(sbd, [word, "describe", "Flags", "--clear", "--json"]))
+    for word in Self.commandWords {
+      do {
+        try quiet(sbd, ["project", "describe", "Flags", "Ships the flag cache."])
 
-    #expect(cleared.description == nil)
+        let cleared = try decode(GroupSummary.self, quiet(sbd, [word, "describe", "Flags", "--clear", "--json"]))
+
+        #expect(cleared.description == nil, "\(word)")
+      } catch {
+        Issue.record("\(word): \(error)")
+      }
+    }
   }
 
   /// A project flag that is the value of another flag stays that flag's value.
-  @Test(arguments: projectFlags + noProjectFlags) func newKeepsAProjectFlagThatIsThePromptsValue(_ flag: String) throws
-  {
+  @Test func newKeepsAProjectFlagThatIsThePromptsValue() throws {
     let sbd = try Instance()
     _ = try addGroup(sbd, "Flags")
 
-    let s = try decode(SessionSummary.self, quiet(sbd, ["new", "--json", "--prompt", flag, sbd.work]))
+    eachFlag { flag in
+      let s = try decode(SessionSummary.self, quiet(sbd, ["new", "--json", "--prompt", flag, sbd.work]))
 
-    #expect(s.group == nil)
-    try sbd.waitFor(s.id, "the reply to the prompt") { $0.lastReply == "Done: \(flag)" }
+      #expect(s.group == nil, "\(flag)")
+      try sbd.waitFor(s.id, "the reply to the prompt") { $0.lastReply == "Done: \(flag)" }
+    }
   }
 
   // MARK: Output text
@@ -552,32 +590,38 @@ import Testing
   // MARK: sbd errors
 
   /// A failing project command whose error must say "project" and never "group". Each one uses an old spelling, so
-  /// "project" in the error can come only from the error's own text.
+  /// "project" in the error can come only from the error's own text. None of them changes sbd's state, so they share
+  /// one sbd, which holds the project Flags and a session in no project.
   enum Refusal: String, CaseIterable, Sendable {
     case duplicateName, unknownInLs, unknownInNew, unknownInRm, unknownInMove, unknownInShow
 
-    func args(_ sbd: Instance) -> [String] {
+    func args(_ sbd: Instance, loose: String) -> [String] {
       switch self {
       case .duplicateName: ["group", "add", "Flags"]
       case .unknownInLs: ["ls", "--group", "Nope"]
       case .unknownInNew: ["new", "--group", "Nope", sbd.work]
       case .unknownInRm: ["group", "rm", "Nope"]
-      case .unknownInMove: ["group", "move", sbd.work, "--to", "Nope"]
+      case .unknownInMove: ["group", "move", loose, "--to", "Nope"]
       case .unknownInShow: ["group", "show", "Nope"]
       }
     }
   }
 
-  @Test(arguments: Refusal.allCases) func aRefusalSaysProjectNotGroup(_ refusal: Refusal) throws {
+  @Test func aRefusalSaysProjectNotGroup() throws {
     let sbd = try Instance()
     _ = try addGroup(sbd, "Flags")
-    var args = refusal.args(sbd)
-    if refusal == .unknownInMove { args[2] = try sbd.new(name: "loose").id }
+    let loose = try sbd.new(name: "loose")
 
-    let r = try sbd.run(args)
+    for refusal in Refusal.allCases {
+      do {
+        let r = try sbd.run(refusal.args(sbd, loose: loose.id))
 
-    #expect(r.status != 0, "\(r.stdout)")
-    #expect(r.stderr.lowercased().contains("project"), "\(r.stderr)")
-    #expect(!r.stderr.lowercased().contains("group"), "\(r.stderr)")
+        #expect(r.status != 0, "\(refusal): \(r.stdout)")
+        #expect(r.stderr.lowercased().contains("project"), "\(refusal): \(r.stderr)")
+        #expect(!r.stderr.lowercased().contains("group"), "\(refusal): \(r.stderr)")
+      } catch {
+        Issue.record("\(refusal): \(error)")
+      }
+    }
   }
 }

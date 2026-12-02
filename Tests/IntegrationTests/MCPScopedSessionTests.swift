@@ -93,7 +93,7 @@ import Testing
     let result = try mcp.call("list_sessions")
 
     #expect(result.isError)
-    #expect(result.text.contains("is gone"))
+    #expect(result.text.contains("project Flags is gone"), "\(result.text)")
   }
 
   /// Each tool that names a session, with arguments that name `session`.
@@ -168,6 +168,8 @@ import Testing
     let result = try mcp.call("move_to_project", ["sessions": [.string(s.member.id)], "project": .string(s.other.id)])
 
     #expect(result.isError)
+    #expect(result.text.contains("moves sessions only to No Project"), "\(result.text)")
+    #expect(!result.text.lowercased().contains("group"), "\(result.text)")
     #expect(try sbd.get(s.member.id).group == s.group.id)
   }
 

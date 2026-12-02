@@ -149,6 +149,7 @@ public struct MCPToolServer: Sendable {
   }
 
   private func run(_ name: String, _ args: JSON) throws -> JSON {
+    let args = MCPToolServer.sbdKeys(args)
     let scoped = try currentScope()
     if let scoped, MCPToolServer.unscopedOnly.contains(name) {
       throw APIError("\(name) acts on other projects, so a server for project \(scoped.group.name) does not offer it")
@@ -209,7 +210,7 @@ public struct MCPToolServer: Sendable {
       request["by"] = MCPToolServer.byClaude
       return try client.call("group-add", request)
     case "remove_project":
-      return try client.call("group-rm", MCPToolServer.sbdKeys(pick(args, ["project"])))
+      return try client.call("group-rm", pick(args, ["group"]))
     case "move_to_project":
       return try moveToGroup(args, scoped)
     case "add_project_note":
@@ -251,9 +252,7 @@ public struct MCPToolServer: Sendable {
       var request = try scheduleRequest(args, ["every", "prompt", "timeout", "account", "model", "reason"])
       request["session"] = try sessionOrCaller(args, scoped)
       request["by"] = MCPToolServer.byClaude
-      if let topup = args["topup"] {
-        request["gate"] = topup.object.map { .object(MCPToolServer.sbdKeys($0)) } ?? topup
-      }
+      if let topup = args["topup"] { request["gate"] = topup }
       // sbd checks who may add a top-up, a script, or a headless schedule, so the caller goes with it unscoped too.
       if args["topup"] != nil || request["runner"] != nil, let caller { request["caller"] = .string(caller) }
       return try scheduleCall("schedule", request, scoped)
@@ -343,10 +342,10 @@ public struct MCPToolServer: Sendable {
     return ref
   }
 
-  /// The project that `args` names, or the scope's project when it names none. A
-  /// scoped server refuses another project.
+  /// The group that `args` names, or the scope's group when it names none. A
+  /// scoped server refuses another group.
   func groupID(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
-    let ref = args["project"]?.string
+    let ref = args["group"]?.string
     guard let scoped else { return ref.map(JSON.string) ?? .null }
     if let ref, try MCPToolServer.find(ref, in: scoped.list).id != scoped.group.id {
       throw APIError("\(ref) is not project \(scoped.group.name)")
@@ -430,12 +429,10 @@ public struct MCPToolServer: Sendable {
     return try client.call("spawn", request, timeout: 300)
   }
 
-  /// A scoped server moves its sessions only to No Project, because every other project is out of its scope.
+  /// A scoped server moves its sessions only to Ungrouped, because every other group is out of its scope.
   private func moveToGroup(_ args: JSON, _ scoped: Scoped?) throws -> JSON {
-    guard let scoped else {
-      return try client.call("group-move", MCPToolServer.sbdKeys(pick(args, ["sessions", "project", "no_project"])))
-    }
-    guard args["no_project"]?.bool == true else {
+    guard let scoped else { return try client.call("group-move", pick(args, ["sessions", "group", "ungrouped"])) }
+    guard args["ungrouped"]?.bool == true else {
       throw APIError("a server for project \(scoped.group.name) moves sessions only to \(BoardRows.ungroupedTitle)")
     }
     let ids = try (args["sessions"]?.array ?? []).map { try sessionID($0.string ?? "", scoped) }
@@ -446,9 +443,17 @@ public struct MCPToolServer: Sendable {
     (args.object ?? [:]).filter { keys.contains($0.key) }
   }
 
-  /// `args` with sbd's names for the project arguments: `project` becomes `group` and `no_project` becomes
-  /// `ungrouped`. It drops a `group` or `ungrouped` argument, because no schema lists one, and it must not reach sbd.
-  static func sbdKeys(_ args: [String: JSON]) -> [String: JSON] {
+  /// A tool call's arguments with sbd's names, in the call and in a `topup` object: `project` becomes `group` and
+  /// `no_project` becomes `ungrouped`. It drops a `group` or `ungrouped` argument, because no schema lists one, so
+  /// the client cannot name a project past the scope check under the old key. A `topup` that is not an object passes
+  /// unchanged, and sbd refuses it.
+  static func sbdKeys(_ args: JSON) -> JSON {
+    guard var request = args.object.map(renamed) else { return args }
+    if let topup = request["topup"]?.object { request["topup"] = .object(renamed(topup)) }
+    return .object(request)
+  }
+
+  private static func renamed(_ args: [String: JSON]) -> [String: JSON] {
     var request = args.filter { !["project", "no_project", "group", "ungrouped"].contains($0.key) }
     request["group"] = args["project"]
     request["ungrouped"] = args["no_project"]

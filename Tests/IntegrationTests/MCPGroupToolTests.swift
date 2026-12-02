@@ -205,6 +205,7 @@ import Testing
     let instruction = try #require(result.json?["instruction"]?.string)
     #expect(instruction.contains("Switchboard"))
     #expect(instruction.contains("pending"))
+    #expect(instruction.contains("Call send_to_project"), "\(instruction)")
   }
 
   @Test func sendGroupWithPendingReportsPendingBeforeADecision() throws {
@@ -261,6 +262,7 @@ import Testing
     let result = try mcp.call("send_to_project", ["project": "Flags", "text": "Rebase on main."])
 
     #expect(result.isError)
+    if caller == .unset { #expect(result.text.contains("sb send --project <project>"), "\(result.text)") }
     #expect(try sbd.cards().isEmpty)
     #expect(try sent(sbd, a.id).isEmpty)
   }

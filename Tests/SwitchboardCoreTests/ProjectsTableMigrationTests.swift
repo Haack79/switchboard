@@ -71,12 +71,13 @@ import os
 
   @Test func aPopulatedGroupsTableBecomesTheProjectsTable() throws {
     let path = try databasePath()
-    try makeDatabase(path, groups: [Self.flags, Self.billing])
+    let shape = OldShape.onlyGroups
+    try shape.write(path)
 
     let store = try Store(path: path)
 
     #expect(try groupTables(path) == ["projects"])
-    #expect(try rows("projects", path) == byId([Self.flags, Self.billing]))
+    #expect(try rows("projects", path) == shape.migrated)
     #expect(try store.groups().map(\.id) == ["g1", "g2"])
   }
 

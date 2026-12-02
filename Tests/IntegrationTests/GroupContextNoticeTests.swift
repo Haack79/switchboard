@@ -4,7 +4,7 @@ import Testing
 
 /// The line that a running work session hears when its group's context changes. A change to the notes, the links,
 /// or the user-written description marks the context as changed. At each member's next UserPromptSubmit, sbd adds
-/// one line through `additionalContext` that names the group and `sb project show <id>`. A member hears each change
+/// one line through `additionalContext` that names the project and `sb project show <id>`. A member hears each change
 /// once, and a launch counts as hearing the current context, because the system prompt already has it.
 @Suite(.blocking(timeLimit: .seconds(120))) struct GroupContextNoticeTests {
   let shared = GroupTests()

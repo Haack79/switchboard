@@ -155,7 +155,7 @@ import Testing
     let result = try mcp.call(tool, args)
 
     #expect(result.isError, "\(result.text)")
-    #expect(!result.text.contains("no tool"), "\(result.text)")
+    #expect(result.text.contains("name exactly one of session and project"), "\(result.text)")
     #expect(try sbd.pauseField(a.id) != nil)
     #expect(try sbd.pauseField(b.id) == nil)
     #expect(try sbd.launchEvents(a.id, after: mark).isEmpty)

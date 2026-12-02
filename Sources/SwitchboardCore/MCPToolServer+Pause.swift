@@ -35,11 +35,11 @@ extension MCPToolServer {
     try client.call("resume", pauseTarget(args, scoped).merging(pick(args, ["message"])) { $1 })
   }
 
-  /// The request's target, exactly one of `session` and `project`, and who asks. A scoped server also sends its
-  /// project as `scope` and its session as `caller`, so that sbd checks the target in the same step as the change.
+  /// The request's target, exactly one of `session` and `group`, and who asks. A scoped server also sends its
+  /// group as `scope` and its session as `caller`, so that sbd checks the target in the same step as the change.
   private func pauseTarget(_ args: JSON, _ scoped: Scoped?) throws -> [String: JSON] {
     var request: [String: JSON] = ["by": MCPToolServer.byClaude]
-    switch (args["session"]?.string, args["project"]?.string) {
+    switch (args["session"]?.string, args["group"]?.string) {
     case (.some, nil): request["session"] = try sessionID(args, scoped)
     case (nil, .some(let ref)) where !ref.isEmpty: request["group"] = try groupID(args, scoped)
     default: throw APIError("name exactly one of session and project")
