@@ -92,7 +92,7 @@ final class GitLabClient {
       }
     }
     if status == 429 {
-      let header = headers.first { $0.key.lowercased() == "retry-after" }?.value
+      let header = headers["retry-after"]
       let retry = Double(header ?? "") ?? 60
       let until = nowMs() + Int64(retry * 1000)
       http.withLock { $0.pausedUntil = max($0.pausedUntil, until) }
@@ -179,7 +179,7 @@ final class GitLabClient {
   private func glabToken(_ host: String) -> GlabToken {
     guard let glab = findExecutable(settings.glab) else { return .missing }
     var env = environment()
-    for key in ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] { env[key] = nil }
+    for key in Self.tokenVariables { env[key] = nil }
     guard let result = try? runCommand(glab, ["config", "get", "token", "--host", host], env: env) else {
       return .failed("couldn't run \(settings.glab)")
     }
@@ -206,7 +206,7 @@ final class GitLabClient {
     let named = env["GITLAB_HOST"] ?? env["GITLAB_URI"] ?? env["GL_HOST"]
     let applies = named.map { GitLab.hostName($0) == host } ?? (host == "gitlab.com")
     guard applies else { return nil }
-    for key in ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] {
+    for key in Self.tokenVariables {
       let token = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       if !token.isEmpty, !token.contains(where: \.isWhitespace) { return token }
     }
@@ -218,8 +218,8 @@ final class GitLabClient {
     if !query.isEmpty {
       let items = query.keys.sorted().map { key in
         let value =
-          query[key]?.addingPercentEncoding(withAllowedCharacters: queryAllowed) ?? ""
-        return "\(key.addingPercentEncoding(withAllowedCharacters: queryAllowed) ?? key)=\(value)"
+          query[key]?.addingPercentEncoding(withAllowedCharacters: Self.queryAllowed) ?? ""
+        return "\(key.addingPercentEncoding(withAllowedCharacters: Self.queryAllowed) ?? key)=\(value)"
       }
       text += "?" + items.joined(separator: "&")
     }
@@ -228,7 +228,10 @@ final class GitLabClient {
 
   /// Unreserved characters, so a branch name's slash is encoded and `%2F` in
   /// a project id is left to the path, which is already encoded.
-  private var queryAllowed: CharacterSet {
+  private static let queryAllowed: CharacterSet = {
     CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-  }
+  }()
+
+  /// The environment variables glab and this client read a token from, in priority order.
+  private static let tokenVariables = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"]
 }

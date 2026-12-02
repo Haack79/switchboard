@@ -146,32 +146,28 @@ public enum GitLab {
     return pr
   }
 
-  /// What a blocking `detailed_merge_status` waits on, for the session's reason, or nil for any other status.
-  public static func blockReason(_ status: String?) -> String? {
-    switch status {
-    case "discussions_not_resolved": "unresolved discussions"
-    case "blocked_status", "merge_request_blocked": "another merge request"
-    case "requested_changes": "requested changes"
-    case "status_checks_must_pass": "external status checks"
-    case "security_policy_violations": "a security policy"
-    case "security_policy_pipeline_check": "security policy pipelines"
-    case "jira_association_missing": "a missing Jira issue"
-    case "locked_paths": "locked paths"
-    case "locked_lfs_files": "locked LFS files"
-    case "title_regex": "the project's title rule"
-    case "merge_time": "a merge time not reached yet"
-    case "commits_status": "a source branch with no commits"
-    default: nil
-    }
-  }
-
-  /// The `detailed_merge_status` values that block a merge until someone acts. The names are GitLab's documented
-  /// values; `blocked_status` is the older name of `merge_request_blocked`.
-  public static let blockingStatuses: Set<String> = [
-    "discussions_not_resolved", "blocked_status", "merge_request_blocked", "requested_changes",
-    "status_checks_must_pass", "security_policy_violations", "security_policy_pipeline_check",
-    "jira_association_missing", "locked_paths", "locked_lfs_files", "title_regex", "merge_time", "commits_status",
+  /// What each blocking `detailed_merge_status` waits on, for the session's reason. The keys are GitLab's documented
+  /// values that block a merge until someone acts; `blocked_status` is the older name of `merge_request_blocked`.
+  static let blockReasons: [String: String] = [
+    "discussions_not_resolved": "unresolved discussions",
+    "blocked_status": "another merge request",
+    "merge_request_blocked": "another merge request",
+    "requested_changes": "requested changes",
+    "status_checks_must_pass": "external status checks",
+    "security_policy_violations": "a security policy",
+    "security_policy_pipeline_check": "security policy pipelines",
+    "jira_association_missing": "a missing Jira issue",
+    "locked_paths": "locked paths",
+    "locked_lfs_files": "locked LFS files",
+    "title_regex": "the project's title rule",
+    "merge_time": "a merge time not reached yet",
+    "commits_status": "a source branch with no commits",
   ]
+
+  /// What a blocking `detailed_merge_status` waits on, or nil for any other status.
+  public static func blockReason(_ status: String?) -> String? {
+    status.flatMap { blockReasons[$0] }
+  }
 
   /// Whether GitLab can merge the branch. A conflict or a needed rebase is
   /// the conflicting state the board shows. A status GitLab is still
@@ -182,7 +178,7 @@ public enum GitLab {
   /// status itself is `mergeable`.
   public static func mergeable(of mr: JSON) -> Mergeable {
     let status = mr["detailed_merge_status"]?.string
-    if let status, blockingStatuses.contains(status) { return .blocked }
+    if blockReason(status) != nil { return .blocked }
     switch status {
     case "mergeable":
       return .mergeable
