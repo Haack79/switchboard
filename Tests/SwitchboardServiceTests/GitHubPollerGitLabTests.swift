@@ -406,6 +406,94 @@ import os
     #expect(h.service.queue.sync { h.service.entries["s"]?.facts.currentMerge } == nil)
   }
 
+  @Test func aMergeWaitOnAMergedGitLabMergeRequestFinishesWithoutARecord() throws {
+    let h = try PollerHarness(glabBody: "echo good-token\n", mergeRepos: ["acme/widgets"])
+    var calls = 0
+    h.poller.gitlabClient.transport = { _ in
+      calls += 1
+      return (200, [:], Data())
+    }
+    h.service.queue.sync {
+      var entry = Service.Entry(session: session("s", cwd: h.home.path))
+      var pr = openPR(number: 4, head: "feature", base: "main", gitlab: true)
+      pr.state = .merged
+      entry.facts.pr = pr
+      h.service.entries["s"] = entry
+    }
+    let wait = Wait(id: "w", kind: .merge, session: Wait.SessionTarget(id: "s", name: "s"), created: 1)
+
+    let outcome = try h.service.runMerge("holder", wait)
+
+    guard case .done(_, let detail, _, let merged) = outcome else {
+      Issue.record("expected done, got \(outcome)")
+      return
+    }
+    #expect(detail.hasPrefix("!4"))
+    #expect(merged == nil)
+    #expect(calls == 0)
+  }
+
+  @Test(arguments: ["inf", "nan", "-5", "1e30", "99999999"])
+  func aRateLimitWithAnOddRetryAfterPausesForAFiniteTime(_ value: String) throws {
+    let h = try signedIn()
+    h.poller.gitlabClient.transport = { _ in (429, ["retry-after": value], Data()) }
+
+    _ = h.poller.readGitLab([page], now: 1)
+    let pause = h.poller.gitlabClient.pausedUntil
+
+    #expect(pause > nowMs())
+    #expect(pause <= nowMs() + 3_600_000)
+  }
+
+  @Test func anOutagePauseDoublesUpToACapAndResetsOnAnAnswer() throws {
+    let h = try signedIn()
+    let client = h.poller.gitlabClient
+    let pauses = (0..<6).map { _ in client.recordOutage("gitlab.com") }
+    #expect(pauses == [60_000, 120_000, 240_000, 480_000, 900_000, 900_000])
+    client.recordAnswer("gitlab.com")
+    #expect(client.recordOutage("gitlab.com") == 60_000)
+    #expect(client.recordOutage("gitlab.example.com") == 60_000)
+  }
+
+  /// A transport that holds each merge request read until a second one starts, and records how many ran at once.
+  private func overlapProbe() -> (transport: (URLRequest) throws -> (Int, [String: String], Data), peak: () -> Int) {
+    let state = OSAllocatedUnfairLock(initialState: (inFlight: 0, peak: 0, started: 0))
+    let transport: (URLRequest) throws -> (Int, [String: String], Data) = { req in
+      let path = try #require(req.url).path(percentEncoded: true)
+      if path.hasSuffix("/approvals") {
+        return (200, [:], Data(#"{"approvals_required":0,"approved":true}"#.utf8))
+      }
+      if path.hasSuffix("/projects/acme%2Fwidgets") {
+        return (200, [:], Data(#"{"id":7,"default_branch":"main"}"#.utf8))
+      }
+      state.withLock {
+        $0.inFlight += 1
+        $0.peak = max($0.peak, $0.inFlight)
+        $0.started += 1
+      }
+      let deadline = Date().addingTimeInterval(2)
+      while state.withLock({ $0.started }) < 2, Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+      Thread.sleep(forTimeInterval: 0.05)
+      state.withLock { $0.inFlight -= 1 }
+      let iid = path.split(separator: "/").last.flatMap { Int($0) } ?? 4
+      let body = #"{"iid":\#(iid),"state":"opened","sha":"abc","detailed_merge_status":"mergeable"}"#
+      return (200, [:], Data(body.utf8))
+    }
+    return (transport, { state.withLock { $0.peak } })
+  }
+
+  @Test func mergeRequestReadsOverlapButStayUnderTheCap() throws {
+    let h = try signedIn()
+    let probe = overlapProbe()
+    h.poller.gitlabClient.transport = probe.transport
+    let pages = (4...8).map { "https://gitlab.com/acme/widgets/-/merge_requests/\($0)" }
+
+    _ = h.poller.readGitLab(pages, now: 1)
+
+    #expect(probe.peak() >= 2)
+    #expect(probe.peak() <= 4)
+  }
+
   @Test func landPRMergesAGitLabMergeRequest() throws {
     let h = try signedIn()
     var body = ""

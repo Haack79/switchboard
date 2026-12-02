@@ -11,6 +11,7 @@ final class GitLabClient {
 
   /// How long a host that rejected its token, could not be reached, or has no token is skipped.
   static let hostPauseMs: Int64 = 60_000
+  static let maxOutagePauseMs: Int64 = 900_000
 
   /// Sends one HTTP request and returns the status, the headers, and the body. Tests replace it.
   var transport: (URLRequest) throws -> (Int, [String: String], Data) = { try httpRequest($0) }
@@ -25,6 +26,8 @@ final class GitLabClient {
     var credentials: [String: String] = [:]
     var pausedUntil: Int64 = 0
     var unreachableUntil: [String: Int64] = [:]
+    /// How many requests to a host failed in a row, so its pause doubles on each outage.
+    var outageStreak: [String: Int] = [:]
     /// When a host's token was rejected, so the next polls skip it instead of asking glab again.
     var unauthorizedUntil: [String: Int64] = [:]
     /// When a host had no token, so the next polls skip it instead of running glab again.
@@ -37,6 +40,24 @@ final class GitLabClient {
   init(service: Service, settings: GitLabSettings) {
     self.service = service
     self.settings = settings
+  }
+
+  /// Pauses the host after a failed request, for twice as long as the failure before it, up to 15 minutes.
+  /// Returns the pause in milliseconds.
+  @discardableResult
+  func recordOutage(_ host: String) -> Int64 {
+    http.withLock { state in
+      let streak = state.outageStreak[host, default: 0]
+      state.outageStreak[host] = streak + 1
+      let pause = min(Self.hostPauseMs << min(streak, 4), Self.maxOutagePauseMs)
+      state.unreachableUntil[host] = max(state.unreachableUntil[host] ?? 0, nowMs() + pause)
+      return pause
+    }
+  }
+
+  /// Any answer from the host, whatever its status, ends the run of failures.
+  func recordAnswer(_ host: String) {
+    http.withLock { $0.outageStreak[host] = nil }
   }
 
   /// The later time until which every GitLab request waits, after a rate limit.
@@ -69,10 +90,11 @@ final class GitLabClient {
       var req = request
       req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
       do {
-        return try transport(req)
+        let answer = try transport(req)
+        recordAnswer(host)
+        return answer
       } catch {
-        let until = nowMs() + Self.hostPauseMs
-        http.withLock { $0.unreachableUntil[host] = max($0.unreachableUntil[host] ?? 0, until) }
+        recordOutage(host)
         throw error
       }
     }
@@ -93,7 +115,8 @@ final class GitLabClient {
     }
     if status == 429 {
       let header = headers["retry-after"]
-      let retry = Double(header ?? "") ?? 60
+      let parsed = Double(header ?? "").flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+      let retry = min(parsed ?? 60, 3600)
       let until = nowMs() + Int64(retry * 1000)
       http.withLock { $0.pausedUntil = max($0.pausedUntil, until) }
       throw APIError("GitLab rate limit")

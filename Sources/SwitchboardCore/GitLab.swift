@@ -39,7 +39,10 @@ public enum GitLab {
   /// A remote on gitlab.com, on a host whose name contains "gitlab", or on
   /// one of `extraHosts`. The project path keeps every `group/sub/name` part.
   public static func remote(remoteURL: String, extraHosts: Set<String> = []) -> (host: String, project: String)? {
-    guard let (host, path) = GitHub.remoteParts(remoteURL), isHost(host, extraHosts: extraHosts) else { return nil }
+    guard let (remoteHost, path) = GitHub.remoteParts(remoteURL), isHost(remoteHost, extraHosts: extraHosts) else {
+      return nil
+    }
+    let host = remoteHost.lowercased() == "altssh.gitlab.com" ? "gitlab.com" : remoteHost
     let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
     guard parts.count >= 2, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
     return (host, parts.joined(separator: "/"))

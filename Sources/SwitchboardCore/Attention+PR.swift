@@ -99,7 +99,7 @@ extension Attention {
     }
     if pr.inMergeQueue == true { return Verdict(state: .waiting, reason: "\(n) is in the merge queue") }
     guard let blocker = mergeBlocker(pr, facts) else { return readyToMerge(pr, facts) }
-    guard pr.isApproved else { return nil }
+    if case .blocked = blocker {} else { guard pr.isApproved else { return nil } }
     return approvedNotReady(blocker, pr, facts)
   }
 

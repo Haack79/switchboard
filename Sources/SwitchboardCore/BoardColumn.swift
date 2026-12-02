@@ -97,7 +97,7 @@ public enum BoardColumn: String, Codable, CaseIterable, Sendable {
     // Trunk drops a draft from its queue, and GitHub's queue holds no draft.
     guard pr.ready else { return nil }
     if pr.waitsOnTrunk || pr.inMergeQueue == true { return .merging }
-    guard !pr.ciFailed, pr.mergeable != .conflicting else { return nil }
+    guard !pr.ciFailed, pr.mergeable != .conflicting, pr.mergeable != .blocked else { return nil }
     if pr.reviewSatisfied && !pr.checksRunning { return .approved }
     // A PR whose rules need no more review still waits on a person whose
     // change request is on an older commit. A branch that requires no review

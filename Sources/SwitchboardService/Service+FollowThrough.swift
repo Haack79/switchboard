@@ -398,6 +398,10 @@ extension Service {
     // A recorded merge of the current head comes from a gh merge that succeeded. The action treats it as merged
     // before the poller reads the merge from GitHub.
     if let pr = facts.pr, pr.state == .merged || facts.currentMerge?.result == .merged {
+      if GitLab.isMR(pr.id) {
+        return .done(
+          result: MergeAttempt.Result.merged.rawValue, detail: "!\(pr.number) of \(read.name) is merged", reports: true)
+      }
       return alreadyMerged(pr, subject, read.name, liveCommit: nil)
     }
     // Before the review-thread check. A merge request never has those threads, so the check would hold forever

@@ -26,6 +26,7 @@ private let gitlabMergeStatuses: [(String, Mergeable)] = [
     "ssh://git@gitlab.com/acme/widgets.git",
     "ssh://git@gitlab.com:22/acme/widgets.git",
     "https://GitLab.com/acme/widgets.git",
+    "ssh://git@altssh.gitlab.com:443/acme/widgets.git",
   ])
   func gitlabRemoteGivesTheProject(_ url: String) {
     #expect(GitLab.remote(remoteURL: url)?.project == "acme/widgets")
@@ -185,6 +186,21 @@ private let gitlabMergeStatuses: [(String, Mergeable)] = [
     let v = Attention.evaluate(session(), try prFacts(pr), now: 10)
 
     #expect(v.reason == "GitLab is blocking #4 on unresolved discussions; approved by ada")
+  }
+
+  @Test func anUnapprovedBlockedMergeRequestNeedsYouAndIsNotApproved() throws {
+    let pr = try #require(
+      GitLab.pullRequest(
+        mr: mr(iid: 4, state: "opened", source: 1, pipeline: "success", detailed: "discussions_not_resolved"),
+        approvals: ["approvals_required": 0, "approved": true, "approved_by": []], host: "gitlab.com",
+        project: "acme/widgets", defaultBranch: "main"))
+    #expect(!pr.isApproved)
+
+    let v = Attention.evaluate(session(), try prFacts(pr), now: 10)
+
+    #expect(v.state == .needsYou)
+    #expect(v.reason == "GitLab is blocking #4 on unresolved discussions")
+    #expect(BoardColumn.prColumn(pr) != .approved)
   }
 
   @Test func aMergeRequestGitLabIsStillCheckingNamesGitLab() throws {
