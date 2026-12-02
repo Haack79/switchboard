@@ -959,8 +959,6 @@ extension Service {
 enum ParentLinkShape: String, CaseIterable, Sendable, CustomTestStringConvertible {
   case workParent, managerParent, docketChild, startedFollowup, unstartedFollowup, removedParent, selfParent, noParent
 
-  var testDescription: String { rawValue }
-
   /// Whether the app's menu offers "Unlink from <parent>".
   var shown: Bool {
     switch self {

@@ -506,8 +506,6 @@ private func withSite(
 }
 
 /// Whether the error is `HostUnread` for mini.
-private func isUnread(_ error: any Error) -> Bool { (error as? HostUnread)?.hostName == "mini" }
-
 /// Puts a link to `target` at `path`, after it moves what is at `path` to `keeping`. It creates `target` and the
 /// folder that holds `path` when they are missing.
 func replaceWithLink(_ path: String, to target: String, keeping: String) throws {
@@ -2460,14 +2458,6 @@ private func session(_ id: String, host: String?) -> Session {
 /// These tests assume that both members run `/bin/sh -c` on the host, so that the bench's `script-status` file ends
 /// them.
 @Suite struct RemoteSiteProcessTests {
-  /// Puts this Mac's lsof on the box's PATH, which holds only `box-bin`, /usr/bin, and /bin. macOS keeps lsof in
-  /// /usr/sbin.
-  private func addLsof(_ b: SiteBench) throws {
-    let path = "\(b.home)/box-bin/lsof"
-    try Data("#!/bin/sh\nexec /usr/sbin/lsof \"$@\"\n".utf8).write(to: URL(fileURLWithPath: path))
-    chmod(path, 0o755)
-  }
-
   private func exitedPid() throws -> Int {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/true")
