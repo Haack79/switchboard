@@ -47,7 +47,7 @@ struct PostHogRESTClient {
   }
 
   /// The organization id, which goes into a path only when it is a UUID.
-  private static func organizationPath(_ id: String) throws -> String {
+  static func organizationPath(_ id: String) throws -> String {
     guard UUID(uuidString: id) != nil else {
       throw SelfDrivingError(code: .other, message: "PostHog sent an organization id that isn't a UUID")
     }

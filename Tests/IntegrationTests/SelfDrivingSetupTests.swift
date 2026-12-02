@@ -273,9 +273,11 @@ private struct KeySetupHarness {
     let s = try KeySetupHarness(appURL: appURL)
 
     let (saved, text) = s.keyOutcome(pastedKey)
-    _ = s.setupOutcome()
+    let setup = s.setupOutcome()
 
     #expect(!saved, "\(text)")
+    #expect(text.contains("is not an http or https URL"), "\(text)")
+    #expect(setup.text.contains("is not an http or https URL"), "\(setup.text)")
     #expect(s.fake.requests.isEmpty)
     #expect(s.security.writes.isEmpty)
     #expect(s.security.items == [NSUserName(): storedKey])
@@ -308,6 +310,29 @@ private struct KeySetupHarness {
     args["save"] = true
 
     #expect(throws: (any Error).self) { try s.sbd.client.call("selfdriving-key", args, timeout: 30) }
+
+    #expect(s.fake.requests.isEmpty)
+    #expect(s.security.writes.isEmpty)
+  }
+
+  @Test func aRequestWithoutSaveOnlyChecks() throws {
+    let s = try KeySetupHarness()
+
+    let r = try s.sbd.client.call("selfdriving-key", ["key": .string(pastedKey)], timeout: 90)
+
+    #expect(r["saved"] == false, "\(r.text)")
+    #expect(!s.fake.gets.isEmpty)
+    #expect(s.security.writes.isEmpty)
+    #expect(s.security.items == [NSUserName(): storedKey])
+  }
+
+  @Test(arguments: [JSON.string("true"), 1, .null, ["x"]])
+  func aSaveThatIsNotABoolIsRefusedBeforeAnyRequest(_ save: JSON) throws {
+    let s = try KeySetupHarness()
+
+    #expect(throws: (any Error).self) {
+      try s.sbd.client.call("selfdriving-key", ["key": .string(pastedKey), "save": save], timeout: 30)
+    }
 
     #expect(s.fake.requests.isEmpty)
     #expect(s.security.writes.isEmpty)
@@ -532,16 +557,29 @@ private struct KeySetupHarness {
     #expect(s.listGets.allSatisfy { $0.organization == FakePostHog.otherOrgId })
   }
 
-  /// Risk 2: an organization id goes into a request path only when it is a UUID.
-  @Test(arguments: [JSON.string("../x"), "a/b", "", "2", .string("\(FakePostHog.orgId)/../x"), .null])
-  func anOrganizationThatIsNotAUUIDMakesNoListRequest(_ current: JSON) throws {
+  /// Risk 2: an organization id goes into a request path only when it is a UUID. Otherwise setup answers `other`.
+  @Test(arguments: [JSON.string("../x"), "a/b", "", "2", .string("\(FakePostHog.orgId)/../x")])
+  func anOrganizationThatIsNotAUUIDAnswersOtherAndMakesNoListRequest(_ current: JSON) throws {
     let s = try KeySetupHarness()
     s.fake.replyCurrentKey(["current_organization_id": current])
 
-    _ = s.setupOutcome()
+    let setup = try s.setup()
 
+    #expect(setup.keyStatus == "other", "\(setup.keyMessage)")
+    #expect(setup.keyMessage.contains("isn't a UUID"), "\(setup.keyMessage)")
+    #expect(setup.organizationId == nil)
     #expect(s.listGets.isEmpty)
     #expect(s.fake.gets.allSatisfy { $0.route == .currentKey }, "\(s.fake.gets.map(\.path))")
+  }
+
+  @Test func aKeyWithNoCurrentOrganizationMakesNoListRequest() throws {
+    let s = try KeySetupHarness()
+    s.fake.replyCurrentKey(["current_organization_id": .null])
+
+    let setup = try s.setup()
+
+    #expect(setup.projectsError?.contains("limited to other organizations") == true)
+    #expect(s.listGets.isEmpty)
   }
 
   // MARK: Per-list errors

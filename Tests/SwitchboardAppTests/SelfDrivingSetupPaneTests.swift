@@ -1,6 +1,7 @@
 import Foundation
 import SwitchboardCore
 import Testing
+import os
 
 @testable import SwitchboardApp
 
@@ -78,6 +79,38 @@ private final class KeyAnswer {
     #expect(sbd.sent.value.first { $0.op == "selfdriving-setup" }?.args == [:])
     #expect(model.selfDrivingSetup == setup)
     #expect(!model.selfDrivingSetupLoading)
+  }
+
+  /// The first load's answer arrives after the second load's answer, and the second answer stays.
+  @Test func anOlderLoadsAnswerThatArrivesLastIsDropped() async throws {
+    let older = try JSON(encoding: try setupFixture(projects: [1]))
+    let newer = try setupFixture(projects: [9])
+    let newerJSON = try JSON(encoding: newer)
+    let calls = OSAllocatedUnfairLock(initialState: 0)
+    let olderAnswered = OSAllocatedUnfairLock(initialState: false)
+    let gate = DispatchSemaphore(value: 0)
+    let model = offlineModel()
+    model.send = { op, _ in
+      guard op == "selfdriving-setup" else { return .null }
+      let n = calls.withLock {
+        $0 += 1
+        return $0
+      }
+      guard n == 1 else { return newerJSON }
+      gate.wait()
+      olderAnswered.withLock { $0 = true }
+      return older
+    }
+
+    model.loadSelfDrivingSetup()
+    await settle { calls.withLock { $0 } == 1 }
+    model.loadSelfDrivingSetup()
+    await settle { model.selfDrivingSetup == newer }
+    gate.signal()
+    await settle { olderAnswered.withLock { $0 } }
+    try await Task.sleep(nanoseconds: 200_000_000)
+
+    #expect(model.selfDrivingSetup == newer)
   }
 
   @Test func aLoadIsLoadingUntilSbdAnswers() {

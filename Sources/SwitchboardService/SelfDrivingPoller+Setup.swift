@@ -57,11 +57,18 @@ extension SelfDrivingPoller {
     let missing = PostHogScopes.missing(held: facts.scopes)
     var setup = SelfDrivingSetup(
       keyError: missing.isEmpty ? nil : .missingScopes(missing), keyLabel: facts.label)
-    guard let organization = facts.organization else {
+    guard let found = facts.organization else {
       let reason =
         "The key is limited to other organizations than the one you last opened in PostHog. Open one of them in PostHog, then check again."
       setup.projectsError = reason
       setup.membersError = reason
+      return setup
+    }
+    let organization: String
+    do {
+      organization = try PostHogRESTClient.organizationPath(found)
+    } catch {
+      setup.keyError = SelfDrivingError(wrapping: error)
       return setup
     }
     setup.organizationId = organization
