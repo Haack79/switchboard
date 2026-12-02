@@ -187,16 +187,19 @@ extension GitHub {
     guard let head = config["remote.\(push).url"].flatMap(repo(remoteURL:)), remoteHead(push) != upstream else {
       return nil
     }
-    // gh asks the remote that `gh repo set-default` marked, then upstream,
-    // then origin. A branch pushed to a fork has its PR in that repo.
+    // A branch pushed to a fork has its PR in the base remote's repo.
+    let baseRepo = baseRemote(config: config).flatMap { config["remote.\($0).url"] }.flatMap(repo(remoteURL:)) ?? head
+    return .branch(repo: baseRepo, branch: upstream, owner: String(head.split(separator: "/")[0]))
+  }
+
+  /// The remote whose repo gh opens PRs in: the remote that `gh repo set-default` marked, then upstream, then origin.
+  /// Nil when the config names none of them.
+  public static func baseRemote(config: [String: String]) -> String? {
     let remotes = config.keys.compactMap { key -> String? in
       guard key.hasPrefix("remote."), key.hasSuffix(".url") else { return nil }
       return String(key.dropFirst("remote.".count).dropLast(".url".count))
     }
-    let base =
-      remotes.first { config["remote.\($0).gh-resolved"] == "base" }
+    return remotes.first { config["remote.\($0).gh-resolved"] == "base" }
       ?? ["upstream", "origin"].first(where: remotes.contains)
-    let baseRepo = base.flatMap { config["remote.\($0).url"] }.flatMap(repo(remoteURL:)) ?? head
-    return .branch(repo: baseRepo, branch: upstream, owner: String(head.split(separator: "/")[0]))
   }
 }
