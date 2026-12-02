@@ -10,15 +10,7 @@ import Testing
 func real(_ path: String) -> String { realPath(path) ?? path }
 
 private func sh(_ script: String, in folder: String) throws {
-  let p = Process()
-  p.executableURL = URL(fileURLWithPath: "/bin/sh")
-  p.arguments = ["-c", script]
-  p.currentDirectoryURL = URL(fileURLWithPath: folder)
-  p.environment = [
-    "PATH": "/usr/bin:/bin", "HOME": folder, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
-    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com",
-  ]
+  let p = gitShell(script, in: folder)
   p.standardOutput = FileHandle.nullDevice
   p.standardError = FileHandle.nullDevice
   try p.run()

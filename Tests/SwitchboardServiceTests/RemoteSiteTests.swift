@@ -2539,16 +2539,7 @@ private func session(_ id: String, host: String?) -> Session {
     try withSite(scripts: shape.hasPrefix("script")) { b in
       try b.ready()
       let running = try b.tree()
-      switch shape {
-      case "a dropped link":
-        let master = try #require(b.bench.masters().last)
-        b.bench.drop(master)
-        try b.bench.waitFor(.unreachable)
-      case "a connection whose setup has not run":
-        try b.reconnect()
-      default:
-        try b.set("script-status", String(shape.split(separator: " ")[1]))
-      }
+      try leaveUnanswered(shape, b)
 
       #expect { try b.site.alive([running.child]) } throws: { isUnread($0) }
     }
@@ -2630,16 +2621,7 @@ private func session(_ id: String, host: String?) -> Session {
       try b.ready()
       try addLsof(b)
       let folder = try folder(b)
-      switch shape {
-      case "a dropped link":
-        let master = try #require(b.bench.masters().last)
-        b.bench.drop(master)
-        try b.bench.waitFor(.unreachable)
-      case "a connection whose setup has not run":
-        try b.reconnect()
-      default:
-        try b.set("script-status", String(shape.split(separator: " ")[1]))
-      }
+      try leaveUnanswered(shape, b)
 
       #expect { try b.site.folderUsers(folder) } throws: { isUnread($0) }
     }

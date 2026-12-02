@@ -8,6 +8,17 @@ extension CustomTestStringConvertible where Self: RawRepresentable, Self.RawValu
   var testDescription: String { rawValue }
 }
 
+/// One case of a parameterized test, described by the name of the test it stands for.
+struct Named<Value: Sendable>: Sendable, CustomTestStringConvertible {
+  let testDescription: String
+  let value: Value
+
+  init(_ name: String, _ value: Value) {
+    testDescription = name
+    self.value = value
+  }
+}
+
 /// A machine with no files, no folders, and no processes. Each double gives its own `run`.
 protocol InertMachine: Machine {}
 
@@ -61,4 +72,33 @@ func addLsof(_ b: SiteBench) throws {
   let path = "\(b.home)/box-bin/lsof"
   try Data("#!/bin/sh\nexec /usr/sbin/lsof \"$@\"\n".utf8).write(to: URL(fileURLWithPath: path))
   chmod(path, 0o755)
+}
+
+/// Leaves the host's next answer out in the way that `shape` names: "a dropped link", "a connection whose setup has
+/// not run", or "script-status <status>".
+func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: SourceLocation = #_sourceLocation) throws {
+  switch shape {
+  case "a dropped link":
+    let master = try #require(b.bench.masters().last, sourceLocation: sourceLocation)
+    b.bench.drop(master)
+    try b.bench.waitFor(.unreachable)
+  case "a connection whose setup has not run":
+    try b.reconnect()
+  default:
+    try b.set("script-status", String(shape.split(separator: " ")[1]))
+  }
+}
+
+/// A `/bin/sh -c` process in `folder`, whose git reads no global or system config and commits as `t`.
+func gitShell(_ script: String, in folder: String) -> Process {
+  let p = Process()
+  p.executableURL = URL(fileURLWithPath: "/bin/sh")
+  p.arguments = ["-c", script]
+  p.currentDirectoryURL = URL(fileURLWithPath: folder)
+  p.environment = [
+    "PATH": "/usr/bin:/bin", "HOME": folder, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.com",
+  ]
+  return p
 }
