@@ -11,6 +11,8 @@ struct PaneStop {
   /// Every pane's process on this Mac, each of their ancestors, and sbd's tmux servers. A stop of leftovers never
   /// signals them, because their exit ends sessions.
   var spared: Set<Int> = []
+  /// The process that sent the request and each of its parents. A stop of leftovers never signals them.
+  var caller: Set<Int> = []
 }
 
 /// Who sent a request.
@@ -89,19 +91,19 @@ extension Service {
       try stopClaude(id, pid)
       claudePid = pid
     }
-    return PaneStop(claudePid: claudePid, processes: processes, spared: paneAncestry())
+    return PaneStop(claudePid: claudePid, processes: processes, spared: paneAncestry(), caller: ancestry ?? [])
   }
 
   /// Returns once claude has exited, the Claude pane is closed, every process
   /// that `stop` recorded has exited, and no process uses the session's folder
   /// as `Processes.using` defines it. It runs off the state queue. A claude
   /// that has not exited `stopWaitSeconds` after SIGTERM throws, and its pane stays open, so
-  /// that a later call finds it. When every recorded process has exited and each process that
-  /// still uses the folder is a leftover, as `SessionProcesses.leftovers` defines it, of a session on this Mac,
-  /// sbd stops the leftovers as `stopLeftovers` describes. A process that still runs or still
-  /// uses the folder `stopWaitSeconds` after the pane closes, or after the leftovers' stop, throws.
-  /// sbd signals no process other than a leftover, because the user may want to keep it.
-  /// `again` is the clause, in lower case, that tells the user how to try again.
+  /// that a later call finds it. For a session on this Mac, it sorts the processes that still run as
+  /// `SessionProcesses.classify` describes. Once none of them is foreign, sbd stops the session's own as
+  /// `stopLeftovers` describes. A foreign process that still runs `stopWaitSeconds` after the pane closes throws a
+  /// refusal that names it and its reason. sbd then signals none of the processes, because the user may want to
+  /// keep them. A process that still runs after the stop throws. A session on a host keeps every process, as `finishRemotePaneStop`
+  /// describes. `again` is the clause, in lower case, that tells the user how to try again.
   func finishPaneStop(_ session: Session, _ stop: PaneStop, again: String) throws {
     // A process can write to the folder until it exits. `worktree remove` deletes ignored files.
     let site = self.site(for: session)
@@ -109,28 +111,52 @@ extension Service {
       throw APIError("\(session.mention)'s claude has not exited. Once it has, \(again).")
     }
     try closePane(session.id, .claude, at: site)
+    guard site.hostName == nil else { return try finishRemotePaneStop(session, stop, again: again, at: site) }
+    let deadline = Date().addingTimeInterval(config.stopWaitSeconds)
+    var found = try sessionProcesses(session, stop, at: site)
+    while !found.sorted.foreign.isEmpty, Date() < deadline {
+      Thread.sleep(forTimeInterval: 0.25)
+      found = try sessionProcesses(session, stop, at: site)
+    }
+    guard found.sorted.foreign.isEmpty else {
+      throw APIError(
+        SessionProcesses.refusal(
+          found.sorted.foreign, in: found.table, cwd: session.cwd, mention: session.mention, again: again))
+    }
+    guard !found.sorted.own.isEmpty else { return }
+    try stopLeftovers(found.sorted.own, of: session, at: site)
+    let after = try sessionProcesses(session, stop, at: site)
+    guard !after.sorted.isEmpty else { return }
+    throw APIError(after.sorted.failedStop(in: after.table, cwd: session.cwd, mention: session.mention, again: again))
+  }
+
+  /// A read of the site's processes, and the processes that use the session's folder sorted as
+  /// `SessionProcesses.classify` describes. The folder's users are read first, so the table lists each that still
+  /// runs.
+  private func sessionProcesses(_ session: Session, _ stop: PaneStop, at site: any SessionSite) throws -> (
+    sorted: SessionProcesses, table: ProcessTable
+  ) {
+    let users = try site.folderUsers(session.cwd)
+    let table = try site.processes()
+    let sorted = SessionProcesses.classify(
+      users: users, table: table, recorded: stop.processes, sessionId: session.id, startedSince: session.created,
+      sparing: stop.spared, caller: stop.caller)
+    return (sorted, table)
+  }
+
+  /// Returns once every process that `stop` recorded has exited and no process uses the session's folder on the
+  /// host. A host's process list holds no start times, so sbd can't show that a pid still names the process it
+  /// recorded, and it signals none of them. A process that still runs `stopWaitSeconds` after the pane closes
+  /// throws.
+  private func finishRemotePaneStop(_ session: Session, _ stop: PaneStop, again: String, at site: any SessionSite)
+    throws
+  {
     let deadline = Date().addingTimeInterval(config.stopWaitSeconds)
     let running = try waitForExit(Set(stop.processes.keys), seconds: deadline.timeIntervalSinceNow, at: site)
     var users = try site.folderUsers(session.cwd).filter { !running.contains($0.pid) }
-    let local = site.hostName == nil
-    var leftovers: [Int: Int64]?
-    while running.isEmpty, !users.isEmpty {
-      if local {
-        let found = SessionProcesses.leftovers(
-          users, in: try site.processes(), sessionId: session.id, startedSince: session.created,
-          sparing: stop.spared)
-        if users.allSatisfy({ found[$0.pid] != nil }) {
-          leftovers = found
-          break
-        }
-      }
-      guard Date() < deadline else { break }
+    while running.isEmpty, !users.isEmpty, Date() < deadline {
       Thread.sleep(forTimeInterval: 0.25)
       users = try site.folderUsers(session.cwd).filter { !running.contains($0.pid) }
-    }
-    if let leftovers {
-      try stopLeftovers(leftovers, of: session, at: site)
-      users = try site.folderUsers(session.cwd)
     }
     guard !running.isEmpty || !users.isEmpty else { return }
     let processes = (try? site.processes()) ?? ProcessTable()
@@ -162,12 +188,6 @@ extension Service {
       while Processes.isValidPid(pid), found.insert(pid).inserted, let row = table.row(pid) { pid = row.ppid }
     }
     return found
-  }
-
-  /// Whether launchd adopted the process: its parent is pid 1, it is not a zombie, and the table holds its start
-  /// time. A table parsed from `ps` holds start time 0, so it gives no orphan.
-  static func isOrphan(_ row: ProcessRow) -> Bool {
-    row.ppid == 1 && !row.isZombie && row.startTime > 0
   }
 
   /// Sends SIGTERM to each leftover on this Mac, waits up to `stopWaitSeconds` for them to exit, then sends

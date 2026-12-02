@@ -225,7 +225,7 @@ extension Service {
   private func stopOrphanedRuns(_ markers: [String: Session]) {
     let table = ProcessTable.readLocal()
     var found: [String: (session: Session, orphans: [Int: Int64])] = [:]
-    for row in table.all where Self.isOrphan(row) {
+    for row in table.all where row.isOrphan {
       guard let session = ProcessTable.environment(of: pid_t(row.pid)).lazy.compactMap({ markers[$0] }).first else {
         continue
       }

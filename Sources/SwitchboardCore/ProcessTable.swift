@@ -15,6 +15,10 @@ public struct ProcessRow: Sendable, Equatable {
 
   /// The device that the kernel reports for a process without a controlling terminal, which C names `NODEV`.
   public static let noTerminal: Int32 = -1
+
+  /// Whether launchd adopted the process: its parent is pid 1, it is not a zombie, and the table holds its start
+  /// time. A row parsed from `ps` holds start time 0, so it is no orphan.
+  public var isOrphan: Bool { ppid == 1 && !isZombie && startTime > 0 }
 }
 
 /// The processes of one machine, from one read.
@@ -63,14 +67,11 @@ public struct ProcessTable: Sendable {
   /// so it comes first. `ps` never lists pid 0, the kernel.
   private init(listing procs: [kinfo_proc]) {
     let listed = procs.lazy.filter { $0.kp_proc.p_pid != 0 }.map { kp in
-      (
-        tty: kp.kp_eproc.e_tdev,
-        row: ProcessRow(
-          pid: Int(kp.kp_proc.p_pid), ppid: Int(kp.kp_eproc.e_ppid), pgid: Int(kp.kp_eproc.e_pgid),
-          startTime: Self.startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB, tty: kp.kp_eproc.e_tdev)
-      )
+      ProcessRow(
+        pid: Int(kp.kp_proc.p_pid), ppid: Int(kp.kp_eproc.e_ppid), pgid: Int(kp.kp_eproc.e_pgid),
+        startTime: Self.startTime(kp), isZombie: Int32(kp.kp_proc.p_stat) == SZOMB, tty: kp.kp_eproc.e_tdev)
     }
-    self.init(nativeRows: listed.sorted { ($0.tty, $0.row.pid) < ($1.tty, $1.row.pid) }.map(\.row))
+    self.init(nativeRows: listed.sorted { ($0.tty ?? 0, $0.pid) < ($1.tty ?? 0, $1.pid) })
   }
 
   /// The rows of `ps` output whose columns are pid, ppid, pgid, and the command. A line without three numbers
