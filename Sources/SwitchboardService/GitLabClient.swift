@@ -18,6 +18,9 @@ final class GitLabClient {
   /// The environment a token and a `glab` child read. Tests replace it so they don't change the process environment.
   var environment: () -> [String: String] = { ProcessInfo.processInfo.environment }
 
+  /// Writes one line to sbd's log. Tests replace it to count the lines.
+  var log: (String) -> Void = { logLine($0) }
+
   private struct HTTPState {
     var credentials: [String: String] = [:]
     var pausedUntil: Int64 = 0
@@ -95,7 +98,6 @@ final class GitLabClient {
       http.withLock { $0.pausedUntil = max($0.pausedUntil, until) }
       throw APIError("GitLab rate limit")
     }
-    if status == 200 { clearLog(host) }
     return (status, JSON.parse(data))
   }
 
@@ -105,29 +107,22 @@ final class GitLabClient {
       state.logged.insert(key)
       return true
     }
-    if first { logLine(line) }
+    if first { log(line) }
   }
 
-  /// One line per host for a skipped, paused, or rejected read. The next 200 clears it.
+  /// One line per lookup key for a failed lookup, until `forget(lookup:)` clears it. A key of its own keeps a
+  /// lookup that succeeds from letting a failing one log on every poll.
   func logFailure(_ key: PRKey, _ error: Error) {
-    switch key {
-    case .gitlabBranch(let host, _, _, _), .gitlabNumber(let host, _, _):
-      logOnce("error \(host)", "gitlab: \(error)")
-    case .branch, .number:
-      logLine("gitlab: \(error)")
-    }
+    logOnce(Self.lookupLogKey(key), "gitlab: \(error)")
   }
+
+  func forget(lookup key: PRKey) { forget(Self.lookupLogKey(key)) }
+
+  private static func lookupLogKey(_ key: PRKey) -> String { "lookup \(key)" }
 
   /// Lets `key`'s line print again the next time it fails.
   func forget(_ key: String) {
     _ = http.withLock { $0.logged.remove(key) }
-  }
-
-  func clearLog(_ host: String) {
-    http.withLock { state in
-      state.logged.remove("error \(host)")
-      state.logged.remove("status \(host)")
-    }
   }
 
   private func credential(_ host: String) throws -> String {

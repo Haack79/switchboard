@@ -23,14 +23,15 @@ extension GitHubPoller {
   /// The stack of the PR with node id `prId` as the last walk read it. It takes the stacks' lock, not `queue`.
   func stack(of prId: String) -> PRStack? { stacks.withLock { $0[prId]?.stack } }
 
-  /// Walks the stack of each session PR that is open, or that merged or closed within the last day, when the poller
-  /// has no stack for it, its head, base, or head owner changed, or `stackRefreshMs` passed. With `all`, it walks
-  /// each of them. The walks share each read of one poll. A walk whose read failed keeps the PR's last stack, so the
-  /// next poll walks it again. Returns the first failure.
+  /// Walks the stack of each session's GitHub PR that is open, or that merged or closed within the last day, when
+  /// the poller has no stack for it, its head, base, or head owner changed, or `stackRefreshMs` passed. With `all`,
+  /// it walks each of them. The walks share each read of one poll. A walk whose read failed keeps the PR's last
+  /// stack, so the next poll walks it again. A merge request has no stack, because the walk reads GitHub. Returns
+  /// the first failure.
   func readStacks(_ sessions: [Watched], all: Bool, now: Int64, stats: inout Stats) -> String? {
     var shown: [String: (pr: PullRequest, defaultBranch: String)] = [:]
     for s in sessions {
-      guard let pr = currentPR(s), let defaultBranch = pr.defaultBranch else { continue }
+      guard let pr = currentPR(s), !GitLab.isMR(pr.id), let defaultBranch = pr.defaultBranch else { continue }
       if pr.state == .open || pr.endedAt.map({ now - $0 < Attention.dayMs }) == true {
         shown[pr.id] = (pr, defaultBranch)
       }
