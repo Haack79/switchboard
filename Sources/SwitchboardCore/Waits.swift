@@ -694,6 +694,8 @@ extension SessionFacts {
       else { return }
       waitOutcome = wait.outcomeLine(event.data["outcome"]?.string ?? "")
       waitOutcomeKind = wait.kind
+      // The outcome can have the hold kind that the user acknowledged, so it ends the acknowledgment.
+      acknowledgment = nil
     default:
       break
     }

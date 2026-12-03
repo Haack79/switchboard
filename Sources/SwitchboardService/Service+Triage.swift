@@ -92,6 +92,13 @@ extension Service {
     } else {
       guard let key = args["option"]?.string else { throw APIError("name an option, by number or label") }
       option = try item.option(key)
+      // A poll can change the rules beside a reply's ask without a new ref, which moves the options under a number.
+      if let action = args["action"]?.string, action != option.action.rawValue {
+        throw APIError("\(name) has a new item since you looked. Look again")
+      }
+      if let label = args["label"]?.string, label != option.label {
+        throw APIError("\(name) has a new item since you looked. Look again")
+      }
     }
     // Claude Code may not approve its own prompt, act on its own PR, or answer the operator's report for the user.
     if item.source == .card || item.source == .report || option.action.needsClick {
@@ -278,9 +285,8 @@ extension Service {
     config.triage.account.flatMap { claudeAccount(folder: $0) }
   }
 
-  /// Starts the summary of the turn that just ended, when `verdict`, the
-  /// session's current verdict, comes from the last reply and no card or
-  /// rule decides it. The result is a `triage` event keyed by the Stop event.
+  /// Starts the summary of the turn that just ended, when `Triage.needsSummary` says that its item shows one. The
+  /// result is a `triage` event keyed by the Stop event.
   /// sbd calls it after each event and tick, and once at startup. A turn gets
   /// one attempt per run of sbd.
   func summarizeTurn(_ id: String, _ verdict: Verdict) {
@@ -299,6 +305,7 @@ extension Service {
     let reply = e.facts.lastReply ?? ""
     let state = verdict.state
     guard Triage.summarizes(e.session.kind) else { return }
+    let also = Triage.rulesBesideAsk(e.facts, verdict).map(\.reason)
     // `fold` calls this deep inside whatever recorded the event, such as a poll that the poller's timer runs on the
     // `sbd.github` queue, whose GCD thread has a 512 KB stack. `summary` and the evaluation under it take about
     // 190 KB of stack in a debug build. The block below runs them later on a state-queue thread, whose stack holds
@@ -309,7 +316,7 @@ extension Service {
       var session = summary(id)
       // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
       session.state = state
-      let input = TriageSummarizer.input(session: session, reply: reply)
+      let input = TriageSummarizer.input(session: session, reply: reply, also: also)
       let seen = TriageSeen(pr: session.pr?.line, state: state)
       let env = headlessEnv(session: id, account: triage.account)
       triageJobs.addOperation { [self] in
