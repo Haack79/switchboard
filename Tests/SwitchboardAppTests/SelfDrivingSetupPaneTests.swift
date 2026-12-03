@@ -666,6 +666,29 @@ private final class KeyAnswer {
     #expect(!draft.canSave)
   }
 
+  /// An edit to another field keeps both that edit and the owner's check when the stored settings change.
+  @Test func anEditToAnotherFieldBlocksAStoredChange() throws {
+    var draft = try Self.offered()
+
+    draft.fields.tags = "x"
+    draft.load(saved(reviewers: [], tags: ["inbox"]), members: try Self.members())
+
+    #expect(draft.fields.tags == "x")
+    #expect(draft.fields.reviewers == [ada])
+  }
+
+  /// The user's own check of the owner is an edit, so a stored change doesn't replace it.
+  @Test func anOwnerTheUserCheckedAgainBlocksAStoredChange() throws {
+    var draft = try Self.offered()
+
+    draft.reviewers = SelfDrivingReviewerPicker.toggled(draft.reviewers, ada, on: false)
+    draft.reviewers = SelfDrivingReviewerPicker.toggled(draft.reviewers, ada, on: true)
+    draft.load(saved(reviewers: [], tags: ["inbox"]), members: try Self.members())
+
+    #expect(draft.fields.reviewers == [ada])
+    #expect(draft.fields.tags == "feature-flags")
+  }
+
   @Test func aSavedOwnerStaysWhenTheKeyChanges() throws {
     var draft = try Self.offered()
 
