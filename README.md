@@ -42,7 +42,7 @@ See [Accounts](docs/accounts.md).
 
 ### Codex sessions
 
-`sb new --account <codex account>` starts a session that runs OpenAI's `codex` CLI on this Mac instead of claude. It shows in `sb ls` like any session, holds a card for each permission request unless auto mode hands the request to Codex's own reviewer, and resumes its thread on its next launch. A Codex session doesn't have plan mode, images, hosts, account moves, the allow extras (auto mode and always-allow), question cards, a resume after a failed login, tool-failure status, slash commands, PR links from its transcript, recognition of claude's own notifications in its prompts, or the empty prompt box check. Spawned sessions, follow-ups, scheduled runs, groups, the Manager, and chats run only on Claude accounts. See [Codex sessions](docs/accounts.md#codex-sessions).
+`sb new --account <codex account>` starts a session that runs OpenAI's `codex` CLI on this Mac instead of claude. It shows in `sb ls` like any session, holds a card for each permission request unless auto mode hands the request to Codex's own reviewer, and resumes its thread on its next launch. A Codex session doesn't have plan mode, images, hosts, account moves, the allow extras (auto mode and always-allow), question cards, a resume after a failed login, tool-failure status, slash commands, PR links from its transcript, recognition of claude's own notifications in its prompts, or the empty prompt box check. `sb spawn`, follow-ups, and groups take Codex accounts too. Scheduled runs, the Manager, and chats run only on Claude accounts. See [Codex sessions](docs/accounts.md#codex-sessions).
 
 ### Waits and notes
 

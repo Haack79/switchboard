@@ -93,7 +93,14 @@ extension Service {
             "\(remote.id) of the group is on \(remote.host!): it runs under the Claude login of \(remote.host!). Move it out of the group first"
           )
         }
-        group.account = try resolveClaudeAccount(ref).folder
+        let account = try resolveAccount(ref)
+        let blocked = members(id).compactMap { groupAccountMismatch($0, folder: account.folder) }
+        if !blocked.isEmpty {
+          throw APIError(
+            "the group \(group.name) can't run its sessions under \(account.name): \(blocked.joined(separator: "; ")). Move those sessions out of the group first"
+          )
+        }
+        group.account = account.folder
         try saveGroup(group)
         logLine("the group \(id) runs its sessions under \(group.account!)")
       }
@@ -213,9 +220,18 @@ extension Service {
   }
 
   /// Moves the sessions into the group, or into no group, and marks them
-  /// placed by hand, so suggestions leave them out.
+  /// placed by hand, so suggestions leave them out. A group with an account takes only sessions that can run under it,
+  /// and one session that can't refuses the whole move.
   private func place(_ ids: [String], in group: String?) throws {
     try refuseUngroupable(ids)
+    if let group = group.flatMap({ groups[$0] }) {
+      let blocked = ids.compactMap { entries[$0].flatMap { joinRefusal($0.session, group) } }
+      if !blocked.isEmpty {
+        throw APIError(
+          "the group \(group.name) runs its sessions under \(Account.name(ofFolder: group.account!)), so it can't take \(blocked.joined(separator: "; "))"
+        )
+      }
+    }
     for id in ids {
       try update(id) {
         $0.group = group
@@ -226,6 +242,11 @@ extension Service {
 
   /// The Manager and the group chats belong to no group.
   func groupable(_ session: Session) -> Bool { session.kind == .work }
+
+  /// Why the session can't join the group: the group names an account that the session can't run under.
+  func joinRefusal(_ session: Session, _ group: SessionGroup) -> String? {
+    group.account.flatMap { groupAccountMismatch(session, folder: $0) }
+  }
 
   private func refuseUngroupable(_ ids: [String]) throws {
     if let session = ids.compactMap({ entries[$0]?.session }).first(where: { !groupable($0) }) {

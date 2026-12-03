@@ -60,12 +60,16 @@ extension Service {
     session.group = try groupOfNew(group, parent: parent)
     // Without a group account, a named account, or a parent, the follow-up
     // takes the active account when it starts.
-    switch try accountForNew(named: account, parent: parent, for: session) {
-    case .codex(let codex): throw APIError(Self.codexRefusal(codex.name))
-    case let account: session.claudeConfigDir = account?.folder
-    }
+    let account = try accountForNew(named: account, parent: parent, for: session)
+    session.claudeConfigDir = account?.folder
     session.followup = followup
     session.setStartModes(auto: autoMode, plan: planMode, manual: manualMode, defaultAuto: defaultAutoMode)
+    if case .codex = account {
+      if planMode == true { throw APIError(Self.codexPlanModeRefusal) }
+      session.agent = .codex
+      // Codex names its thread at the first prompt.
+      session.claudeSessionId = ""
+    }
     try save(session)
     return summary(session.id)
   }
@@ -124,7 +128,14 @@ extension Service {
       let s = entries[id]!.session
       guard s.waitsToStart else { throw APIError("\(mention(id)) isn't a follow-up that waits to start") }
       let account = followupAccount(s)
-      if let name = codexName(account) { throw APIError(Self.codexRefusal(name)) }
+      // The agent that the follow-up stored wins over the kind of its account folder now.
+      if s.agent == .codex {
+        var probe = s
+        probe.claudeConfigDir = account
+        if let refusal = codexAccountRefusal(probe) { throw APIError(refusal) }
+      } else if let name = codexName(account) {
+        throw APIError(Self.codexRefusal(name))
+      }
       guard starting.insert(id).inserted else { throw APIError("\(mention(id)) is starting") }
       return (s, account)
     }
@@ -155,7 +166,10 @@ extension Service {
         s.cwd = folder.cwd
         s.branch = folder.branch
         s.repo = folder.repo
-        s.model = SessionModel.stored(kind: s.kind, requested: s.model, workModel: config.model)
+        // A Claude model would make codex fail, so a Codex session keeps only a model that the caller named.
+        if s.agent != .codex {
+          s.model = SessionModel.stored(kind: s.kind, requested: s.model, workModel: config.model)
+        }
         s.claudeConfigDir = account
         s.done = false
         s.followup?.started = nowMs()

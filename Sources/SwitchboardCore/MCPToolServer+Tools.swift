@@ -97,9 +97,11 @@ extension MCPToolServer {
         "base": string("The commit that the branch starts from, such as origin/main. A follow-up takes none."),
         "name": string("The session's name."),
         "model": string(
-          "The model to run, such as opus. Leave it out unless the user asked for a model: the session then runs config.json's `model`, opus by default."
+          "The model to run, such as opus. Leave it out unless the user asked for a model: the session then runs config.json's `model`, opus by default, or on a Codex account the model that codex picks."
         ),
-        "account": string("The Claude account, by name or folder."),
+        "account": string(
+          "The Claude or Codex account, by name or folder. A Codex account runs the session in codex. Default: your group's account, else your own."
+        ),
         "followup": boolean("Adds a follow-up instead of starting the session."),
         "planMode": boolean(
           "Starts claude in plan mode, so it writes a plan and waits for approval before it edits a file."),

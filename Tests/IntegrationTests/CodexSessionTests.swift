@@ -152,34 +152,34 @@ import Testing
     #expect(try sbd.get(s.id).lastReply == "Done: hello")
   }
 
-  /// Groups run only Claude sessions until a later stage, so a Codex session neither names a group nor takes its
-  /// parent's.
-  @Test func aGroupIsRefusedForCodex() throws {
+  /// Stage 7: a Codex session names a group that has no account, or takes its parent's, and runs on its own
+  /// account there.
+  @Test func aCodexSessionJoinsAGroupWithNoAccount() throws {
     let sbd = try Instance.codexInstance()
-    _ = try sbd.sb("group", "add", "--json", "Flags")
+    let g = try decode(GroupSummary.self, sbd.sb("group", "add", "--json", "Flags"))
 
-    let r = try sbd.run(["new", "--account", Instance.codexName, "--group", "Flags", try sbd.makeRepo()])
+    let r = try sbd.run(["new", "--json", "--account", Instance.codexName, "--group", "Flags", try sbd.makeRepo()])
 
-    #expect(r.status != 0)
-    #expect(r.stderr.contains("Codex") && r.stderr.contains("group"), "\(r.stderr)")
-    #expect(sbd.codexLaunches().isEmpty)
-    #expect(try sbd.client.sessions().isEmpty)
+    try #require(r.status == 0, "\(r.stderr)")
+    let s = try decode(r.stdout)
+    #expect(s.group == g.id)
+    #expect(s.agent == .codex)
+    #expect(s.account.map(real) == real(sbd.codexHome))
   }
 
-  @Test func aParentsGroupIsRefusedForCodex() throws {
+  @Test func aCodexChildJoinsItsParentsGroup() throws {
     let sbd = try Instance.codexInstance()
     let parent = try sbd.new(name: "lead")
-    _ = try sbd.sb("group", "add", "--json", "Flags", parent.id)
+    let g = try decode(GroupSummary.self, sbd.sb("group", "add", "--json", "Flags", parent.id))
 
-    let r = Result {
-      try sbd.client.call(
-        "new",
-        ["path": .string(try sbd.makeRepo()), "account": .string(Instance.codexName), "parent": .string(parent.id)])
-    }
+    let s = try sbd.client.call(
+      "new",
+      ["path": .string(try sbd.makeRepo()), "account": .string(Instance.codexName), "parent": .string(parent.id)],
+      as: SessionSummary.self)
 
-    #expect(throws: (any Error).self) { try r.get() }
-    #expect(sbd.codexLaunches().isEmpty)
-    #expect(try sbd.client.sessions().map(\.id) == [parent.id])
+    #expect(s.group == g.id)
+    #expect(s.parent == parent.id)
+    #expect(s.agent == .codex)
   }
 
   /// sb already refuses --account with --host, because a remote session runs under the host's own Claude login.

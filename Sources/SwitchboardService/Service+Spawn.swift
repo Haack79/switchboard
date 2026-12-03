@@ -21,11 +21,6 @@ extension Service {
     // A follow-up starts on this Mac, so it takes no host from its parent.
     let host = spawn.followup ? nil : try SessionHost.choose(named: spawn.host, parent: parentHost, origin: origin)
     if let host, spawn.account != nil { throw Self.noAccount(on: host) }
-    if let ref = spawn.account, !ref.isEmpty,
-      case .codex(let codex) = try queue.sync(execute: { try resolveAccount(ref) })
-    {
-      throw APIError(Self.codexRefusal(codex.name))
-    }
     let site: any SessionSite = try host.map { try remoteSite($0) } ?? mac
     try awaitSite(site)
     let repos = host.map { config.hosts[$0]?.repos ?? [:] } ?? config.repos

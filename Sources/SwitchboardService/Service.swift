@@ -1466,10 +1466,8 @@ public final class Service {
       var probe = Session(id: "", name: "", cwd: "", branch: nil, claudeSessionId: "", model: nil, created: 0)
       probe.parent = args.parent.flatMap { try? lookup(["session": .string($0)]) }
       probe.group = try groupOfNew(args.group, parent: probe.parent)
-      let account = try accountForNew(named: args.account, parent: probe.parent, for: probe)
-      if case .codex = account, let refusal = Self.codexNewRefusal(group: probe.group, planMode: args.planMode == true)
-      {
-        throw APIError(refusal)
+      if case .codex = try accountForNew(named: args.account, parent: probe.parent, for: probe), args.planMode == true {
+        throw APIError(Self.codexPlanModeRefusal)
       }
     }
     let folder = try prepareFolder(args, at: mac)
@@ -1496,8 +1494,10 @@ public final class Service {
     let site = try remoteSite(host)
     if args.account?.isEmpty == false { throw Self.noAccount(on: host) }
     try queue.sync {
-      let parent = args.parent.flatMap { try? lookup(["session": .string($0)]) }
-      _ = try groupOfNew(args.group, parent: parent)
+      var probe = Session(id: "", name: "", cwd: "", branch: nil, claudeSessionId: "", model: nil, created: 0)
+      probe.parent = args.parent.flatMap { try? lookup(["session": .string($0)]) }
+      probe.group = try groupOfNew(args.group, parent: probe.parent)
+      try refuseGroup(of: probe, onHost: host)
     }
     try awaitSite(site)
     var args = args
@@ -1526,6 +1526,15 @@ public final class Service {
 
   static func noAccount(on host: String) -> APIError {
     APIError("a session on \(host) takes no account: it runs under the Claude login of \(host)")
+  }
+
+  /// Refuses a new session on the host when its group runs its sessions under an account that a session on the host
+  /// can't run under, such as a Codex account. It runs on the state queue.
+  func refuseGroup(of session: Session, onHost host: String) throws {
+    guard let group = session.group.flatMap({ groups[$0] }), joinRefusal(session, group) != nil else { return }
+    throw APIError(
+      "the group \(group.name) runs its sessions under \(Account.name(ofFolder: group.account!)), and a session on \(host) runs under the Claude login of \(host). Name another group"
+    )
   }
 
   /// The host of the session that `parent` names, nil when it runs on this Mac or names no session.
@@ -1582,6 +1591,7 @@ public final class Service {
     if session.kind != .operator { try refuseOperatorName(session.name) }
     if let host = session.host {
       guard session.kind == .work else { throw APIError("the Manager and a chat run on this Mac, not on \(host)") }
+      try refuseGroup(of: session, onHost: host)
       // The host's site is ready before the record is saved, so a host that dropped leaves no session behind.
       try site(for: session).requireReady()
     } else {
@@ -1595,9 +1605,7 @@ public final class Service {
         session.claudeSessionId = ""
         // A Claude model would make codex fail, so only a model that the caller named reaches it.
         session.model = args.model
-        if let refusal = Self.codexNewRefusal(group: session.group, planMode: false) ?? codexSessionRefusal(session) {
-          throw APIError(refusal)
-        }
+        if let refusal = codexSessionRefusal(session) { throw APIError(refusal) }
       }
     }
     entries[id] = Entry(session: session)

@@ -104,19 +104,23 @@ import Testing
     }
   }
 
+  /// A new work session in a group on a Codex account runs Codex there. A group chat runs claude, so the group's
+  /// Codex account doesn't apply to it.
   @Test(.timeLimit(.minutes(1)))
-  func aGroupWhoseAccountIsACodexHomeGivesNewSessionsNoAccount() throws {
+  func aGroupWhoseAccountIsACodexHomeGivesItsWorkSessionsThatAccountButNotItsChat() throws {
     try withAccounts { service, _, claude, cx in
       var session = makeSession("s1", name: "s1")
       session.group = "g"
+      var chat = makeSession("c1", name: "c1")
+      chat.chat = "g"
       let bound = service.queue.sync { () -> [String?] in
         service.groups["g"] = SessionGroup(id: "g", name: "G", created: 0, account: cx)
-        let codex = service.accountGroupForNew(session)?.account
+        let codex = [session, chat].map { service.accountGroupForNew($0)?.account }
         service.groups["g"] = SessionGroup(id: "g", name: "G", created: 0, account: claude)
-        return [codex, service.accountGroupForNew(session)?.account]
+        return codex + [session, chat].map { service.accountGroupForNew($0)?.account }
       }
 
-      #expect(bound == [nil, claude])
+      #expect(bound == [cx, nil, claude, claude])
     }
   }
 
