@@ -139,9 +139,10 @@ public enum GitLab {
   /// The merge request as the poller stores it. `project` is the project the
   /// lookup asked, so the stored repo matches the branch key. `approvals` is
   /// the approvals endpoint, or nil when that read failed. A nil read leaves
-  /// the review decision unread, so the next poll tries again.
+  /// the review decision unread, so the next poll tries again. `notes` is the
+  /// notes endpoint, which gives the timed reviews that `reviews(of:)` reads.
   public static func pullRequest(
-    mr: JSON, approvals: JSON?, host: String, project: String, defaultBranch: String? = nil,
+    mr: JSON, approvals: JSON?, notes: JSON? = nil, host: String, project: String, defaultBranch: String? = nil,
     mergeTrain: Bool = false
   ) -> PullRequest? {
     guard let number = mr["iid"]?.int, number > 0 else { return nil }
@@ -153,7 +154,8 @@ public enum GitLab {
       draft: mr["draft"]?.bool == true || mr["work_in_progress"]?.bool == true,
       head: mr["source_branch"]?.string ?? "", headSha: mr["sha"]?.string ?? "",
       base: mr["target_branch"]?.string ?? "", defaultBranch: defaultBranch, mergeable: mergeable(of: mr),
-      reviewDecision: review.decision, verdicts: review.verdicts, labels: labels(of: mr), checks: checks(of: mr),
+      reviewDecision: review.decision, verdicts: review.verdicts, reviews: reviews(of: notes), labels: labels(of: mr),
+      checks: checks(of: mr),
       mergedAt: mr["merged_at"]?.string, closedAt: mr["closed_at"]?.string,
       mergeCommit: mr["merge_commit_sha"]?.string,
       reviewDecisionRead: review.read, author: mr["author"]?["username"]?.string)
@@ -272,5 +274,34 @@ public enum GitLab {
     if left > 0 { return (.reviewRequired, true, users) }
     if !users.isEmpty { return (.approved, true, users) }
     return (nil, true, [])
+  }
+
+  /// The review state of each system note that GitLab writes for a review.
+  /// The texts come from GitLab's `SystemNotes::MergeRequestsService`.
+  static let reviewNotes = [
+    "approved this merge request": "APPROVED",
+    "requested changes": "CHANGES_REQUESTED",
+    "left review comments": "COMMENTED",
+  ]
+
+  /// The reviews in the notes endpoint's list, oldest first, timed by each
+  /// note's `created_at`. A system note of a review gives its state. A comment
+  /// on the diff is a `COMMENTED` review, as a GitHub inline comment is. A
+  /// comment on the conversation is not a review, as on GitHub. An unapproval
+  /// is not a review either.
+  public static func reviews(of notes: JSON?) -> [Review] {
+    let found = (notes?.array ?? []).compactMap { note -> (at: Int64, review: Review)? in
+      let state: String?
+      if note["system"]?.bool == true {
+        state = note["body"]?.string.flatMap { reviewNotes[$0] }
+      } else {
+        state = note["type"]?.string == "DiffNote" ? "COMMENTED" : nil
+      }
+      guard let state, let author = note["author"]?["username"]?.string, !author.isEmpty,
+        let created = note["created_at"]?.string, let at = Transcript.milliseconds(created)
+      else { return nil }
+      return (at, Review(author: author, state: state, submittedAt: created))
+    }
+    return found.sorted { $0.at < $1.at }.map(\.review)
   }
 }

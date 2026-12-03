@@ -924,7 +924,7 @@ final class GitHubPoller {
       }
     }
     // A GitHub failure still reads the merge requests that this poll already found.
-    gone.formUnion(readGitLab(gitlabIDs, now: now))
+    gone.formUnion(readGitLab(gitlabIDs, now: now, reviewed: waited.reviewed))
     for (id, var t) in tracked {
       if let prId = t.branch.prId, gone.contains(prId) {
         t.branch.prId = nil

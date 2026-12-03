@@ -44,9 +44,11 @@ extension GitHubPoller {
 
   /// Reads each merge request and stores it. Returns the ids GitLab reports
   /// gone. A merge request whose read fails in another way keeps its last read.
-  /// More than one read runs at once, up to `gitlabReadCap`, and the results are stored back on the caller.
-  func readGitLab(_ ids: [String], now: Int64) -> Set<String> {
-    let reads = together(ids) { [self] in readOne($0) }
+  /// A merge request in `reviewed` also reads its notes, which give the times
+  /// of its reviews. More than one read runs at once, up to `gitlabReadCap`.
+  /// The caller stores the results.
+  func readGitLab(_ ids: [String], now: Int64, reviewed: Set<String> = []) -> Set<String> {
+    let reads = together(ids) { [self] in readOne($0, readsNotes: reviewed.contains($0)) }
     var gone: Set<String> = []
     for read in reads {
       switch read {
@@ -90,7 +92,7 @@ extension GitHubPoller {
     return found.withLock { $0.compactMap { $0 } }
   }
 
-  private func readOne(_ id: String) -> GitLabRead {
+  private func readOne(_ id: String, readsNotes: Bool) -> GitLabRead {
     guard let ref = GitLab.ref(id) else { return .skipped }
     let logKey = "read \(id)"
     do {
@@ -104,10 +106,11 @@ extension GitHubPoller {
         return .skipped
       }
       let approvals = gitlabApprovals(ref, id: id)
+      let notes = readsNotes ? gitlabNotes(ref, id: id) : nil
       let project = try gitlabProject(ref.host, ref.project)
       guard
         let pr = GitLab.pullRequest(
-          mr: json, approvals: approvals, host: ref.host, project: ref.project,
+          mr: json, approvals: approvals, notes: notes, host: ref.host, project: ref.project,
           defaultBranch: project?.defaultBranch, mergeTrain: project?.mergeTrains == true)
       else { return .skipped }
       gitlabClient.forget(logKey)
@@ -198,26 +201,43 @@ extension GitHubPoller {
     return info
   }
 
+  /// The newest notes of the merge request, or nil when the read failed.
+  /// One page is enough, because a review wait counts only a review after the
+  /// wait was set, and a poll at the pending rate reads the notes again before
+  /// a full page of newer notes can hide one.
+  private func gitlabNotes(_ ref: GitLab.Ref, id: String) -> JSON? {
+    gitlabRead(
+      ref, id: id, "notes", ["sort": "desc", "order_by": "created_at", "per_page": "\(Self.gitlabPageSize)"])
+  }
+
   /// The approvals object, or nil when the read failed. A 404 means the
-  /// merge request needs no approval rules. A failure logs once, until an
-  /// approvals read of the same merge request succeeds.
+  /// merge request needs no approval rules.
   private func gitlabApprovals(_ ref: GitLab.Ref, id: String) -> JSON? {
-    let logKey = "approvals \(id)"
+    gitlabRead(
+      ref, id: id, "approvals", missing: .object(["approvals_required": .number(0), "approved": .bool(false)]))
+  }
+
+  /// The merge request's `what` endpoint, `missing` when it answers 404, or nil when the read failed. A failure
+  /// logs once, until a read of the same endpoint of the same merge request succeeds.
+  private func gitlabRead(
+    _ ref: GitLab.Ref, id: String, _ what: String, _ query: [String: String] = [:], missing: JSON? = nil
+  ) -> JSON? {
+    let logKey = "\(what) \(id)"
     do {
       let (status, json) = try gitlabClient.get(
-        ref.host, "\(GitLab.apiPath(project: ref.project, number: ref.number))/approvals")
-      if status == 404 {
+        ref.host, "\(GitLab.apiPath(project: ref.project, number: ref.number))/\(what)", query)
+      if status == 404, let missing {
         gitlabClient.forget(logKey)
-        return .object(["approvals_required": .number(0), "approved": .bool(false)])
+        return missing
       }
       guard status == 200 else {
-        gitlabClient.logOnce(logKey, "gitlab: approvals for \(ref.project)!\(ref.number) answered \(status)")
+        gitlabClient.logOnce(logKey, "gitlab: \(what) for \(ref.project)!\(ref.number) answered \(status)")
         return nil
       }
       gitlabClient.forget(logKey)
       return json
     } catch {
-      gitlabClient.logOnce(logKey, "gitlab: approvals for \(ref.project)!\(ref.number): \(error)")
+      gitlabClient.logOnce(logKey, "gitlab: \(what) for \(ref.project)!\(ref.number): \(error)")
       return nil
     }
   }

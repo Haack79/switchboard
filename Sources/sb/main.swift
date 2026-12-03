@@ -718,9 +718,9 @@ let usage = """
   that act on this Mac or with its GitHub login. Its output arrives when the
   command ends, which is at most 600 s.
 
-  Wait kinds: ci, review (needs --who), bot-review, approval, queue, merge, and
-  deploy (--env dev, prod-us, prod-eu, or prod) take a PR as --target, or wait
-  on the session's own PR. session takes another session as --target and a
+  Wait kinds: ci, review (needs --who), bot-review (needs --who on a GitLab
+  merge request), approval, queue, merge, and deploy (--env dev, prod-us,
+  prod-eu, or prod) take a PR as --target, or wait on the session's own PR. session takes another session as --target and a
   --state (default done). date needs --until (2h, 2026-10-26, or
   2026-10-26T09:00). manual takes an optional --until that returns it to Needs
   you, a day later without one. reply takes a Slack message link as --target.

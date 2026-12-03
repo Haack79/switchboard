@@ -63,6 +63,10 @@ extension Service {
       try requireProbed(wait, probed)
     }
     if case .remote(let host) = origin { try requireGitHubWait(wait, on: named, from: host) }
+    if wait.kind == .botReview, wait.who == nil, waitsOnMergeRequest(wait, of: named) {
+      throw APIError(
+        "a bot-review wait on a GitLab merge request needs --who, because GitLab doesn't say which reviewers are bots")
+    }
     if wait.action != nil { try armAction(&wait, args, origin: origin, caller: caller) }
     if wait.kind == .ci && wait.pr == nil {
       wait.headSha = try? checkedOutBranch(session, at: site(of: named)).tip
@@ -85,6 +89,13 @@ extension Service {
     try update(waiter) { $0.waits = open + [wait] }
     record(waiter, "wait", try waitEventData(wait))
     return waiter
+  }
+
+  /// Whether the wait names a merge request URL, or names no repository while the session's PR is a merge request.
+  private func waitsOnMergeRequest(_ wait: Wait, of session: String) -> Bool {
+    if wait.pr?.host != nil { return true }
+    guard wait.pr?.repository == nil, let pr = entries[session]?.facts.pr else { return false }
+    return GitLab.isMR(pr.id)
   }
 
   /// Refuses an action that the sender may not arm or that its subject can't take, and sets the subject of
