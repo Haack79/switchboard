@@ -662,8 +662,8 @@ enum PathReaders {
     #expect(Attachments.split(message, folder: folder) != nil)
   }
 
-  /// Swift counts U+2028 and U+2029 as whitespace, but JavaScript's `.` does not match them, so Claude Code
-  /// keeps a backslash put before either one.
+  /// Swift counts U+2028 and U+2029 as whitespace. JavaScript's `.` does not match them, so Claude Code keeps
+  /// a backslash before either one.
   @Test(arguments: ["\u{2028}", "\u{2029}"])
   func claudeCodeReadsBackAPathWithALineOrParagraphSeparator(_ separator: String) {
     let path = "\(Self.base)/a\(separator)b.png"
@@ -671,7 +671,7 @@ enum PathReaders {
     #expect(PathReaders.claudeCode(Attachments.escapedPath(path)) == path)
   }
 
-  // The readers themselves, so a reader that returns its input unchanged can't pass the round trips.
+  // These tests check the readers themselves, so a reader that returns its input unchanged can't pass the round trips.
 
   @Test func claudeCodeReaderDropsEachBackslashAndKeepsWhatFollows() {
     #expect(PathReaders.claudeCode(##"/a\ b\(1\)\\c"##) == ##"/a b(1)\c"##)

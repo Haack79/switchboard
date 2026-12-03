@@ -13,13 +13,12 @@ enum TerminalDrop {
     return paths.map(Attachments.escapedPath).joined(separator: " ") + " "
   }
 
-  /// Copy when the pane takes drops and the drag holds file URLs, image promises, or text. A promise of another
-  /// kind of file, such as a screen recording, is refused, so a large file never moves into the drops folder.
-  static func operation(for pasteboard: NSPasteboard, acceptsDrops: Bool) -> NSDragOperation {
-    guard acceptsDrops else { return [] }
+  /// Returns `.copy` when the drag holds file URLs, image promises, or text. It refuses a promise of another kind of
+  /// file, such as a screen recording, so that a large file never moves into the drops folder.
+  static func operation(for pasteboard: NSPasteboard) -> NSDragOperation {
     let pastes =
       !pasteboard.fileURLs.isEmpty || !FilePromises.imagePromises(pasteboard).isEmpty
-      || !(pasteboard.string(forType: .string) ?? "").isEmpty
+      || pasteboard.availableType(from: [.string]) != nil
     return pastes ? .copy : []
   }
 }

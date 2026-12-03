@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 /// Image file promises on a drag pasteboard, such as the one that the screenshot thumbnail offers.
 @MainActor
 enum FilePromises {
+  /// The drag types of a view that takes files, image promises, and text.
+  static let draggedTypes: [NSPasteboard.PasteboardType] =
+    [.fileURL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
   /// AppKit's call that writes a promise's files into the folder and runs the reader once for each file, on the
   /// queue. AppKit allows it only during `performDragOperation` and the calls around it.
   typealias ReceiveFiles =
@@ -25,6 +29,21 @@ enum FilePromises {
       !promise.fileTypes.isEmpty && promise.fileTypes.allSatisfy { UTType($0)?.conforms(to: .image) == true }
     }
     return images ? promises : []
+  }
+
+  /// Creates a folder named with a new UUID in `parent`, then receives the promises into it as `receive` does and
+  /// passes the folder to `done` with the files. Returns false, and receives nothing, when it can't create the folder.
+  static func receive(
+    _ promises: [NSFilePromiseReceiver], intoNewFolderIn parent: URL, attributes: [FileAttributeKey: Any]? = nil,
+    receiveFiles: ReceiveFiles, then done: @escaping @MainActor (_ folder: URL, _ files: [URL]) -> Void
+  ) -> Bool {
+    let folder = parent.appendingPathComponent(UUID().uuidString)
+    guard
+      (try? FileManager.default.createDirectory(
+        at: folder, withIntermediateDirectories: true, attributes: attributes)) != nil
+    else { return false }
+    receive(promises, into: folder, receiveFiles: receiveFiles) { done(folder, $0) }
+    return true
   }
 
   /// Receives the promised files into the folder and calls `done` on the main queue with their URLs, in the order

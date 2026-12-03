@@ -39,8 +39,7 @@ struct FileDropTarget: NSViewRepresentable {
 
     override init(frame: NSRect) {
       super.init(frame: frame)
-      registerForDraggedTypes(
-        [.fileURL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+      registerForDraggedTypes(FilePromises.draggedTypes)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -105,14 +104,12 @@ struct FileDropTarget: NSViewRepresentable {
       }
       let promises = FilePromises.imagePromises(pasteboard)
       if !promises.isEmpty {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("switchboard-drop-\(UUID())")
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil
-        else { return false }
-        FilePromises.receive(promises, into: folder, receiveFiles: receiveFiles) { [drop, keep] urls in
+        return FilePromises.receive(
+          promises, intoNewFolderIn: FileManager.default.temporaryDirectory, receiveFiles: receiveFiles
+        ) { [drop, keep] folder, urls in
           for url in drop(urls) where FileManager.default.fileExists(atPath: url.path) { keep(url) }
           try? FileManager.default.removeItem(at: folder)
         }
-        return true
       }
       guard let editor = fieldEditor, let text = pasteboard.string(forType: .string) else { return false }
       let index = editor.characterIndexForInsertion(at: editor.convert(sender.draggingLocation, from: nil))

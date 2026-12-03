@@ -113,7 +113,7 @@ public enum Attachments {
 
   /// The path with a backslash before each shell special ASCII character and each whitespace character, as a
   /// terminal escapes a dropped file's path. Claude Code, a shell, and `split` all read it back as the path when the
-  /// path holds no control character. sbd names its copies without them, and a terminal drop refuses them.
+  /// path holds no control character. sbd names its copies without them. A terminal drop refuses them.
   public static func escapedPath(_ path: String) -> String {
     var out = String.UnicodeScalarView()
     for scalar in path.unicodeScalars {

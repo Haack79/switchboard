@@ -58,8 +58,7 @@ enum TerminalDropTests {
 
     /// A pasteboard of its own, so a test never reads or changes the user's clipboard.
     func board(_ objects: [NSPasteboardWriting] = []) -> NSPasteboard {
-      let board = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
-      board.clearContents()
+      let board = MessageAttachmentTests.pasteboard()
       if !objects.isEmpty { board.writeObjects(objects) }
       return board
     }
@@ -158,21 +157,16 @@ enum TerminalDropTests {
     }
   }
 
-  // MARK: - TerminalDrop.operation(for:acceptsDrops:)
+  // MARK: - TerminalDrop.operation(for:)
 
   @MainActor @Suite final class DragOperation {
     let boards = Boards()
 
     @Test(arguments: Drag.allCases)
-    func aPaneWhereClaudeRunsCopiesOnlyTheDragsItCanPaste(_ drag: Drag) {
+    func copiesOnlyTheDragsAPaneCanPaste(_ drag: Drag) {
       let expected: NSDragOperation = drag.accepted ? .copy : []
 
-      #expect(TerminalDrop.operation(for: boards.board(for: drag), acceptsDrops: true) == expected)
-    }
-
-    @Test(arguments: Drag.allCases)
-    func aPaneWithoutClaudeRefusesEveryDrag(_ drag: Drag) {
-      #expect(TerminalDrop.operation(for: boards.board(for: drag), acceptsDrops: false) == [])
+      #expect(TerminalDrop.operation(for: boards.board(for: drag)) == expected)
     }
   }
 
@@ -221,17 +215,15 @@ enum TerminalDropTests {
     }
 
     func waitForPaste() async {
-      for _ in 0..<250 where pasted.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+      await SwitchboardAppTests.settle { !pasted.isEmpty }
     }
 
     // MARK: Registration
 
-    /// A drop on the side margins or on the copy button reaches this view, because AppKit's drag hit test lands on
+    /// A drop on the side margins or on the copy button reaches this view, because AppKit's drag hit test picks
     /// the nearest registered ancestor.
     @Test func registersFileURLsTextAndFilePromises() {
-      let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-
-      #expect(Set(view.registeredDraggedTypes) == Set([.fileURL, .string] + promises))
+      #expect(Set(view.registeredDraggedTypes) == Set(FilePromises.draggedTypes))
     }
 
     /// A registered terminal would take the drag from its holder over the text and paste through its own code.
@@ -245,7 +237,7 @@ enum TerminalDropTests {
 
     // MARK: A pane without claude
 
-    /// tmux drops input to a pane where claude does not run, so a paste there would vanish.
+    /// tmux discards input to a pane where claude does not run, so a paste there would vanish.
     @Test(arguments: Drag.allCases)
     func aPaneWithoutClaudeRefusesEveryDrag(_ drag: Drag) {
       view.acceptsDrops = false
@@ -376,8 +368,8 @@ enum TerminalDropTests {
       #expect(pasted == ["\(received.path)/Screenshot\\ 2026-12-02\\ at\\ 9.41.00\\\u{202F}PM.png "])
     }
 
-    /// The screenshot thumbnail moves its file, so the received file is the only copy, and claude reads it after
-    /// the paste.
+    /// The screenshot thumbnail moves its file, so the received file is the only copy. Claude reads it after the
+    /// paste.
     @Test func aPromisedImageStaysAfterThePaste() async throws {
       #expect(drop(boards.board([boards.promise("shot.png")])))
       try #require(source.calls.count == 1)
@@ -452,41 +444,6 @@ enum TerminalDropTests {
       #expect(!view.draggingEntered(info).isEmpty)
       #expect(view.performDragOperation(info))
       #expect(window.firstResponder === view.terminal)
-    }
-  }
-
-  // MARK: - SessionView
-
-  /// SessionView passes this to the Claude pane's `acceptsDrops`. The shell pane always takes drops.
-  @MainActor @Suite struct SessionViewClaudePane {
-    @Test func aLiveSessionsClaudePaneTakesDrops() {
-      var s = TerminalWakeTests.TerminalWakeSessions.stopped()
-      s.live = true
-      s.claudePid = 42
-
-      #expect(SessionView.claudeAcceptsDrops(s))
-    }
-
-    enum NotRunning: String, CaseIterable, CustomTestStringConvertible {
-      case stopped, queued, waitingToStart
-
-      var testDescription: String { rawValue }
-
-      var session: SessionSummary {
-        var s = TerminalWakeTests.TerminalWakeSessions.stopped()
-        switch self {
-        case .stopped: break
-        case .queued: s.queued = true
-        case .waitingToStart: s.followup = Followup(prompt: "p")
-        }
-        return s
-      }
-    }
-
-    /// A queued session has no `wake`, so the check reads whether claude runs, not whether the pane wakes.
-    @Test(arguments: NotRunning.allCases)
-    func aSessionWhoseClaudeDoesNotRunRefusesDropsOnItsClaudePane(_ kind: NotRunning) {
-      #expect(!SessionView.claudeAcceptsDrops(kind.session))
     }
   }
 

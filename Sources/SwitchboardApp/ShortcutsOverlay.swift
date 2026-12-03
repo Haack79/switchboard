@@ -10,7 +10,7 @@ struct ShortcutsOverlayRequest: Equatable {
 extension BoardModel {
   /// The areas whose shortcuts work in what the window shows now, in `ShortcutArea` order.
   /// `terminalViewTarget` names the session whose Claude terminal shows now, so it decides the Terminal area. A
-  /// terminal view has no message field, and the Inbox shows its field only in place of the terminal.
+  /// terminal view has no message field. The Inbox shows its field only in place of the terminal.
   var shortcutAreas: [ShortcutArea] {
     let always: [ShortcutArea] = [.navigation, .sessions]
     let terminal: [ShortcutArea] = terminalViewTarget == nil ? [] : [.terminal]

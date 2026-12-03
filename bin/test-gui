@@ -28,10 +28,9 @@
 # The keys check types into every field whose text goes to Claude through the
 # app's KeySelfTest: the Inbox message field, a reply option, a decision's own
 # answer, a permission card's message, a question card's answer, and the
-# new-session prompt. In each
-# it checks that Return sees an input method's marked text, then presses
-# Shift+Return and Return, and checks that Claude got one message with the new
-# line in it.
+# new-session prompt. In each it checks that Return sees an input method's
+# marked text, then presses Shift+Return and Return, and checks that Claude got
+# one message with the new line in it.
 # The slash check types `/` into a session's Inbox message field through the app's
 # SlashSelfTest, and checks sbd's rows for the session and a group chat. Each session's folder holds the commands and
 # skills of Tests/SwitchboardCoreTests/Fixtures/SkillListing/probe-repo, and its

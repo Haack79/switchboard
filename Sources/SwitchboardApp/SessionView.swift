@@ -16,7 +16,7 @@ final class SessionViewState: ObservableObject {
 }
 
 /// One session of any kind: its state and actions, and the Claude terminal and the shell side by side. The user
-/// types to Claude in its terminal, and a file dropped on either terminal pastes its path there. A Manager
+/// types to Claude in its terminal. A file dropped on either terminal pastes its path there. A Manager
 /// conversation, a group chat, and the operator also show their conversation controls and strips.
 struct SessionView: View {
   @EnvironmentObject var model: BoardModel
@@ -125,7 +125,8 @@ struct SessionView: View {
             onFocus: { [model, id = session.id] in model.releaseTerminalFocus(id) }, newlineOnShiftReturn: true,
             loadBlockSources: { [model, id = session.id] done in model.loadBlockSources(id, then: done) },
             wake: session.wakesOnTerminalInput ? { [model, id = session.id] in model.wake(id) } : nil,
-            acceptsDrops: SessionView.claudeAcceptsDrops(session)
+            // tmux discards input to the pane while claude does not run.
+            acceptsDrops: session.live
           )
         }
         .frame(minWidth: SessionView.claudeMinWidth, idealWidth: 760)
@@ -155,10 +156,6 @@ struct SessionView: View {
       ProgressView("Opening terminals…").frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
-
-  /// Whether a drop on the Claude terminal pastes. tmux drops input to the pane while claude does not run. A queued
-  /// session gets no `wake`, so this reads whether claude runs instead.
-  static func claudeAcceptsDrops(_ session: SessionSummary) -> Bool { session.live }
 
   nonisolated static let claudeMinWidth: CGFloat = 320
   nonisolated static let shellMinWidth: CGFloat = 200

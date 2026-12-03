@@ -8,12 +8,11 @@ struct MessageField: View {
   let session: String
   /// From `BoardModel.inboxDraft(for:)`, so that the text survives a switch to another view.
   @ObservedObject var draft: Draft
-  var shortcut: AppShortcut?
   /// The ref of the Inbox item that the field answers, so sbd can hold the session while it works on the
   /// message.
   var ref: String?
   @FocusState private var focused: Bool
-  /// The paste monitor reads this view's focus here. The draft can't hold it, because several views share one draft.
+  /// The paste monitor's closure can't read `@FocusState`, so it reads the field's focus here.
   @State private var focus = Focus()
   @State private var dropTargeted = false
   @State private var pasteMonitor: Any?
@@ -31,7 +30,7 @@ struct MessageField: View {
       HStack {
         field
         Button("Send", action: send)
-          .shortcut(shortcut)
+          .shortcut(.sendMessage)
           .disabled(model.sending.contains(session) || draft.isEmpty)
       }
       if let error = draft.error {

@@ -26,7 +26,7 @@ import os
   }
 
   /// A pasteboard of its own, so a test never reads or changes the user's clipboard.
-  func pasteboard() -> NSPasteboard {
+  static func pasteboard() -> NSPasteboard {
     let board = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
     board.clearContents()
     return board
@@ -157,15 +157,13 @@ import os
   // MARK: FileDropTarget.DropView
 
   func drag(_ objects: [NSPasteboardWriting]) -> DragSimulator.DraggingInfo {
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.writeObjects(objects)
     return DragSimulator.DraggingInfo(window: nil, location: .zero, pasteboard: board)
   }
 
   @Test func dropViewRegistersFileURLsTextAndFilePromises() {
-    let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-
-    #expect(Set(FileDropTarget.DropView().registeredDraggedTypes) == Set([.fileURL, .string] + promises))
+    #expect(Set(FileDropTarget.DropView().registeredDraggedTypes) == Set(FilePromises.draggedTypes))
   }
 
   /// A provider's delegate, which names the promised file. AppKit asks it to write the file only during a real drag.
@@ -496,7 +494,7 @@ import os
     window.contentView?.addSubview(field)
     window.contentView?.addSubview(view)
     try #require(window.makeFirstResponder(field))
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.writeObjects(["at this" as NSString])
     let info = DragSimulator.DraggingInfo(window: window, location: NSPoint(x: 280, y: 22), pasteboard: board)
 
@@ -516,7 +514,7 @@ import os
     window.contentView?.addSubview(field)
     window.contentView?.addSubview(view)
     try #require(window.makeFirstResponder(field))
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.writeObjects(["hello " as NSString])
     let info = DragSimulator.DraggingInfo(window: window, location: NSPoint(x: 2, y: 22), pasteboard: board)
 
@@ -543,7 +541,7 @@ import os
     let index = layout.characterIndex(
       for: editor.convert(point, from: nil), in: container, fractionOfDistanceBetweenInsertionPoints: nil)
     try #require((1..<5).contains(index))
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.writeObjects(["-" as NSString])
 
     #expect(view.performDragOperation(DragSimulator.DraggingInfo(window: window, location: point, pasteboard: board)))
@@ -566,7 +564,7 @@ import os
     try #require(window.makeFirstResponder(field))
     let editor = try #require(field.currentEditor() as? NSTextView)
     editor.setSelectedRange(selected)
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.writeObjects([(text as NSString).substring(with: selected) as NSString])
     let info = DragSimulator.DraggingInfo(
       window: window, location: NSPoint(x: x, y: 22), pasteboard: board, source: editor)
@@ -593,7 +591,7 @@ import os
 
   @Test func pasteAttachesPNGData() {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.setData(Self.png, forType: .png)
 
     let handled = draft.paste(from: board)
@@ -605,7 +603,7 @@ import os
 
   @Test func pasteAttachesTIFFDataAsAPNG() throws {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let tiff = try #require(NSImage(data: Self.png)?.tiffRepresentation)
     board.setData(tiff, forType: .tiff)
 
@@ -619,7 +617,7 @@ import os
   /// A copy of several images in Preview's sidebar puts one item per image on the pasteboard.
   @Test func pasteAttachesTheImageDataOfEachItem() throws {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let tiff = try #require(NSImage(data: Self.png)?.tiffRepresentation)
     let items = [Self.png, tiff, Self.png].enumerated().map { index, data in
       let item = NSPasteboardItem()
@@ -638,7 +636,7 @@ import os
   @Test func pasteAttachesUpToTheCountLimit() {
     let draft = MessageField.Draft()
     for n in 0..<(Attachments.countLimit - 1) { draft.append(name: "old\(n).png", data: Self.png) }
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.writeObjects(
       (0..<2).map { _ in
         let item = NSPasteboardItem()
@@ -655,7 +653,7 @@ import os
 
   @Test func pasteLeavesItemsWithAStringInAnyItemToTheTextField() {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let image = NSPasteboardItem()
     image.setData(Self.png, forType: .png)
     let text = NSPasteboardItem()
@@ -670,7 +668,7 @@ import os
 
   @Test func pasteLeavesAStringToTheTextField() {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.setString("hello", forType: .string)
 
     let handled = draft.paste(from: board)
@@ -682,7 +680,7 @@ import os
   /// A rich-text copy can carry an image of the text along with the text.
   @Test func pasteLeavesAStringWithImageDataToTheTextField() {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     board.declareTypes([.string, .png], owner: nil)
     board.setString("hello", forType: .string)
     board.setData(Self.png, forType: .png)
@@ -695,7 +693,7 @@ import os
 
   @Test func pasteAttachesAnImageFileURL() throws {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let path = try file("shot.png")
     board.writeObjects([URL(fileURLWithPath: path) as NSURL])
 
@@ -708,7 +706,7 @@ import os
 
   @Test func pasteAttachesSeveralImageFileURLs() throws {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let a = try file("a.png")
     let b = try file("b.jpg")
     board.writeObjects([URL(fileURLWithPath: a) as NSURL, URL(fileURLWithPath: b) as NSURL])
@@ -721,7 +719,7 @@ import os
 
   @Test func pasteLeavesAFileURLWithoutAnImageExtension() throws {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let path = try file("notes.txt", Data("just some text".utf8))
     board.writeObjects([URL(fileURLWithPath: path) as NSURL])
 
@@ -733,7 +731,7 @@ import os
 
   @Test func pasteLeavesFileURLsWhenOneHasNoImageExtension() throws {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let image = try file("shot.png")
     let notes = try file("notes.txt", Data("just some text".utf8))
     board.writeObjects([URL(fileURLWithPath: image) as NSURL, URL(fileURLWithPath: notes) as NSURL])
@@ -746,7 +744,7 @@ import os
 
   @Test func pasteOfAnImageFileURLThatIsNotAnImageSetsTheError() throws {
     let draft = MessageField.Draft()
-    let board = pasteboard()
+    let board = Self.pasteboard()
     let path = try file("notes.png", Data("just some text".utf8))
     board.writeObjects([URL(fileURLWithPath: path) as NSURL])
 
@@ -759,7 +757,7 @@ import os
   @Test func pasteOfAnEmptyPasteboardReturnsFalse() {
     let draft = MessageField.Draft()
 
-    #expect(!draft.paste(from: pasteboard()))
+    #expect(!draft.paste(from: Self.pasteboard()))
     #expect(draft.images.isEmpty)
   }
 
