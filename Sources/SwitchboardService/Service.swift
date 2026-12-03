@@ -113,7 +113,7 @@ public final class Service {
     var resumeLaunch: LaunchTrigger?
     /// The judge of the session's Slack pause condition.
     var slackJudge: SlackJudgeState?
-    /// The user's "Run here anyway" for a work skill in a manager-kind session.
+    /// The user's `sb send --run-here` for a work skill in a manager-kind session.
     var skillBypass: SkillBypass?
 
     var dialogs = DialogWatch()
@@ -125,7 +125,7 @@ public final class Service {
     /// The message's `sent` event, or nil for a message that sbd restored
     /// from the log. A paste checks that the log still holds it.
     var sent: Event?
-    /// Whether the user sent it with "Run here anyway". A message that sbd restored from the log reads false.
+    /// Whether the user sent it with `sb send --run-here`. A message that sbd restored from the log reads false.
     var runHere: Bool { sent?.data["runHere"]?.bool == true }
   }
 
