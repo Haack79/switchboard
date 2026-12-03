@@ -26,7 +26,7 @@ struct SessionFilterMenu: View {
     }
     .accessibilityLabel("Filter")
     .accessibilityValue(label)
-    .help(AppShortcut.filterSessions.help("Show sessions from some GitHub orgs or projects only"))
+    .help(AppShortcut.filterSessions.help("Show sessions from some GitHub orgs, GitLab groups, or projects only"))
     .accessibilityIdentifier("session-filter")
     .clickAnchor("session-filter")
     .popover(isPresented: $model.showingFilter, arrowEdge: .bottom) {
@@ -45,9 +45,11 @@ private struct SessionFilterList: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         FilterSection(
-          heading: "Orgs", filter: $model.orgFilter, entries: orgEntries, empty: "No sessions in a GitHub org yet."
+          heading: "Orgs", filter: $model.orgFilter, entries: orgEntries,
+          empty: "No sessions on GitHub or GitLab yet."
         ) { entry in
-          entry.key == OrgFilter.localKey ? "Sessions with no GitHub remote" : "Sessions in \(entry.title) repos"
+          entry.key == OrgFilter.localKey
+            ? "Sessions with no GitHub or GitLab remote" : "Sessions in \(entry.title) repos"
         }
         Divider().padding(.vertical, 4)
         FilterSection(heading: "Projects", filter: $model.groupFilter, entries: groupEntries, empty: "No projects yet.")

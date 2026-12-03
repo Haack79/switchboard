@@ -43,7 +43,7 @@ sb link rm <session> <id>    # deletes a link you or Claude added, or hides one 
 sb issue <session> 174       # sets the issue that the tile shows; also owner/name#174 or an issue URL
 sb issue <session> --clear
 sb done <session>
-sb pause <session> --reason "free CPU" --until "#1190"   # stops claude and holds its messages until #1190 merges or you resume it
+sb pause <session> --reason "free CPU" --until "#1190"   # stops claude and holds its messages until #1190 merges or you resume it. A merge request URL names a GitLab merge request the same way, and in a GitLab session on this Mac a bare #12 is the session's own project's !12.
 sb pause <project> --until 2h  # pauses each session in the project; --project <project> when a session has the same name
 sb pause <session> --reason "waiting on the deploy" --remind-after 5d   # moves it to Needs you in 5 days; it stays paused and its messages stay held
 sb pause <session> --remind-again 1d   # moves a paused session's reminder; --clear-reminder clears it
@@ -58,7 +58,7 @@ sb rm --done --worktree       # deletes every Done session that passes the check
 sb auto-remove 7             # sbd deletes each session Done for 7 days, as rm --done --worktree does; off turns it off
 sb rm --keep <session>       # cancels the session's failed delete and keeps the session, as Keep does
 sb cleanup <session>         # removes a merged PR's worktree and local branch; the session stays in Done
-sb merge <session|#N>        # merges or enqueues a Ready to merge session's PR, then resumes the session
+sb merge <session|#N|MR URL> # merges or enqueues a Ready to merge session's pull request, or merges a GitLab merge request from its URL, then resumes the session. A project with a merge train is refused. An MR URL does not merge a GitHub pull request with the same path and number, and a bare #N names only a GitHub pull request, so merge a merge request by its session or its URL.
 sb review <session|#N>       # lists the suggested reviewers of a PR that shows the review card
 sb review <session> ann @copilot  # requests a review from them with gh
 sb events --follow

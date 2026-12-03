@@ -109,7 +109,7 @@ extension MergeBlockerTests {
       case runningChecksWithMergeabilityUnknown, failedChecksWithMergeabilityUnknown, mergeabilityUnknownWithBase
       case baseWithReviewRequested, reviewRequestedFromACodeOwnerTeam
       case baseWithNoChecks, reviewRequestedWithMergeabilityUnknown, mergeabilityUnreadWithNoChecks
-      case staleChangeRequestWithRunningChecks
+      case staleChangeRequestWithRunningChecks, gitlabBlocked
       case trunkSubmittedWithFailedRequiredCheck, trunkSubmittedWithFailedOptionalCheck, cancelledChecks
       case baseWithApprovalOnAnOlderCommit
 
@@ -169,6 +169,8 @@ extension MergeBlockerTests {
         case .staleChangeRequestWithRunningChecks:
           MergeBlockerTests.addStaleChangeRequest(&pr)
           pr.checks = "PENDING"
+        case .gitlabBlocked:
+          pr.mergeable = .blocked
         // PostHog/posthog #145854: Trunk held it as submitted. "Frontend typechecking" and the required
         // "Frontend Tests Pass" failed.
         case .trunkSubmittedWithFailedRequiredCheck:
@@ -236,6 +238,8 @@ extension MergeBlockerTests {
           Verdict(
             state: .waiting,
             reason: "review requested from @acme/owners and bob on #42; approved by alice; #42 needs no review")
+        case .gitlabBlocked:
+          Verdict(state: .needsYou, reason: "GitLab is blocking #42; approved by alice")
         }
       }
 
@@ -249,7 +253,7 @@ extension MergeBlockerTests {
           .unrecognizedChecks, .baseWithRunningChecks, .reviewRequestedWithRunningChecks, .mergeabilityUnknownWithBase,
           .baseWithReviewRequested, .reviewRequestedFromACodeOwnerTeam, .baseWithNoChecks,
           .reviewRequestedWithMergeabilityUnknown, .mergeabilityUnreadWithNoChecks,
-          .staleChangeRequestWithRunningChecks, .baseWithApprovalOnAnOlderCommit:
+          .staleChangeRequestWithRunningChecks, .gitlabBlocked, .baseWithApprovalOnAnOlderCommit:
           true
         case .queueUnknownWithFailedChecks, .mergeabilityUnknownWithNoChecks, .baseWithFailedChecks,
           .holdingDependencyWithFailedChecks, .trunkSubmittedWithFailedChecks, .runningChecksWithMergeabilityUnknown,

@@ -291,10 +291,13 @@ extension Service {
     // `--get-regexp` exits 1 when no key matches.
     let listed = try site.machine.run(site.git(), ["-C", dir, "config", "--get-regexp", GitHubPoller.branchKeyConfig])
     guard listed.status == 0 || listed.status == 1 else { return nil }
-    let key = GitHub.branchKey(branch: branch, config: GitHub.gitConfig(listed.stdout)) { remote in
+    let key = GitHub.branchKey(
+      branch: branch, config: GitHub.gitConfig(listed.stdout), gitlabHosts: config.gitlab.hostSet
+    ) { remote in
       GitHub.defaultBranch(of: remote, common: common, read: site.machine.text)
     }
-    guard case .branch(let repo, let head, _) = key, repo.lowercased() == pr.repo.lowercased(), head == pr.head
+    guard let key, let identity = key.branchIdentity, Dependencies.sameRepo(identity.repo, pr.repo),
+      identity.branch == pr.head, key.gitlabHost == pr.gitlabHost
     else { return nil }
     return pr
   }

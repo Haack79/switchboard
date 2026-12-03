@@ -17,7 +17,7 @@ extension GitHubPoller {
     let live = Set(sessions.filter(\.facts.live).compactMap { tracked[$0.id]?.prId })
     var known: [String: PRChangeHub.KnownPR] = [:]
     var candidates: [PRInterest] = []
-    for (id, read) in prs {
+    for (id, read) in prs where !GitLab.isMR(id) {
       let ref = PRRef(repo: read.pr.repo, number: read.pr.number)
       known[id] = PRChangeHub.KnownPR(
         ref: ref, headSha: read.pr.headSha, polled: read.polled,

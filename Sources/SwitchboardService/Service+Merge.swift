@@ -31,7 +31,7 @@ extension Service {
         return (id, nil, method)
       }
       guard method != .unknown else {
-        throw APIError("can't tell how \(pr.repo) merges, so merge #\(pr.number) on GitHub")
+        throw APIError("can't tell how \(pr.repo) merges, so \(pr.mergeElsewhere)")
       }
       merging.insert(id)
       return (id, pr, method)
@@ -72,7 +72,14 @@ extension Service {
   /// done gets neither. A failed command throws its error after the record. The caller must not hold the state
   /// queue, because the gh command runs outside it.
   func landPR(_ id: String, pr: PullRequest, method: MergeMethod) throws -> MergeAttempt {
-    let error = method == .trunk ? runTrunkEnqueue(pr) : runMerge(pr)
+    let error: String?
+    if GitLab.isMR(pr.id) {
+      error = runGitLabMerge(pr)
+    } else if method == .trunk {
+      error = runTrunkEnqueue(pr)
+    } else {
+      error = runMerge(pr)
+    }
     return try queue.sync {
       let landed: MergeAttempt.Result = method.enqueues ? .enqueued : .merged
       let attempt = MergeAttempt(head: pr.headSha, result: error == nil ? landed : .failed, error: error)
@@ -101,12 +108,14 @@ extension Service {
   }
 
   /// The session that `session` names, or the one whose open PR has the
-  /// number `pr`, in the repository `repository` when it is set.
+  /// number `pr`, in the repository `repository` when it is set. `host` names
+  /// a GitLab merge request's host. Without it only a GitHub pull request matches.
   func sessionByPR(_ args: JSON) throws -> String {
     guard let number = args["pr"]?.int else { return try lookup(args) }
     let repository = args["repository"]?.string
+    let host = args["host"]?.string?.lowercased()
     let matches = entries.values.filter { e in
-      guard let pr = e.facts.pr, pr.number == number, pr.state == .open else { return false }
+      guard let pr = e.facts.pr, pr.number == number, pr.state == .open, pr.gitlabHost == host else { return false }
       return repository.map { Dependencies.sameRepo($0, pr.repo) } ?? true
     }
     .map(\.session).sorted { $0.id < $1.id }
@@ -118,6 +127,19 @@ extension Service {
           + matches.map(\.mention).joined(separator: ", "))
     }
     return matches[0].id
+  }
+
+  /// Merges the merge request through GitLab's API and returns the error, or
+  /// nil when GitLab merged it. The request names the head commit, so a push
+  /// that landed after the session became Ready to merge is refused.
+  private func runGitLabMerge(_ pr: PullRequest) -> String? {
+    guard let github else { return "sbd has no GitHub poller" }
+    do {
+      try github.mergeGitLab(pr)
+      return nil
+    } catch {
+      return "\(error)"
+    }
   }
 
   /// Runs `gh pr merge` and returns its error, or nil when it merged or

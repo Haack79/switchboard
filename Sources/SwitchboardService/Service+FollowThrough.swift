@@ -388,7 +388,7 @@ extension Service {
   ///
   /// A live read runs only after the stages before it pass. A PR that is already merged finishes as done. It reads
   /// `operator.mergeRepos` from config.json on each call. It runs on `followThroughQueue`.
-  private func runMerge(_ holder: String, _ wait: Wait) throws -> ActionOutcome {
+  func runMerge(_ holder: String, _ wait: Wait) throws -> ActionOutcome {
     guard let subject = wait.session?.id else {
       return .judgment(question: "the wait names no session to merge")
     }
@@ -398,7 +398,17 @@ extension Service {
     // A recorded merge of the current head comes from a gh merge that succeeded. The action treats it as merged
     // before the poller reads the merge from GitHub.
     if let pr = facts.pr, pr.state == .merged || facts.currentMerge?.result == .merged {
+      if GitLab.isMR(pr.id) {
+        return .done(
+          result: MergeAttempt.Result.merged.rawValue, detail: "!\(pr.number) of \(read.name) is merged", reports: true)
+      }
       return alreadyMerged(pr, subject, read.name, liveCommit: nil)
+    }
+    // Before the review-thread check. A merge request never has those threads, so the check would hold forever
+    // and this refusal would not run.
+    if let pr = facts.pr, GitLab.isMR(pr.id) {
+      return .judgment(
+        question: "sbd doesn't merge a GitLab merge request from a wait. The user merges !\(pr.number) from the Inbox.")
     }
     if read.busy, let pr = facts.pr { return .hold(reason: "\(read.name) is merging #\(pr.number) or being deleted") }
     if let verdict = MergeGuard.checkFacts(mergeRepos: mergeRepos, verdict: read.verdict, facts: facts) {

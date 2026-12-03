@@ -137,6 +137,13 @@ func followup(_ f: Followup, done: Bool = false) -> Session {
     #expect(pr.same(as: Wait.PullRequest(repository: "posthog/PostHog", number: 5)))
     #expect(!pr.same(as: Wait.PullRequest(repository: "PostHog/posthog", number: 6)))
   }
+
+  @Test func pullRequestsOnAnotherHostAreDifferent() {
+    let github = Wait.PullRequest(repository: "acme/widgets", number: 12)
+    let gitlab = Wait.PullRequest(repository: "acme/widgets", number: 12, host: "gitlab.com")
+    #expect(!github.same(as: gitlab))
+    #expect(gitlab.same(as: Wait.PullRequest(repository: "Acme/widgets", number: 12, host: "GitLab.com")))
+  }
 }
 
 @Suite struct FollowupAttention {

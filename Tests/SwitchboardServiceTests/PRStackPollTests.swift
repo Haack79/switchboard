@@ -245,6 +245,20 @@ private func isoAgo(hours: Double) -> String {
     #expect(r.stack("s1") == nil)
   }
 
+  /// GitHub has no acme/widgets merge request, and a read would send it the GitLab project's path and branch.
+  @Test func aStackedMergeRequestSendsGitHubNoStackRead() throws {
+    let r = try StackReads(fourStack)
+    var pr = try r.pr(102)
+    pr.id = "https://gitlab.com/acme/widgets/-/merge_requests/102"
+    pr.url = pr.id
+    r.addSession("s1", name: "first", pr: pr)
+
+    try r.poll()
+
+    #expect(r.reads.isEmpty)
+    #expect(r.stack("s1") == nil)
+  }
+
   /// A single PR's stack is nil, and the poller keeps that answer as long as it keeps a stack.
   @Test(arguments: [(fourStack, 102), ([FakePR(number: 201, head: "feat/solo", base: "main")], 201)])
   fileprivate func aStackIsNotReadAgainBeforeTheRefreshInterval(_ table: [FakePR], _ number: Int) throws {

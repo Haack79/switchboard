@@ -70,10 +70,10 @@ extension KeyFilter {
   }
 }
 
-/// The GitHub orgs whose sessions the app shows. It only decides what the
-/// app shows. sbd runs every session whatever the filter says.
+/// The GitHub orgs and GitLab groups whose sessions the app shows. It only
+/// decides what the app shows. sbd runs every session whatever the filter says.
 public struct OrgFilter: KeyFilter {
-  /// The key of sessions with no GitHub remote. GitHub logins can't contain
+  /// The key of sessions with no GitHub or GitLab remote. GitHub logins can't contain
   /// parentheses, so it never matches an org.
   public static let localKey = "(local)"
   public static let localTitle = "Local"
@@ -101,7 +101,9 @@ public struct OrgFilter: KeyFilter {
   static func owner(of s: SessionSummary) -> String? {
     guard s.kind == .work else { return nil }
     if let docket = s.docket { return DocketRef(docket.pullRequest)?.org ?? localKey }
-    if let repo = s.repository ?? (s.repoFolder == nil ? s.pr?.repo : nil) ?? s.followup?.repository {
+    if let repo = s.repository ?? s.gitlabProject ?? (s.repoFolder == nil ? s.pr?.repo : nil)
+      ?? s.followup?.repository
+    {
       let owner = GitHub.ownerAndName(repo).owner
       if !owner.isEmpty { return owner }
     }

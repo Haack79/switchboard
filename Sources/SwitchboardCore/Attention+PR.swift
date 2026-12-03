@@ -106,7 +106,7 @@ extension Attention {
     }
     if pr.inMergeQueue == true { return Verdict(state: .waiting, reason: "\(n) is in the merge queue") }
     guard let blocker = mergeBlocker(pr, facts) else { return readyToMerge(pr, facts) }
-    guard pr.isApproved else { return nil }
+    if case .blocked = blocker {} else { guard pr.isApproved else { return nil } }
     return approvedNotReady(blocker, pr, facts)
   }
 
@@ -168,8 +168,12 @@ extension Attention {
       return Verdict(state: .waiting, reason: oneLine("review requested\(from) on \(n)\(approvers)"))
     case .checksRunning:
       return Verdict(state: .waiting, reason: "checks running on \(n)")
+    case .blocked:
+      let why = GitLab.blockReason(pr.mergeStatus).map { " on \($0)" } ?? ""
+      return Verdict(state: .needsYou, reason: oneLine("GitLab is blocking \(n)\(why)\(approvers)"))
     case .mergeabilityUnknown:
-      return Verdict(state: .waiting, reason: "GitHub is still checking whether \(n) can merge")
+      let forge = GitLab.isMR(pr.id) ? "GitLab" : "GitHub"
+      return Verdict(state: .waiting, reason: "\(forge) is still checking whether \(n) can merge")
     case .mergeabilityUnread:
       return Verdict(state: .waiting, reason: "sbd has not read whether \(n) can merge")
     case .noChecks:
