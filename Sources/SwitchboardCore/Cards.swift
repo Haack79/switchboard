@@ -66,6 +66,10 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
   /// Claude Code closes it.
   public static let holdSeconds = 86_400
 
+  /// The payload key that marks a PermissionRequest that sbd handed back to the agent at once, as to Codex's
+  /// reviewer in auto mode. Such a request opens no card and no prompt.
+  public static let releasedKey = "sb_released"
+
   /// The message that a deferred question's hook answers with.
   public static let deferMessage =
     "Switchboard recorded your question and shows it to the user. End your turn now. The user's answer arrives in a later message."
@@ -390,7 +394,7 @@ extension SessionFacts {
     let tool = d["tool_name"]?.string ?? ""
     let card = d["card"]?.int.flatMap { id in cards.firstIndex { $0.id == Int64(id) } }
     switch event.kind {
-    case "PermissionRequest" where !event.fromSubagent:
+    case "PermissionRequest" where !event.fromSubagent && d[Card.releasedKey] == nil:
       cards.append(Card(event))
       cardGone = nil
     case "send_pending":
@@ -426,7 +430,8 @@ extension SessionFacts {
         return
       }
       guard d["behavior"]?.string == "deny" else { return }
-      if d["message"]?.string == nil {
+      // An event without `continues`, as Claude Code's deny records, ends the turn.
+      if d["message"]?.string == nil && d["continues"]?.bool != true {
         endTurn()
       } else if let running = runningTool, answered.isCall(running.tool, running.input) {
         runningTool = nil
@@ -450,7 +455,7 @@ extension SessionFacts {
       } else {
         cardGone = closed.hookClosed ? .dialogLeftAfterHookClosed : .dialogLeft
       }
-    case "Stop", "StopFailure", "SessionEnd", "stopped", "exited", "idle",
+    case "Stop", "StopFailure", "SessionEnd", "stopped", "exited", "idle", "Interrupt",
       "Notification" where d["notification_type"]?.string == "idle_prompt":
       cards.removeAll { !$0.outlivesTurn }
     case "UserPromptSubmit":
