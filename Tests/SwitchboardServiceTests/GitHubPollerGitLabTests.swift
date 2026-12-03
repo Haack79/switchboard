@@ -1078,11 +1078,12 @@ import os
       h.service.entries["s"] = Service.Entry(session: s)
     }
 
-    _ = h.poller.poll(all: true)
+    let result = h.poller.poll(all: true)
 
     #expect(seen.queries.contains { $0.hasSuffix("/merge_requests/4/notes") }, "\(seen.queries)")
     let pr = try #require(h.poller.prs[page]?.pr)
     #expect(wait.settlement(of: pr)?.outcome == "ada approved")
+    #expect(result["resolved"]?.int == 1, "\(result)")
   }
 
   @Test(arguments: [
