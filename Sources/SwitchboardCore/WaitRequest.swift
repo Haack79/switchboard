@@ -48,8 +48,10 @@ public struct WaitRequest: Codable, Equatable, Sendable {
       throw APIError("a \(kind.rawValue) wait doesn't take \(field)")
     }
     let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let reviewer = who?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if reviewer?.isEmpty == true { throw APIError("who is blank. Name the reviewer or leave who out") }
     var wait = Wait(
-      id: id, kind: kind, who: who, service: service, note: trimmed?.isEmpty == false ? trimmed : nil,
+      id: id, kind: kind, who: reviewer, service: service, note: trimmed?.isEmpty == false ? trimmed : nil,
       by: try Author(parsing: by), created: now, then: kind.defaultThen)
     if let then {
       if let value = Wait.Then(rawValue: then) {
@@ -96,7 +98,7 @@ public struct WaitRequest: Codable, Equatable, Sendable {
         guard let pr = Wait.PullRequest(parsing: target) else { throw APIError("\(target) isn't a PR") }
         wait.pr = pr
       }
-      if kind == .review && who == nil { throw APIError("a review wait needs who, the reviewer") }
+      if kind == .review && wait.who == nil { throw APIError("a review wait needs who, the reviewer") }
       if kind == .deploy {
         wait.environment = try oneOf("environment", environment ?? "prod", Wait.environments) { $0 }
       }

@@ -117,6 +117,8 @@ public final class Service {
     var slackJudge: SlackJudgeState?
     /// The user's `sb send --run-here` for a work skill in a manager-kind session.
     var skillBypass: SkillBypass?
+    /// The last launch whose dead Claude pane `noteCodeModeRefusals` read.
+    var codeModeChecked: Int64?
 
     var dialogs = DialogWatch()
   }
@@ -1137,7 +1139,10 @@ public final class Service {
       if current == session.claudeSessionId {
         recordResumeReady(id, before, at: event.t)
       } else {
-        try update(id) { $0.claudeSessionId = current }
+        try update(id) {
+          $0.claudeSessionId = current
+          $0.codeMode = nil
+        }
       }
       checkFolderRule(session, payload)
       // claude reads a launch's prompt after SessionStart, and a slow start
@@ -1766,8 +1771,14 @@ public final class Service {
     let resume = try hasTranscript(session)
     // A resume keeps the saved config, so a key deleted from config.env still reaches the conversation that started
     // with it.
-    if local, !resume || session.launchSettings == nil, session.launchSettings != config.launchSettings {
-      try update(id) { $0.launchSettings = config.launchSettings }
+    let refreshSettings =
+      local && (!resume || session.launchSettings == nil) && session.launchSettings != config.launchSettings
+    let clearCodeMode = !resume && session.codeMode != nil
+    if refreshSettings || clearCodeMode {
+      try update(id) {
+        if refreshSettings { $0.launchSettings = config.launchSettings }
+        if clearCodeMode { $0.codeMode = nil }
+      }
       session = entries[id]!.session
     }
     let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
@@ -1785,6 +1796,7 @@ public final class Service {
     try writeLauncher(
       (local ? "" : RemoteSite.launcherPreamble)
         + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
+        + (session.codeMode == true ? CodeMode.launcherLine : "")
         + ([adapter.command(for: session, in: self)] + spec.args).map(shellQuote).joined(separator: " ") + "\n",
       for: id, at: site)
     let command =
@@ -3189,6 +3201,7 @@ public final class Service {
     endIdleTurns()
     closeGoneDialogs()
     noteTrustDialogs()
+    noteCodeModeRefusals()
     followCodexRollouts()
   }
 
@@ -3372,6 +3385,7 @@ public final class Service {
     if !memoryPinOff, let base = memoryBase(session) {
       settings["autoMemoryDirectory"] = .string(ClaudeFolder.memoryDirectory(base))
     }
+    if session.codeMode == true { settings["env"] = CodeMode.settingsEnv }
     try JSON.object(settings).text.write(toFile: home.claudeSettings(id), atomically: true, encoding: .utf8)
   }
 
