@@ -29,6 +29,9 @@ final class GitHubPoller {
     var readAt: Int64
   }
   let gitlabProjects = OSAllocatedUnfairLock(initialState: [String: GitLabProjectInfo]())
+  /// The merge requests whose last read could not read the notes that a review wait needs. Their review waits don't
+  /// resolve until a read gets the notes.
+  var gitlabNotesUnread: Set<String> = []
   var tracked: [String: Tracked] = [:]
   /// The PRs that this sbd has read, by node id. `store` writes each entry.
   var prs: [String: CachedPR] = [:]
@@ -503,6 +506,7 @@ final class GitHubPoller {
     let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
+    gitlabNotesUnread.formIntersection(kept)
     // The needs come after `resolveWaits`, so a wait that this poll resolved no longer counts.
     let (waited, queued) = (waitedOn(interest), queuedPRs())
     let published = Dictionary(
@@ -931,7 +935,7 @@ final class GitHubPoller {
       }
     }
     // A GitHub failure still reads the merge requests that this poll already found.
-    gone.formUnion(readGitLab(gitlabIDs, now: now))
+    gone.formUnion(readGitLab(gitlabIDs, now: now, reviewed: waited.reviewed))
     for (id, var t) in tracked {
       if let prId = t.branch.prId, gone.contains(prId) {
         t.branch.prId = nil
