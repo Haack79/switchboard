@@ -131,6 +131,53 @@ import Testing
     }
   }
 
+  /// A message sent while the turn before it runs waits in the queue, whose first paste gives up. The rollout's turn
+  /// end pastes it.
+  @Test func aMessageQueuedDuringATurnIsPastedOnceTheRolloutShowsTheTurnEnded() throws {
+    let sbd = try Instance.codexInstance()
+    let silent = try silentSession(sbd, ownRollout: true)
+    let id = silent.session.id
+    try waitForThread(sbd, silent.session, try sbd.codexThread(in: silent.repo))
+    try sbd.waitFor(id, "the reply from the rollout", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Done: hello"
+    }
+    try sbd.sb("send", id, "slow 3")
+    try sbd.waitFor("the slow prompt's paste", timeout: 30) { sbd.codexInputCount("slow 3") == 1 }
+
+    try sbd.sb("send", id, "again")
+    usleep(500_000)
+
+    try sbd.waitFor(id, "the reply to again", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Done: again"
+    }
+    #expect(sbd.codexInputCount("again") == 1)
+  }
+
+  /// A resume of an adopted thread whose codex runs no hook and exits before the hook wait ends still records the
+  /// reply that the rollout gained.
+  @Test func aResumeThatExitsBeforeTheHookWaitRecordsItsReply() throws {
+    let sbd = try Instance.codexInstance()
+    let silent = try silentSession(sbd, ownRollout: true)
+    let id = silent.session.id
+    try waitForThread(sbd, silent.session, try sbd.codexThread(in: silent.repo))
+    try sbd.waitFor(id, "the reply from the rollout", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Done: hello"
+    }
+    try sbd.stop(id)
+
+    try sbd.sb("send", id, "again")
+    try sbd.waitFor("the resumed reply on screen", timeout: 30) { try sbd.screen(id).contains("Done: again") }
+    try sbd.stop(id)
+
+    try sbd.waitFor(id, "the resumed reply", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Done: again"
+    }
+  }
+
   /// A resume after the adoption opens the adopted thread.
   @Test func aResumeOpensTheAdoptedThread() throws {
     let sbd = try Instance.codexInstance()
@@ -198,6 +245,35 @@ import Testing
     }
   }
 
+  /// A read that fails after codex exits runs again at a later tick, so the reply that the rollout gained shows once
+  /// the rollout can be read.
+  @Test func aFailedReadAfterTheExitRunsAgain() throws {
+    let sbd = try Instance.codexInstance()
+    let silent = try silentSession(sbd, ownRollout: true)
+    let id = silent.session.id
+    let thread = try sbd.codexThread(in: silent.repo)
+    try waitForThread(sbd, silent.session, thread)
+    try sbd.waitFor(id, "the reply from the rollout", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Done: hello"
+    }
+    let path = try rollout(of: thread, in: sbd)
+    let time = Date(timeIntervalSince1970: Double(try sbd.now()) / 1000) + 1
+    try append("event_msg", ["type": "task_complete", "last_agent_message": "Later"], at: time, to: path)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+
+    try sbd.stop(id)
+    try tick(sbd)
+    #expect(try sbd.get(id).lastReply == "Done: hello")
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+
+    try sbd.waitFor(id, "the reply that the rollout gained", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Later"
+    }
+  }
+
   // MARK: Not adopted
 
   enum Decoy: String, CaseIterable, Sendable, CustomTestStringConvertible {
@@ -215,6 +291,8 @@ import Testing
     case guardian
     /// A thread of a codex that the user started in another terminal, in the same folder and account.
     case standaloneTerminal
+    /// Such a thread whose prompt holds the prompt that sbd sent.
+    case promptThatHoldsTheSentText
     var testDescription: String { rawValue }
   }
 
@@ -232,6 +310,7 @@ import Testing
       rollout.source = ["subagent": ["other": "guardian"]]
       rollout.parent = UUID().uuidString.lowercased()
     case .standaloneTerminal: rollout.prompt = "a turn in another terminal"
+    case .promptThatHoldsTheSentText: rollout.prompt = "say hello again"
     }
     try rollout.write(in: sbd.codexHome)
   }

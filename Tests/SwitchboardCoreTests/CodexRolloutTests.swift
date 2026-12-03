@@ -94,6 +94,15 @@ private let newForm = [
     #expect(!r.hasUserMessage(holding: "Fixed it", from: 0))
   }
 
+  /// A prompt in another terminal can hold the text that sbd sent, so only the whole message matches.
+  @Test(arguments: [oldForm, newForm])
+  func aPromptThatOnlyHoldsTheTextIsNoMatch(_ lines: [String]) throws {
+    let r = try rollout(lines)
+
+    #expect(!r.hasUserMessage(holding: "fix", from: 0))
+    #expect(r.hasUserMessage(holding: "  fix the bug\n", from: 0))
+  }
+
   @Test(arguments: [oldForm, newForm])
   func theTailsReplyIsTheTurnsLastMessage(_ lines: [String]) throws {
     let tail = try rollout(lines).tail()
@@ -323,6 +332,78 @@ private func untrusted(_ toml: String) throws -> [String] { try CodexConfig.read
   @Test(arguments: ["[permissions.other]\nextends = \":workspace\"", "default_permissions = \"sb\"", "[sb]\nx = 1"])
   func anotherProfileOrKeyIsNotTheProfile(_ toml: String) throws {
     #expect(try !CodexConfig.read(toml).definesProfile)
+  }
+}
+
+/// `project_root_markers` decides which project configs Codex loads.
+@Suite struct CodexProjectRootMarkers {
+  @Test func aListOfStringsIsRead() throws {
+    let toml = "project_root_markers = [\".git\", 'package.json']"
+
+    #expect(try CodexConfig.read(toml).projectRootMarkers == [".git", "package.json"])
+  }
+
+  @Test func anEmptyListIsRead() throws {
+    #expect(try CodexConfig.read("project_root_markers = []").projectRootMarkers == [])
+  }
+
+  @Test(arguments: [
+    "model = \"gpt-5\"", "project_root_markers = 1", "project_root_markers = [1]",
+    "project_root_markers = [\".git\", [\"x\"]]", "[tui]\nproject_root_markers = [\".git\"]",
+  ])
+  func aMissingKeyOrAnotherValueIsNil(_ toml: String) throws {
+    #expect(try CodexConfig.read(toml).projectRootMarkers == nil)
+  }
+}
+
+/// Codex names a reverted thread's rollout `rollout-<time>-<thread id>_<rollout id>.jsonl`.
+@Suite struct CodexRolloutNames {
+  static let thread = "0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee"
+  static let revision = "0199ffff-bbbb-7ccc-8ddd-eeeeeeeeeeee"
+  static let stamp = "rollout-2026-12-02T10-00-00-"
+
+  @Test(arguments: ["", "_\(CodexRolloutNames.revision)"])
+  func aRolloutOfTheThreadIsItsFile(_ suffix: String) {
+    #expect(CodexRollout.isFile("/d/\(Self.stamp)\(Self.thread)\(suffix).jsonl", of: Self.thread))
+  }
+
+  @Test(arguments: ["_notauuid", "_", "x", "_\(CodexRolloutNames.revision)_\(CodexRolloutNames.revision)"])
+  func aNameWithAnotherEndIsNot(_ suffix: String) {
+    #expect(!CodexRollout.isFile("/d/\(Self.stamp)\(Self.thread)\(suffix).jsonl", of: Self.thread))
+  }
+
+  @Test func anotherThreadsRevisionIsNot() {
+    #expect(!CodexRollout.isFile("/d/\(Self.stamp)\(Self.revision)_\(Self.thread).jsonl", of: Self.thread))
+  }
+
+  /// A day folder of a temporary account, with an empty file of each name.
+  private func account(holding names: [String]) throws -> (home: String, day: String) {
+    let home = try tempFolder()
+    let day = "\(home)/sessions/2026/12/02"
+    try FileManager.default.createDirectory(atPath: day, withIntermediateDirectories: true)
+    for name in names { FileManager.default.createFile(atPath: "\(day)/\(name)", contents: nil) }
+    return (home, day)
+  }
+
+  @Test func theCompressedRolloutOfARevertedThreadIsAnArchive() throws {
+    let (home, _) = try account(holding: ["\(Self.stamp)\(Self.thread)_\(Self.revision).jsonl.zst"])
+
+    #expect(CodexRollout.hasArchive(Self.thread, named: nil, account: home, on: LocalMachine()))
+  }
+
+  @Test func theCompressedNamedRolloutOfARevertedThreadIsAnArchive() throws {
+    let elsewhere = try tempFolder()
+    let named = "\(elsewhere)/\(Self.stamp)\(Self.thread)_\(Self.revision).jsonl"
+    FileManager.default.createFile(atPath: named + ".zst", contents: nil)
+
+    #expect(CodexRollout.hasArchive(Self.thread, named: named, account: try tempFolder(), on: LocalMachine()))
+  }
+
+  @Test func theRolloutOfARevertedThreadIsFound() throws {
+    let name = "\(Self.stamp)\(Self.thread)_\(Self.revision).jsonl"
+    let (home, day) = try account(holding: [name])
+
+    #expect(CodexRollout.find(Self.thread, account: home, cwd: "/", on: LocalMachine())?.path == "\(day)/\(name)")
   }
 }
 
@@ -609,6 +690,35 @@ private final class ReadCounter: ForwardingMachine, @unchecked Sendable {
     #expect(
       r.follow(running)?.turnEnd
         == CodexRollout.TurnEnd(start: grown, t: Transcript.milliseconds("2026-12-02T10:00:20.000Z")))
+  }
+
+  /// Escape ends a turn with `turn_aborted`, and Codex can write more lines after it.
+  @Test func anInterruptedTurnEnds() throws {
+    let aborted = eventMsg(["type": "turn_aborted", "reason": "interrupted"], at: "2026-12-02T10:00:05.000Z")
+    let r = try rollout([newForm[0], aborted, eventMsg(["type": "token_count", "info": .null])])
+
+    #expect(
+      r.follow(nil)?.turnEnd
+        == CodexRollout.TurnEnd(
+          start: UInt64((newForm[0] + "\n").utf8.count), t: Transcript.milliseconds("2026-12-02T10:00:05.000Z")))
+  }
+
+  /// One read can reach the end of a turn and the first reply of the next turn.
+  @Test func aReplyOfTheNextTurnDoesNotHideTheTurnEndBeforeIt() throws {
+    let r = try rollout([item("UserMessage", "first")])
+    let earlier = try #require(r.follow(nil))
+    let end = try #require(LocalMachine().size(r.path))
+    try append(
+      [
+        eventMsg(["type": "task_complete", "last_agent_message": "First done"], at: "2026-12-02T10:00:04.000Z"),
+        item("UserMessage", "second", at: "2026-12-02T10:00:05.000Z"),
+        item("AgentMessage", "Second reply", at: "2026-12-02T10:00:06.000Z"),
+      ], to: r)
+
+    let later = try #require(r.follow(earlier))
+
+    #expect(later.tail.lastReply == "Second reply")
+    #expect(later.turnEnd == CodexRollout.TurnEnd(start: end, t: Transcript.milliseconds("2026-12-02T10:00:04.000Z")))
   }
 
   @Test func aShrunkRolloutIsReadWhole() throws {

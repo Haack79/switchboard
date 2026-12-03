@@ -141,9 +141,9 @@ extension Service {
     let repo =
       try args["path"]?.string.map { ($0.expandingTilde as NSString).standardizingPath }
       ?? checkout(of: session.followup?.repository)
-    if session.agent == .codex {
-      let project = (try? mainCheckout(of: repo)) ?? realFolder(repo)
-      if let refusal = codexConfigRefusal(folder: account, project: project, cwd: repo) { throw APIError(refusal) }
+    let codexProject = session.agent == .codex ? (try? mainCheckout(of: repo)) ?? realFolder(repo) : nil
+    if let codexProject, let refusal = codexConfigRefusal(folder: account, project: codexProject, cwd: nil) {
+      throw APIError(refusal)
     }
     let named = [args["branch"]?.string, session.branch].compactMap { $0 }.first { !$0.isEmpty }
     let branch = named ?? config.branchPrefix + Followup.slug(session.name)
@@ -155,7 +155,9 @@ extension Service {
         throw APIError("branch \(branch) exists in \(repo). Pass --branch to use it or to name another")
       }
     }
-    let folder = try prepareFolder(NewSession(path: repo, branch: branch, base: args["base"]?.string), at: mac)
+    let folder = try prepareFolder(NewSession(path: repo, branch: branch, base: args["base"]?.string), at: mac) {
+      cwd in codexProject.flatMap { self.codexConfigRefusal(folder: account, project: $0, cwd: cwd) }
+    }
     rememberRepo(folder.cwd, used: nowMs())
     awaitMCPServers()
     return try queue.sync {

@@ -265,6 +265,28 @@ extension Instance {
     try sbd.waitFor(f.id, "the follow-up's first turn", timeout: 30) { $0.lastReply == "Done: Fix it." }
   }
 
+  /// A worktree holds its base's files. A base whose config defines the `sb` profile leaves no branch or worktree,
+  /// and the follow-up keeps waiting to start.
+  @Test func aFollowupOnABaseWhoseConfigDefinesTheProfileKeepsWaitingToStart() throws {
+    let repos = try Repos()
+    let sbd = try Instance.codexInstance(repos)
+    let checkout = "\(repos.root)/acme/widgets"
+    try CodexRepoTrustTests.commitProfile(on: "feature", in: checkout)
+    let f = try add(sbd, ["prompt": "Fix it.", "repository": "acme/widgets", "account": .string(Instance.codexName)])
+
+    let refused = try sbd.run(["followup", "start", "--base", "feature", f.id])
+
+    #expect(refused.status != 0, "\(refused.stdout)")
+    #expect(refused.stderr.contains("defines permissions.sb"), "\(refused.stderr)")
+    #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+    #expect(try sbd.get(f.id).state == .notStarted)
+    #expect(try SpawnTests().worktrees(of: checkout).count == 1)
+
+    try sbd.sb("followup", "start", f.id)
+
+    try sbd.waitFor(f.id, "the follow-up's first turn", timeout: 30) { $0.lastReply == "Done: Fix it." }
+  }
+
   /// How a Codex session adds a follow-up.
   enum Adding: String, CaseIterable, Sendable, CustomTestStringConvertible {
     case followupAdd, spawnFollowup

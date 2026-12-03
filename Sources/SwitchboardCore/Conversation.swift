@@ -22,7 +22,8 @@ public protocol Conversation: Sendable {
 
   func tail() -> TranscriptTail
   func messages(limit: Int, mark: SentMark?) -> [ChatMessage]
-  /// Whether a user message that holds `text` starts at byte `offset` or later.
+  /// Whether a user message that holds `text` starts at byte `offset` or later. A Codex rollout's message must equal
+  /// `text`.
   func hasUserMessage(holding text: String, from offset: UInt64) -> Bool
   func context(anchor: TranscriptAnchor, steps: Int) -> (steps: [TranscriptStep], anchored: Bool, more: Bool)
   func contextTokens() -> Int?

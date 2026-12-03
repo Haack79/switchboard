@@ -201,3 +201,55 @@ import Testing
     }
   }
 }
+
+/// Codex loads `.codex/config.toml` from each folder between the project's root and the session's folder. The root is
+/// the nearest folder that holds one of the account's `project_root_markers`, or the session's folder when none does.
+@Suite struct CodexProjectConfigs {
+  /// `<tmp>/repo` with a `.git` folder that holds HEAD, and the empty folder `repo/sub`.
+  private func repo() throws -> (repo: String, sub: String) {
+    let repo = "\(NSTemporaryDirectory())sb-markers-\(UUID().uuidString)/repo"
+    try FileManager.default.createDirectory(atPath: "\(repo)/.git", withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: "\(repo)/.git/HEAD", contents: nil)
+    try FileManager.default.createDirectory(atPath: "\(repo)/sub", withIntermediateDirectories: true)
+    return (repo, "\(repo)/sub")
+  }
+
+  @Test func theDefaultMarkerFindsTheRepo() throws {
+    let (repo, sub) = try repo()
+
+    #expect(
+      Service.codexProjectConfigs(sub, markers: [".git"]) == [
+        "\(repo)/.codex/config.toml", "\(sub)/.codex/config.toml",
+      ])
+  }
+
+  @Test(arguments: [[], ["sb-no-such-marker-\(UUID().uuidString)"]])
+  func noMarkerOrNoMatchStopsAtTheFolder(_ markers: [String]) throws {
+    let (_, sub) = try repo()
+
+    #expect(Service.codexProjectConfigs(sub, markers: markers) == ["\(sub)/.codex/config.toml"])
+  }
+
+  @Test func anotherMarkerFindsItsFolder() throws {
+    let (_, sub) = try repo()
+    FileManager.default.createFile(atPath: "\(sub)/package.json", contents: nil)
+
+    #expect(Service.codexProjectConfigs(sub, markers: ["package.json"]) == ["\(sub)/.codex/config.toml"])
+    #expect(Service.codexProjectConfigs("\(sub)/x", markers: ["package.json"]).first == "\(sub)/.codex/config.toml")
+  }
+
+  /// A worktree's `.git` is a file. A `.git` folder without HEAD is no repo, as in Codex.
+  @Test func aGitFileCountsAndAGitFolderWithoutHeadDoesNot() throws {
+    let (repo, sub) = try repo()
+    FileManager.default.createFile(atPath: "\(sub)/.git", contents: Data("gitdir: /x".utf8))
+    let bare = "\(repo)/bare/inner"
+    try FileManager.default.createDirectory(atPath: "\(repo)/bare/.git", withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(atPath: bare, withIntermediateDirectories: true)
+
+    #expect(Service.codexProjectConfigs(sub, markers: [".git"]) == ["\(sub)/.codex/config.toml"])
+    #expect(
+      Service.codexProjectConfigs(bare, markers: [".git"]) == [
+        "\(repo)/.codex/config.toml", "\(repo)/bare/.codex/config.toml", "\(bare)/.codex/config.toml",
+      ])
+  }
+}

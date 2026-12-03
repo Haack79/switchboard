@@ -1676,8 +1676,10 @@ check_codex() {
   echo '{"claudeAiOauth":{"accessToken":"t","refreshToken":"r","expiresAt":4102444800000,"scopes":["user:inference"]}}' \
     >"$claude_home/.credentials.json"
   # The stand-in codex answers `codex login status` as signed in, and it refuses a CODEX_HOME in the user's home.
+  # sbd reads Codex's system config from $home/etc-codex, which doesn't exist, instead of /etc/codex.
   jq --arg claude "$claude_home" --arg codex_home "$codex_home" --arg stub "$root/Tests/IntegrationTests/Fixtures/codex-stub" \
-    '.claudeConfigDirs = [$claude] | .codexHomes = [$codex_home] | .codex = $stub
+    --arg system "$home/etc-codex" \
+    '.claudeConfigDirs = [$claude] | .codexHomes = [$codex_home] | .codex = $stub | .codexSystemFolder = $system
      | .usage = {pollSeconds: 0, keychain: false, url: "http://127.0.0.1:9/api/oauth/usage"}' \
     "$home/config.json" >"$home/config.json.tmp"
   mv "$home/config.json.tmp" "$home/config.json"

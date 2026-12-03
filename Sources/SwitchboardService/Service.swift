@@ -1256,14 +1256,16 @@ public final class Service {
   /// which this creates unless it exists. An existing one must have the
   /// branch checked out. The repo is the main checkout, or the passed path when that
   /// is the main checkout. It is nil without a branch.
-  /// The folders and the repo are at `site`.
+  /// The folders and the repo are at `site`. `refusal` gets the folder and says why no session may start there. A
+  /// refusal removes the worktree and the branch that this call made.
   func prepareFolder(
-    _ args: NewSession, at site: any SessionSite
+    _ args: NewSession, at site: any SessionSite, refusal: (String) -> String? = { _ in nil }
   ) throws -> (cwd: String, branch: String?, repo: String?) {
     // `standardizingPath` reads this Mac's folders. A path on a host stays as `newSession` resolved it there.
     let path = site.hostName == nil ? (args.path as NSString).standardizingPath : args.path
     guard site.machine.isFolder(path) else { throw APIError("no folder \(path)") }
     guard let branch = args.branch, !branch.isEmpty else {
+      if let reason = refusal(path) { throw APIError(reason) }
       let current = try? gitOutput(path, ["branch", "--show-current"], at: site)
       return (path, current?.isEmpty == false ? current : nil, nil)
     }
@@ -1278,6 +1280,7 @@ public final class Service {
       guard current == branch else {
         throw APIError("\(dir) has \(current.isEmpty ? "no branch" : current) checked out, not \(branch)")
       }
+      if let reason = refusal(dir) { throw APIError(reason) }
       return (dir, branch, repo)
     }
     let exists = branchExists(path, branch, at: site)
@@ -1285,6 +1288,11 @@ public final class Service {
     _ = try gitOutput(
       path, exists ? ["worktree", "add", dir, branch] : ["worktree", "add", "-b", branch, dir, args.base ?? "HEAD"],
       at: site)
+    if let reason = refusal(dir) {
+      _ = try? gitOutput(path, ["worktree", "remove", "--force", dir], at: site)
+      if !exists { _ = try? gitOutput(path, ["branch", "-D", branch], at: site) }
+      throw APIError(reason)
+    }
     return (dir, branch, repo)
   }
 
@@ -1473,7 +1481,8 @@ public final class Service {
     var args = args
     args.branch = branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
     // An unknown group, an unknown account, an account that differs from the group's, the operator's name, or a
-    // Codex account or config.toml that refuses the repo fails here, before prepareFolder makes a worktree.
+    // Codex account or a Codex config outside the project that refuses the repo fails here, before prepareFolder makes
+    // a worktree.
     try refuseOperatorName(args.name ?? args.branch)
     let path = (args.path as NSString).standardizingPath
     let codexFolder: String? = try queue.sync {
@@ -1486,11 +1495,16 @@ public final class Service {
       if let refusal = codexAccountRefusal(probe, folder: account.folder) { throw APIError(refusal) }
       return account.folder
     }
-    if let codexFolder {
-      let project = (try? mainCheckout(of: path)) ?? realFolder(path)
-      if let refusal = codexConfigRefusal(folder: codexFolder, project: project, cwd: path) { throw APIError(refusal) }
+    let codexProject = codexFolder.map { _ in (try? mainCheckout(of: path)) ?? realFolder(path) }
+    if let codexFolder, let codexProject,
+      let refusal = codexConfigRefusal(folder: codexFolder, project: codexProject, cwd: nil)
+    {
+      throw APIError(refusal)
     }
-    let folder = try prepareFolder(args, at: mac)
+    let folder = try prepareFolder(args, at: mac) { cwd in
+      guard let codexFolder, let codexProject else { return nil }
+      return self.codexConfigRefusal(folder: codexFolder, project: codexProject, cwd: cwd)
+    }
     let main = try? mainCheckout(of: folder.cwd)
     awaitMCPServers()
     return try queue.sync {

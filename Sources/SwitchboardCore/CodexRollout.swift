@@ -4,9 +4,9 @@ import Foundation
 /// `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<local start time>-<thread id>.jsonl`. Each line is
 /// `{timestamp, type, payload}`. Codex 0.161 writes a prompt as an `event_msg` `user_message` and a reply as an
 /// `agent_message`. Codex 0.172 writes them as `item_completed` events whose item is a `UserMessage` or an
-/// `AgentMessage`. Both end a turn with `task_complete`, whose `last_agent_message` is the turn's reply. The
-/// reader ignores every other line type. The static members read the plan limits that Codex writes into the
-/// rollouts.
+/// `AgentMessage`. Both end a turn with `task_complete`, whose `last_agent_message` is the turn's reply, or with
+/// `turn_aborted` when the user interrupts it. The reader ignores every other line type. The static members read the
+/// plan limits that Codex writes into the rollouts.
 public struct CodexRollout: Conversation {
   public let path: String
   public let machine: any Machine
@@ -122,7 +122,7 @@ extension CodexRollout {
     guard !id.isEmpty else { return nil }
     return withoutActuallyEscaping(folders) { folders in
       for day in days("\(account)/sessions", folders: folders) {
-        if let name = machine.list(day).first(where: { isFile($0, of: id) }) {
+        if let name = machine.list(day).filter({ isFile($0, of: id) }).max() {
           return CodexRollout(path: "\(day)/\(name)", machine: machine)
         }
       }
@@ -141,13 +141,26 @@ extension CodexRollout {
     guard isThreadId(id) else { return false }
     if let named, isFile(named, of: id), machine.exists(named + ".zst") { return true }
     return days("\(account)/sessions", folders: machine.list).contains { day in
-      machine.list(day).contains { $0.hasPrefix("rollout-") && $0.hasSuffix("-\(id).jsonl.zst") }
+      machine.list(day).contains { thread(ofRollout: $0, ext: ".jsonl.zst") == id }
     }
   }
 
   /// Whether `name` names a rollout file, and with a `thread`, the rollout of that thread.
   static func isRollout(_ name: String, thread: String? = nil) -> Bool {
-    name.hasPrefix("rollout-") && name.hasSuffix(thread.map { "-\($0).jsonl" } ?? ".jsonl")
+    guard let thread else { return name.hasPrefix("rollout-") && name.hasSuffix(".jsonl") }
+    return self.thread(ofRollout: name, ext: ".jsonl") == thread
+  }
+
+  /// The thread id in a rollout's name, as Codex parses it: `rollout-<local start time>-<thread id>` and `ext`.
+  /// A reverted thread's rollout has its own id after the thread's, as `<thread id>_<rollout id>`.
+  static func thread(ofRollout name: String, ext: String) -> String? {
+    guard name.hasPrefix("rollout-"), name.hasSuffix(ext) else { return nil }
+    let core = name.dropFirst("rollout-".count).dropLast(ext.count)
+    let stamp = "YYYY-MM-DDTHH-MM-SS".count
+    guard core.count > stamp, core.dropFirst(stamp).first == "-" else { return nil }
+    let ids = core.dropFirst(stamp + 1).split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false)
+    guard ids.allSatisfy({ isThreadId(String($0)) }) else { return nil }
+    return ids.first.map(String.init)
   }
 
   /// The last reply is the newest `task_complete` that carries one, or the newest agent message.
@@ -160,11 +173,11 @@ extension CodexRollout {
     public var size: UInt64
     /// The byte after the newline of the newest line that the read parsed, where the next line starts.
     var end: UInt64
-    /// The newest `task_complete` line that a read reached.
+    /// The newest line that ends a turn that a read reached.
     public var turnEnd: TurnEnd?
   }
 
-  /// A `task_complete` line: where it starts in the rollout, and when Codex wrote it.
+  /// A `task_complete` or `turn_aborted` line: where it starts in the rollout, and when Codex wrote it.
   public struct TurnEnd: Equatable, Sendable {
     public var start: UInt64
     public var t: Int64?
@@ -172,7 +185,8 @@ extension CodexRollout {
 
   /// The tail that `tail()` gives, read back only to the end of the newest line that `earlier` parsed. It returns
   /// `earlier` when the rollout's size is unchanged. It reads the whole rollout when there is no earlier read or
-  /// the rollout shrank. It is nil when the rollout can't be read.
+  /// the rollout shrank. It reads back past the newest reply until it finds the newest turn end, so a reply of the
+  /// next turn does not hide the end of the turn before it. It is nil when the rollout can't be read.
   public func follow(_ earlier: Followed?) -> Followed? {
     guard let size = machine.size(path) else { return nil }
     if let earlier, earlier.size == size { return earlier }
@@ -182,6 +196,7 @@ extension CodexRollout {
     let from = base?.end ?? 0
     var newest: Int64?
     var end: UInt64?
+    var replied = false
     let read = Transcript.eachLineFromEnd(path, before: size, on: machine) { data, start in
       guard start >= from else { return true }
       if newest != nil, !Self.holds(data, any: Self.replyMarkers) { return false }
@@ -189,10 +204,12 @@ extension CodexRollout {
       if end == nil { end = start + UInt64(data.count) + 1 }
       if newest == nil { newest = line.t }
       if turnEnd == nil, Self.endsTurn(line) { turnEnd = TurnEnd(start: start, t: line.t) }
-      guard let reply = Self.reply(line), !reply.isEmpty else { return false }
-      tail.lastReply = reply
-      tail.hasReplies = true
-      return true
+      if !replied, let reply = Self.reply(line), !reply.isEmpty {
+        tail.lastReply = reply
+        tail.hasReplies = true
+        replied = true
+      }
+      return replied && turnEnd != nil
     }
     guard read else { return nil }
     if let newest { tail.lastActivity = newest }
@@ -204,7 +221,7 @@ extension CodexRollout {
   }
 
   public func hasUserMessage(holding text: String, from offset: UInt64) -> Bool {
-    Transcript.hasUserMessage(path, holding: text, from: offset, on: machine, parse: Self.message)
+    Transcript.hasUserMessage(path, holding: text, from: offset, on: machine, whole: true, parse: Self.message)
   }
 
   /// The steps are the agent's messages. Codex's tool calls carry no Claude tool name, so a tool call anchor
@@ -263,8 +280,10 @@ extension CodexRollout {
       t: object["timestamp"]?.string.flatMap(Transcript.milliseconds))
   }
 
-  /// Bytes that a line with a reply holds, so a line without any of them needs no JSON decode.
-  private static let replyMarkers = ["task_complete", "agent_message", "AgentMessage"].map { Data($0.utf8) }
+  /// Bytes that a line with a reply or a turn's end holds, so a line without any of them needs no JSON decode.
+  private static let replyMarkers = ["task_complete", "turn_aborted", "agent_message", "AgentMessage"].map {
+    Data($0.utf8)
+  }
   /// Bytes that a line with a prompt or a reply holds.
   private static let messageMarkers = ["user_message", "agent_message", "UserMessage", "AgentMessage"].map {
     Data($0.utf8)
@@ -275,7 +294,7 @@ extension CodexRollout {
   }
 
   private static func endsTurn(_ line: Line) -> Bool {
-    line.type == "event_msg" && line.payload["type"]?.string == "task_complete"
+    line.type == "event_msg" && ["task_complete", "turn_aborted"].contains(line.payload["type"]?.string)
   }
 
   /// The reply that a `task_complete` line ends its turn with.

@@ -132,6 +132,8 @@ final class Instance {
       "worktreeRoot": .string("\(home.path)/worktrees"), "testClock": .bool(testClock), "shell": .string(shell),
       "claudeConfigDirs": .array(folders.map(JSON.string)), "github": ["pollSeconds": 0],
       "codexHomes": .array(codexFolders.map(JSON.string)), "codex": .string(Instance.codexStub),
+      // No test reads the real /etc/codex. CodexRepoTrustTests write configs here.
+      "codexSystemFolder": .string("\(path)/etc-codex"),
       // No test reaches the real Depot API. DepotTests point sbd at a FakeDepot.
       "depot": ["enabled": false],
       // No test polls Slack threads by accident. SlackThreadPollTests turn the poll on.
@@ -324,6 +326,9 @@ final class Instance {
 
   /// The full path of an account that `init` created.
   func account(_ name: String) -> String { "\(home.path)/\(name)" }
+
+  /// The folder that sbd reads as Codex's system config folder, which no test makes unless it writes a config there.
+  var codexSystemFolder: String { "\(home.path)/etc-codex" }
 
   /// The rows that the stub prints for `claude agents --json` in the account.
   func writeAgents(_ account: String, _ rows: [JSON]) throws {

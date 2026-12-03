@@ -69,3 +69,23 @@ import Testing
     #expect(try !Self.ready(e))
   }
 }
+
+/// Codex 0.172 titles its pane `[ ! ] Action Required | <title> | <folder>` while its approval dialog shows, with the
+/// `!` blinking to `.`, and puts `● ` before it while its microphone listens.
+@Suite struct CodexActionTitle {
+  @Test(arguments: [
+    "[ ! ] Action Required | project", "[ . ] Action Required | fix it | project", "● [ ! ] Action Required | project",
+    "● [ . ] Action Required",
+  ])
+  func codexsApprovalTitleIsTheDialog(_ title: String) {
+    #expect(Service.isCodexActionTitle(title))
+  }
+
+  @Test(arguments: [
+    "[ x ] Action Required | project", "project", "fix [ ! ] Action Required | project", "● project",
+    "[ ! ] Action Requiredness | project", "●[ ! ] Action Required | project",
+  ])
+  func anotherTitleIsNotTheDialog(_ title: String) {
+    #expect(!Service.isCodexActionTitle(title))
+  }
+}

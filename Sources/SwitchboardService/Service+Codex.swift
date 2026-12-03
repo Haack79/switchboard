@@ -8,10 +8,11 @@ extension Service {
   static let hooksMissingMs: Int64 = 15_000
 
   /// Whether the pane title starts with Codex's mark for its own approval dialog, as in
-  /// `[ . ] Action Required | <title> | <folder>`. The rest of the title holds the thread's and the folder's names,
-  /// which come from the user.
+  /// `[ . ] Action Required | <title> | <folder>`. Codex shows the mark as `[ ! ]` or `[ . ]`, and it puts `● ` before
+  /// the mark while its microphone listens. The rest of the title holds the thread's and the folder's names, which
+  /// come from the user.
   static func isCodexActionTitle(_ title: String) -> Bool {
-    title.prefixMatch(of: #/\[ \S \] Action Required(?: \||$)/#) != nil
+    title.prefixMatch(of: #/(?:● )?\[ [!.] \] Action Required(?: \||$)/#) != nil
   }
 
   static let hooksMissingReason =
@@ -40,10 +41,10 @@ extension Service {
   }
 
   /// Whether codex exited after it took a prompt that sbd sent since its launch, and before it sent a SessionStart
-  /// or sbd recorded `hooks-missing`. Its rollout can already show its thread.
+  /// or sbd recorded `hooks-missing`. Its rollout can already show its thread, or the reply to a resumed thread.
   static func exitedBeforeHookWait(_ e: Entry) -> Bool {
     let f = e.facts
-    guard e.session.claudeSessionId.isEmpty, !f.hooksMissing, !f.startedSinceLaunch, !f.exitedAtTrust,
+    guard !f.hooksMissing, !f.startedSinceLaunch, !f.exitedAtTrust,
       let launch = f.lastLaunch, let since = f.promptOnItsWaySince, let exit = f.lastExit
     else { return false }
     return since >= launch && exit >= since
@@ -66,13 +67,15 @@ extension Service {
     var until: Int64?
     var now: Int64
     var threads: [CodexRollout.Meta]?
+    /// Whether a read failed, so a read after codex exited must run again.
+    var failed = false
   }
 
   /// Follows the rollouts of each local Codex session whose codex runs none of sbd's hooks, or exited before sbd
   /// could tell. Scans for the thread of a session that has none, and reads the tail of the thread's rollout. It
   /// reads the files off the state queue. The scan waits longer after each scan. It reads no rollout's first line
   /// twice in one launch. A tail read reads only what the rollout gained. Once codex has exited, the session gets
-  /// reads until a scan adopts nothing or a tail read ran.
+  /// reads until a scan adopts nothing or a tail read ran, and none of them failed.
   func followCodexRollouts() {
     let due: [CodexRead] = queue.sync {
       let now = nowMs()
@@ -113,7 +116,7 @@ extension Service {
           adoptThread(r.id, from: threads)
         }
         let adopted = e.session.claudeSessionId.isEmpty && entries[r.id]?.session.claudeSessionId.isEmpty == false
-        if r.until != nil, !adopted { follow.settled = true }
+        if r.until != nil, !adopted, !r.failed { follow.settled = true }
         entries[r.id]?.codexFollow = follow
         if !r.session.claudeSessionId.isEmpty, e.session.claudeSessionId == r.session.claudeSessionId,
           let followed = follow.tail
@@ -138,7 +141,8 @@ extension Service {
   /// Records `rollout-turn-ended`, which ends the wait for the prompt on its way, once the rollout shows a turn that
   /// ended after sbd sent that prompt. A codex that runs none of sbd's hooks sends no UserPromptSubmit to end it. A
   /// paste's turn ends past the rollout's size that its `pasting` event recorded. The launch's prompt's turn ends at
-  /// or after the launch.
+  /// or after the launch. A queued message's first paste gave up while the prompt was on its way, so this tries the
+  /// queue again.
   private func notePromptTaken(_ id: String, _ end: CodexRollout.TurnEnd?) {
     guard let end, let e = entries[id], let since = e.facts.promptOnItsWaySince else { return }
     if since == e.facts.lastLaunch {
@@ -150,11 +154,14 @@ extension Service {
     }
     entries[id]?.inFlight = nil
     record(id, "rollout-turn-ended", ["start": .number(Double(end.start))])
+    deliverPending(id, after: 0.5)
   }
 
-  /// Does one session's reads. It reads no state of the queue.
+  /// Does one session's reads. It reads no state of the queue. A read fails when the account's folder can't be
+  /// listed, as on a volume that is gone, or when the thread's rollout can't be read.
   private func readRollouts(_ read: CodexRead) -> CodexRead {
     var r = read
+    if let home = r.session.claudeConfigDir, !mac.machine.isFolder(home) { r.failed = true }
     if r.scan, let home = r.session.claudeConfigDir {
       let threads = CodexRollout.threads(
         home: home, since: r.follow.launch, now: r.until ?? r.now, on: mac.machine, cache: &r.follow.scanned)
@@ -169,7 +176,7 @@ extension Service {
     {
       if rollout.path != r.follow.rollout { r.follow.tail = nil }
       r.follow.rollout = rollout.path
-      r.follow.tail = rollout.follow(r.follow.tail) ?? r.follow.tail
+      if let followed = rollout.follow(r.follow.tail) { r.follow.tail = followed } else { r.failed = true }
     }
     return r
   }

@@ -125,6 +125,112 @@ import Testing
     #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
   }
 
+  /// A config in Codex's system folder: what it holds, and what sbd's refusal of it says.
+  enum SystemConfig: String, CaseIterable, Sendable, CustomTestStringConvertible {
+    case profile, untrusted, unreadable, sandbox
+    var testDescription: String { rawValue }
+
+    func text(_ repo: String) -> String {
+      switch self {
+      case .profile: return "[permissions.sb.network.unix_sockets]\n\"/tmp/build-cache.sock\" = \"allow\"\n"
+      case .untrusted: return CodexRepoTrustTests.toml(.dottedTable, repo)
+      case .unreadable: return "model = 'gpt-5\n"
+      case .sandbox: return "default_permissions = \"wide\"\n"
+      }
+    }
+
+    var refusal: String {
+      switch self {
+      case .profile: return "defines permissions.sb"
+      case .untrusted: return "untrusted"
+      case .unreadable: return "can't read line"
+      case .sandbox: return "sets default_permissions"
+      }
+    }
+  }
+
+  /// Codex merges its system config and its managed config with the account's, so either can widen the launch or
+  /// mark the repo untrusted. The managed config also wins over the launch's `-c` settings, so a sandbox key there
+  /// replaces sbd's profile. The system config's sandbox key loses to them.
+  @Test(arguments: ["config.toml", "managed_config.toml"], SystemConfig.allCases)
+  func aSystemConfigThatCouldWidenTheLaunchIsRefused(_ name: String, _ config: SystemConfig) throws {
+    let sbd = try Instance.codexInstance()
+    let repo = try sbd.makeRepo()
+    try FileManager.default.createDirectory(atPath: sbd.codexSystemFolder, withIntermediateDirectories: true)
+    try config.text(repo).write(toFile: "\(sbd.codexSystemFolder)/\(name)", atomically: true, encoding: .utf8)
+
+    let r = try sbd.run(["new", "--account", Instance.codexName, "--prompt", "hello", repo])
+
+    if config == .sandbox && name == "config.toml" {
+      #expect(r.status == 0, "\(r.stderr)")
+      #expect(sbd.codexLaunches().count == 1, "\(sbd.codexLaunches())")
+      return
+    }
+    #expect(r.status != 0, "sb new succeeded: \(r.stdout)")
+    #expect(r.stderr.contains("/\(name)") && r.stderr.contains(config.refusal), "\(r.stderr)")
+    #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+  }
+
+  /// Codex finds the project's root by the account's `project_root_markers`, and with none it is the session's folder.
+  /// Codex loads no project config above that root.
+  @Test(arguments: [false, true]) func aRepoConfigAboveTheProjectRootCountsOnlyUnderTheDefaultMarkers(_ none: Bool)
+    throws
+  {
+    let sbd = try Instance.codexInstance()
+    let repo = try sbd.makeRepo()
+    let sub = "\(repo)/sub"
+    try FileManager.default.createDirectory(atPath: sub, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(atPath: "\(repo)/.codex", withIntermediateDirectories: true)
+    try "[permissions.sb.network]\ndangerously_allow_all_unix_sockets = true\n".write(
+      toFile: "\(repo)/.codex/config.toml", atomically: true, encoding: .utf8)
+    if none { try writeConfig(sbd, "project_root_markers = []\n") }
+
+    let r = try sbd.run(["new", "--account", Instance.codexName, "--prompt", "hello", sub])
+
+    #expect((r.status == 0) == none, "\(r.stderr)")
+    #expect(sbd.codexLaunches().count == (none ? 1 : 0), "\(sbd.codexLaunches())")
+  }
+
+  /// Commits a `.codex/config.toml` that defines the `sb` profile on a new branch, then checks out the branch from
+  /// before, so the checkout's own folder lacks the config.
+  static func commitProfile(on branch: String, in checkout: String) throws {
+    try Repos.git(checkout, "checkout", "-q", "-b", branch)
+    try FileManager.default.createDirectory(atPath: "\(checkout)/.codex", withIntermediateDirectories: true)
+    try "[permissions.sb.network.unix_sockets]\n\"/tmp/build-cache.sock\" = \"allow\"\n".write(
+      toFile: "\(checkout)/.codex/config.toml", atomically: true, encoding: .utf8)
+    try Repos.git(checkout, "add", ".codex/config.toml")
+    try Repos.git(checkout, Repos.identity + ["commit", "-q", "-m", "profile"])
+    try Repos.git(checkout, "checkout", "-q", "-")
+  }
+
+  /// A worktree holds its base's files, so sbd checks the configs in the worktree that it made. The refusal removes
+  /// the worktree and the branch, so a retry on another base can make them.
+  @Test func aSpawnOnABaseWhoseConfigDefinesTheProfileLeavesNoBranchOrWorktree() throws {
+    let repos = try Repos()
+    let sbd = try Instance.codexInstance(repos)
+    let checkout = "\(repos.root)/acme/widgets"
+    let main = try Repos.git(checkout, "branch", "--show-current")
+    try Self.commitProfile(on: "feature", in: checkout)
+    func spawn(_ base: String) throws -> CommandResult {
+      try sbd.run([
+        "spawn", "--json", "--repo", "acme/widgets", "--branch", "review-task", "--base", base, "--account",
+        Instance.codexName, "--prompt", "hello",
+      ])
+    }
+
+    let refused = try spawn("feature")
+
+    #expect(refused.status != 0, "sb spawn succeeded: \(refused.stdout)")
+    #expect(refused.stderr.contains("defines permissions.sb"), "\(refused.stderr)")
+    #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+    #expect(try !SpawnTests().branchExists(checkout, "review-task"))
+    #expect(try SpawnTests().worktrees(of: checkout).count == 1)
+
+    let retried = try spawn(main)
+
+    #expect(retried.status == 0, "\(retried.stderr)")
+  }
+
   /// The refusal comes before sbd makes the spawn's branch and worktree, so a retry after the user fixes the config
   /// can make them.
   @Test(arguments: [false, true]) func aRefusedSpawnLeavesNoBranchOrWorktree(_ profile: Bool) throws {

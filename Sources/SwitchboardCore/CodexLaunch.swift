@@ -131,6 +131,11 @@ public enum CodexConfig {
     public var untrustedProjects: [String]
     /// Whether the config defines anything under `permissions.sb`. Codex merges the launch's `sb` profile into it.
     public var definesProfile: Bool
+    /// Every key path that the config sets, table headers included.
+    public var keyPaths: [[String]]
+    /// The `project_root_markers` list, or nil when the config doesn't set one. Codex refuses to load a config whose
+    /// value is not a list of strings, so such a value reads as nil.
+    public var projectRootMarkers: [String]?
   }
 
   /// Why the scanner can't read a config. Each valid TOML document reads, so a config that doesn't is invalid or
@@ -152,13 +157,20 @@ public enum CodexConfig {
         else { return nil }
         return path[1]
       },
-      definesProfile: keys.contains { $0.path.starts(with: ["permissions", "sb"]) })
+      definesProfile: keys.contains { $0.path.starts(with: ["permissions", "sb"]) },
+      keyPaths: keys.map(\.path),
+      projectRootMarkers: keys.last { $0.path == ["project_root_markers"] }.flatMap {
+        if case .strings(let markers) = $0.value { return markers }
+        return nil
+      })
   }
 
   enum Value: Equatable {
     case string(String)
     case table
-    /// A number, a boolean, a date, or an array.
+    /// An array whose items are all strings.
+    case strings([String])
+    /// A number, a boolean, a date, or another array.
     case other
   }
 
@@ -292,10 +304,16 @@ public enum CodexConfig {
         }
       case "[":
         i += 1
-        if let path { keys.append((path, .other)) }
+        var strings: [String]? = []
         skipBlank(newlines: true)
         while !take("]") {
-          try value(at: nil)
+          if peek == "\"" || peek == "'" {
+            let text = try string()
+            strings?.append(text)
+          } else {
+            strings = nil
+            try value(at: nil)
+          }
           skipBlank(newlines: true)
           if take(",") {
             skipBlank(newlines: true)
@@ -303,6 +321,7 @@ public enum CodexConfig {
             throw Malformed()
           }
         }
+        if let path { keys.append((path, strings.map(Value.strings) ?? .other)) }
       default:
         // A number, a boolean, or a date, which may hold a space between its date and its time.
         let start = i

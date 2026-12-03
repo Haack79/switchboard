@@ -93,44 +93,93 @@ extension Service {
   }
 
   /// Why codex can't launch in `project` at `cwd` under the Codex account in `folder`, because the launch's `-c`
-  /// settings would override a config that Codex loads. The account's config.toml marks the project untrusted. Or
-  /// the account's config, or a project config that Codex loads because the launch trusts the project, defines the
-  /// `sb` permission profile, which Codex would merge into the launch's own. sbd refuses a config that it can't read.
-  /// It reads no state, so any queue may call it.
-  func codexConfigRefusal(folder: String, project: String, cwd: String) -> String? {
-    let account = "\(folder)/config.toml"
-    let unchecked = "so it can't check the trust and permission settings that the Codex launch overrides"
-    for path in [account] + Self.codexProjectConfigs(cwd) where FileManager.default.fileExists(atPath: path) {
-      guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
-        return "sbd can't read \(path), \(unchecked)"
+  /// settings would override a config that Codex loads. Codex merges the system config, the account's config.toml,
+  /// the system's managed config, and the project configs that it loads because the launch trusts the project. A
+  /// config other than a project config marks the project untrusted. Or a config defines the `sb` permission profile,
+  /// which Codex would merge into the launch's own. Or the managed config, which wins over the launch's `-c` settings,
+  /// sets a key that chooses the model shell's sandbox. sbd refuses a config that it can't read. A nil `cwd` checks
+  /// no project config. It reads no session state, so any queue may call it.
+  func codexConfigRefusal(folder: String, project: String, cwd: String?) -> String? {
+    let system = config.codexSystemFolder
+    var markers: [String]?
+    let managed = "\(system)/managed_config.toml"
+    for path in ["\(system)/config.toml", "\(folder)/config.toml", managed] {
+      let reading: CodexConfig.Reading?
+      switch Self.readCodexConfig(path) {
+      case .failure(let refusal): return refusal.reason
+      case .success(let read): reading = read
       }
-      let reading: CodexConfig.Reading
-      do { reading = try CodexConfig.read(text) } catch { return "sbd \(error) of \(path), \(unchecked)" }
-      if reading.definesProfile {
-        return
-          "\(path) defines permissions.sb, which Codex would merge into the profile that limits the model's shell to sbd's socket. Rename that profile first"
-      }
-      if path == account, reading.untrustedProjects.contains(where: { $0 == project || realFolder($0) == project }) {
+      guard let reading else { continue }
+      if reading.untrustedProjects.contains(where: { $0 == project || realFolder($0) == project }) {
         return "\(path) marks \(project) untrusted, and sbd won't trust it for Codex. Trust it in Codex first"
       }
+      if path == managed,
+        let key = Self.codexSandboxKeys.first(where: { key in reading.keyPaths.contains { $0.starts(with: key) } })
+      {
+        return
+          "\(path) sets \(key.joined(separator: ".")), which Codex applies over the launch's settings that limit the model's shell to sbd's socket"
+      }
+      markers = reading.projectRootMarkers ?? markers
+    }
+    guard let cwd else { return nil }
+    for path in Self.codexProjectConfigs(cwd, markers: markers ?? [".git"]) {
+      if case .failure(let refusal) = Self.readCodexConfig(path) { return refusal.reason }
     }
     return nil
   }
 
+  /// The keys that choose the sandbox of the model's shell.
+  static let codexSandboxKeys: [[String]] = [
+    ["default_permissions"], ["permissions"], ["features", "network_proxy"], ["sandbox_mode"],
+    ["sandbox_workspace_write"], ["profile"], ["profiles"],
+  ]
+
+  struct CodexConfigRefusal: Error { var reason: String }
+
+  /// The Codex config at `path`, or nil when it doesn't exist. It fails for a config that sbd can't read and for one
+  /// that defines the `sb` permission profile.
+  static func readCodexConfig(_ path: String) -> Result<CodexConfig.Reading?, CodexConfigRefusal> {
+    guard FileManager.default.fileExists(atPath: path) else { return .success(nil) }
+    let unchecked = "so it can't check the trust and permission settings that the Codex launch overrides"
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+      return .failure(CodexConfigRefusal(reason: "sbd can't read \(path), \(unchecked)"))
+    }
+    let reading: CodexConfig.Reading
+    do { reading = try CodexConfig.read(text) } catch {
+      return .failure(CodexConfigRefusal(reason: "sbd \(error) of \(path), \(unchecked)"))
+    }
+    guard !reading.definesProfile else {
+      return .failure(
+        CodexConfigRefusal(
+          reason:
+            "\(path) defines permissions.sb, which Codex would merge into the profile that limits the model's shell to sbd's socket. Rename that profile first"
+        ))
+    }
+    return .success(reading)
+  }
+
   /// The project configs that Codex loads for a trusted project at `cwd`: `.codex/config.toml` in each folder from
-  /// the repo's top folder down to `cwd`, or in `cwd` alone outside a repo.
-  static func codexProjectConfigs(_ cwd: String) -> [String] {
+  /// the project's root down to `cwd`. The root is the nearest folder at or above `cwd` that holds one of
+  /// `markers`, or `cwd` when none does. A `.git` folder counts only with a `HEAD` in it, as in Codex.
+  static func codexProjectConfigs(_ cwd: String, markers: [String]) -> [String] {
+    let start = (cwd as NSString).standardizingPath
     var folders: [String] = []
-    var folder = (cwd as NSString).standardizingPath
-    while !folder.isEmpty {
+    var folder = start
+    while !markers.isEmpty, !folder.isEmpty {
       folders.append(folder)
-      if FileManager.default.fileExists(atPath: "\(folder)/.git") {
-        return folders.map { "\($0)/.codex/config.toml" }
+      if markers.contains(where: { isProjectRootMarker("\(folder)/\($0)", git: $0 == ".git") }) {
+        return folders.reversed().map { "\($0)/.codex/config.toml" }
       }
       guard folder != "/" else { break }
       folder = (folder as NSString).deletingLastPathComponent
     }
-    return ["\((cwd as NSString).standardizingPath)/.codex/config.toml"]
+    return ["\(start)/.codex/config.toml"]
+  }
+
+  private static func isProjectRootMarker(_ path: String, git: Bool) -> Bool {
+    var isFolder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else { return false }
+    return !git || !isFolder.boolValue || FileManager.default.fileExists(atPath: "\(path)/HEAD")
   }
 
   /// Why codex can't start for the Codex session under the account in `folder` before the session has a folder. The
