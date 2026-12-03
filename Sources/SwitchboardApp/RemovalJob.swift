@@ -53,8 +53,10 @@ extension BoardModel {
   func keepRemoval(_ id: String) { answerRemoval(id, "rm-keep") { $0.removal = nil } }
 
   /// `change` makes the session what sbd's reply says, so the buttons don't turn back on before the refresh.
-  private func answerRemoval(_ id: String, _ op: String, _ change: @escaping (inout SessionSummary) -> Void) {
-    answer(id, in: \.answeringRemovals, op, ["session": .string(id)]) { $0.update(id, change) }
+  private func answerRemoval(
+    _ id: String, _ op: String, advance: InboxAdvance? = nil, _ change: @escaping (inout SessionSummary) -> Void
+  ) {
+    answer(id, in: \.answeringRemovals, op, ["session": .string(id)], advance: advance) { $0.update(id, change) }
   }
 
   /// sbd reads the notice's id as a number.

@@ -858,13 +858,6 @@ final class BoardModel: ObservableObject {
   /// The main view while no session is selected, else nil.
   var visibleView: MainView? { selection == nil ? mainView : nil }
 
-  /// The focused Inbox session while it exists, else the first item. A session
-  /// that the user just answered leaves the list while it works, and the
-  /// right pane stays on it to show its next reply.
-  var currentInboxItem: String? {
-    sessions.contains { $0.id == inboxFocus } ? inboxFocus : triage.first?.id
-  }
-
   func start() {
     guard timer == nil else { return }
     hoverCard?.closeOnEvents()
@@ -1064,10 +1057,10 @@ final class BoardModel: ObservableObject {
 
   /// Runs a request off the main thread, then refreshes. `finally` runs
   /// whether the request succeeds or fails. `failed` takes sbd's refusal in
-  /// place of the window's error banner.
+  /// place of the window's error banner. `advance` moves the Inbox on after `then` when sbd accepts.
   func perform(
     _ op: String, _ args: [String: JSON], on queue: DispatchQueue? = nil, then: ((JSON) -> Void)? = nil,
-    failed: ((Error) -> Void)? = nil, finally: (() -> Void)? = nil
+    failed: ((Error) -> Void)? = nil, finally: (() -> Void)? = nil, advance: InboxAdvance? = nil
   ) {
     let send = send
     (queue ?? worker).async {
@@ -1077,6 +1070,7 @@ final class BoardModel: ObservableObject {
         case .success(let value):
           if failed == nil { self.actionError = nil }
           then?(value)
+          self.completeInboxAdvance(advance)
         case .failure(let error):
           self.recordError(op, error)
           if let failed { failed(error) } else { self.actionError = "\(op): \(error)" }
@@ -1358,14 +1352,14 @@ final class BoardModel: ObservableObject {
   func answer(
     _ id: String, in answering: ReferenceWritableKeyPath<BoardModel, Set<String>>, _ op: String,
     _ args: [String: JSON], on queue: DispatchQueue? = nil, answered: ((JSON) -> Void)? = nil,
-    remove: @escaping (BoardModel) -> Void
+    advance: InboxAdvance? = nil, remove: @escaping (BoardModel) -> Void
   ) {
     performOnce(
       id, in: answering, op, args, on: queue,
       then: { result in
         remove(self)
         answered?(result)
-      })
+      }, advance: advance)
   }
 
   /// Sends `op` unless a request for `key` is still in flight. `pending` holds `key` until sbd answers. A second
@@ -1373,10 +1367,13 @@ final class BoardModel: ObservableObject {
   /// Pass `then:` and `failed:` by label. An unlabeled trailing closure binds to `failed:`.
   func performOnce<Key: Hashable>(
     _ key: Key, in pending: ReferenceWritableKeyPath<BoardModel, Set<Key>>, _ op: String, _ args: [String: JSON],
-    on queue: DispatchQueue? = nil, then: ((JSON) -> Void)? = nil, failed: ((Error) -> Void)? = nil
+    on queue: DispatchQueue? = nil, then: ((JSON) -> Void)? = nil, failed: ((Error) -> Void)? = nil,
+    advance: InboxAdvance? = nil
   ) {
     guard self[keyPath: pending].insert(key).inserted else { return }
-    perform(op, args, on: queue, then: then, failed: failed, finally: { self[keyPath: pending].remove(key) })
+    perform(
+      op, args, on: queue, then: then, failed: failed, finally: { self[keyPath: pending].remove(key) },
+      advance: advance)
   }
   func applyProposal(_ id: String) { answerProposal(id, "plan-apply", on: planWrites) }
   func rejectProposal(_ id: String) { answerProposal(id, "plan-reject") }
@@ -1663,22 +1660,6 @@ final class BoardModel: ObservableObject {
     if let s = try? JSONCoding.convert(reply, to: SessionSummary.self) { lastSeen[id] = s }
   }
 
-  /// Moves the Inbox's focus to the next item when `id` is the current one,
-  /// because the user set that item aside.
-  func stepInboxPast(_ id: String) {
-    guard currentInboxItem == id else { return }
-    navigate(.replace) { moveInbox(by: 1) }
-    // A field in the item that scrolls away would keep the keystrokes. A
-    // session's terminal outside the Inbox keeps them.
-    if visibleView == .inbox { NSApp.keyWindow?.makeFirstResponder(nil) }
-  }
-
-  /// The session that the Session menu's Acknowledge acts on: the current
-  /// Inbox item while the Inbox shows, else the selected session.
-  var acknowledgeTarget: SessionSummary? {
-    visibleView == .inbox ? sessions.first { $0.id == currentInboxItem } : selected
-  }
-
   /// Clicks the item's option. `text` is what the user typed for a reply
   /// option, or the reviewers, separated by commas, for a review request.
   /// `sent` runs once sbd accepts the choice.
@@ -1786,7 +1767,8 @@ final class BoardModel: ObservableObject {
 
   /// A second request with the same key does nothing until sbd answers the first.
   private func decide(
-    _ session: String, _ op: String, _ args: [String: JSON], key: String, then: (() -> Void)? = nil
+    _ session: String, _ op: String, _ args: [String: JSON], key: String, then: (() -> Void)? = nil,
+    advance: InboxAdvance? = nil
   ) {
     performOnce(
       key, in: \.deciding, op, args,
@@ -1798,7 +1780,7 @@ final class BoardModel: ObservableObject {
         }
         then?()
       },
-      failed: { self.decisionErrors[session] = "\($0)" })
+      failed: { self.decisionErrors[session] = "\($0)" }, advance: advance)
   }
 
   /// Reads the session's newest events for its card's details.
@@ -1990,11 +1972,12 @@ final class BoardModel: ObservableObject {
 
   /// Sends a request about one of the session's waits. Its refusal goes to the session's wait panel.
   private func performWaitRequest(
-    _ op: String, _ args: [String: JSON], session: String, finally: (() -> Void)? = nil
+    _ op: String, _ args: [String: JSON], session: String, finally: (() -> Void)? = nil,
+    advance: InboxAdvance? = nil
   ) {
     perform(
       op, args, then: { _ in self.waitErrors[session] = nil }, failed: { self.waitErrors[session] = "\($0)" },
-      finally: finally)
+      finally: finally, advance: advance)
   }
 
   /// Whether sbd has not yet answered the Clear wait of this wait.
@@ -2276,46 +2259,6 @@ final class BoardModel: ObservableObject {
     navigate {
       selection = nil
       mainView = view
-    }
-  }
-
-  /// Opens a Board card. A session in the Inbox list is focused there and
-  /// scrolled into view. Any other session opens directly, because the Inbox
-  /// has no row for it.
-  func openFromBoard(_ id: String) {
-    guard triage.contains(where: { $0.id == id }) else {
-      selection = id
-      return
-    }
-    navigate {
-      show(.inbox)
-      inboxFocus = id
-    }
-    inboxJumps += 1
-  }
-
-  /// Focuses the Inbox item `step` places after the current one. With `wrap`,
-  /// the step goes around the end of the list, else it stops there.
-  func moveInbox(by step: Int, wrap: Bool = true) {
-    guard let next = ListStep.step(triage.map(\.id), from: currentInboxItem, by: step, wrap: wrap) else { return }
-    inboxFocus = next
-    inboxJumps += 1
-  }
-
-  /// Moves to the next Inbox item while the Inbox shows. Otherwise selects
-  /// the next session that needs you, after the selected one.
-  func selectNextNeedingYou() {
-    let showingInbox = visibleView == .inbox
-    let list = showingInbox ? triage : needsUser
-    guard !list.isEmpty else { return }
-    if showingInbox {
-      moveInbox(by: 1)
-      // A field in the item that scrolls away would keep the keystrokes.
-      NSApp.keyWindow?.makeFirstResponder(nil)
-    } else if let current = selection, let i = list.firstIndex(where: { $0.id == current }) {
-      selection = list[(i + 1) % list.count].id
-    } else {
-      selection = list[0].id
     }
   }
 
