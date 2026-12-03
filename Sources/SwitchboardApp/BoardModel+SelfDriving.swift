@@ -137,8 +137,9 @@ extension BoardModel {
     reloadReport(id)
   }
 
-  /// Reads what the stored key can see into `selfDrivingSetup`. A refusal from sbd shows as the key's error.
-  func loadSelfDrivingSetup() {
+  /// Reads what the stored key can see into `selfDrivingSetup`. A refusal from sbd shows as the key's error. With
+  /// `keepingOnFailure`, an `other` error, such as an outage, leaves the loaded setup on screen.
+  func loadSelfDrivingSetup(keepingOnFailure keep: Bool = false) {
     selfDrivingSetupRequests += 1
     let request = selfDrivingSetupRequests
     selfDrivingSetupLoading = true
@@ -148,7 +149,12 @@ extension BoardModel {
         SelfDrivingSetup(keyError: $0)
       }
       Task { @MainActor in
-        if request == self.selfDrivingSetupRequests { self.replaceSelfDrivingSetup(setup) }
+        guard request == self.selfDrivingSetupRequests else { return }
+        if keep, setup.keyError?.code == .other {
+          self.selfDrivingSetupLoading = false
+        } else {
+          self.replaceSelfDrivingSetup(setup)
+        }
       }
     }
   }
@@ -168,7 +174,7 @@ extension BoardModel {
         if answer.saved {
           self.replaceSelfDrivingSetup(answer.setup)
         } else if save, answer.setup.keyError?.code != .refused {
-          self.loadSelfDrivingSetup()
+          self.loadSelfDrivingSetup(keepingOnFailure: true)
         }
         done(answer)
       }

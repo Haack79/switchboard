@@ -218,8 +218,9 @@ struct SelfDrivingKeyField: View {
     pending = Task {
       try? await Task.sleep(for: .milliseconds(500))
       guard !Task.isCancelled else { return }
-      // The model's setup, not this view value's, because a queued recheck runs from an older view value.
-      send(save: Self.savesPaste(stored: model.selfDrivingSetup))
+      // The model's setup, not this view value's, because a queued recheck runs from an older view value. While the
+      // model rereads the setup, the stored key is unknown, so the paste only checks.
+      send(save: !model.selfDrivingSetupLoading && Self.savesPaste(stored: model.selfDrivingSetup))
     }
   }
 
@@ -230,18 +231,26 @@ struct SelfDrivingKeyField: View {
     guard checks.start(key, save: save) else { return }
     model.checkSelfDrivingKey(key, save: save) { result in
       let end = checks.end(current: self.key)
+      if end.current {
+        answer = result
+        if result.saved {
+          text = ""
+          return
+        }
+      }
+      // The user asked to save the text in the field while the check ran.
+      if end.saveQueued == self.key, !(end.current && save) { return send(save: true) }
       // The text changed while sbd checked the earlier key, so the new text gets its own check.
-      guard end.current else { return schedule() }
-      answer = result
-      if result.saved { text = "" } else if end.saveQueued && !save { send(save: true) }
+      if !end.current { schedule() }
     }
   }
 
-  /// Whether a paste saves at once. It does only when no key is stored or PostHog refused the stored one. A stored key
-  /// whose check failed for another reason may still work, so a paste never replaces it silently.
+  /// Whether a paste saves at once. It does when no key is stored, PostHog refused the stored key, or the stored key
+  /// lacks scopes. A stored key whose check failed for another reason, such as an outage, may work, so a paste never
+  /// replaces it silently.
   static func savesPaste(stored setup: SelfDrivingSetup?) -> Bool {
     guard let code = setup?.keyError?.code else { return false }
-    return code == .noKey || code == .refused
+    return code != .other
   }
 
   /// What the stored key's last check says.
@@ -324,13 +333,14 @@ struct SelfDrivingReviewerPicker: View {
 struct SelfDrivingKeyChecks: Equatable {
   /// The key that sbd is checking, or nil when no check runs.
   private(set) var running: String?
-  /// Whether the user asked to save while the check ran.
-  private(set) var saveQueued = false
+  /// The key that the user asked to save while the check ran, or nil.
+  private(set) var saveQueued: String?
 
-  /// Starts a check of `key`. It returns false while another check runs, and then a `save` waits for that check.
+  /// Starts a check of `key`. It returns false while another check runs, and then a `save` of `key` waits for that
+  /// check.
   mutating func start(_ key: String, save: Bool = false) -> Bool {
     guard running == nil else {
-      saveQueued = saveQueued || save
+      if save { saveQueued = key }
       return false
     }
     running = key
@@ -338,11 +348,11 @@ struct SelfDrivingKeyChecks: Equatable {
   }
 
   /// Ends the running check. `current` is true when the field still holds the checked key, so the answer belongs to it.
-  /// `saveQueued` is true when the user asked to save during the check.
-  mutating func end(current: String) -> (current: Bool, saveQueued: Bool) {
+  /// `saveQueued` is the key that the user asked to save during the check.
+  mutating func end(current: String) -> (current: Bool, saveQueued: String?) {
     defer {
       running = nil
-      saveQueued = false
+      saveQueued = nil
     }
     return (running == current, saveQueued)
   }

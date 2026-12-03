@@ -300,6 +300,7 @@ private let evilNexts: [String] = [
   @Test(
     arguments: [
       Named("accepted", (202, #"{"detail":"pending"}"#)),
+      Named("acceptedWithScopes", (202, #"{"scopes":["*"]}"#)),
       Named("empty", (200, "{}")),
       Named("scopesNotAList", (200, #"{"scopes":"*"}"#)),
     ] as [Named<(Int, String)>])
@@ -321,6 +322,19 @@ private let evilNexts: [String] = [
     let error = try #require(thrown { _ = try client(t).currentKey() } as? SelfDrivingError)
 
     #expect(!error.message.contains(restKey), "\(error.message)")
+  }
+
+  @Test func aKeyThatAJSONEscapeSpellsIsRedactedFromAMissingScope() throws {
+    let t = RESTRecordingTransport()
+    let escaped = "\\" + "u0070" + restKey.dropFirst()
+    t.override = { _ in
+      (403, [:], Data(("{\"detail\":\"API key missing required scope '" + escaped + "'\"}").utf8))
+    }
+
+    let error = try #require(thrown { _ = try client(t).currentKey() } as? SelfDrivingError)
+
+    #expect(!error.message.contains(restKey), "\(error.message)")
+    #expect(!error.scopes.contains { $0.contains(restKey) }, "\(error.scopes)")
   }
 
   @Test func aKeyThatAJSONEscapeSpellsIsRedactedFromAnAnswer() throws {

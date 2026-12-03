@@ -162,6 +162,23 @@ private final class KeyAnswer {
     #expect(sbd.count("selfdriving-setup") == (save ? 1 : 0))
   }
 
+  /// An outage during the save fails the reread too, and the stored key's lists stay on screen.
+  @Test func aRereadThatFailsForAnOutageKeepsTheStoredSetup() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    sbd.reply("selfdriving-key", try keyResult(saved: false, try setupFixture(status: "other")))
+    sbd.reply("selfdriving-setup", try JSON(encoding: try setupFixture(status: "other", projects: [], members: [])))
+    let model = offlineModel()
+    model.send = sbd.send
+    let stored = try setupFixture()
+    model.selfDrivingSetup = stored
+    let answer = KeyAnswer()
+
+    answer.check(model, save: true)
+    await settle { answer.value != nil && sbd.count("selfdriving-setup") == 1 && !model.selfDrivingSetupLoading }
+
+    #expect(model.selfDrivingSetup == stored)
+  }
+
   @Test func aSavedAnswerReplacesTheSetup() async throws {
     let sbd = FakeSelfDrivingSbd()
     let after = try setupFixture(projects: [9])
@@ -322,15 +339,14 @@ private final class KeyAnswer {
     #expect(!SelfDrivingKeyField.savesPaste(stored: try setupFixture(status: "ok")))
   }
 
-  @Test(arguments: ["noKey", "refused"])
-  func aPasteOverNoKeyOrARefusedKeySaves(_ status: String) throws {
+  @Test(arguments: ["noKey", "refused", "scope"])
+  func aPasteOverNoKeyOrABrokenKeySaves(_ status: String) throws {
     #expect(SelfDrivingKeyField.savesPaste(stored: try setupFixture(status: status)))
   }
 
-  /// A check that failed for a network reason, or a key short on scopes, doesn't show that the stored key is broken.
-  @Test(arguments: ["scope", "other"])
-  func aPasteOverAKeyThatMayWorkOnlyChecks(_ status: String) throws {
-    #expect(!SelfDrivingKeyField.savesPaste(stored: try setupFixture(status: status)))
+  /// A check that failed for another reason, such as an outage, doesn't show that the stored key is broken.
+  @Test func aPasteOverAKeyWhoseCheckFailedOnlyChecks() throws {
+    #expect(!SelfDrivingKeyField.savesPaste(stored: try setupFixture(status: "other")))
   }
 
   /// Before the setup loads, the pane can't show that no working key is stored.
@@ -362,8 +378,8 @@ private final class KeyAnswer {
     let next = checks.end(current: pasted)
 
     #expect(started && !saveStarted)
-    #expect(end.current && end.saveQueued)
-    #expect(!next.saveQueued)
+    #expect(end.current && end.saveQueued == pasted)
+    #expect(next.saveQueued == nil)
   }
 
   @Test func aCheckThatOverlapsNoSaveQueuesNone() {
@@ -372,7 +388,19 @@ private final class KeyAnswer {
     _ = checks.start(pasted)
     _ = checks.start("phx_second_key_2")
 
-    #expect(!checks.end(current: pasted).saveQueued)
+    #expect(checks.end(current: pasted).saveQueued == nil)
+  }
+
+  /// A save queued for a second key names that key, so the first key's answer can't save the first key in its place.
+  @Test func aSaveQueuedForAnotherKeyNamesIt() {
+    var checks = SelfDrivingKeyChecks()
+
+    _ = checks.start(pasted)
+    _ = checks.start("phx_second_key_2", save: true)
+    let end = checks.end(current: "phx_second_key_2")
+
+    #expect(!end.current)
+    #expect(end.saveQueued == "phx_second_key_2")
   }
 }
 

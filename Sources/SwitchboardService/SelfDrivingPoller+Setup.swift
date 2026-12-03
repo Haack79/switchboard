@@ -78,7 +78,9 @@ extension SelfDrivingPoller {
         ? try client.projects(organization: organization) : try client.projects(ids: facts.scopedTeams)
     }
     setup.projects = projects.rows
-    setup.projectsError = projects.error ?? unreturned(facts.scopedTeams, projects.rows)
+    let notes = [projects.error, missing.contains("project:read") ? nil : unreturned(facts.scopedTeams, projects.rows)]
+    let note = notes.compactMap { $0 }.joined(separator: " ")
+    setup.projectsError = note.isEmpty ? nil : note
     guard facts.scopedTeams.isEmpty else {
       setup.membersError =
         "This key is limited to projects, and PostHog lists organization members only for keys with organization access. Use a key with access to the whole organization, or \(SelfDriving.reviewerFlagHint)."

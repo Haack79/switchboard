@@ -344,7 +344,7 @@ private struct KeySetupHarness {
 
     do {
       _ = try s.sbd.client.call(
-        "selfdriving-key", ["key": .string(pastedKey), "save": .string(pastedKey)], timeout: 30)
+        "selfdriving-key", ["key": .string("phx_DECOYKEY_000000"), "save": .string(pastedKey)], timeout: 30)
       Issue.record("sbd took a save that isn't a bool")
     } catch {
       #expect(!"\(error)".contains(pastedKey), "\(error)")
@@ -497,6 +497,18 @@ private struct KeySetupHarness {
 
     #expect(setup.projects.map(\.id) == [7])
     #expect(setup.projectsError == "PostHog didn't return project 99, which the key names.")
+  }
+
+  /// When every scoped project fails, the error still names the projects.
+  @Test func aKeyScopedOnlyToAProjectThatPostHogDoesNotReturnNamesIt() throws {
+    let s = try KeySetupHarness()
+    s.fake.replyCurrentKey(["scoped_teams": [99]])
+
+    let setup = try s.setup()
+
+    #expect(setup.projects.isEmpty)
+    #expect(
+      setup.projectsError?.contains("PostHog didn't return project 99") == true, "\(setup.projectsError ?? "nil")")
   }
 
   @Test func aKeyScopedToProjectsSaysWhyItListsNoMembers() throws {
