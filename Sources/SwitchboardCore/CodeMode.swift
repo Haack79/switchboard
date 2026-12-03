@@ -74,7 +74,7 @@ public enum CodeModeRefusal: String, Codable, Sendable {
     func tilde(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
     return switch self {
     case .settings:
-      "\(lead): \(CodeMode.variable) is 0 in \(tilde("\(account.folder)/settings.json")), "
+      "\(lead): \(CodeMode.variable) is 0 in \(tilde(account.settingsFile)), "
         + "\(tilde(account.configFile)), or a --settings file "
         + "in config.json's claudeArgs. Remove that value, then open the session"
     case .shell:

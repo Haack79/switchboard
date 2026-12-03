@@ -816,8 +816,7 @@ public enum Attention {
   /// uses `~/.claude` there.
   static func codeModeRefusalVerdict(_ session: Session, _ facts: SessionFacts) -> Verdict? {
     guard let refusal = facts.codeModeRefusal else { return nil }
-    let folder =
-      session.host == nil ? session.claudeConfigDir ?? ClaudeAccount.defaultFolder : ClaudeAccount.defaultFolder
+    let folder = (session.host == nil ? session.claudeConfigDir : nil) ?? ClaudeAccount.defaultFolder
     return Verdict(state: .needsYou, reason: refusal.reason(account: ClaudeAccount(folder: folder)))
   }
 
