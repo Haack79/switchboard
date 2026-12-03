@@ -773,9 +773,7 @@ public enum Attention {
       return Verdict(state: .needsYou, reason: oneLine(card.reason))
     }
     if facts.exitedAtTrust { return trustExitVerdict }
-    if let refusal = facts.codeModeRefusal {
-      return Verdict(state: .needsYou, reason: refusal.reason(account: claudeAccountFolder(session)))
-    }
+    if let v = codeModeRefusalVerdict(session, facts) { return v }
     if let v = openPromptVerdict(facts) { return v }
     if let held = facts.heldAsk {
       // A clarifying turn would read Working and then take its reply's state, which would drop the Inbox item,
@@ -814,11 +812,13 @@ public enum Attention {
       ?? replyVerdict(facts.lastReply ?? "")
   }
 
-  /// The folder of the session's Claude account, with the home folder as `~`. A host session's claude uses
-  /// `~/.claude` there.
-  static func claudeAccountFolder(_ session: Session) -> String {
-    guard session.host == nil, let folder = session.claudeConfigDir else { return "~/.claude" }
-    return (folder as NSString).abbreviatingWithTildeInPath
+  /// Needs you with the reason when claude refused a resume that already had Code Mode on. A host session's claude
+  /// uses `~/.claude` there.
+  static func codeModeRefusalVerdict(_ session: Session, _ facts: SessionFacts) -> Verdict? {
+    guard let refusal = facts.codeModeRefusal else { return nil }
+    let account =
+      session.host == nil ? session.claudeConfigDir.map { ($0 as NSString).abbreviatingWithTildeInPath } : nil
+    return Verdict(state: .needsYou, reason: refusal.reason(account: account ?? "~/.claude"))
   }
 
   static let trustExitVerdict = Verdict(

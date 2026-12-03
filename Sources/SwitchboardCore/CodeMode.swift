@@ -25,6 +25,23 @@ public enum CodeModeRefusal: String, Codable, Sendable {
   /// Any other wording, such as for an unset variable.
   case off
 
+  /// sbd reads the dead pane of a launch this recent only, so an upgrade doesn't resume sessions whose claude exited
+  /// long ago.
+  public static let windowMs: Int64 = 5 * 60_000
+
+  /// Whether sbd reads the dead Claude pane of the session's last launch for a refusal: a resume whose claude exited
+  /// before SessionStart, within `windowMs`, in a session that no pause holds. `checked` is the last launch whose pane
+  /// sbd read. The caller checks that claude is stopped.
+  public static func shouldRead(_ facts: SessionFacts, session: Session, checked: Int64?, now: Int64) -> Bool {
+    guard let launch = facts.lastLaunch, facts.lastResumeTrigger != nil, !facts.startedSinceLaunch else { return false }
+    return now - launch < windowMs && checked != launch && facts.codeModeRefusedLaunch != launch
+      && Pause.blocker(session) == nil
+  }
+
+  /// Whether a resume with Code Mode on can get past this refusal. Nothing that sbd sets wins over the organization's
+  /// managed settings.
+  public var retryCanHelp: Bool { self != .managed }
+
   /// claude prints the refusal last, so only the last lines of the pane count. Scrollback above them can hold an
   /// earlier launch's refusal or a conversation that quotes one.
   static let tailLines = 6

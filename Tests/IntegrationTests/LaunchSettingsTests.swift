@@ -467,6 +467,28 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     #expect(try refusals(sbd, s.id, after: mark).isEmpty)
   }
 
+  /// A new conversation didn't start in Code Mode, so its launches leave Code Mode as config.env has it.
+  @Test func aNewConversationClearsCodeMode() throws {
+    let (sbd, s) = try stoppedSession(env: [:])
+    try failResumesWithout(sbd, codeMode)
+    try sbd.sb("send", s.id, "again")
+    try sbd.waitFor(s.id, "the resumed reply", timeout: 30) { $0.lastReply == "Done: again" }
+    try sbd.stop(s.id)
+    let transcript = try #require(Transcript.find(s.claudeSessionId, account: sbd.inheritedAccount!, cwd: s.cwd))
+    try FileManager.default.removeItem(atPath: transcript)
+
+    #expect(try resumedEnv(sbd, s.id)[codeMode] == nil)
+    let launch = try #require(sbd.stubArgs().last { $0.contains(s.claudeSessionId) })
+    #expect(launch.hasPrefix("--session-id \(s.claudeSessionId) "), "\(launch)")
+    let folder = "\(sbd.home.path)/sessions/\(s.id)"
+    let launcher = try String(contentsOfFile: "\(folder)/claude.sh", encoding: .utf8)
+    #expect(!launcher.contains(codeMode), "\(launcher)")
+    let settings = try String(contentsOfFile: "\(folder)/claude-settings.json", encoding: .utf8)
+    #expect(JSON.parse(settings)?["env"] == nil, "\(settings)")
+    let r = try sbd.sqlite("SELECT json_extract(json, '$.codeMode') FROM sessions WHERE id = '\(s.id)'")
+    #expect(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(r.stdout)")
+  }
+
   /// The account's settings.json turns Code Mode off, which no environment or `--settings` file of sbd overrides. sbd
   /// retries once, then the session is Needs you with the reason, and the message waits in the queue. Once the user
   /// removes the value, the next message delivers both.
@@ -482,7 +504,8 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     try sbd.waitFor(s.id, "the refusal's reason", timeout: 30) {
       $0.state == .needsYou && $0.reason.contains("settings.json")
     }
-    #expect(try sbd.get(s.id).reason.contains(codeMode))
+    let item = try #require(try sbd.get(s.id).triage)
+    #expect(item.summary.contains(codeMode), "\(item)")
     #expect(resumes(sbd, s).count == 2, "\(sbd.stubArgs())")
     #expect(try refusals(sbd, s.id, after: mark).map { $0.data["retry"]?.bool } == [true, false])
     #expect(!(try sbd.events(s.id, after: mark).contains { $0.kind == "SessionStart" }))

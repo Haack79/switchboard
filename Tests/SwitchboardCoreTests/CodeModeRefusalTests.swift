@@ -68,6 +68,48 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     #expect(CodeModeRefusal(screen: pane("\(offText)\n\(stopped)\n\(later)\n\nError: something else")) == nil)
   }
 
+  // MARK: Which panes sbd reads
+
+  private func resumed(_ t: Int64 = 1000) -> [Event] { [event("resumed", t, ["trigger": "send"])] }
+
+  @Test func sbdReadsTheDeadPaneOfARecentResume() {
+    #expect(CodeModeRefusal.shouldRead(facts(resumed()), session: session(), checked: nil, now: 2000))
+  }
+
+  @Test func sbdDoesNotReadTheDeadPaneOfANewConversation() {
+    let f = facts([event("started", 1000)])
+    #expect(!CodeModeRefusal.shouldRead(f, session: session(), checked: nil, now: 2000))
+  }
+
+  @Test func sbdDoesNotReadTheDeadPaneOfAResumeThatStarted() {
+    let f = facts(resumed() + [event("SessionStart", 1500), event("SessionEnd", 1600)])
+    #expect(!CodeModeRefusal.shouldRead(f, session: session(), checked: nil, now: 2000))
+  }
+
+  @Test func sbdDoesNotReadTheDeadPaneOfAnOldResume() {
+    let now = 1000 + CodeModeRefusal.windowMs
+    #expect(!CodeModeRefusal.shouldRead(facts(resumed()), session: session(), checked: nil, now: now))
+  }
+
+  @Test func sbdReadsEachLaunchsPaneOnce() {
+    #expect(!CodeModeRefusal.shouldRead(facts(resumed()), session: session(), checked: 1000, now: 2000))
+    let f = facts(resumed() + [refused(1500, .off, retry: true, launch: 1000)])
+    #expect(!CodeModeRefusal.shouldRead(f, session: session(), checked: nil, now: 2000))
+  }
+
+  @Test func sbdDoesNotReadThePaneOfAPausedSession() throws {
+    var s = session()
+    s.pause = Pause(by: .you, since: 0)
+    try #require(Pause.blocker(s) != nil)
+    #expect(!CodeModeRefusal.shouldRead(facts(resumed()), session: s, checked: nil, now: 2000))
+  }
+
+  /// No env or settings file of sbd's wins over the organization's managed settings.
+  @Test func onlyTheManagedSettingsGetNoRetry() {
+    #expect(!CodeModeRefusal.managed.retryCanHelp)
+    for cause in [CodeModeRefusal.settings, .shell, .off] { #expect(cause.retryCanHelp, "\(cause)") }
+  }
+
   // MARK: The launch
 
   @Test func theLauncherLineTurnsCodeModeOnAfterTheShellsRcFiles() {
@@ -106,6 +148,33 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     #expect(v.state == .needsYou)
     #expect(v.reason == cause.reason(account: "~/.claude"))
     #expect(v.reason != CodeModeRefusal.settings.reason(account: "~/.claude"))
+  }
+
+  /// A session whose last reply gave the Inbox item shows the refusal's rule item instead.
+  @Test func theInboxItemOfASessionWithAReplyIsTheRefusal() throws {
+    let f = facts([
+      event("SessionStart", 1), event("UserPromptSubmit", 2, ["prompt": "go"]),
+      event("Stop", 3, ["last_assistant_message": "Should I push?"]), event("SessionEnd", 4),
+      event("resumed", 5, ["trigger": "send"]), refused(6, .settings, retry: false, launch: 5),
+    ])
+
+    let item = try #require(Triage.liveItem(f, Attention.evaluate(session(), f, now: 7)))
+
+    #expect(item.source == .rule)
+    #expect(item.summary.contains(CodeMode.variable), "\(item.summary)")
+  }
+
+  @Test func theOperatorShowsTheRefusalToo() throws {
+    var s = session()
+    s.isOperator = true
+    try #require(s.kind == .operator)
+    let f = facts([event("resumed", 1, ["trigger": "send"]), refused(2, .settings, retry: false, launch: 1)])
+
+    let v = Attention.evaluate(s, f, now: 3)
+
+    #expect(v.state == .needsYou)
+    #expect(v.reason == CodeModeRefusal.settings.reason(account: "~/.claude"))
+    #expect(Triage.operatorItem(f, v) != nil)
   }
 
   @Test(arguments: ["started", "resumed"])
