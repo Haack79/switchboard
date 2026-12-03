@@ -398,10 +398,14 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     try sbd.events(id, after: mark).filter { $0.kind == "code_mode_refused" }
   }
 
-  /// The folder that the stub reads as the session's account: its CLAUDE_CONFIG_DIR, or `claude` in the home.
+  /// The folder that the stub reads as the session's account: its CLAUDE_CONFIG_DIR, or `claude` in the home. The
+  /// test writes into the folder, so it refuses a folder outside the instance's home, such as a real account that a
+  /// login profile picks.
   func accountFolder(_ sbd: Instance, _ s: SessionSummary) throws -> String {
     let call = try #require(sbd.stubCalls().last { $0.args.contains(s.claudeSessionId) })
-    return call.account.isEmpty ? "\(sbd.home.path)/claude" : call.account
+    let folder = call.account.isEmpty ? "\(sbd.home.path)/claude" : call.account
+    try #require(folder.hasPrefix("\(sbd.home.path)/"), "the stub's account \(folder) is outside the test's home")
+    return folder
   }
 
   /// The reported case's first half: claude refuses the resume, so sbd resumes again with Code Mode on. The message
@@ -484,6 +488,24 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     let settings = try String(contentsOfFile: "\(folder)/claude-settings.json", encoding: .utf8)
     #expect(JSON.parse(settings)?["env"] == nil, "\(settings)")
     let r = try sbd.sqlite("SELECT json_extract(json, '$.codeMode') FROM sessions WHERE id = '\(s.id)'")
+    #expect(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(r.stdout)")
+  }
+
+  /// `/clear` in the pane starts another conversation, which didn't start in Code Mode, so its resumes leave Code Mode
+  /// as config.env has it.
+  @Test func aConversationThatThePaneSwitchesToClearsCodeMode() throws {
+    let (sbd, s) = try stoppedSession(env: [:])
+    try failResumesWithout(sbd, codeMode)
+    try sbd.sb("send", s.id, "again")
+    try sbd.waitFor(s.id, "the resumed reply", timeout: 30) { $0.lastReply == "Done: again" }
+    let query = "SELECT json_extract(json, '$.codeMode') FROM sessions WHERE id = '\(s.id)'"
+    try #require(try sbd.sqlite(query).stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+    let next = UUID().uuidString.lowercased()
+
+    try sbd.sb("send", s.id, "clear \(next)")
+
+    try sbd.waitFor(s.id, "the new conversation") { $0.claudeSessionId == next }
+    let r = try sbd.sqlite(query)
     #expect(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(r.stdout)")
   }
 

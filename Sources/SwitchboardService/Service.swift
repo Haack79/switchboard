@@ -1141,7 +1141,10 @@ public final class Service {
       if current == session.claudeSessionId {
         recordResumeReady(id, before, at: event.t)
       } else {
-        try update(id) { $0.claudeSessionId = current }
+        try update(id) {
+          $0.claudeSessionId = current
+          $0.codeMode = nil
+        }
       }
       checkFolderRule(session, payload)
       // claude reads a launch's prompt after SessionStart, and a slow start

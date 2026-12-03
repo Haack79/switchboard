@@ -43,19 +43,15 @@ public enum CodeModeRefusal: String, Codable, Sendable {
   /// managed settings.
   public var retryCanHelp: Bool { self != .managed }
 
-  /// claude prints the refusal last, so only the last lines of the pane count. Scrollback above them can hold an
-  /// earlier launch's refusal or a conversation that quotes one.
-  static let tailLines = 6
-
-  /// The refusal in the dead Claude pane's text, or nil when its last lines hold none.
+  /// The refusal in the dead Claude pane's text, or nil when the pane's last output is something else. The pane keeps
+  /// the scrollback of earlier launches, which can hold an earlier refusal or a conversation that quotes one.
   public init?(screen: String) {
     let lines = screen.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
       .filter { !$0.isEmpty }
-    let tail = lines.suffix(Self.tailLines)
-    guard let start = tail.lastIndex(where: { $0.hasPrefix("This session was started in Code Mode") }) else {
-      return nil
-    }
-    let text = tail[start...].joined(separator: " ")
+    guard let start = lines.lastIndex(where: { $0.hasPrefix("This session was started in Code Mode") }),
+      lines[(start + 1)...].dropLast().allSatisfy(Self.continuesRefusal)
+    else { return nil }
+    let text = lines[start...].joined(separator: " ")
     if text.contains("in your settings turns off") {
       self = .settings
     } else if text.contains("in your shell turns") {
@@ -65,6 +61,13 @@ public enum CodeModeRefusal: String, Codable, Sendable {
     } else {
       self = .off
     }
+  }
+
+  /// Whether the line is one of the lines that claude prints after a refusal's first line. The pane's last line is
+  /// the message that tmux shows when claude exits, and every line between the two belongs to the refusal.
+  static func continuesRefusal(_ line: String) -> Bool {
+    line == "To resume it, run:" || line.hasPrefix("\(CodeMode.variable)=1 claude --resume")
+      || line.contains("settings.json")
   }
 
   /// The Inbox reason when claude refused a resume that already had Code Mode on. `account` is the session's Claude

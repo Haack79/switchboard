@@ -28,7 +28,9 @@ extension Service {
     queue.sync {
       for (s, screen) in screens {
         guard due(s.id)?.facts.lastLaunch == s.launch else { continue }
-        // A failed read counts as a read, so a missing pane does not start a capture on every tick.
+        // A failed local read means that the pane is gone, so it counts as a read. A host's read can fail for a
+        // moment, so a later tick reads it again.
+        guard screen != nil || s.site.hostName == nil else { continue }
         entries[s.id]?.codeModeChecked = s.launch
         if let cause = screen.flatMap(CodeModeRefusal.init(screen:)) {
           recordCodeModeRefusal(s.id, cause, launchedAt: s.launch)
@@ -42,9 +44,11 @@ extension Service {
   /// refusal that Code Mode on can't fix, leaves the session in Needs you with the reason.
   func recordCodeModeRefusal(_ id: String, _ cause: CodeModeRefusal, launchedAt: Int64) {
     guard let e = entries[id] else { return }
-    var retry = e.session.codeMode != true && cause.retryCanHelp
+    let first = e.session.codeMode != true
+    var retry = first && cause.retryCanHelp
     let prompt = requeueLaunchPrompt(id, e.facts.lastLaunchPrompt)
-    if retry {
+    // The conversation needs Code Mode on whatever the cause, so a resume after the organization allows it succeeds.
+    if first {
       do {
         try update(id) { $0.codeMode = true }
       } catch {
@@ -59,10 +63,13 @@ extension Service {
         "prompt": prompt.map(JSON.string) ?? .null,
       ]))
     guard retry else { return }
+    let trigger = e.facts.lastResumeTrigger ?? .pending
     do {
-      try launch(id, prompt: nil, trigger: e.facts.lastResumeTrigger ?? .pending)
+      try launch(id, prompt: nil, trigger: trigger)
     } catch {
       logLine("\(id): can't resume with Code Mode on: \(error)")
+      // The tick launches claude again for the queued message, although the refused claude never started.
+      entries[id]?.resumeLaunch = trigger
     }
   }
 }

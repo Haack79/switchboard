@@ -70,6 +70,12 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     #expect(CodeModeRefusal(screen: pane("\(offText)\n\(stopped)\n\(later)\n\nError: something else")) == nil)
   }
 
+  /// A later launch that fails with a one-line error leaves the earlier refusal within the pane's last lines.
+  @Test(arguments: [offText, managedText])
+  func aRefusalThatALaterLaunchsErrorFollowsIsNoRefusal(_ text: String) {
+    #expect(CodeModeRefusal(screen: pane("\(text)\n\(stopped)\nNo conversation found with session ID: \(id)")) == nil)
+  }
+
   // MARK: Which panes sbd reads
 
   private func resumed(_ t: Int64 = 1000) -> [Event] { [event("resumed", t, ["trigger": "send"])] }
