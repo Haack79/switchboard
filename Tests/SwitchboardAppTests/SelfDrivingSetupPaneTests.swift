@@ -523,8 +523,6 @@ private final class KeyAnswer {
 /// list and the setup answer arrive separately, in either order.
 @MainActor
 @Suite struct SelfDrivingSetupOwnerTests {
-  typealias Fields = SelfDrivingSetupView.Fields
-
   static func members() throws -> [PostHogMember] { try setupFixture().members }
 
   /// Members of another organization, whose key Grace Hopper owns.
@@ -621,7 +619,7 @@ private final class KeyAnswer {
     #expect(draft.fields.reviewers == [ada, gone])
   }
 
-  /// Unchecking and checking the owner again is an edit, so a new key's owner doesn't replace it.
+  /// Unchecking and checking the owner again is an edit. A new key's owner doesn't replace it.
   @Test func anOwnerTheUserCheckedAgainStaysWhenTheKeyChanges() throws {
     var draft = try Self.offered()
 
@@ -632,7 +630,7 @@ private final class KeyAnswer {
     #expect(draft.fields.reviewers == [ada])
   }
 
-  /// A replaced key can belong to another person, so the check moves to the new key's owner.
+  /// A replaced key can belong to another person. The check moves to the new key's owner.
   @Test func aKeyOfAnotherOwnerMovesTheCheck() throws {
     var draft = try Self.offered()
 
@@ -677,7 +675,7 @@ private final class KeyAnswer {
     #expect(draft.fields.reviewers == [ada])
   }
 
-  /// The user's own check of the owner is an edit, so a stored change doesn't replace it.
+  /// The user's own check of the owner is an edit. A stored change doesn't replace it.
   @Test func anOwnerTheUserCheckedAgainBlocksAStoredChange() throws {
     var draft = try Self.offered()
 

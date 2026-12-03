@@ -74,7 +74,7 @@ struct SelfDrivingSetupView: View {
     }
     // The Settings window keeps the pane between opens, so a change through `sb self-driving` shows in it.
     .onChange(of: model.selfDrivingList.map(Fields.init)) { reload() }
-    .onChange(of: model.selfDrivingSetup?.members) { draft.offerOwner(model.selfDrivingSetup?.members ?? []) }
+    .onChange(of: model.selfDrivingSetup?.members) { _, members in draft.offerOwner(members ?? []) }
   }
 
   /// The key's projects, plus the saved project when the list lacks it, so the picker never changes it on its own.
@@ -155,15 +155,14 @@ struct SelfDrivingSetupView: View {
 struct SelfDrivingSetupDraft {
   typealias Fields = SelfDrivingSetupView.Fields
 
+  /// The picker writes the reviewers through `reviewers`. That property records the user's edit.
   var fields = Fields()
   /// The values that the fields loaded, or nil before sbd's first answer. The pane can open before it.
   private(set) var loaded: Fields?
-  /// The key owner whom the draft checked.
-  private var offered: String?
   private var reviewersEdited = false
 
-  /// The reviewers as the picker sets them. A change through this property counts as the user's edit, so the draft
-  /// never checks the owner after it.
+  /// The reviewers as the picker sets them. A change through this property counts as the user's edit. The draft never
+  /// checks the owner after such an edit.
   var reviewers: [String] {
     get { fields.reviewers }
     set {
@@ -175,13 +174,13 @@ struct SelfDrivingSetupDraft {
   /// Whether Save sends anything: the fields differ from the loaded values, and a project is picked.
   var canSave: Bool { fields != loaded && fields.projectId > 0 }
 
-  /// Whether the fields hold the loaded values, or the loaded values plus the draft's own check of the owner.
+  /// Whether the fields hold the loaded values. While no reviewer is stored and the user hasn't edited the reviewers,
+  /// only `offerOwner` writes them. The comparison leaves them out in that state.
   private var untouched: Bool {
-    guard let loaded, fields != loaded else { return true }
-    guard let offered, !reviewersEdited, loaded.reviewers.isEmpty else { return false }
-    var withOwner = loaded
-    withOwner.reviewers = [offered]
-    return fields == withOwner
+    guard let loaded else { return true }
+    var compared = fields
+    if !reviewersEdited, loaded.reviewers.isEmpty { compared.reviewers = [] }
+    return compared == loaded
   }
 
   /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save. Then it
@@ -194,12 +193,11 @@ struct SelfDrivingSetupDraft {
   }
 
   /// Makes the owner among `members` the only reviewer, while no reviewer is stored and the user hasn't edited the
-  /// reviewers. A replaced key can belong to another person, so a new member list moves the check to its owner. A list
+  /// reviewers. A replaced key can belong to another person. A new member list moves the check to its owner. A list
   /// without an owner, such as a project-limited key's empty list, clears the check.
   mutating func offerOwner(_ members: [PostHogMember]) {
     guard let loaded, loaded.reviewers.isEmpty, !reviewersEdited else { return }
-    offered = members.first(where: \.isKeyOwner)?.uuid
-    fields.reviewers = offered.map { [$0] } ?? []
+    fields.reviewers = members.first(where: \.isKeyOwner).map { [$0.uuid] } ?? []
   }
 
   /// The fields to send, which become the loaded values, or nil when no project is picked.
