@@ -15,8 +15,7 @@ public enum Agent: String, Codable, Hashable, Sendable, CaseIterable {
   /// Whether Switchboard runs sessions on the agent's accounts.
   public var runsSessions: Bool {
     switch self {
-    case .claude: true
-    case .codex: false
+    case .claude, .codex: true
     }
   }
 

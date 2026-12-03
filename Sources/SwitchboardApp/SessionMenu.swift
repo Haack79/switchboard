@@ -85,7 +85,7 @@ struct SessionMenuItems<Extra: View>: View {
       multiSelection: model.multiSelection)
     let actions = SessionMenu.actions(
       for: session, selectionCount: selectionCount,
-      movesAccount: SessionAccountMenu.shows(session, accountCount: model.sessionAccounts.count),
+      movesAccount: SessionAccountMenu.shows(session, accounts: model.sessionAccounts),
       parentName: model.linkedParentName(of: session))
     let split = actions.firstIndex(of: .divider) ?? actions.endIndex
     ForEach(actions[..<split], id: \.self, content: item)
@@ -115,7 +115,7 @@ struct SessionMenuItems<Extra: View>: View {
         .disabled(model.startingNow.contains(id))
         .help(BoardModel.startNowHelp)
     case .stop:
-      Button("Stop Claude") { model.stop(id) }.help(BoardModel.stopHelp)
+      Button(session.stopTitle) { model.stop(id) }.help(BoardModel.stopHelp)
     case .moveToAccount:
       Menu("Move to Account") { MoveToAccountMenuItems(session: session) }
     case .unlinkParent(let title):

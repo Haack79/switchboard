@@ -326,4 +326,99 @@ import Testing
     #expect(request.prompt == "/go Fix the cache bug.")
     #expect(request.parent == "m")
   }
+  // MARK: Plan mode on a Codex account
+
+  static let claudeWork = "/Users/me/.claude-work"
+  static let codexWork = "/Users/me/.codex-work"
+  /// The active Claude account and a Codex account.
+  static let accounts = [
+    AccountInfo(name: "work", folder: claudeWork, active: true, sessions: 1),
+    AccountInfo(name: "codex-work", folder: codexWork, active: false, sessions: 1, agent: .codex),
+  ]
+
+  /// One way that the sheet's choices decide the account that the session runs on. sbd takes the group's account
+  /// first, then the chosen one, then the parent's, then the active one, which is always a Claude account.
+  struct AccountShape: Sendable, CustomTestStringConvertible {
+    var label: String
+    /// The Account picker's folder, or empty for the default.
+    var picked: String = ""
+    /// The group's account when the sheet has a group. A group with nil runs on no account of its own.
+    var group: String?? = .none
+    /// The account and agent of the session that starts this one.
+    var parent: Agent?
+    var refused: Bool
+    var testDescription: String { label }
+  }
+
+  static let accountShapes: [AccountShape] = [
+    AccountShape(label: "Codex picked", picked: codexWork, refused: true),
+    AccountShape(label: "Codex picked in a group with no account", picked: codexWork, group: .some(nil), refused: true),
+    AccountShape(label: "a group on Codex with no pick", group: codexWork, refused: true),
+    AccountShape(
+      label: "a group on Codex with a stale Claude pick", picked: claudeWork, group: codexWork, refused: true),
+    AccountShape(
+      label: "a stale Codex pick in a group on Claude", picked: codexWork, group: claudeWork, refused: false),
+    AccountShape(label: "a group on Codex with a Claude parent", group: codexWork, parent: .claude, refused: true),
+    AccountShape(label: "a Codex parent with no pick", parent: .codex, refused: true),
+    AccountShape(label: "a Codex parent with Claude picked", picked: claudeWork, parent: .codex, refused: false),
+    AccountShape(label: "a Claude parent with Codex picked", picked: codexWork, parent: .claude, refused: true),
+    AccountShape(label: "a Codex parent in a group on Claude", group: claudeWork, parent: .codex, refused: false),
+    AccountShape(label: "the active account", refused: false),
+    AccountShape(label: "Claude picked", picked: claudeWork, refused: false),
+  ]
+
+  /// A session on the account of `agent` that starts the new session.
+  static func parent(_ agent: Agent) -> SessionSummary {
+    var s = needsItem("p")
+    s.account = agent == .codex ? codexWork : claudeWork
+    s.agent = agent
+    return s
+  }
+
+  /// A form with a repository, plan mode on, and the shape's choices, with the groups and the parent it needs.
+  static func planModeForm(_ shape: AccountShape) -> (NewSessionView.Form, [GroupSummary], SessionSummary?) {
+    let form = NewSessionView.Form(group: shape.group == nil ? nil : "g1", parent: shape.parent == nil ? nil : "p")
+    form.pick(alpha)
+    form.account = shape.picked
+    form.planMode = true
+    let groups = shape.group.map { [group("g1", account: $0)] } ?? []
+    return (form, groups, shape.parent.map(parent))
+  }
+
+  /// No flag starts Codex in plan mode, so sbd refuses it (H11), and the sheet turns Start off first.
+  @Test(arguments: accountShapes)
+  func newSessionPlanModeStartsOnlyOnAClaudeAccount(_ shape: AccountShape) {
+    let (form, groups, parent) = Self.planModeForm(shape)
+
+    let refusal = form.planModeRefusal(accounts: Self.accounts, groups: groups, parent: parent)
+
+    #expect((refusal != nil) == shape.refused)
+  }
+
+  @Test func newSessionPlanModeRefusalSaysCodexHasNoPlanMode() throws {
+    let (form, groups, parent) = Self.planModeForm(
+      AccountShape(label: "Codex picked", picked: Self.codexWork, refused: true))
+
+    let refusal = try #require(form.planModeRefusal(accounts: Self.accounts, groups: groups, parent: parent))
+
+    #expect(refusal.contains("Codex"))
+    #expect(refusal.localizedCaseInsensitiveContains("plan mode"))
+  }
+
+  @Test(arguments: accountShapes)
+  func newSessionWithoutPlanModeStartsOnEveryAccount(_ shape: AccountShape) {
+    let (form, groups, parent) = Self.planModeForm(shape)
+    form.planMode = false
+
+    #expect(form.planModeRefusal(accounts: Self.accounts, groups: groups, parent: parent) == nil)
+  }
+
+  /// A Codex account is a choice like any other, so Start sends it.
+  @Test func newSessionRequestSendsAPickedCodexAccount() throws {
+    let form = NewSessionView.Form()
+    form.pick(Self.alpha)
+    form.account = Self.codexWork
+
+    #expect(try #require(form.request(worktree: false, groups: [])).account == Self.codexWork)
+  }
 }
