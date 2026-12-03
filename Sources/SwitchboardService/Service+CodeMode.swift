@@ -15,7 +15,10 @@ extension Service {
       return e
     }
     let reads: [(id: String, pane: String, launch: Int64, site: any SessionSite)] = queue.sync {
-      entries.keys.sorted().compactMap { id in
+      // The retry launches claude, which the tick does not do while a shared MCP server starts. The window outlasts
+      // that start, so a later tick still reads the pane.
+      guard !mcpStarting(now: now) else { return [] }
+      return entries.keys.sorted().compactMap { id in
         guard let launch = due(id)?.facts.lastLaunch, let site = try? site(of: id) else { return nil }
         return (id, paneName(id, .claude), launch, site)
       }

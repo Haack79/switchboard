@@ -83,14 +83,11 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     try sbd.restart(setting: "env", to: .object(env.mapValues(JSON.string)))
   }
 
-  /// Makes the stub fail each `--resume` whose environment lacks the variable set to 1, as claude fails to resume a
-  /// session that started in Code Mode once Code Mode is off.
+  /// Makes the stub refuse each `--resume` that claude 2.1.335 refuses for Code Mode, checking the places that claude
+  /// checks: its environment and the settings files.
   func failResumesWithout(_ sbd: Instance, _ name: String) throws {
     try "\(name)\n".write(toFile: "\(sbd.home.path)/resume-needs-env", atomically: true, encoding: .utf8)
   }
-
-  /// The last line of the stub's Code Mode failure, which holds the conversation's id.
-  func codeModeLine(_ s: SessionSummary) -> String { "\(codeMode)=1 claude --resume \(s.claudeSessionId)" }
 
   // MARK: The snapshot
 
@@ -465,6 +462,7 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     try sbd.waitFor(s.id, "the next reply", timeout: 30) { $0.lastReply == "Done: once more" }
     #expect(resumes(sbd, s).count == before + 1, "\(sbd.stubArgs())")
     #expect(try refusals(sbd, s.id, after: mark).isEmpty)
+    #expect(try prompts(sbd, s.id, after: mark) == ["once more"])
   }
 
   /// A new conversation didn't start in Code Mode, so its launches leave Code Mode as config.env has it.

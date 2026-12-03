@@ -27,6 +27,8 @@ private let offText = """
 private let managedText =
   "This session was started in Code Mode (experimental), which your organization's settings don't allow, so it can't be resumed."
 
+private let defaultAccount = ClaudeAccount(folder: ClaudeAccount.defaultFolder)
+
 private func pane(_ text: String) -> String { "\(text)\n\n\(stopped)\n\n" }
 
 private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: Int64, prompt: String? = nil) -> Event {
@@ -122,15 +124,31 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
 
   @Test func aRefusalAfterTheRetryIsNeedsYouWithTheFilesToEdit() {
     var s = session()
-    s.claudeConfigDir = "/Users/u/.claude-max"
+    s.claudeConfigDir = "\(NSHomeDirectory())/.claude-max"
     let f = facts([event("resumed", 1, ["trigger": "send"]), refused(2, .settings, retry: false, launch: 1)])
 
     let v = Attention.evaluate(s, f, now: 3)
 
     #expect(v.state == .needsYou)
     #expect(v.reason.contains("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"), "\(v.reason)")
-    #expect(v.reason.contains("/Users/u/.claude-max/settings.json"), "\(v.reason)")
-    #expect(v.reason.contains("/Users/u/.claude-max/.claude.json"), "\(v.reason)")
+    #expect(v.reason.contains("~/.claude-max/settings.json"), "\(v.reason)")
+    #expect(v.reason.contains("~/.claude-max/.claude.json"), "\(v.reason)")
+  }
+
+  /// claude reads ~/.claude.json for the default account, and a host session's claude uses that account.
+  @Test func theDefaultAccountNamesTheClaudeJsonInTheHomeFolder() {
+    let f = facts([event("resumed", 1, ["trigger": "send"]), refused(2, .settings, retry: false, launch: 1)])
+    var local = session()
+    local.claudeConfigDir = ClaudeAccount.defaultFolder
+    var host = session()
+    host.host = "devbox"
+    host.claudeConfigDir = "\(NSHomeDirectory())/.claude-max"
+
+    for s in [local, host] {
+      let reason = Attention.evaluate(s, f, now: 3).reason
+      #expect(reason.contains("~/.claude/settings.json, ~/.claude.json,"), "\(reason)")
+      #expect(!reason.contains(".claude/.claude.json"), "\(reason)")
+    }
   }
 
   @Test(arguments: [CodeModeRefusal.shell, .managed, .off])
@@ -140,8 +158,8 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     let v = Attention.evaluate(session(), f, now: 3)
 
     #expect(v.state == .needsYou)
-    #expect(v.reason == cause.reason(account: "~/.claude"))
-    #expect(v.reason != CodeModeRefusal.settings.reason(account: "~/.claude"))
+    #expect(v.reason == cause.reason(account: defaultAccount))
+    #expect(v.reason != CodeModeRefusal.settings.reason(account: defaultAccount))
   }
 
   /// A session whose last reply gave the Inbox item shows the refusal's rule item instead.
@@ -167,7 +185,7 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     let v = Attention.evaluate(s, f, now: 3)
 
     #expect(v.state == .needsYou)
-    #expect(v.reason == CodeModeRefusal.settings.reason(account: "~/.claude"))
+    #expect(v.reason == CodeModeRefusal.settings.reason(account: defaultAccount))
     #expect(Triage.operatorItem(f, v) != nil)
   }
 

@@ -9,7 +9,8 @@ public enum CodeMode {
   /// files run after tmux sets the pane's environment and can set the variable again.
   public static let launcherLine = "export \(variable)=1\n"
 
-  /// The `env` of sbd's `--settings` file. claude refuses the resume when that file sets the variable to 0.
+  /// The `env` of sbd's `--settings` file. claude resumes a Code Mode conversation when that file sets the variable to
+  /// 1, even when claude's environment lacks it.
   public static let settingsEnv: JSON = .object([variable: "1"])
 }
 
@@ -66,13 +67,15 @@ public enum CodeModeRefusal: String, Codable, Sendable {
     }
   }
 
-  /// The Inbox reason when claude refused a resume that already had Code Mode on. `account` is the folder of the
-  /// session's Claude account.
-  public func reason(account: String) -> String {
+  /// The Inbox reason when claude refused a resume that already had Code Mode on. `account` is the session's Claude
+  /// account, whose settings.json and .claude.json the reason names.
+  public func reason(account: ClaudeAccount) -> String {
     let lead = "claude won't resume this conversation, which started in Code Mode"
+    func tilde(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
     return switch self {
     case .settings:
-      "\(lead): \(CodeMode.variable) is 0 in \(account)/settings.json, \(account)/.claude.json, or a --settings file "
+      "\(lead): \(CodeMode.variable) is 0 in \(tilde("\(account.folder)/settings.json")), "
+        + "\(tilde(account.configFile)), or a --settings file "
         + "in config.json's claudeArgs. Remove that value, then open the session"
     case .shell:
       "\(lead): claude's environment sets \(CodeMode.variable) to 0 after Switchboard sets it to 1. Check config.json's "
