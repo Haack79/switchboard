@@ -104,6 +104,7 @@ enum Snapshot {
     DraftSelfTest.start(model)
     ShellSelfTest.start(model)
     DropSelfTest.start(model)
+    DropSelfTest.startTerminalDrop(model)
     KeySelfTest.start(model)
     SlashSelfTest.start(model)
     WakeSelfTest.start(model)

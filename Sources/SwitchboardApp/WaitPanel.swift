@@ -109,8 +109,13 @@ struct WaitPanel: View {
   /// the session's own, or the session's PR when the wait names none. Nil when no repository is known, because a
   /// guess would show another PR's state.
   private static func pullRequest(of wait: Wait, in session: SessionSummary) -> GitHubRef? {
-    guard let pr = wait.pr else { return session.pr.flatMap { GitHubRef(repo: $0.repo, number: $0.number) } }
-    guard let repo = pr.repository ?? session.pr?.repo ?? session.repository else { return nil }
+    if wait.pr?.host != nil { return nil }
+    let mergeRequest = session.pr.map { GitLab.isMR($0.url) } == true
+    guard let pr = wait.pr else {
+      return mergeRequest ? nil : session.pr.flatMap { GitHubRef(repo: $0.repo, number: $0.number) }
+    }
+    if let repo = pr.repository { return GitHubRef(repo: repo, number: pr.number) }
+    guard !mergeRequest, let repo = session.pr?.repo ?? session.repository else { return nil }
     return GitHubRef(repo: repo, number: pr.number)
   }
 

@@ -465,7 +465,8 @@ private let readTheReply = Verdict(state: .needsYou, reason: "read its last repl
 
   @Test(arguments: [
     (18303, AttentionState.readyToMerge, "#18303 is ready to merge, approved by stamphog"),
-    (20992, .readyToMerge, "#20992 is ready to merge, approved by gewenyu99"),
+    // gewenyu99 approved a commit before the recording's head.
+    (20992, .readyToMerge, "#20992 is ready to merge, approved by gewenyu99 on an older commit"),
     (1209, .needsYou, readTheReply.reason),
     (122953, .needsYou, readTheReply.reason),
   ])

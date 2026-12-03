@@ -21,7 +21,7 @@ struct GroupLock: Equatable {
   var groupName: String
   var folder: String
   var accountName: String { Account.name(ofFolder: folder) }
-  var line: String { "Its group, \(groupName), runs on \(accountName). Change the group's account instead." }
+  var line: String { "Its project, \(groupName), runs on \(accountName). Change the project's account instead." }
 }
 
 /// The entries of a session's Move to Account menu. They mirror the refusals

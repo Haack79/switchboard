@@ -422,7 +422,7 @@ extension Instance {
   }
 
   /// The second PR has #18303's number in another repository.
-  @Test(arguments: ["99999", "acme/widgets#18303"])
+  @Test(arguments: ["99999", "acme/widgets#18303", "https://gitlab.com/PostHog/charts/-/merge_requests/18303"])
   func mergeByAPRThatNoSessionHasIsRefused(_ target: String) throws {
     let github = try FakeGitHub()
     let sbd = try Instance.withMergeStub(github)

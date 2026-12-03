@@ -37,8 +37,8 @@ extension Service {
       try pauseOne(id)
       return try JSON(encoding: summary(id))
     case .group(let group):
-      if remindAfter != nil { throw APIError("--remind-after works on one session, not a group") }
-      if condition?.surfacesAnswer == true { throw APIError("a Slack --until works on one session, not a group") }
+      if remindAfter != nil { throw APIError("--remind-after works on one session, not a project") }
+      if condition?.surfacesAnswer == true { throw APIError("a Slack --until works on one session, not a project") }
       return try JSON(encoding: pauseGroup(group, condition: condition, now: now, pauseOne))
     }
   }
@@ -184,7 +184,7 @@ extension Service {
       let check = try condition.makeWait(id: "w", waiter: group, now: now, findSession: waitTarget)
       if let other = check.session, members(group).workMembers.contains(where: { $0.id == other.id }) {
         throw APIError(
-          "--until names \(other.name) (\(other.id)), which is in group \(groups[group]!.name). The group pause would pause it too, so it would never reach the state"
+          "--until names \(other.name) (\(other.id)), which is in project \(groups[group]!.name). The project pause would pause it too, so it would never reach the state"
         )
       }
     }
@@ -264,13 +264,13 @@ extension Service {
   func pauseTarget(_ args: JSON) throws -> PauseTarget {
     let target: PauseTarget
     if args["group"] != nil {
-      guard args["session"] == nil else { throw APIError("name a session or a group, not both") }
+      guard args["session"] == nil else { throw APIError("name a session or a project, not both") }
       target = .group(try lookupGroup(args))
     } else if let ref = args["session"]?.string, entries[ref] == nil, !ref.isEmpty {
       let namesSession = entries.values.contains { refMatches(ref, ($0.session.id, $0.session.name)) }
       let namesGroup = groups.values.contains { refMatches(ref, ($0.id, $0.name)) }
       if namesSession && namesGroup {
-        throw APIError("\(ref) names a session and a group. Use the session's id, or --group")
+        throw APIError("\(ref) names a session and a project. Use the session's id, or --project")
       }
       target = namesGroup ? .group(try lookupGroup(["group": .string(ref)])) : .session(try lookup(args))
     } else {
@@ -287,15 +287,15 @@ extension Service {
     let name = groups[scope]?.name ?? scope
     switch target {
     case .session(let id):
-      guard inScope(id, scope, args) else { throw APIError("\(id) is not in group \(name)") }
+      guard inScope(id, scope, args) else { throw APIError("\(id) is not in project \(name)") }
     case .group(let id):
-      guard id == scope else { throw APIError("\(groups[id]!.name) is not group \(name)") }
+      guard id == scope else { throw APIError("\(groups[id]!.name) is not project \(name)") }
     }
   }
 
   private func scope(_ args: JSON) throws -> String? {
     guard let value = args["scope"], value != .null else { return nil }
-    guard let scope = value.string else { throw APIError("scope is a group id") }
+    guard let scope = value.string else { throw APIError("scope is a project id") }
     return scope
   }
 
@@ -309,7 +309,7 @@ extension Service {
     guard condition.kind == Wait.Kind.session.rawValue, let ref = condition.target, let scope = try scope(args)
     else { return }
     guard let other = try? lookup(["session": .string(ref)]), inScope(other, scope, args) else {
-      throw APIError("--until \(ref) is not in group \(groups[scope]?.name ?? scope)")
+      throw APIError("--until \(ref) is not in project \(groups[scope]?.name ?? scope)")
     }
   }
 

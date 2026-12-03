@@ -236,10 +236,10 @@ import Testing
   @Test func deletionMessageSaysWhatHappensToSessionsChatAndPlans() {
     #expect(
       GroupDeletion.message(group("g1", "Flags", sessions: ["s1"]), hasChat: false)
-        == "Its session moves to Ungrouped and keeps running.")
+        == "Its session moves to No Project and keeps running.")
     #expect(
       GroupDeletion.message(withPlan(group("g1", "Flags", sessions: ["s1", "s2"])), hasChat: true)
-        == "Its 2 sessions move to Ungrouped and keep running. Its chat is marked done. "
+        == "Its 2 sessions move to No Project and keep running. Its chat is marked done. "
         + "Switchboard detaches its plans. The plan documents stay.")
   }
 

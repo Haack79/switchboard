@@ -46,6 +46,7 @@ let offerDeleteBranchReply = Instance.root.appendingPathComponent(
     #expect(item.options.map(\.recommended) == [true, false])
     let event = try sbd.waitForTriageEvent(s.id)
     #expect(event.data["stop"]?.int.map(Int64.init) == (try sbd.events(s.id).last { $0.kind == "Stop" })?.id)
+    #expect(event.data["seen"]?["state"] != nil)
     #expect(try sbd.triage().map(\.id) == [s.id])
     #expect(try sbd.get(s.id).triage == item)
     #expect(try sbd.sb("triage").contains("Pick a database  [decision]"))

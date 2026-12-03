@@ -37,10 +37,11 @@ struct ChatButtonText: Equatable {
     value = ChatButtonText.value(mark)
     if mark == .none {
       label = "Start chat"
-      help = "Start a chat that manages this group's sessions"
+      help = "Start a chat that manages this project's sessions"
     } else {
       label = "Chat"
-      help = "Open this group's chat. \(value).\(lastMessageAt.map { " Last message \(ago($0, now: now)) ago." } ?? "")"
+      help =
+        "Open this project's chat. \(value).\(lastMessageAt.map { " Last message \(ago($0, now: now)) ago." } ?? "")"
     }
   }
 

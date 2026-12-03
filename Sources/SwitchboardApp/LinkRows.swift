@@ -34,7 +34,7 @@ struct LinkRows {
   struct Row: Equatable, Identifiable {
     var link: ExternalLink
     var owner: Owner
-    /// The owner as the group's list names it: "group" or the session's name. It is nil in the side panel, which
+    /// The owner as the group's list names it: "project" or the session's name. It is nil in the side panel, which
     /// lists one session's links.
     var ownerName: String? = nil
     var caption: String
@@ -69,7 +69,7 @@ struct LinkRows {
   /// `liveSessions` holds. `liveSessions` maps a session id to the session.
   init(group: GroupSummary, liveSessions: [String: SessionSummary], now: Int64 = nowMs()) {
     let own = (group.links ?? []).filter { GroupArtifact(link: $0) == nil }.map {
-      Self.row($0, owner: .group(group.id), ownerName: "group", now: now)
+      Self.row($0, owner: .group(group.id), ownerName: "project", now: now)
     }
     let members = group.sessions.compactMap { liveSessions[$0] }.flatMap { s in
       (s.links ?? []).map {

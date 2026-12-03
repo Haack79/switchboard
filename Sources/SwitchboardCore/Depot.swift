@@ -201,6 +201,7 @@ extension PullRequest {
   /// failed on a queued PR.
   public var blockingDepotFailure: DepotRun? { queue?.isQueued == true ? nil : depotFailure }
 
-  /// Whether GitHub's rollup failed, or a Depot job failed on the head commit.
-  public var ciFailed: Bool { checksFailed || depotFailure != nil }
+  /// Whether GitHub's rollup failed, or a Depot job failed on the head commit. A rollup that failed only on cancelled
+  /// runs counts, because the PR stays blocked until someone reruns them.
+  public var ciFailed: Bool { checksFailed || checksCancelled || depotFailure != nil }
 }

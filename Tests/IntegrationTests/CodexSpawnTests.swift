@@ -763,10 +763,10 @@ extension Instance {
     try sbd.codexTurn(s.id, "next")
 
     let all = try sbd.codexContexts(s.id)
-    let heard = all.dropFirst(before).filter { $0.contains("sb group show \(g.id)") }
+    let heard = all.dropFirst(before).filter { $0.contains("sb project show \(g.id)") }
     #expect(heard.count == 1, "\(all)")
     let later = try sbd.codexContexts(s.id).count
     try sbd.codexTurn(s.id, "again")
-    #expect(try sbd.codexContexts(s.id).dropFirst(later).allSatisfy { !$0.contains("sb group show \(g.id)") })
+    #expect(try sbd.codexContexts(s.id).dropFirst(later).allSatisfy { !$0.contains("sb project show \(g.id)") })
   }
 }

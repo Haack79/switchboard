@@ -142,7 +142,7 @@ extension Service {
     if let group = accountGroupForNew(session), let bound = group.account {
       if let named = account?.folder, named != bound {
         throw APIError(
-          "the group \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Leave out the account, or pick another group"
+          "the project \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Leave out the account, or pick another project"
         )
       }
       return self.account(folder: bound)
@@ -152,7 +152,7 @@ extension Service {
       ?? parent.flatMap { entries[$0] != nil ? claudeAccount(of: $0).account : nil }
     if case .codex(let codex) = chosen, let group = accountGroup(of: session), let bound = group.account {
       throw APIError(
-        "the group \(group.name) runs its sessions under the Claude account \(Account.name(ofFolder: bound)), so a session on the Codex account \(codex.name) can't join it"
+        "the project \(group.name) runs its sessions under the Claude account \(Account.name(ofFolder: bound)), so a session on the Codex account \(codex.name) can't join it"
       )
     }
     return chosen
@@ -420,7 +420,7 @@ extension Service {
     }
     if let group = accountGroup(of: e.session), let bound = group.account, bound != target.folder {
       return
-        "its group \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Move it out of the group, or change the group's account with sb group account"
+        "its project \(group.name) runs its sessions under the account \(Account.name(ofFolder: bound)). Move it out of the project, or change the project's account with sb project account"
     }
     if starting.contains(id) { return "it is starting" }
     if let refusal = beingDeletedRefusal(id) { return "\(refusal)" }

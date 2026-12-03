@@ -352,7 +352,7 @@ import Testing
         let result = try getSession(mcp, name(session.id, session.name, how))
 
         #expect(result.isError, "\(label): \(result.text)")
-        #expect(result.text.contains("is not in group"), "\(label): \(result.text)")
+        #expect(result.text.contains("is not in project"), "\(label): \(result.text)")
         #expect(!result.text.contains(SessionLink.url(for: session.id).absoluteString), "\(label): \(result.text)")
       }
     }

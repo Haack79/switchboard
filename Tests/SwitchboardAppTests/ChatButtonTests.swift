@@ -29,14 +29,14 @@ import Testing
   @Test func anIdleChatsHelpNamesTheLastMessageTime() {
     let help = text(.idle(lastMessageAt: Self.now - 5 * 60_000)).help
 
-    #expect(help.contains("Open this group's chat"), "\(help)")
+    #expect(help.contains("Open this project's chat"), "\(help)")
     #expect(help.contains("Last message 5m ago"), "\(help)")
   }
 
   @Test func aChatWithNoMessageNamesNoLastMessage() {
     let help = text(.idle(lastMessageAt: nil)).help
 
-    #expect(help.contains("Open this group's chat"), "\(help)")
+    #expect(help.contains("Open this project's chat"), "\(help)")
     #expect(!help.contains("Last message"), "\(help)")
   }
 

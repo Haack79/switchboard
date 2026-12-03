@@ -10,6 +10,7 @@ import os
 final class GitHubPoller {
   unowned let service: Service
   let settings: GitHubSettings
+  let gitlab: GitLabSettings
   let depot: DepotPoller?
   let trunk: TrunkPoller
   let queue = DispatchQueue(label: "sbd.github")
@@ -17,6 +18,17 @@ final class GitHubPoller {
 
   /// Sends the poller's requests to GitHub.
   let client: GitHubClient
+  /// Sends the poller's requests to GitLab.
+  let gitlabClient: GitLabClient
+  /// A GitLab project's id and default branch, by `host` and lowercased project path. A read expires after an idle
+  /// poll, so a merge train turned on later hides the Merge button. Lookups may run off `queue`.
+  struct GitLabProjectInfo {
+    var id: Int
+    var defaultBranch: String?
+    var mergeTrains: Bool
+    var readAt: Int64
+  }
+  let gitlabProjects = OSAllocatedUnfairLock(initialState: [String: GitLabProjectInfo]())
   var tracked: [String: Tracked] = [:]
   /// The PRs that this sbd has read, by node id. `store` writes each entry.
   var prs: [String: CachedPR] = [:]
@@ -62,10 +74,35 @@ final class GitHubPoller {
   /// Each PR's merge details, by node id, with the head commit they belong
   /// to and when the poller read them.
   var mergeDetails: [String: (head: String, read: Int64, details: MergeDetails)] = [:]
+  /// Each PR's failed checks, by node id.
+  var failedChecks: [String: CachedFailedChecks] = [:]
+  /// The user whose token the poller reads GitHub with. The poller reads it once, when a PR first shows a removal
+  /// from Trunk's queue.
+  var viewer: GitHubViewer?
   /// When the last issues poll started, in ms.
   var issuesReadAt: Int64?
   /// The stack of each session PR, by node id. `Service.summary` reads it off `queue`, so a lock guards it.
   let stacks = OSAllocatedUnfairLock(initialState: [String: CachedStack]())
+  /// Each PR's last read from GitHub, by node id, as of the end of the last poll. `Service.summary` reads it off
+  /// `queue`.
+  let polledAt = OSAllocatedUnfairLock(initialState: [String: PolledPR]())
+
+  /// When the poller last read a PR from GitHub, in ms, and whether a wait or Trunk's queue needed it read at the
+  /// pending rate.
+  struct PolledPR: Sendable {
+    var at: Int64
+    var needed: Bool
+  }
+
+  /// Each session's `Tracked.divergence` count, which the summaries read off the poller's queue.
+  let divergences = OSAllocatedUnfairLock(initialState: [String: CountedDivergence]())
+
+  /// The session's count, unless `pr` calls for another base than the count used. The poller records a PR change
+  /// after it counts, so a count can lag the PR by one poll.
+  func divergence(of id: String, pr: PullRequest?) -> BranchDivergence? {
+    let counted = divergences.withLock { $0[id] }
+    return counted.flatMap { $0.base == DivergenceBase(pr) ? $0.value : nil }
+  }
   /// How long a PR's stack lasts before a poll walks it again, in ms.
   var stackRefreshMs: Int64 = 600_000
 
@@ -95,6 +132,8 @@ final class GitHubPoller {
     /// The session's host, or nil on this Mac.
     var host: String?
     var branch = Branch()
+    var divergence = DivergenceRead()
+    var remoteBranch = RemoteBranchRead()
     var transcript: Transcript
     /// When the poller last counted the folder's uncommitted files, the session's last activity at that time, and
     /// the count's key: the finished PR's id, or "" for a work session without a PR.
@@ -155,7 +194,52 @@ final class GitHubPoller {
     var made: Set<String>?
     /// The size of HEAD's reflog when the poller last read it.
     var reflogSize: UInt64?
+    /// The remote that `GitHub.prRemote` picks from the repo's config when HEAD was last on a branch.
+    var prRemote: String?
+    /// The remote that HEAD's branch pushes to, when HEAD was last on a branch.
+    var pushRemote: String?
   }
+
+  /// The branch that a session's commit counts compare HEAD with.
+  enum DivergenceBase: Equatable, Sendable {
+    case defaultBranch
+    case prBase(String)
+
+    /// The open PR's base, else the remote's default branch without a PR. Nil for a finished PR, which gets no count.
+    init?(_ pr: PullRequest?) {
+      guard let pr else {
+        self = .defaultBranch
+        return
+      }
+      guard pr.state == .open, !pr.base.isEmpty else { return nil }
+      self = .prBase(pr.base)
+    }
+
+    var prBranch: String? {
+      guard case .prBase(let name) = self else { return nil }
+      return name
+    }
+  }
+
+  /// A count and the base that it was made against, as the summaries read them.
+  struct CountedDivergence: Sendable {
+    var base: DivergenceBase
+    var value: BranchDivergence
+  }
+
+  /// A count of the folder's commits ahead of and behind a ref.
+  struct CountRead<Counted> {
+    /// What the count depends on, as `countStamp` gives it, when git last counted. A change to any of it makes the
+    /// poller count again.
+    var stamp: [String]?
+    var at: Int64?
+    var counted: Counted?
+  }
+
+  /// The folder's count against its base branch.
+  typealias DivergenceRead = CountRead<CountedDivergence>
+  /// The folder's count against the branch that it pushes to.
+  typealias RemoteBranchRead = CountRead<BranchDivergence>
 
   /// The session's transcript and the PR of its last pr-link line.
   struct Transcript {
@@ -214,12 +298,15 @@ final class GitHubPoller {
 
   init(
     service: Service, settings: GitHubSettings, depot: DepotSettings, trunk: TrunkSettings,
+    gitlab: GitLabSettings = GitLabSettings(),
     providers: [any PRChangeProvider] = []
   ) {
     self.service = service
     self.settings = settings
+    self.gitlab = gitlab
     let client = GitHubClient(settings: settings)
     self.client = client
+    self.gitlabClient = GitLabClient(service: service, settings: gitlab)
     self.depot = depot.enabled ? DepotPoller(settings: depot) : nil
     self.trunk = TrunkPoller(settings: trunk, intervalMs: settings.pendingMs)
     let events: [any PRChangeProvider] =
@@ -298,9 +385,12 @@ final class GitHubPoller {
     host.map { service.hostMayRead(repo, on: $0) } ?? true
   }
 
-  /// The key when `mayRead` allows its repo for the session's host.
+  /// The key when `mayRead` allows its repo for the session's host. A remote host's `repos` name GitHub
+  /// repositories. The same owner/name on GitLab is a different project, and a host cannot name a GitLab host yet,
+  /// so a session on a remote host does not look up a merge request.
   private func readable(_ key: PRKey?, for host: String?) -> PRKey? {
-    key.flatMap { mayRead($0.repo, for: host) ? $0 : nil }
+    guard let key, !(key.isGitLab && host != nil) else { return nil }
+    return mayRead(key.repo, for: host) ? key : nil
   }
 
   /// Runs one poll and returns what it did. With `all`, it reads every PR,
@@ -341,13 +431,25 @@ final class GitHubPoller {
     tracked = tracked.filter { ids.contains($0.key) }
     var shared = Shared()
     for s in sessions { refreshLocal(s, all: all, now: now, shared: &shared) }
+    let counted = tracked.compactMapValues(\.divergence.counted)
+    divergences.withLock { $0 = counted }
     refreshPlans(all: all, now: now, stats: &stats)
     var interest = interests()
     interest.keys.formUnion(dependencyKeys(sessions))
     interest.keys.formUnion(planKeys())
     targets = targets.filter { interest.keys.contains($0.key) }
+    // GitLab lookup and read run inside these catches. The GitHub error is rethrown after them, so a rate limit
+    // or a missing gh token still updates the merge requests from this poll. A failed GitHub lookup skips the
+    // GitHub reads, so the requested reads go back for the next poll.
     do {
       try lookUp(all: all, now: now, interest: interest, stats: &stats)
+    } catch {
+      failure = "\(error)"
+      logLine("github: \(error)")
+    }
+    let readGitHub = failure == nil
+    do {
+      // A requested PR, such as an edge that `recordDependencies` kept, is read at once, as a new wait's PR is.
       var waited = waitedOn(interest)
       // A request's hold ends `readMs` after a turn ends. The PR reads once after each such turn, so the hold sees
       // a push that the turn made even when the PR polls at the idle rate.
@@ -361,12 +463,16 @@ final class GitHubPoller {
           waited.created[id] = max(waited.created[id] ?? 0, at + acknowledgedMs)
         }
       }
-      try readPRs(all: all, now: now, waited: waited, requested: requested, queued: queuedPRs(), stats: &stats)
-      try checkDeploys(
-        deployTargets(interest) + edgeDeployTargets(sessions, now: now), all: all, now: now, stats: &stats)
+      try readPRs(
+        all: all, now: now, waited: waited, requested: requested, queued: queuedPRs(), readGitHub: readGitHub,
+        stats: &stats)
+      if readGitHub {
+        try checkDeploys(
+          deployTargets(interest) + edgeDeployTargets(sessions, now: now), all: all, now: now, stats: &stats)
+      }
     } catch {
-      failure = "\(error)"
       logLine("github: \(error)")
+      if failure == nil { failure = "\(error)" }
     }
     // The next poll reads the requested PRs that a failed poll didn't read and that a session, wait, or merge
     // trigger still names. A timed request would schedule a wake that fails again at once while GitHub keeps failing.
@@ -386,6 +492,9 @@ final class GitHubPoller {
     stats.trunkRuns = readTrunk(sessions, all: all, now: now)
     let mergeDetailsError = readMergeDetails(sessions, now: now, stats: &stats)
     applyMergeDetails()
+    let failedChecksError = readFailedChecks(all: all, now: now, stats: &stats)
+    applyFailedChecks()
+    let viewerError = readViewer(stats: &stats)
     for s in sessions { stats.changed += record(s, all: all, now: now) ? 1 : 0 }
     resolveWaits(interest, stats: &stats)
     recordDependencies(sessions, now: now, stats: &stats)
@@ -394,9 +503,17 @@ final class GitHubPoller {
     let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
+    // The needs come after `resolveWaits`, so a wait that this poll resolved no longer counts.
+    let (waited, queued) = (waitedOn(interest), queuedPRs())
+    let published = Dictionary(
+      uniqueKeysWithValues: prs.map { id, read in
+        (id, PolledPR(at: read.polled, needed: !waited.needs(of: id, queued: queued).isEmpty))
+      })
+    polledAt.withLock { $0 = published }
     recordedDepot = recordedDepot.filter { kept.contains($0.key) }
     pruneCodeOwners()
     pruneMergeDetails()
+    pruneFailedChecks()
     let comments = Set(prs.values.flatMap { $0.comments.map(\.id) })
     bodies = bodies.filter { comments.contains($0.key) }
     feedHub(sessions, interest)
@@ -406,6 +523,8 @@ final class GitHubPoller {
     if let issuesError { result["issuesError"] = .string(issuesError) }
     if let codeOwnersError { result["codeOwnersError"] = .string(codeOwnersError) }
     if let mergeDetailsError { result["mergeDetailsError"] = .string(mergeDetailsError) }
+    if let failedChecksError { result["failedChecksError"] = .string(failedChecksError) }
+    if let viewerError { result["viewerError"] = .string(viewerError) }
     if let stacksError { result["stacksError"] = .string(stacksError) }
     if let problem = trunk.problem { result["trunkError"] = .string(problem) }
     let paused = client.pausedUntil
@@ -443,10 +562,15 @@ final class GitHubPoller {
       tracked[s.id]
       ?? Tracked(
         transcript: Transcript(claudeSessionId: s.claudeSessionId),
-        recordedPRId: s.facts.pr.flatMap { mayRead($0.repo, for: host) ? $0.id : nil })
+        recordedPRId: s.facts.pr.flatMap { pr in
+          guard mayRead(pr.repo, for: host), !(host != nil && GitLab.isMR(pr.id)) else { return nil }
+          return pr.id
+        })
     t.host = host
     refreshBranch(
       &t.branch, cwd: s.cwd, at: site, all: all, now: now, watchReflog: !t.hidden.isEmpty, configs: &shared.configs)
+    refreshDivergence(&t.divergence, t.branch, s, at: site, all: all, now: now)
+    refreshRemoteBranch(&t.remoteBranch, t.branch, s, at: site, all: all, now: now)
     // `/clear` starts another conversation, with its own transcript. The
     // session keeps the PR that the old one linked until the new one links
     // another.
@@ -514,11 +638,10 @@ final class GitHubPoller {
         }
       }
       let config = configs[repo] ?? [:]
-      key = GitHub.branchKey(branch: branch, config: config) { remote in
-        // A remote's HEAD is a symbolic ref, which git never packs.
-        read("\(common)/refs/remotes/\(remote)/HEAD").flatMap {
-          GitHub.branch(head: $0, under: "refs/remotes/\(remote)/")
-        }
+      b.prRemote = GitHub.prRemote(branch: branch, config: config)
+      b.pushRemote = GitHub.pushRemote(branch: branch, config: config)
+      key = GitHub.branchKey(branch: branch, config: config, gitlabHosts: gitlab.hostSet) { remote in
+        GitHub.defaultBranch(of: remote, common: common, read: read)
       }
       let reflogData = b.gitDir.flatMap { machine.read("\($0)/logs/HEAD", from: 0, count: nil) }
       b.reflogSize = reflogData.map { UInt64($0.count) }
@@ -532,6 +655,73 @@ final class GitHubPoller {
       b.prId = nil
       b.lookedUp = nil
     }
+  }
+
+  /// Counts the commits between HEAD and the base branch on the remote that `GitHub.prRemote` picks. The base
+  /// branch is the open PR's base, else the remote's default branch. A session with a finished PR gets no count. git
+  /// runs only when HEAD, its branch, its reflog, or the base ref changed, and once per idle interval besides.
+  private func refreshDivergence(
+    _ d: inout DivergenceRead, _ b: Branch, _ s: Watched, at site: any SessionSite, all: Bool, now: Int64
+  ) {
+    let machine = site.machine
+    guard s.kind == .work, let target = DivergenceBase(s.facts.pr), let gitDir = b.gitDir, let common = b.commonDir,
+      let head = b.head, let remote = b.prRemote,
+      let base = target.prBranch
+        ?? GitHub.defaultBranch(of: remote, common: common, read: machine.text)
+    else {
+      d = DivergenceRead()
+      return
+    }
+    let ref = "refs/remotes/\(remote)/\(base)"
+    let stamp = ["\(target)"] + countStamp(ref, b, gitDir: gitDir, common: common, head: head, machine)
+    recount(&d, stamp: stamp, ref: ref, base: "\(remote)/\(base)", s, at: site, all: all, now: now) {
+      CountedDivergence(base: target, value: $0)
+    }
+  }
+
+  /// Counts the commits between HEAD and the PR's head branch on the remote that HEAD's branch pushes to, while the
+  /// session's open PR conflicts. Only the conflict rule reads the count, because a push fails while that branch has
+  /// commits that HEAD lacks. git runs under the same conditions as in `refreshDivergence`.
+  private func refreshRemoteBranch(
+    _ d: inout RemoteBranchRead, _ b: Branch, _ s: Watched, at site: any SessionSite, all: Bool, now: Int64
+  ) {
+    guard s.kind == .work, let pr = s.facts.pr, pr.state == .open, pr.mergeable == .conflicting,
+      let gitDir = b.gitDir, let common = b.commonDir, let head = b.head, let pushRemote = b.pushRemote
+    else {
+      d = RemoteBranchRead()
+      return
+    }
+    let pushRef = "\(pushRemote)/\(pr.head)"
+    let ref = "refs/remotes/\(pushRef)"
+    let stamp = countStamp(ref, b, gitDir: gitDir, common: common, head: head, site.machine)
+    recount(&d, stamp: stamp, ref: ref, base: pushRef, s, at: site, all: all, now: now) { $0 }
+  }
+
+  /// Runs `git rev-list --left-right --count` against `ref` when `stamp` differs from the last count's, and once
+  /// per idle interval besides.
+  private func recount<Counted>(
+    _ d: inout CountRead<Counted>, stamp: [String], ref: String, base: String, _ s: Watched, at site: any SessionSite,
+    all: Bool, now: Int64, _ counted: (BranchDivergence) -> Counted
+  ) {
+    guard all || stamp != d.stamp || GitHub.elapsed(since: d.at, settings.idleMs, now: now) else { return }
+    d.stamp = stamp
+    d.at = now
+    d.counted = git(s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site).flatMap {
+      BranchDivergence(base: base, revListCount: $0).map(counted)
+    }
+  }
+
+  /// What a count against `ref` depends on: the ref, the HEAD file, the reflog's size, the loose files of HEAD's
+  /// branch and of `ref`, and the packed refs' modification time.
+  private func countStamp(
+    _ ref: String, _ b: Branch, gitDir: String, common: String, head: String, _ machine: any Machine
+  ) -> [String] {
+    [
+      ref, head, machine.size("\(gitDir)/logs/HEAD").map { "\($0)" } ?? "",
+      // A repo with reflogs turned off records a commit only in the branch's ref.
+      b.name.flatMap { machine.text("\(common)/refs/heads/\($0)") } ?? "", machine.text("\(common)/\(ref)") ?? "",
+      machine.modified("\(common)/packed-refs").map { "\($0.timeIntervalSince1970)" } ?? "",
+    ]
   }
 
   /// The folder's count of uncommitted files, or nil when git can't count them, and whether the folder is
@@ -647,9 +837,17 @@ final class GitHubPoller {
     }
     guard !keys.isEmpty else { return }
     var found: [PRKey: String?] = [:]
-    for chunk in GitHub.chunks(Array(keys), size: GitHub.lightChunkSize) {
-      let (query, variables) = GitHub.lookupQuery(chunk)
-      found.merge(GitHub.parseLookup(try client.request(query, variables, stats: &stats), chunk)) { $1 }
+    let gitlabKeys = keys.filter(\.isGitLab)
+    if !gitlabKeys.isEmpty { found.merge(lookUpGitLab(Array(gitlabKeys))) { $1 } }
+    var githubError: Error?
+    for chunk in GitHub.chunks(Array(keys.filter { !$0.isGitLab }), size: GitHub.lightChunkSize) {
+      do {
+        let (query, variables) = GitHub.lookupQuery(chunk)
+        found.merge(GitHub.parseLookup(try client.request(query, variables, stats: &stats), chunk)) { $1 }
+      } catch {
+        githubError = error
+        break
+      }
     }
     stats.lookups = keys.count
     for key in interest.keys { if let result = found[key] { targets[key] = Target(prId: result, lookedUp: now) } }
@@ -665,6 +863,7 @@ final class GitHubPoller {
       }
       tracked[id] = t
     }
+    if let githubError { throw githubError }
   }
 
   /// Reads the due PRs in chunks, one request after another, then the
@@ -672,9 +871,10 @@ final class GitHubPoller {
   /// bodies of the new or edited comments from `GitHub.bodyAuthors`. A PR
   /// that GitHub reports NOT_FOUND, as after a deletion, leaves its sessions,
   /// which look their PR up again after the idle interval. A PR that failed
-  /// in another way keeps what the poller last read.
+  /// in another way keeps what the poller last read. Without `readGitHub`, it reads only the due merge requests.
   private func readPRs(
-    all: Bool, now: Int64, waited: Waited, requested: [String: ReadTrigger], queued: Set<String>, stats: inout Stats
+    all: Bool, now: Int64, waited: Waited, requested: [String: ReadTrigger], queued: Set<String>, readGitHub: Bool,
+    stats: inout Stats
   ) throws {
     // A PR that `waited.needs` names or that Trunk queued polls at the pending rate. A PR with any open wait also
     // polls at once when the wait is newer than the last read. That read can't show what happened after the wait
@@ -687,8 +887,10 @@ final class GitHubPoller {
     }
     let triggers = GitHub.dueReads(candidates, all: all, now: now, policy: pollPolicy())
     let ids = triggers.keys.sorted()
-    if !hub.providers.isEmpty {
-      let pending = ids.filter { triggers[$0] == .pending }
+    let gitlabIDs = ids.filter(GitLab.isMR)
+    let githubIDs = readGitHub ? ids.filter { !GitLab.isMR($0) } : []
+    if readGitHub, !hub.providers.isEmpty {
+      let pending = ids.filter { triggers[$0] == .pending && !GitLab.isMR($0) }
       hub.countPendingReads(
         total: pending.count,
         reviewOnly: pending.count { GitHub.onlyAwaitsReview(prs[$0]?.pr, needs: candidates[$0]?.needs ?? []) })
@@ -706,22 +908,30 @@ final class GitHubPoller {
     }
     var stacked: [String] = []
     var gone: Set<String> = []
-    for chunk in GitHub.chunks(ids) {
+    var githubError: Error?
+    for chunk in GitHub.chunks(githubIDs) {
       let before = stats
       var parsed = false
       // A request that throws still cost what `send` counted, so the split keeps it.
       defer { count(chunk, from: before, to: stats, countsReads: parsed) }
-      let (read, notFound) = GitHub.parseStatus(
-        try client.request(GitHub.statusQuery, idsVariable(chunk), stats: &stats), chunk)
-      gone.formUnion(notFound)
-      for (pr, comments) in read {
-        // A PR whose base query fails keeps the merged base that `store` carried over.
-        store(pr, comments: comments.filter { GitHub.bodyAuthors.contains($0.author) }, polled: now)
-        if pr.base != pr.defaultBranch { stacked.append(pr.id) }
+      do {
+        let (read, notFound) = GitHub.parseStatus(
+          try client.request(GitHub.statusQuery, idsVariable(chunk), stats: &stats), chunk)
+        gone.formUnion(notFound)
+        for (pr, comments) in read {
+          // A PR whose base query fails keeps the merged base that `store` carried over.
+          store(pr, comments: comments.filter { GitHub.bodyAuthors.contains($0.author) }, polled: now)
+          if pr.base != pr.defaultBranch { stacked.append(pr.id) }
+        }
+        stats.polled += read.count
+        parsed = true
+      } catch {
+        githubError = error
+        break
       }
-      stats.polled += read.count
-      parsed = true
     }
+    // A GitHub failure still reads the merge requests that this poll already found.
+    gone.formUnion(readGitLab(gitlabIDs, now: now))
     for (id, var t) in tracked {
       if let prId = t.branch.prId, gone.contains(prId) {
         t.branch.prId = nil
@@ -737,7 +947,7 @@ final class GitHubPoller {
       // in this repo or another, because a session can open its PR from
       // another worktree.
       t.hidden = []
-      if t.branch.prId == nil, t.branch.lookedUp != nil, case .branch(let repo, let branch, _)? = t.branch.key {
+      if t.branch.prId == nil, t.branch.lookedUp != nil, let (repo, branch) = t.branch.key?.branchIdentity {
         for id in [t.transcript.prId, t.recordedPRId].compactMap({ $0 }) {
           guard let pr = prs[id]?.pr else { continue }
           switch GitHub.earlierStanding(
@@ -756,6 +966,8 @@ final class GitHubPoller {
     for (key, target) in targets {
       if let prId = target.prId, gone.contains(prId) { targets[key] = Target(prId: nil, lookedUp: now) }
     }
+    if let githubError { throw githubError }
+    guard readGitHub else { return }
     for chunk in GitHub.chunks(stacked) {
       let before = stats
       defer { count(chunk, from: before, to: stats, countsReads: false) }
@@ -788,7 +1000,8 @@ final class GitHubPoller {
   private func refreshDepot(all: Bool, now: Int64, stats: inout Stats) -> String? {
     guard let depot else { return nil }
     let result = depot.refresh(
-      prs.values.map(\.pr), all: all, now: now, pendingMs: settings.pendingMs, idleMs: settings.idleMs)
+      prs.values.map(\.pr).filter { !GitLab.isMR($0.id) }, all: all, now: now, pendingMs: settings.pendingMs,
+      idleMs: settings.idleMs)
     for (id, read) in result.reads { prs[id]?.pr.depot = read.run }
     stats.depotRequests = result.requests
     stats.depotRuns = result.reads.values.count { $0.run != nil }
@@ -849,6 +1062,9 @@ final class GitHubPoller {
       event(s.id, "pr-refused", ["number": .null])
     }
     if let name = t.branch.name, name != s.branch { event(s.id, "branch", ["branch": .string(name)]) }
+    if t.remoteBranch.counted != s.facts.remoteBranch?.value {
+      event(s.id, "remote-branch", ["divergence": t.remoteBranch.counted.flatMap { try? JSON(encoding: $0) } ?? .null])
+    }
     let finished = (t.prId.flatMap({ prs[$0]?.pr }) ?? s.facts.pr).flatMap {
       $0.state != .open && s.facts.cleanedUp == nil ? $0 : nil
     }

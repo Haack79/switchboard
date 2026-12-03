@@ -124,14 +124,13 @@ private func summaryText(_ item: TriageItem) -> String {
   @Test func aSummaryWrittenBeforeThePRChangedSaysSo() throws {
     let f = facts([
       event("UserPromptSubmit", 0, ["prompt": "go"]), try prEvent(1, samplePR(checks: "PENDING")),
-      stop(1, 2, "Pushed. CI is running.\n\nWant me to merge it when CI is green?"), triageEvent(1),
+      stop(1, 2, "Pushed. CI is running.\n\nWant me to merge it when CI is green?"),
+      triageEvent(1, seen: TriageSeen(pr: PRSummary(samplePR(checks: "PENDING")).line)),
       try prEvent(101, samplePR(checks: "FAILURE")),
     ])
     let built = try #require(item(f, now: 200))
     try #require(built.source == .summary)
-    withKnownIssue("D11: Stage 5 records the PR line that a summary saw") {
-      #expect(built.callouts.contains { $0.title.hasPrefix("PR changed since this summary") })
-    }
+    #expect(built.callouts.contains { $0.title.hasPrefix("PR changed since this summary") })
   }
 
   @Test func theTurnsSummaryStaysWhenARuleStartsToMatch() throws {

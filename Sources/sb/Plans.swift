@@ -3,7 +3,7 @@ import SwitchboardCore
 
 func plan(_ a: Args) {
   let words = Array(a.positional.dropFirst())
-  let owner = a.strings(["--group": "group", "--session": "session"])
+  let owner = a.strings(["--project": "group", "--session": "session"])
   func named(_ command: String) -> [String: JSON] {
     guard let ref = words.first else { die("plan \(command) needs a plan") }
     return ["plan": .string(ref)]
@@ -11,10 +11,10 @@ func plan(_ a: Args) {
   switch a.positional.first {
   case "ls", "list", nil:
     guard let list = resultUnlessJSON(a, "plan-ls", owner, as: [PlanSummary].self) else { return }
-    if list.isEmpty { print("No plans. Attach one with: sb plan attach <doc> --group <group>") }
+    if list.isEmpty { print("No plans. Attach one with: sb plan attach <doc> --project <project>") }
     for p in list { printPlan(p, indent: "") }
   case "attach", "add":
-    // `sb plan attach <group> --artifact <url>` names the group first.
+    // `sb plan attach <project> --artifact <url>` names the project first.
     guard let doc = a.values["--artifact"] ?? words.first else { die("plan attach needs a document") }
     var args: [String: JSON] = ["doc": .string(doc), "cwd": .string(FileManager.default.currentDirectoryPath)]
     if let path = a.values["--path"] { args["path"] = .string(path) }
@@ -49,7 +49,7 @@ func plan(_ a: Args) {
     if result["applied"]?.bool == true { print("applied to \(proposal.source.text)".printable) }
     printProposal(proposal)
   case "proposals":
-    let args = a.strings(["--group": "group", "--plan": "plan"])
+    let args = a.strings(["--project": "group", "--plan": "plan"])
     guard let list = resultUnlessJSON(a, "plan-proposals", args, as: [PlanProposal].self) else { return }
     if list.isEmpty { print("No proposals.") }
     list.forEach(printProposal)
@@ -109,7 +109,7 @@ private func printPlanDocument(_ result: JSON, json: Bool) {
   if json { return printJSON(result) }
   let p = decode(result, as: PlanDocument.self)
   print("\(p.id)  \(p.source.text)".printable)
-  if let group = p.group { print("  group:   \(group)") }
+  if let group = p.group { print("  project: \(group)") }
   if let session = p.session { print("  session: \(session)") }
   print(
     "  read:    \(p.read.map { ago($0) } ?? "never")\(p.artifact?.stale == true ? " (the copy may be old. Run: sb plan artifact read \(p.id))" : "")"

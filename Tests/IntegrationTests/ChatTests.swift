@@ -24,7 +24,7 @@ import Testing
     let allowed = try mcp.call("get_session", ["session": .string(member.id)])
 
     #expect(refused.isError)
-    #expect(refused.text.contains("is not in group"))
+    #expect(refused.text.contains("is not in project"))
     #expect(try allowed.decode(SessionBrief.self).id == member.id)
 
     try replied(sbd, flags.id, "hello")
@@ -74,7 +74,7 @@ import Testing
     let config = try #require(launchConfigs(sbd, c).first ?? nil)
     let mcp = try MCPClient(server: try #require(config["mcpServers"]?["switchboard"]))
 
-    let result = try mcp.call("send_group", ["text": "rebase on main"])
+    let result = try mcp.call("send_to_project", ["text": "rebase on main"])
 
     #expect(!result.isError)
     #expect(try sbd.get(c.id).cards.map(\.kind) == [.send])
@@ -286,7 +286,7 @@ import Testing
     try sbd.waitFor(c.id, "the stub") { $0.live }
     let config = try #require(launchConfigs(sbd, c).first ?? nil)
     let mcp = try MCPClient(server: try #require(config["mcpServers"]?["switchboard"]))
-    #expect(!(try mcp.call("send_group", ["text": "rebase on main"])).isError)
+    #expect(!(try mcp.call("send_to_project", ["text": "rebase on main"])).isError)
     _ = try send(sbd, "Flags", "perm touch x")
     try sbd.waitFor(c.id, "the permission card") { $0.cards.map(\.kind) == [.send, .permission] }
 
@@ -359,7 +359,7 @@ import Testing
 
     try sbd.advanceClock(61_000)
 
-    #expect(try sbd.blocker(id) == "a group chat")
+    #expect(try sbd.blocker(id) == "a project chat")
     #expect(try sbd.autoContinues(id).isEmpty)
   }
 

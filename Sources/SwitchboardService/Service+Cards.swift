@@ -142,7 +142,7 @@ extension Service {
   }
 
   private func answerGroupMessage(_ card: Card, _ args: JSON, origin: RequestOrigin) throws -> JSON {
-    guard let message = card.send else { throw APIError("card \(card.id) has no group message") }
+    guard let message = card.send else { throw APIError("card \(card.id) has no project message") }
     if case .remote(let host) = origin,
       let off = message.targets.first(where: { entries[$0.id]?.session.host != host })
     {
@@ -151,7 +151,7 @@ extension Service {
     switch args["behavior"]?.string {
     case "allow": return try decideGroupMessage(card, message, send: true)
     case "deny": return try decideGroupMessage(card, message, send: false)
-    default: throw APIError("card \(card.id) is a group message. Send it with allow, or cancel it with deny")
+    default: throw APIError("card \(card.id) is a project message. Send it with allow, or cancel it with deny")
     }
   }
 

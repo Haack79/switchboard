@@ -1028,7 +1028,8 @@ private func text(_ answer: Response) -> String {
         let site = service.site(for: session)
         let checkout = service.checkout(session) ?? session.cwd
         if session.repo == nil { service.checkouts[SitePath(session.cwd, at: site)] = (checkout, nowMs(), false) }
-        service.repositories[SitePath(checkout, at: site)] = ("Secret/Listed", nowMs(), false)
+        service.repositories[SitePath(checkout, at: site)] = Service.CheckoutOrigin(
+          github: "Secret/Listed", gitlab: nil, readMs: nowMs(), failed: false)
         return service.showsGitHub("m1", to: .remote("mini"))
       }
       #expect(originCounts, "the origin remote should name the listed repo")

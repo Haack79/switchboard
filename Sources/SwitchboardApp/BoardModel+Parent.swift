@@ -3,7 +3,7 @@ import SwitchboardCore
 
 extension BoardModel {
   static let unlinkHelp =
-    "The parent stops hearing what changed in this session. Its group, account, and waits stay. Edit > Undo links it again."
+    "The parent stops hearing what changed in this session. Its project, account, and waits stay. Edit > Undo links it again."
 
   /// The name of the session's parent when the parent is a live session that runs claude and the session is not a
   /// follow-up, and nil otherwise. sbd links a session back only to a parent that runs claude, so Edit > Undo can

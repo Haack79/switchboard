@@ -64,14 +64,7 @@ public enum PostHogMCP {
   /// any status.
   public static func classify(status: Int, text: String) -> SelfDrivingError {
     let excerpt = oneLine(text, max: 300)
-    if text.contains("missing the required scope") {
-      let names = scopes(in: text)
-      return SelfDrivingError(
-        code: .scope,
-        message:
-          "The PostHog key is missing the scope(s) \(names.joined(separator: ", ")). Add them to the key: \(SelfDriving.keyScopes)",
-        scopes: names)
-    }
+    if text.contains("missing the required scope") { return .missingScopes(scopes(in: text)) }
     switch status {
     case 401, 403:
       return SelfDrivingError(code: .refused, message: "PostHog refused the key (HTTP \(status)): \(excerpt)")

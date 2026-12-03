@@ -12,7 +12,7 @@ func cards(_ a: Args) {
   if a.json { return printJSON((try? JSON(encoding: cards.map(\.card))) ?? .null) }
   if cards.isEmpty {
     print(
-      "No permission prompts, questions, group messages, folder trust prompts, MCP server requests, or script proposals are open."
+      "No permission prompts, questions, project messages, folder trust prompts, MCP server requests, or script proposals are open."
     )
     return
   }

@@ -28,6 +28,15 @@ public struct GitHubSettings: Codable, Equatable, Sendable {
   public var idleMs: Int64 { Int64(idlePollSeconds * 1000) - slackMs }
   public var deployMs: Int64 { Int64(deployPollSeconds * 1000) - slackMs }
 
+  /// `readAt` when it is more than three of the intervals that `pr` polls at before `now`, or else nil. `needed` says
+  /// that a wait or Trunk's queue needs the PR read at the pending rate. A PR that isn't open, and every PR while the
+  /// timer is off, has no late read, because no poll is due for it.
+  public func lateRead(of pr: PullRequest, readAt: Int64, needed: Bool, now: Int64) -> Int64? {
+    guard pollSeconds > 0, pr.state == .open else { return nil }
+    let seconds = pr.pollsAtPendingRate(needed: needed) ? pollSeconds : idlePollSeconds
+    return now - readAt > Int64(seconds * 3000) ? readAt : nil
+  }
+
   public init() {}
 
   public init(from decoder: Decoder) throws {
@@ -81,11 +90,43 @@ public enum PRKey: Hashable, Sendable {
   /// belongs to `owner`, the owner of the branch's push remote.
   case branch(repo: String, branch: String, owner: String)
   case number(repo: String, number: Int)
+  /// A GitLab merge request from `branch` in `project` (`group/name`, or
+  /// `group/sub/name`) on `host`. `source` is the project the branch is
+  /// pushed to. A fork's merge request is looked up in `project` and kept
+  /// only when it comes from `source`.
+  case gitlabBranch(host: String, project: String, branch: String, source: String)
+  case gitlabNumber(host: String, project: String, number: Int)
 
-  /// The repo (owner/name) that the lookup reads.
+  /// The repo (owner/name, or a GitLab project path) that the lookup reads.
   public var repo: String {
     switch self {
     case .branch(let repo, _, _), .number(let repo, _): repo
+    case .gitlabBranch(_, let project, _, _), .gitlabNumber(_, let project, _): project
+    }
+  }
+
+  /// The GitLab host, lowercased, or nil for a GitHub pull request.
+  public var gitlabHost: String? {
+    switch self {
+    case .gitlabBranch(let host, _, _, _), .gitlabNumber(let host, _, _): host.lowercased()
+    case .branch, .number: nil
+    }
+  }
+
+  /// Whether the lookup reads GitLab rather than GitHub.
+  public var isGitLab: Bool {
+    switch self {
+    case .gitlabBranch, .gitlabNumber: true
+    case .branch, .number: false
+    }
+  }
+
+  /// The repository and branch a branch lookup names.
+  public var branchIdentity: (repo: String, branch: String)? {
+    switch self {
+    case .branch(let repo, let branch, _): (repo, branch)
+    case .gitlabBranch(_, let project, let branch, _): (project, branch)
+    case .number, .gitlabNumber: nil
     }
   }
 }
@@ -161,8 +202,13 @@ public enum GitHub {
   /// show the state that the timeline ends in. trunk reads the queue itself.
   /// The comments lag it. Comments that show another final state, or none,
   /// changed after trunk printed the timeline.
+  ///
+  /// `viewer` is the user who runs sbd. When a removal's text names the person who cancelled the PR,
+  /// `queueCancelledByUser` says whether that person is the viewer. The text comes from the newer of the removal
+  /// comment and the timeline's last entry, because a timeline that sbd read earlier can describe an older removal.
   public static func shown(
-    _ pr: PullRequest, _ comments: [PRComment], trunk: TrunkTimeline.Result? = nil, last: PullRequest?
+    _ pr: PullRequest, _ comments: [PRComment], trunk: TrunkTimeline.Result? = nil, last: PullRequest?,
+    viewer: GitHubViewer? = nil
   ) -> PullRequest {
     var shown = pr
     let change = TrunkComments.change(of: pr, comments)
@@ -184,6 +230,14 @@ public enum GitHub {
       default:
         break
       }
+    }
+    let commentAt = change?.at.flatMap(Transcript.milliseconds)
+    let newerComment = change?.state == .removed && (commentAt ?? .min) > (shown.queueAt ?? .min)
+    let timelineText = newerComment ? nil : shown.queueText
+    if shown.queue == .removed, let viewer,
+      let canceller = (timelineText ?? change?.line).flatMap(TrunkComments.canceller)
+    {
+      shown.queueCancelledByUser = viewer.isNamed(canceller)
     }
     if pr.mergeable == .unknown, let last, last.id == pr.id, last.headSha == pr.headSha, let kept = last.mergeable {
       shown.mergeable = kept

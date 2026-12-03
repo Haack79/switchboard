@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2154 # bin/screenshots sets home.
 # The made-up state that bin/screenshots draws. bin/screenshots sources it with `home` set to a fresh folder
 # and `sb` defined. `seed` writes the folder before sbd starts, and `seed_live` adds what only a running sbd
-# takes, such as held permission prompts, Inbox cards, waits, and the group chat.
+# takes, such as held permission prompts, Inbox cards, waits, and the project chat.
 # Every name, repo, person, and account here is invented. Keep it that way, because the images are public.
 
 # Each account is a folder with a .claude.json, as claude keeps one, and a .credentials.json whose token the
@@ -95,7 +95,7 @@ iso() { date -u -r $(((now / 1000) - $1 * 60)) +%Y-%m-%dT%H:%M:%SZ; }
 q() { printf "'%s'" "${1//\'/\'\'}"; }
 
 group() { # id name minutes-ago
-  echo "INSERT INTO groups VALUES ($(q "$1"), $(q "$(jq -cn --arg id "$1" --arg n "$2" --argjson c "$(ago "$3")" \
+  echo "INSERT INTO projects VALUES ($(q "$1"), $(q "$(jq -cn --arg id "$1" --arg n "$2" --argjson c "$(ago "$3")" \
     '{id: $id, name: $n, notes: [], created: $c}')"));" >>"$sql"
 }
 session() { # id name repo branch group-or-empty minutes-ago account
@@ -136,7 +136,7 @@ seed_db() {
 CREATE TABLE sessions (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, t INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX events_session ON events (session, id);
-CREATE TABLE groups (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE projects (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 BEGIN;
 SQL
   group gpaymt Payments 600

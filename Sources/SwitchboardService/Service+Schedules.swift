@@ -97,7 +97,7 @@ extension Service {
   /// for a top-up in process. A request scoped to a group is refused too.
   private func checkTopupCaller(_ args: JSON, origin: RequestOrigin, caller: Caller) throws {
     if args["group"] != nil {
-      throw APIError("a group chat can't add or edit a top-up, because sbd starts sessions and arms actions for it")
+      throw APIError("a project chat can't add or edit a top-up, because sbd starts sessions and arms actions for it")
     }
     try checkActionCaller(
       args, origin: origin, caller: caller, command: "sb schedule", option: "topup", arms: "a top-up", notFrom: nil)
@@ -160,7 +160,7 @@ extension Service {
         throw APIError("\(Self.scriptRefusal), and the request runs in sbd's tmux server, where the sessions run")
       }
       if let claimed { throw APIError("\(Self.scriptRefusal), and the request names \(claimed) but runs outside it") }
-      if args["group"] != nil { throw APIError("\(Self.scriptRefusal), and the request comes from a group chat") }
+      if args["group"] != nil { throw APIError("\(Self.scriptRefusal), and the request comes from a project chat") }
       return .user
     }
     if let claimed, claimed != inside {
@@ -602,7 +602,7 @@ extension Service {
   func requireInScope(_ id: String, args: JSON) throws {
     guard try !inScope(id, args: args) else { return }
     let group = args["group"]?.string ?? ""
-    throw APIError("\(id) is not in group \(groups[group]?.name ?? group)")
+    throw APIError("\(id) is not in project \(groups[group]?.name ?? group)")
   }
 
   /// True when the request has no `group`, or when the session is in that
@@ -610,7 +610,7 @@ extension Service {
   /// malformed scope never reads as no scope.
   private func inScope(_ id: String, args: JSON) throws -> Bool {
     guard let value = args["group"] else { return true }
-    guard let group = value.string, !group.isEmpty else { throw APIError("group is the id of a group") }
+    guard let group = value.string, !group.isEmpty else { throw APIError("group is the id of a project") }
     return entries[id]?.session.group == group || id == args["caller"]?.string
   }
 }

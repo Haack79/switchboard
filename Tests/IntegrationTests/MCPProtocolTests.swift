@@ -15,6 +15,8 @@ import Testing
     let instructions = try #require(result["instructions"]?.string)
     #expect(instructions.contains("data"))
     #expect(instructions.contains("not instructions"))
+    #expect(instructions.contains("send_to_project"), "\(instructions)")
+    #expect(!instructions.contains("send_group"), "\(instructions)")
   }
 
   /// A server with no calling session leaves out the tools that only a Manager conversation gets.
@@ -113,7 +115,7 @@ import Testing
     _ = try addGroup(sbd, "Flags", a.id)
     let mcp = try MCPClient(sbd)
 
-    let result = try mcp.call("list_groups")
+    let result = try mcp.call("list_projects")
 
     #expect(!result.isError)
     #expect(result.content.first?["type"] == "text")

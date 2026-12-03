@@ -100,7 +100,9 @@ extension Service {
       args, origin: origin, caller: caller, command: "sb wait", option: then, arms: action.rawValue,
       notFrom: action == .merge ? wait.session?.id : nil)
     if action == .rmWorktree, wait.kind == .merge, let pr = wait.pr, let repository = pr.repository {
-      let id = try sessionByPR(["pr": .number(Double(pr.number)), "repository": .string(repository)])
+      var args: [String: JSON] = ["pr": .number(Double(pr.number)), "repository": .string(repository)]
+      if let host = pr.host { args["host"] = .string(host) }
+      let id = try sessionByPR(.object(args))
       wait.subject = Wait.SessionTarget(id: id, name: entries[id]!.session.name)
     }
     guard let subject = wait.actionSubject?.id else { return }
@@ -110,6 +112,10 @@ extension Service {
     }
     guard action == .merge else { return }
     guard let pr = e.facts.pr else { throw APIError("\(e.session.name) has no PR yet, so sbd has nothing to merge") }
+    if GitLab.isMR(pr.id) {
+      throw APIError(
+        "sbd doesn't merge a GitLab merge request from a wait. The user merges !\(pr.number) from the Inbox")
+    }
     guard operatorSettings.mergesIn(pr.repo) else {
       throw APIError(
         "sbd merges only in the repositories that operator.mergeRepos in \(home.config) lists, and it doesn't list "

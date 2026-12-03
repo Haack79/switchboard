@@ -24,7 +24,7 @@ private let missingScopeText =
 
 /// A private sbd whose `selfDriving` section points at a FakePostHog and a FakeSecurity, so no test reaches PostHog
 /// or reads the login Keychain. The timer is off unless a test sets `pollSeconds`.
-private struct SelfDrivingSetup {
+private struct SelfDrivingHarness {
   let sbd: Instance
   let fake: FakePostHog
   let security: FakeSecurity
@@ -38,7 +38,8 @@ private struct SelfDrivingSetup {
       "selfDriving",
       to: [
         "enabled": .bool(enabled), "projectId": 2, "reviewers": .array(reviewers.map(JSON.string)),
-        "url": .string(fake.url), "security": .string(security.path), "pollSeconds": .number(pollSeconds),
+        "url": .string(fake.url), "appURL": .string(fake.appURL), "security": .string(security.path),
+        "pollSeconds": .number(pollSeconds),
       ])
     try sbd.startSbd()
   }
@@ -99,7 +100,7 @@ private final class BackgroundRun: Sendable {
   // MARK: The list
 
   @Test func aRefreshListsTheReportsInPriorityOrder() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     _ = try s.refresh()
     let list = try s.list()
@@ -110,7 +111,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func theListCallAsksPostHogForTheConfiguredReviewersWithTheKey() throws {
-    let s = try SelfDrivingSetup(reviewers: [reviewer, otherReviewer])
+    let s = try SelfDrivingHarness(reviewers: [reviewer, otherReviewer])
 
     _ = try s.refresh()
 
@@ -124,7 +125,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func everyRequestOfARefreshAndAShowIsReadOnly() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     _ = try s.refresh()
     _ = try s.sbd.sb("self-driving", "show", reportId, "--json")
@@ -134,7 +135,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func theListIsHiddenUntilSettingsEnableItWithAProjectAndAReviewer() throws {
-    let s = try SelfDrivingSetup(enabled: false, reviewers: [])
+    let s = try SelfDrivingHarness(enabled: false, reviewers: [])
     #expect(try !s.list().shown)
 
     try s.sbd.sb("self-driving", "settings", "--enable", "--project", "2")
@@ -146,7 +147,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func settingsThatShowTheListStartARefresh() throws {
-    let s = try SelfDrivingSetup(enabled: false, reviewers: [])
+    let s = try SelfDrivingHarness(enabled: false, reviewers: [])
 
     try s.sbd.sb("self-driving", "settings", "--enable", "--project", "2", "--reviewer", reviewer)
 
@@ -154,13 +155,13 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func theTimerReadsTheListWhileItIsShown() throws {
-    let s = try SelfDrivingSetup(pollSeconds: 1)
+    let s = try SelfDrivingHarness(pollSeconds: 1)
 
     try s.sbd.waitFor("the timer's read") { try s.list().reports.map(\.id) == sortedFixtureIds }
   }
 
   @Test func theTimerDoesNotReadAHiddenList() throws {
-    let s = try SelfDrivingSetup(enabled: false, pollSeconds: 1)
+    let s = try SelfDrivingHarness(enabled: false, pollSeconds: 1)
 
     Thread.sleep(forTimeInterval: 3)
 
@@ -169,7 +170,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func theTextListShowsEachReportsPriorityAndTitleInOrder() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     _ = try s.refresh()
 
     let out = try s.sbd.sb("self-driving")
@@ -181,7 +182,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func showPrintsTheReportsSummaryAndState() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     let detail = try JSONCoding.decode(
       InboxReportDetail.self, from: try s.sbd.sb("self-driving", "show", reportId, "--json"))
@@ -196,7 +197,7 @@ private final class BackgroundRun: Sendable {
   /// negative age reads the list again.
   @Test(arguments: [(1e17, 1), (-1e17, 2)])
   func aRefreshWithAnAgeFarFromZeroAnswers(_ seconds: Double, _ reads: Int) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     _ = try s.refresh()
 
     let list = try s.sbd.client.call(
@@ -207,7 +208,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func sbRefreshReadsTheList() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     try s.sbd.sb("self-driving", "refresh")
 
@@ -215,7 +216,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aFailedRefreshKeepsTheLastReportsAndSetsTheError() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     _ = try s.refresh()
     s.fake.fail(status: 500, body: "Internal Server Error")
 
@@ -226,7 +227,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRefreshAfterAFailureClearsTheError() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.fail(status: 500, body: "Internal Server Error")
     _ = try s.refresh()
     s.fake.clearFailures()
@@ -240,7 +241,7 @@ private final class BackgroundRun: Sendable {
   // MARK: Settings
 
   @Test func settingsSaveTheSectionAndKeepTheEndpointAndTheStub() throws {
-    let s = try SelfDrivingSetup(enabled: false, reviewers: [])
+    let s = try SelfDrivingHarness(enabled: false, reviewers: [])
 
     try s.sbd.sb(
       "self-driving", "settings", "--enable", "--project", "7", "--reviewer", reviewer, "--reviewer", otherReviewer,
@@ -260,7 +261,7 @@ private final class BackgroundRun: Sendable {
     ["--project", "0"], ["--project", "-1"], ["--tag", "   "],
   ])
   func badSettingsAreRefusedAndLeaveConfigJSONAsItWas(_ args: [String]) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     let before = try s.configText()
 
     let r = try s.sbd.run(["self-driving", "settings", "--enable"] + args)
@@ -276,7 +277,7 @@ private final class BackgroundRun: Sendable {
     ["tags": ["   "]], ["tags": []],
   ])
   func badSettingsSentToSbdAreRefusedAndLeaveConfigJSONAsItWas(_ args: [String: JSON]) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     let before = try s.configText()
 
     #expect(throws: (any Error).self) { try s.sbd.client.call("selfdriving-settings", args) }
@@ -285,7 +286,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRefusedReviewerIsNamedInTheError() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     let r = try s.sbd.run(["self-driving", "settings", "--reviewer", "team-flags"])
 
@@ -302,7 +303,7 @@ private final class BackgroundRun: Sendable {
   /// reports, read time, and error. PostHog refuses the read under the new settings.
   @Test(arguments: ListChange.allCases)
   func aChangeToWhichReportsPostHogListsDropsTheLastList(_ change: ListChange) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     _ = try s.refresh()
     s.fake.fail(status: 403, body: noAccessBody)
     let before = try s.refresh()
@@ -334,7 +335,7 @@ private final class BackgroundRun: Sendable {
   /// The app filters by tags, and only the timer reads `pollSeconds`, so a change to them keeps the last list.
   @Test(arguments: ["tags", "pollSeconds"])
   func aChangeToTagsOrPollSecondsKeepsTheLastList(_ key: String) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     _ = try s.refresh()
     s.fake.fail(status: 403, body: noAccessBody)
     var args: [String: JSON] = ["tags": ["replay"]]
@@ -354,7 +355,7 @@ private final class BackgroundRun: Sendable {
   /// A read that started under the old settings ends after the change. Its reports are the old project's, so the list
   /// drops them.
   @Test func aReadThatStartedBeforeAChangeLeavesNothingInTheList() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.hold(FakePostHog.listTool)
     defer { s.fake.release() }
     _ = try s.sbd.client.call("selfdriving-settings", ["tags": ["replay"]])
@@ -375,18 +376,19 @@ private final class BackgroundRun: Sendable {
   // MARK: Errors
 
   @Test func aMissingKeychainItemIsNoKeyAndSendsNothing() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     try s.security.fail(status: 44, stderr: "security: The specified item could not be found in the keychain.")
 
     let list = try s.refresh()
 
     #expect(list.error?.code == .noKey)
     #expect(s.fake.requests.isEmpty)
-    #expect(try s.output("self-driving").contains("security add-generic-password"))
+    #expect(try s.output("self-driving").contains("sb self-driving key"))
+    #expect(try !s.output("self-driving").contains("security add-generic-password"))
   }
 
   @Test func anEmptyKeyIsNoKey() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     try s.security.fail(status: 0)
 
     #expect(try s.refresh().error?.code == .noKey)
@@ -394,28 +396,29 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func a401IsRefused() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.fail(status: 401, body: #"{"type":"authentication_error","detail":"Invalid personal API key."}"#)
 
     let list = try s.refresh()
 
     #expect(list.error?.code == .refused)
-    #expect(try s.output("self-driving").contains("security add-generic-password"))
+    #expect(try s.output("self-driving").contains("sb self-driving key"))
+    #expect(try !s.output("self-driving").contains("security add-generic-password"))
   }
 
   @Test func theScopeTextIsAScopeErrorWithItsNames() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.toolError(FakePostHog.listTool, missingScopeText)
 
     let list = try s.refresh()
 
     #expect(list.error?.code == .scope)
     #expect(list.error?.scopes == ["inbox:read"])
-    #expect(try s.output("self-driving").contains("inbox:read"))
+    #expect(try s.output("self-driving").contains("Inbox: Read"))
   }
 
   @Test func showOfAReportThatPostHogRefusesFails() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.fail(status: 401, body: #"{"detail":"Invalid personal API key."}"#)
 
     let r = try s.sbd.run(["self-driving", "show", reportId, "--json"])
@@ -426,7 +429,7 @@ private final class BackgroundRun: Sendable {
   // MARK: Run
 
   @Test func aRunReturnsTheTaskLinkAndReadsTheListAgain() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     let run = try s.run(reportId)
 
@@ -439,7 +442,7 @@ private final class BackgroundRun: Sendable {
 
   /// The check before a run is its own read-only session, and only the run's own session drops the header.
   @Test func aRunFirstReadsTheReportReadOnlyInASessionOfItsOwn() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     _ = try s.run(reportId)
 
@@ -456,7 +459,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRunWhoseRunDidNotStartReturnsTheRunError() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.replyRun(try FakePostHog.recorded("run-error.json"))
 
     let run = try s.run(reportId)
@@ -471,7 +474,7 @@ private final class BackgroundRun: Sendable {
     "unclaimed ", " unclaimed", "potential", .bool(true), .number(0),
   ])
   func aRunOfAReportThatIsNotUnclaimedIsRefusedWithoutARunCall(_ workState: JSON?) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.replyDetail(reportId, workState: workState)
 
     #expect(throws: (any Error).self) { try s.run(reportId) }
@@ -481,7 +484,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRunOfAClaimedReportWithAnAssigneeIsRefused() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.replyDetail(reportId, try FakePostHog.recorded("report-claimed.json"))
 
     #expect(throws: (any Error).self) { try s.run(reportId) }
@@ -491,7 +494,7 @@ private final class BackgroundRun: Sendable {
 
   @Test(arguments: [500, 404, 401])
   func aRunWhoseCheckFailsIsRefusedWithoutARunCall(_ status: Int) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.fail(tool: FakePostHog.retrieveTool, status: status, body: #"{"detail":"nope"}"#)
 
     #expect(throws: (any Error).self) { try s.run(reportId) }
@@ -500,7 +503,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRunWhoseCheckIsAToolErrorIsRefusedWithoutARunCall() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.toolError(FakePostHog.retrieveTool, "Not found.")
 
     #expect(throws: (any Error).self) { try s.run(reportId) }
@@ -510,7 +513,7 @@ private final class BackgroundRun: Sendable {
 
   /// The id must match `^[0-9a-fA-F-]{1,64}$`. sbd refuses any other id before it reads the key or sends a request.
   @Test func aRunOfAMalformedIdIsRefusedBeforeAnyRequest() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     let ids = [
       "", "abc123\n", "\nabc123", "abc123\r", "../abc", "abc 123", "abc;rm", "g123", "0a1b2c3d_0000",
       String(repeating: "a", count: 65), "ａｂｃ", "abc\u{0}", "abc%20",
@@ -528,7 +531,7 @@ private final class BackgroundRun: Sendable {
 
   @Test(arguments: [String(repeating: "a", count: 64), "ABCDEF-0123", "7"])
   func anIdOfHexDigitsAndHyphensUpTo64LongIsRun(_ id: String) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     _ = try s.run(id)
 
@@ -538,7 +541,7 @@ private final class BackgroundRun: Sendable {
   /// Risk 2: a second run of an id while the first is in flight is refused at once, so PostHog sees one run call.
   /// A refused call that waited for the first would also end in an error, so the test times the refusal.
   @Test func twoConcurrentRunsOfOneIdSendOneRunCall() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.hold(FakePostHog.runTool)
     defer { s.fake.release() }
     let first = BackgroundRun(s.sbd, reportId)
@@ -558,7 +561,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRefreshDuringARunAnswersAndSendsNoRunCall() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.hold(FakePostHog.runTool)
     defer { s.fake.release() }
     let first = BackgroundRun(s.sbd, reportId)
@@ -576,7 +579,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRunOfAnotherIdWhileOneIsInFlightIsSent() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.hold(FakePostHog.runTool)
     defer { s.fake.release() }
     let first = BackgroundRun(s.sbd, reportId)
@@ -591,7 +594,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRunWhoseConnectionDropsIsSentOnce() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.dropRuns()
 
     #expect(throws: (any Error).self) { try s.run(reportId) }
@@ -602,7 +605,7 @@ private final class BackgroundRun: Sendable {
 
   @Test(arguments: [500, 502, 404])
   func aRunThatFailsIsSentOnce(_ status: Int) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.fail(tool: FakePostHog.runTool, status: status, body: #"{"detail":"failed"}"#)
 
     #expect(throws: (any Error).self) { try s.run(reportId) }
@@ -612,7 +615,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func aRunThatPostHogRefusesReturnsPostHogsText() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     s.fake.toolError(FakePostHog.runTool, "409 report_action_run_active: a run already works on the pull request")
 
     let error = try #require(throws: (any Error).self) { try s.run(reportId) }
@@ -622,7 +625,7 @@ private final class BackgroundRun: Sendable {
   }
 
   @Test func sbHasNoRunCommand() throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
 
     let r = try s.sbd.run(["self-driving", "run", reportId])
 
@@ -640,7 +643,7 @@ private final class BackgroundRun: Sendable {
   /// output, and no line of sbd's log.
   @Test(arguments: Leak.allCases)
   func theKeyAppearsInNoReplyOutputOrLog(_ leak: Leak) throws {
-    let s = try SelfDrivingSetup()
+    let s = try SelfDrivingHarness()
     let echo = "the request had Authorization: \(FakePostHog.echoAuthorization)"
     switch leak {
     case .clean: break

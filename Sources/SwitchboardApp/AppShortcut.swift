@@ -52,7 +52,7 @@ enum AppShortcut: CaseIterable, Identifiable {
   // Board
   case newGroup, boardMove, boardOpen, boardExtend, boardToggle, boardClear
   // Message field
-  case messageClaude, sendMessage, messageNewline, slashMove, slashAccept, messageEscape, pasteImage
+  case sendMessage, messageNewline, slashMove, slashAccept, messageEscape, pasteImage
   // Terminal
   case focusTerminal, sidebarToTerminal, terminalNewline
 
@@ -86,7 +86,7 @@ enum AppShortcut: CaseIterable, Identifiable {
       .decisionAsk, .decisionPick:
       .inboxDecisions
     case .newGroup, .boardMove, .boardOpen, .boardExtend, .boardToggle, .boardClear: .board
-    case .messageClaude, .sendMessage, .messageNewline, .slashMove, .slashAccept, .messageEscape, .pasteImage:
+    case .sendMessage, .messageNewline, .slashMove, .slashAccept, .messageEscape, .pasteImage:
       .messageField
     case .focusTerminal, .sidebarToTerminal, .terminalNewline: .terminal
     }
@@ -100,7 +100,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .showIssues: "Show Issues"
     case .showLoops: "Show Loops"
     case .showSelfDriving: "Show Self-driving"
-    case .filterSessions: "Filter sessions by org or group"
+    case .filterSessions: "Filter sessions by org or project"
     case .back: "Back"
     case .forward: "Forward"
     case .showRecentPlaces: "Show recent places"
@@ -118,7 +118,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .searchResultOpen: "Open the search result"
     case .searchClose: "Close search"
     case .newSession: "New session"
-    case .newSessionInGroup: "New session in the selected group"
+    case .newSessionInGroup: "New session in the selected project"
     case .newConversation: "New Manager conversation"
     case .importSessions: "Import sessions"
     case .openManager: "Open the Manager"
@@ -139,18 +139,17 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .decisionSkip: "Skip the decision"
     case .decisionAsk: "Ask about the decision"
     case .decisionPick: "Pick an option"
-    case .newGroup: "New group"
+    case .newGroup: "New project"
     case .boardMove: "Move between cards"
     case .boardOpen: "Open the card"
     case .boardExtend: "Extend the selection"
     case .boardToggle: "Select or deselect the card"
     case .boardClear: "Clear the selection"
-    case .messageClaude: "Message Claude"
     case .sendMessage: "Send the message"
     case .messageNewline: "Insert a new line"
     case .slashMove: "Move through slash commands"
     case .slashAccept: "Accept the slash command"
-    case .messageEscape: "Close completions, hide an empty field, or clear it (twice)"
+    case .messageEscape: "Close completions, or clear the field (twice)"
     case .pasteImage: "Paste an image"
     case .focusTerminal: "Move focus to the terminal"
     case .sidebarToTerminal: "Move focus from the sidebar to the terminal"
@@ -188,8 +187,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .resumeClaude: ["Resume Claude"]
     case .markDone: ["Mark Done", "Mark Not Done"]
     case .acknowledge: ["Acknowledge", "Undo Acknowledge"]
-    case .newGroup: ["New Group"]
-    case .messageClaude: ["Message Claude"]
+    case .newGroup: ["New Project"]
     case .focusTerminal: ["Move Focus to Terminal"]
     default: []
     }
@@ -253,8 +251,6 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .boardMove: [.upArrow, .downArrow, .leftArrow, .rightArrow].map { KeyboardShortcut($0, modifiers: []) }
     case .boardExtend: [.upArrow, .downArrow, .leftArrow, .rightArrow].map { KeyboardShortcut($0, modifiers: .shift) }
     case .boardToggle: [KeyboardShortcut(.space, modifiers: [])]
-    // A focused terminal passes only ⌘ keys to the menu bar, and ⌘E is the system's Use Selection for Find.
-    case .messageClaude: [Self.command("e", .shift)]
     case .messageNewline: [KeyboardShortcut(.return, modifiers: .shift), KeyboardShortcut(.return, modifiers: .option)]
     case .slashAccept: [KeyboardShortcut(.tab, modifiers: [])]
     case .pasteImage: [Self.command("v")]
@@ -341,7 +337,8 @@ enum AppShortcut: CaseIterable, Identifiable {
   ]
 
   /// The entry that names a menu item titled `title`: an exact title first, then the longest title that ends in "…"
-  /// and starts the item's title, so "New Session in Work…" finds the group item and "New Session…" finds New Session.
+  /// and starts the item's title, so "New Session in Work…" finds the project item and "New Session…" finds New
+  /// Session.
   static func entry(menuTitle title: String) -> AppShortcut? {
     if let exact = allCases.first(where: { $0.menuTitles.contains(title) }) { return exact }
     return allCases.flatMap { entry in entry.menuTitles.map { (entry, $0) } }

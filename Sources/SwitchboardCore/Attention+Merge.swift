@@ -67,10 +67,13 @@ extension SessionFacts {
   /// when sbd first saw the PR open and not a draft.
   public var readyToMergeSince: Int64? { pr?.approvedAt.flatMap(Transcript.milliseconds) ?? readySince }
 
-  /// How sbd lands the PR. A merge needs the poller to have read that the
-  /// repository has no `.trunk` folder and its base branch no merge queue,
-  /// because a merge that goes around a queue can't be undone.
+  /// How sbd lands the PR. A GitLab merge request uses the project's own merge
+  /// method. One whose project has a merge train stays unknown: the merge API
+  /// merges at once and skips the train. A GitHub merge needs the poller to
+  /// have read that the repository has no `.trunk` folder and its base branch
+  /// no merge queue, because a merge that goes around a queue can't be undone.
   public var mergeMethod: MergeMethod {
+    if let pr, GitLab.isMR(pr.id) { return pr.mergeTrain == true ? .unknown : .merge }
     if usesTrunk { return .trunk }
     if pr?.mergeQueue == true { return .mergeQueue }
     if pr?.trunkConfig == false && pr?.mergeQueue == false { return .merge }
@@ -89,7 +92,7 @@ extension Attention {
     var reason = "#\(pr.number) is ready to merge\(approvedBy(pr))"
     var options = [TriageOption(label: "Acknowledge", action: .dismiss)]
     if method == .unknown {
-      reason += "; can't tell how \(pr.repo) merges, so merge it on GitHub"
+      reason += "; can't tell how \(pr.repo) merges, so \(pr.mergeElsewhere)"
     } else if review.amber.isEmpty {
       options.insert(TriageOption(label: "\(method.verb) #\(pr.number)", action: .merge, recommended: true), at: 0)
     } else {
@@ -123,10 +126,10 @@ extension Attention {
     if let d = details {
       parts.append("\(d.changedFiles) \(d.changedFiles == 1 ? "file" : "files"), +\(d.additions) -\(d.deletions).")
     }
-    parts.append(pr.approvers.isEmpty ? "No review required." : "Approved by \(names(pr.approvers)).")
+    parts.append(approvalLine(pr).map { Triage.capitalized($0) + "." } ?? "No review required.")
     parts.append("Checks passed.")
     if facts.mergeMethod == .unknown {
-      parts.append("sbd can't tell how \(pr.repo) merges, so merge it on GitHub.")
+      parts.append("sbd can't tell how \(pr.repo) merges, so \(pr.mergeElsewhere).")
     }
     let prose = facts.currentMergeBrief?.text ?? details?.gist
     return [prose, parts.joined(separator: " ")].compactMap { $0 }.map(MarkdownText.escaped)

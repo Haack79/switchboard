@@ -298,7 +298,7 @@ struct Sidebar: View {
       Text(move.message)
     }
     // The overlay comes before the bottom safe area inset, so the empty state fills only the space above it and
-    // never covers New Group.
+    // never covers New Project.
     .overlay {
       if model.sidebarIsEmpty {
         ContentUnavailableView {
@@ -323,12 +323,12 @@ struct Sidebar: View {
         Button {
           model.startNewGroup()
         } label: {
-          Label("New Group", systemImage: "plus")
+          Label("New Project", systemImage: "plus")
         }
         .buttonStyle(.borderless)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
-        .help(AppShortcut.newGroup.help("Create an empty group on the Board"))
+        .help(AppShortcut.newGroup.help("Create an empty project on the Board"))
         .accessibilityIdentifier("sidebar-new-group")
         RemovalStatusView()
       }
@@ -545,7 +545,7 @@ enum BoardLanes: String, CaseIterable {
 
   static let storageKey = "boardLanes"
 
-  var title: String { self == .repo ? "Repo" : "Group" }
+  var title: String { self == .repo ? "Repo" : "Project" }
 }
 
 /// The board: a lane per repo or per group, and a column for each of
@@ -589,7 +589,7 @@ struct BoardView: View {
   private func moveMenu(_ id: String, laneGroups: [String: String?]) -> some View {
     let ids = model.boardActionIDs(for: id)
     let allIn = { (group: String?) in ids.allSatisfy { laneGroups[$0] == .some(group) } }
-    return Menu(ids.count > 1 ? "Move \(ids.count) Sessions to Group" : "Move to Group") {
+    return Menu(ids.count > 1 ? "Move \(ids.count) Sessions to Project" : "Move to Project") {
       ForEach(model.groups, id: \.id) { g in
         Button(g.name) { model.moveToGroup(ids, g.id) }.disabled(allIn(g.id))
       }
@@ -631,7 +631,7 @@ struct BoardView: View {
         Text("Start a session to see it here.")
       } actions: {
         Button("New Session…") { model.openNewSession() }
-        Button("New Group") { model.startNewGroup() }
+        Button("New Project") { model.startNewGroup() }
       }
     } else {
       GeometryReader { geometry in
@@ -690,7 +690,7 @@ struct BoardView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .help("Show a lane per repo or per group")
+                    .help("Show a lane per repo or per project")
                     // The header stays pinned, so the name field shows without a scroll.
                     if laneKind == .group { NewGroupRow() }
                     GroupSuggestionButton()
@@ -854,8 +854,11 @@ private struct LaneHeader: View {
           GroupChatButton(group: group)
           Button("Delete") { model.requestDeleteGroup(group) }
             .buttonStyle(.link).font(.caption)
-            .help(group.sessions.isEmpty ? "Delete this group" : "Delete this group and move its sessions to Ungrouped")
-            .accessibilityLabel("Delete group \(group.name)")
+            .help(
+              group.sessions.isEmpty
+                ? "Delete this project" : "Delete this project and move its sessions to \(BoardRows.ungroupedTitle)"
+            )
+            .accessibilityLabel("Delete project \(group.name)")
           GroupPauseButtons(group: group)
           GroupArtifactsLink(group: group)
           GroupLinksLink(group: group)
@@ -868,7 +871,7 @@ private struct LaneHeader: View {
       PlanArtifactList(plans: plans)
     }
     .contextMenu {
-      if let group { Button("Delete Group…", role: .destructive) { model.requestDeleteGroup(group) } }
+      if let group { Button("Delete Project…", role: .destructive) { model.requestDeleteGroup(group) } }
     }
   }
 }
@@ -1022,8 +1025,8 @@ struct GroupSuggestionButton: View {
         Label(label, systemImage: "lightbulb")
       }
       .buttonStyle(.link)
-      .help("Show the groups that Switchboard suggests")
-      .accessibilityLabel("Group suggestions: \(model.shownSuggestions.count)")
+      .help("Show the projects that Switchboard suggests")
+      .accessibilityLabel("Project suggestions: \(model.shownSuggestions.count)")
       .accessibilityIdentifier("group-suggestions-button")
       .popover(isPresented: $showing, arrowEdge: .bottom) {
         GroupSuggestionList().frame(width: 420)

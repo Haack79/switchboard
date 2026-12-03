@@ -18,19 +18,19 @@ See [The Inbox](docs/inbox.md).
 
 ### The Board: every pull request from In progress to Merging
 
-The Board puts each session's task in a column: In progress, Waiting, In review, Approved, or Merging. It has a lane per repo or per group. A card says what it waits on, such as a reviewer or CI, and offers the next step, such as Merge, Nudge, or a request to merge main in.
+The Board puts each session's task in a column: In progress, Waiting, In review, Approved, or Merging. It has a lane per repo or per project. A card says what it waits on, such as a reviewer or CI, and offers the next step, such as Merge, Nudge, or a request to merge main in.
 
 ![The Board, with lanes for four repos and cards in the In progress, Waiting, In review, Approved, and Merging columns](docs/images/board.png)
 
 See [Sessions](docs/sessions.md#the-board).
 
-### Group chats and the Manager
+### Project chats and the Manager
 
-Put related sessions in a group, and the group gets a chat: a Claude session that starts, follows, and messages only that group's sessions. The Manager is a conversation that does the same across every session. Both work through `sb`, so they can start sessions, set waits, and report back. A group chat and the Manager can each hold several conversations. The sidebar lists the Manager's, and a column beside a group chat lists the group's, where you start, switch between, rename, and delete them. `sb chat <group> --new`, `--ls`, `--session`, and `--end` do the same for a group chat from a terminal, and `sb rename` renames a conversation.
+Put related sessions in a project, and the project gets a chat: a Claude session that starts, follows, and messages only that project's sessions. The Manager is a conversation that does the same across every session. Both work through `sb`, so they can start sessions, set waits, and report back. A project chat and the Manager can each hold several conversations. The sidebar lists the Manager's, and a column beside a project chat lists the project's, where you start, switch between, rename, and delete them. `sb chat <project> --new`, `--ls`, `--session`, and `--end` do the same for a project chat from a terminal, and `sb rename` renames a conversation.
 
-![A group chat for the Payments group: Claude reports the state of each session in the group and links to them](docs/images/group-chat.png)
+![A project chat for the Payments project: Claude reports the state of each session in the project and links to them](docs/images/group-chat.png)
 
-See [Groups](docs/groups.md) and [The Manager](docs/manager.md).
+See [Projects](docs/projects.md) and [The Manager](docs/manager.md).
 
 ### Usage across Claude accounts
 
@@ -42,7 +42,7 @@ See [Accounts](docs/accounts.md).
 
 ### Codex sessions
 
-`sb new --account <codex account>` starts a session that runs OpenAI's `codex` CLI on this Mac instead of claude. It shows in `sb ls` like any session, holds a card for each permission request unless auto mode hands the request to Codex's own reviewer, and resumes its thread on its next launch. A Codex session doesn't have plan mode, images, hosts, account moves, the allow extras (auto mode and always-allow), question cards, a resume after a failed login, tool-failure status, slash commands, PR links from its transcript, recognition of claude's own notifications in its prompts, or the empty prompt box check. `sb spawn`, follow-ups, groups, and the app's New Session sheet take Codex accounts too, and the app names a Codex session's agent in its header and hover card. Scheduled runs, the Manager, and chats run only on Claude accounts. See [Codex sessions](docs/accounts.md#codex-sessions).
+`sb new --account <codex account>` starts a session that runs OpenAI's `codex` CLI on this Mac instead of claude. It shows in `sb ls` like any session, holds a card for each permission request unless auto mode hands the request to Codex's own reviewer, and resumes its thread on its next launch. A Codex session doesn't have plan mode, images, hosts, account moves, the allow extras (auto mode and always-allow), question cards, a resume after a failed login, tool-failure status, slash commands, PR links from its transcript, recognition of claude's own notifications in its prompts, or the empty prompt box check. `sb spawn`, follow-ups, projects, and the app's New Session sheet take Codex accounts too, and the app names a Codex session's agent in its header and hover card. Scheduled runs, the Manager, and chats run only on Claude accounts. See [Codex sessions](docs/accounts.md#codex-sessions).
 
 ### Waits and notes
 
@@ -62,11 +62,11 @@ See [Live cap and auto-continue](docs/live-cap.md).
 
 ### PostHog self-driving reports
 
-`sbd` can list the self-driving inbox reports that PostHog suggests for your teams, and start PostHog's own cloud agent run on one. It reads a PostHog personal API key from the login Keychain and never stores the key anywhere else. To set it up:
+`sbd` can list the self-driving inbox reports that PostHog suggests for the reviewers you pick, and start PostHog's own cloud agent run on one. It reads a PostHog personal API key from the login Keychain and never stores the key anywhere else. To set it up:
 
-1. Make a personal API key at https://us.posthog.com/settings/user-api-keys with the scopes Inbox: Read and Write and Task: Write, from "AI & context management tools". A new scope can take about 2 minutes to work.
-2. Add the key to the login Keychain. `security` prompts for it, so it stays out of your shell history: `security add-generic-password -U -s switchboard-posthog -a "$USER" -w`
-3. Turn the feature on with your project and team UUIDs, in Settings ▸ Self-driving, with `sb self-driving settings --enable --project 2 --reviewer <UUID> [--reviewer <UUID>]…`, or in `config.json`. This example lists the Feature Flags team's reports:
+1. Open Settings ▸ Self-driving. Create Key… opens PostHog's personal API key page with the Agent CLI preset applied. The key needs Inbox: Write, Task: Write, Project: Read, and Organization member: Read, and you can turn off the preset's other scopes. A new scope can take about 2 minutes to work.
+2. Paste the key into the pane's masked field. `sbd` checks it with PostHog, names any missing scope, and saves it to the login Keychain as `switchboard-posthog`. When a working key is already saved, a paste only checks the new key, and Save Key or Return replaces the saved one. From a terminal, `sb self-driving key` checks and saves the key and prompts for it without echo.
+3. Pick the project and the reviewers from the lists that the key can read, turn on Show the Self-driving view, and press Save. PostHog suggests reports to people, not teams, so the reviewers are members of your organization. `sb self-driving setup` prints the same projects and reviewers, and `sb self-driving settings --enable --project 2 --reviewer <UUID> [--reviewer <UUID>]…` saves them, as does `config.json`. This example lists the reports of the people on PostHog's Feature Flags team:
 
 ```json
 {
@@ -85,7 +85,7 @@ See [Live cap and auto-continue](docs/live-cap.md).
 }
 ```
 
-Once the feature is on, the toolbar's Self-driving view (⌘5) lists the reports, highest priority first. Its flags button keeps only the reports with one of the configured tags. Select a report to read its summary, and Run in PostHog starts PostHog's cloud agent on a report that no one has claimed. Each Run makes a new cloud task, so the button turns into Open Run once the task exists. `sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` (the app that links open) in the section.
+Once the feature is on, the toolbar's Self-driving view (⌘5) lists the reports, highest priority first. Its flags button keeps only the reports with one of the configured tags. Select a report to read its summary, and Run in PostHog starts PostHog's cloud agent on a report that no one has claimed. Each Run makes a new cloud task, so the button turns into Open Run once the task exists. `sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` in the section. `appURL` is the app that links open and the REST API that setup sends the key to, so it must be a PostHog host you trust.
 
 ## Quick start
 
@@ -95,7 +95,7 @@ On a Mac with macOS 14 or later, Xcode 26 or later, `tmux`, `gh` signed in, and 
 curl -fsSL https://raw.githubusercontent.com/haacked/switchboard/main/bin/bootstrap | bash
 ```
 
-This clones the repo to `~/dev/haacked/switchboard`, builds the app into `~/Applications`, links `sb` into `~/.local/bin`, starts the `sbd` service, and opens the app. From a checkout, `bin/install` and `bin/start` do the same, and `bin/update` updates to the latest `main`. See [Install](docs/install.md).
+This clones the repo to `~/dev/haacked/switchboard`, builds the app into `~/Applications`, links `sb` into `~/.local/bin`, starts the `sbd` service, and opens the app. From a checkout, `bin/install` and `bin/start` do the same, and `bin/update` updates to the latest `main`. See [Install](docs/install.md). Sign in with `glab` as well to follow GitLab merge requests.
 
 In the app, press ⌘N, pick a repository, turn on Create a worktree, and give the session its first prompt. Or start one from a terminal:
 
@@ -126,7 +126,7 @@ Everything in the app also works from `sb`, and every command takes `--json`. Se
 - [The sb command](docs/cli.md)
 - [Accounts](docs/accounts.md)
 - [The Manager](docs/manager.md)
-- [Groups](docs/groups.md): group chats and plan documents
+- [Projects](docs/projects.md): project chats and plan documents
 - [Live cap and auto-continue](docs/live-cap.md)
 - [Follow-ups, issues, and docket reviews](docs/follow-ups-and-issues.md)
 - [sb on a remote host](docs/remote-hosts.md)

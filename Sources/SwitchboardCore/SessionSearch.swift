@@ -15,7 +15,7 @@ public enum SessionSearch {
       case .issue: ("Issue", 9, false, true)
       case .repo: ("Repo", 8, true, true)
       case .prTitle: ("PR", 7, false, false)
-      case .group: ("Group", 7, true, false)
+      case .group: ("Project", 7, true, false)
       case .reason: ("Reason", 5, false, false)
       case .note: ("Note", 4, false, false)
       // A transcript match scores `substring` × 1, which is below the weakest match in any other field.

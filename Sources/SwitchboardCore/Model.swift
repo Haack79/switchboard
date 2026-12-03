@@ -220,7 +220,7 @@ public enum SessionKind: String, Codable, Sendable {
     switch self {
     case .work: nil
     case .manager: "the Manager"
-    case .chat: "a group chat"
+    case .chat: "a project chat"
     case .operator: "the operator"
     }
   }
@@ -286,10 +286,15 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   /// resolved, or nil when `cwd` is in no git repo. Unlike `repo`, it does
   /// not mean that sbd made the worktree.
   public var checkout: String?
-  /// The owner/name that the `origin` remote of `checkout` names on GitHub,
-  /// or nil when that remote is missing or isn't on GitHub. An sbd that
-  /// predates it sends nil.
+  /// The GitHub owner/name that the `origin` remote of `checkout` names, or
+  /// nil when that remote is missing or is not on GitHub. An sbd that
+  /// predates it sends nil. A GitLab project is `gitlabProject`, so a bare
+  /// `#123`, an overdue wait, and Settings' issue sources keep reading a
+  /// GitHub repository.
   public var repository: String?
+  /// The GitLab project path that the `origin` remote names, such as
+  /// `acme/widgets`, or nil when origin is not a GitLab project.
+  public var gitlabProject: String? = nil
   /// True once sbd has read `checkout` and its origin remote. While it is
   /// nil, a nil `repository` means sbd hasn't looked yet, not that the
   /// folder has no GitHub remote.
@@ -377,6 +382,10 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   /// The stack of PRs that the session's PR belongs to, or nil when no other PR builds on it or under it. Only
   /// `sb get` and the app show it.
   public var stack: PRStack?
+  /// How far the folder's HEAD is from the open PR's base, or from the remote's default branch without a PR. Nil for a
+  /// session that is not work, has a finished PR, or whose folder has no such remote-tracking branch. Only the app and
+  /// `sb get --json` show it.
+  public var divergence: BranchDivergence?
   /// The plans attached to the session and to its group, or nil when there are none.
   public var plans: [PlanSummary]?
   /// The artifacts that the session published, in first-publish order, or nil when there are none.

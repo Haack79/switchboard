@@ -25,6 +25,21 @@ private func landablePR(
   return pr
 }
 
+/// A merge request whose repository hasn't been read for Trunk or a merge queue. An MR still merges.
+private func gitlabMergeRequest() -> PullRequest {
+  var pr = landablePR(trunkConfig: nil, mergeQueue: nil)
+  pr.id = "https://gitlab.com/acme/widgets/-/merge_requests/12"
+  pr.url = pr.id
+  return pr
+}
+
+/// A merge request whose project uses a merge train. The merge API would skip the train, so sbd offers no Merge button.
+private func gitlabMergeTrain() -> PullRequest {
+  var pr = gitlabMergeRequest()
+  pr.mergeTrain = true
+  return pr
+}
+
 /// A PR whose repository merges by `method`.
 private func landablePR(_ method: MergeMethod) -> PullRequest {
   switch method {
@@ -231,6 +246,8 @@ extension MergeMethodTests {
       ("trunk folder unread", landablePR(trunkConfig: nil), [], .unknown),
       ("merge queue unread", landablePR(mergeQueue: nil), [], .unknown),
       ("nothing read", landablePR(trunkConfig: nil, mergeQueue: nil), [], .unknown),
+      ("GitLab merge request", gitlabMergeRequest(), [], .merge),
+      ("GitLab merge train", gitlabMergeTrain(), [], .unknown),
     ])
     func mergeMethodFollowsWhatThePollerRead(
       _ label: String, _ pr: PullRequest, _ comments: [PRComment], _ method: MergeMethod
@@ -271,6 +288,24 @@ extension MergeMethodTests {
       let f = try methodFacts(method)
 
       #expect(verdict(f).options.contains { $0.label == "Acknowledge" && $0.action == .dismiss })
+    }
+
+    @Test func aReadyGitLabMergeRequestOffersMerge() throws {
+      var pr = gitlabMergeRequest()
+      pr.mergeDetails = nil
+      let v = verdict(try prFacts(pr))
+
+      #expect(v.options.map(\.label) == ["Merge #42", "Acknowledge"])
+      #expect(v.options.first?.recommended == true)
+    }
+
+    @Test func aMergeTrainSaysToMergeOnGitLab() throws {
+      let f = try prFacts(gitlabMergeTrain())
+
+      #expect(
+        verdict(f).reason
+          == "#42 is ready to merge, approved by alice; can't tell how acme/widgets merges, so merge !42 on GitLab"
+      )
     }
 
     @Test(arguments: [MergeMethod.merge, .mergeQueue, .trunk])

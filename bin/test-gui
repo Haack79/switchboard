@@ -7,10 +7,10 @@
 # It then quits the app, and separately kills it, and starts it again each
 # time. It checks through sb and tmux that the session and both its panes are
 # the same processes with the same screens.
-# Next it shows a session's hidden message field and types into it through the app's
-# DraftSelfTest, selects another session, whose field stays hidden, and comes back,
-# presses Esc, quits, and checks that the draft shows the field after a relaunch,
-# that two Escs clear it, and that a third hides the field.
+# Next it types into a session's Inbox message field through the app's DraftSelfTest,
+# focuses another Inbox item, whose field is empty, and comes back, presses Esc,
+# quits, and checks that the field shows the draft after a relaunch and that two
+# Escs clear it.
 # Then it checks that a new Manager conversation and a new chat start with no shell, opens
 # each with Open Shell, and closes the shell pane of the Manager, a work session, an Inbox
 # item, and a chat through the app's ShellSelfTest: the pane's close button, `exit`, Ctrl-D,
@@ -19,21 +19,20 @@
 # attaches to a shell that `sb shell --open` starts right after `exit`, and that the
 # Claude terminal keeps its tmux client and claude its process throughout.
 # It reads the titles in the View, Go, and Session menus and checks which menu holds each
-# view and navigation item.
+# view and navigation item, and that the Session menu holds Stop Claude and no Message Claude.
 # It also presses mouse buttons 4 and 5 and checks that they go back and forward
 # between two selected sessions, and that the activity log records them.
-# Last it drops sets of files on the message field of a session, the Inbox, and
-# a group chat through the app's DropSelfTest, and checks the chips, the
-# errors, and the images that sbd received from the field's send.
+# Last it drops sets of files on the Inbox message field through the app's
+# DropSelfTest, and checks the chips, the errors, and the images that sbd
+# received from the field's send.
 # The keys check types into every field whose text goes to Claude through the
-# app's KeySelfTest: the message field of a session, the Inbox, a group chat,
-# and the Manager, a reply option, a decision's own answer, a permission
-# card's message, a question card's answer, and the new-session prompt. In each
-# it checks that Return sees an input method's marked text, then presses
-# Shift+Return and Return, and checks that Claude got one message with the new
-# line in it.
-# The slash check types `/` into a group chat's message field through the app's
-# SlashSelfTest, and checks sbd's rows for a session and the chat. Each session's folder holds the commands and
+# app's KeySelfTest: the Inbox message field, a reply option, a decision's own
+# answer, a permission card's message, a question card's answer, and the
+# new-session prompt. In each it checks that Return sees an input method's
+# marked text, then presses Shift+Return and Return, and checks that Claude got
+# one message with the new line in it.
+# The slash check types `/` into a session's Inbox message field through the app's
+# SlashSelfTest, and checks sbd's rows for the session and a project chat. Each session's folder holds the commands and
 # skills of Tests/SwitchboardCoreTests/Fixtures/SkillListing/probe-repo, and its
 # account folder is empty, so the rows are sbd's folder scan plus the built-ins.
 # It checks the rows, Down, Tab, Return, keypad Enter, Esc, held Tab, Return, and
@@ -52,17 +51,17 @@
 # checks that a click selects a card and stays on the Board, that ⌘-click adds a card, that ⇧-click adds the
 # cards between, that a click on empty space clears the selection, that a drag from empty space selects the
 # cards it covers, and that a double click opens the session.
-# The boarddrag check starts on the Board with Group lanes and drags a card through the app's ShellSelfTest
+# The boarddrag check starts on the Board with Project lanes and drags a card through the app's ShellSelfTest
 # commands. It checks that a click on a draggable card selects it and that a drag starts a drag session. A
 # drag that the app posts starts a session only with some SwiftUI versions. The check first drags a draggable
 # view outside the Board, and it skips when that drag starts no session either.
 # The wake check stops a session's claude three times through the app's WakeSelfTest,
 # and checks that three keys in its terminal start it once, that a click starts it,
 # and that a drag does not.
-# The links check gives a session two links and a group one session link, one group link, and one link to a
+# The links check gives a session two links and a project one session link, one project link, and one link to a
 # claude.ai artifact. In a window 1024 pt wide, it checks through the app's ShellSelfTest commands that the
-# session's side panel lists both links inside the panel, that Remove deletes one, and that the group's Links
-# popover on the Board lists the group link and the session link but not the artifact link.
+# session's side panel lists both links inside the panel, that Remove deletes one, and that the project's Links
+# popover on the Board lists the project link and the session link but not the artifact link.
 # The header check selects a session with a long name in a window 1024 pt wide and checks through the app's
 # ShellSelfTest commands that the session's header is at most 80 pt tall, that the window toolbar shows the view
 # picker and the filter outside its overflow menu with their labels, and that the toolbar holds the session's actions
@@ -72,7 +71,7 @@
 # picker's place at both widths, after a session view, and in the Inbox. In the session view with the sidebar at two
 # widths, it checks that the toolbar's background starts at the session header's leading edge and ends at its top, and
 # in the Inbox, whose sidebar hides at 1024 pt, that the app draws no toolbar background of its own.
-# The group check shows the Board in group lanes in a window 1024 pt wide and drives a group's lane header through
+# The group check shows the Board in project lanes in a window 1024 pt wide and drives a project's lane header through
 # the app's ShellSelfTest commands. It clicks Accept on a description that Claude wrote and checks through sb that
 # the description is the user's. It opens the Links popover, removes the seeded link, adds a link through the
 # popover's fields and Return, and checks both through sb. It adds a claude.ai artifact link through the same fields and
@@ -108,7 +107,7 @@
 # in /tmp when it exits, whether or not the checks passed. It keeps the app's
 # log, the screen, and the pane PNGs in .build/gui-test/terminal. After any
 # failure it also keeps sbd's log in .build/gui-test/sbd.log.
-# Each launch sets SB_TERMINAL_TEST, SB_QUIT_FILE, SB_DRAFT_TEST, SB_SHELL_TEST,
+# Each launch sets SB_TERMINAL_TEST, SB_TERMINAL_DROP_TEST, SB_QUIT_FILE, SB_DRAFT_TEST, SB_SHELL_TEST,
 # SB_DROP_TEST, SB_KEY_TEST, SB_SLASH_TEST, or SB_WAKE_TEST, so the app runs hidden and never takes focus. SB_TEST_VISIBLE=1
 # shows the app as a normal launch does.
 set -euo pipefail
@@ -264,7 +263,7 @@ fail() {
   echo "--- sbd log" >&2
   tail -n 20 "$home/sbd.log" >&2 || true
   local log
-  for log in "$home/shots/$check/app.log" "$home/shots/$check/session.log" "$home/shots/$check/inbox.log" "$home/shots/$check/chat.log"; do
+  for log in "$home/shots/$check/app.log" "$home/shots/$check/drop.log" "$home/shots/$check/session.log" "$home/shots/$check/inbox.log" "$home/shots/$check/chat.log"; do
     [ -f "$log" ] || continue
     echo "--- ${log##*/}" >&2
     tail -n 20 "$log" >&2 || true
@@ -368,6 +367,47 @@ check_terminal() {
   for png in pane-start pane-resized pane-end pane-padded; do
     [ -s "$shots/$png.png" ] || fail "missing $png.png"
   done
+
+  # A drop of two files on the Claude pane reaches the stand-in as one bracketed paste of their escaped paths, with a
+  # space after each. The unit tests cover the escaping. AppKit's drag hit test must pick the padded view that holds
+  # the terminal, in its margin and on the shell pane too. The first session's stand-in reads no input after the checks
+  # above, so the drop goes to a new session.
+  local first=$session
+  new_session terminal-drop
+  # The Claude pane refuses drops until sbd reports claude live.
+  session_live() { sb ls --json | jq -e --arg id "$session" '.[] | select(.id == $id) | .live' >/dev/null; }
+  wait_for 30 session_live || fail "sbd never reported the drop session live"
+  rx_bytes() { sb screen "$session" | sed -n 's/^rx //p' | tr '\n' ' ' | tr -s ' ' | sed 's/ $//'; }
+  local before folder line drop
+  before=$(rx_bytes)
+  mkdir "$shots/drop"
+  SB_SELECT="$session" SB_TERMINAL_DROP_TEST="$shots/drop" "$bin_dir/Switchboard" >"$shots/drop.log" 2>&1 &
+  app_pid=$!
+  wait_for 240 app_gone || fail "the app did not finish the terminal drop"
+  end_app
+  grep -qx 'droptest: done' "$shots/drop.log" || fail "the terminal drop did not reach the end"
+  grep -qx 'droptest: bracketed paste: true' "$shots/drop.log" || fail "the Claude pane never turned on bracketed paste"
+  for line in "left margin: PaddedTerminalView" "shell pane: PaddedTerminalView" "claude pane: PaddedTerminalView" \
+    "first responder is the terminal: true"; do
+    grep -qxF "droptest: $line" "$shots/drop.log" || fail "the terminal drop did not log: $line"
+  done
+  grep -qx 'droptest: copy button: \(none\|PaddedTerminalView\)' "$shots/drop.log" ||
+    fail "a drag over the copy button does not reach the padded view: $(grep '^droptest: copy button' "$shots/drop.log")"
+  folder=$(sed -n 's/^droptest: folder //p' "$shots/drop.log")
+  [ -n "$folder" ] || fail "the terminal drop did not log its folder"
+  drop=$(printf '\e[200~%s/a\\ b.png %s/c\\(1\\).png \e[201~' "$folder" "$folder" | od -An -tx1 | tr '\n' ' ' | tr -s ' ' |
+    sed 's/^ //; s/ $//')
+  dropped() { [ "$(rx_bytes)" = "${before:+$before }$drop" ]; }
+  if ! wait_for 10 dropped; then
+    echo "expected: ${before:+$before }$drop" >&2
+    echo "received: $(rx_bytes)" >&2
+    fail "the stand-in did not receive the dropped paths"
+  fi
+  sb screen "$session" >"$shots/drop-screen.txt"
+  # A full run starts many sessions, so the drop session stops to leave its live slot to the later checks.
+  sb stop "$session" >/dev/null
+  session=$first
+  save_shots
   echo "ok: $check (sizes ${sizes[*]})"
 }
 
@@ -463,7 +503,7 @@ check_drafts() {
   other=$session
   new_session drafts
   run_step() { # <step>
-    SB_SELECT="$session" SB_DRAFT_TEST="$1" SB_DRAFT_TEST_OTHER="$other" \
+    SB_INBOX="$session" SB_DRAFT_TEST="$1" SB_DRAFT_TEST_OTHER="$other" \
       "$bin_dir/Switchboard" >>"$shots/app.log" 2>&1 &
     app_pid=$!
     wait_for 120 app_gone || fail "the app did not finish the $1 step"
@@ -473,7 +513,7 @@ check_drafts() {
 
   run_step type
   logged "typed: $typed"
-  logged "other session: <no field>"
+  logged "other session: "
   logged "after switch: $typed"
   logged "after one esc: $typed hint true"
   logged "hint after the window: false"
@@ -483,8 +523,6 @@ check_drafts() {
   run_step check
   logged "after relaunch: $typed"
   logged "after two escs: "
-  logged "after two escs: field shows true"
-  logged "after a third esc: field shows false"
   wait_for 5 jq -e 'length == 0' "$home/drafts/drafts.json" >/dev/null || fail "drafts.json still holds a draft after two Escs"
   save_shots
   echo "ok: drafts (switch, Esc, relaunch)"
@@ -618,9 +656,8 @@ check_shell() {
     [[ $go == *"|$item|"* ]] || fail "the Go menu has no $item: $go"
     [[ $session_menu != *"|$item|"* ]] || fail "the Session menu still has $item: $session_menu"
   done
-  for item in "Message Claude" "Stop Claude"; do
-    [[ $session_menu == *"|$item|"* ]] || fail "the Session menu has no $item: $session_menu"
-  done
+  [[ $session_menu == *"|Stop Claude|"* ]] || fail "the Session menu has no Stop Claude: $session_menu"
+  [[ $session_menu != *"|Message Claude|"* ]] || fail "the Session menu still has Message Claude: $session_menu"
   # A focused terminal keeps every key but the menu's, so these must reach their own menu items. Without a
   # key window, SwiftUI does not refresh the menu's enabled states. Move Focus to Terminal then keeps its
   # state from launch, disabled, and the result names the item that owns ⌘T instead. ⌘K goes last, because
@@ -682,13 +719,9 @@ if wants shell; then check_shell; fi
 # for each step, and sbd's copies are the evidence for the send.
 check_drops() {
   check=drops
-  local shots="$home/shots/drops" view chat files line copies sent path target paths
+  local shots="$home/shots/drops" files line copies sent path paths
   mkdir "$shots"
-  echo "Checking drops on the message field…"
-  new_session drops-chat-member
-  "$bin_dir/sb" group add drops "$session" >/dev/null
-  chat=$("$bin_dir/sb" chat drops --json | jq -r '.id')
-  [ -n "$chat" ] && [ "$chat" != null ] || fail "sb chat returned no session id"
+  echo "Checking drops on the Inbox message field…"
   new_session drops
   local expected=(
     "two: targets DropView | chips a.png b.jpg | error  | text "
@@ -718,34 +751,27 @@ check_drops() {
     "after send: chips  | text "
     "done"
   )
-  for view in session inbox chat; do
-    files="$shots/$view"
-    mkdir "$files"
-    case $view in
-    session) target=(SB_SELECT="$session") ;;
-    inbox) target=(SB_INBOX="$session") ;;
-    chat) target=(SB_SELECT="$chat") ;;
-    esac
-    env "${target[@]}" SB_DROP_TEST="$files" "$bin_dir/Switchboard" >"$shots/$view.log" 2>&1 &
-    app_pid=$!
-    wait_for 180 app_gone || fail "the app did not finish the drops in the $view"
-    end_app
-    for line in "${expected[@]}"; do
-      grep -qxF "droptest: $line" "$shots/$view.log" || fail "the $view field did not log: $line"
-    done
-    [ -s "$files/chips.png" ] || fail "the $view run drew no chips.png"
+  files="$shots/inbox"
+  mkdir "$files"
+  SB_INBOX="$session" SB_DROP_TEST="$files" "$bin_dir/Switchboard" >"$shots/inbox.log" 2>&1 &
+  app_pid=$!
+  wait_for 180 app_gone || fail "the app did not finish the drops in the Inbox"
+  end_app
+  for line in "${expected[@]}"; do
+    grep -qxF "droptest: $line" "$shots/inbox.log" || fail "the Inbox field did not log: $line"
   done
+  [ -s "$files/chips.png" ] || fail "the Inbox run drew no chips.png"
 
-  # The session view and the Inbox each sent a.png b.jpg c.gif to the session.
+  # The Inbox sent a.png b.jpg c.gif to the session.
   copies=$(find "$home/sessions/$session/attachments" -type f | wc -l | tr -d ' ')
-  [ "$copies" -eq 6 ] || fail "sbd kept $copies copies for the session, not 6"
+  [ "$copies" -eq 3 ] || fail "sbd kept $copies copies for the session, not 3"
   sent=$("$bin_dir/sb" events --session "$session" --json | jq -rs '[.[] | select(.kind == "sent")] | last | .data.text')
   [ "$(head -n 1 <<<"$sent")" = "look at these" ] || fail "the last send's text is not \"look at these\": $sent"
   read -r -a paths <<<"$(tail -n 1 <<<"$sent")"
   [ ${#paths[@]} -eq 3 ] || fail "the last send does not name 3 copies: $sent"
   for path in "${paths[@]}"; do [ -f "$path" ] || fail "the send names $path, which is not a copy"; done
   save_shots
-  echo "ok: drops (session, Inbox, chat)"
+  echo "ok: drops (Inbox)"
 }
 
 if wants drops; then check_drops; fi
@@ -753,16 +779,10 @@ if wants drops; then check_drops; fi
 # Each field logs its text after each key, and sbd or the held hook shows what Claude got.
 check_keys() {
   check=keys
-  local shots="$home/shots/keys" inbox chat manager reply decide deny ask view got
+  local shots="$home/shots/keys" inbox reply decide deny ask view got
   local typed='"onex\ntwo"'
   mkdir "$shots"
   echo "Checking Return and Shift+Return in the fields that send to Claude…"
-  new_session keys-chat-member
-  sb group add keys "$session" >/dev/null
-  chat=$(sb chat keys --json | jq -r '.id')
-  [ -n "$chat" ] && [ "$chat" != null ] || fail "sb chat returned no session id"
-  manager=$(sb manager --json | jq -r '.id')
-  [ -n "$manager" ] && [ "$manager" != null ] || fail "sb manager returned no session id"
   new_session keys-reply
   reply=$session
   SB_SESSION_ID="$reply" sb summary set >/dev/null <<'CARD' || fail "sb summary set refused the reply card"
@@ -797,15 +817,11 @@ CARD
   wait_for 20 has_card "$ask" || fail "the question hook made no card"
   new_session keys-inbox
   inbox=$session
-  new_session keys
 
-  for view in session inbox chat manager reply decision deny answer prompt; do
+  for view in inbox reply decision deny answer prompt; do
     local target=() field="Message Claude…"
     case $view in
-    session) target=(SB_SELECT="$session") ;;
     inbox) target=(SB_INBOX="$inbox") ;;
-    chat) target=(SB_SELECT="$chat") ;;
-    manager) target=(SB_SELECT="$manager") ;;
     reply) target=(SB_INBOX="$reply") field="What else?" ;;
     decision) target=(SB_INBOX="$decide") field="Type your own answer" ;;
     deny) target=(SB_SELECT="$deny") field="Message for Claude (optional)" ;;
@@ -827,7 +843,7 @@ CARD
     field_logged keytest "$view" done
   done
 
-  for view in session inbox chat manager reply; do
+  for view in inbox reply; do
     got=$(sent_texts "${!view}")
     [ "$got" = "[$typed]" ] || fail "the $view sent $got, not [$typed]"
   done
@@ -838,7 +854,7 @@ CARD
   got=$(jq -c '[.. | .answers? // empty | .["Which fruit?"]]' "$shots/ask.out")
   [ "$got" = "[$typed]" ] || fail "the question hook got the answer $got: $(cat "$shots/ask.out")"
   save_shots
-  echo "ok: keys (session, Inbox, chat, Manager, reply, decision, deny, answer, prompt)"
+  echo "ok: keys (Inbox, reply, decision, deny, answer, prompt)"
 }
 
 if wants keys; then check_keys; fi
@@ -864,9 +880,9 @@ check_slash() {
     got=$(probe_rows "${!view}")
     [ "$got" = "$probe" ] || fail "sb slash gave the $view the probe rows $got, not $probe"
   done
-  # The keystroke check runs in the chat. Its view hides the field after each send, and SlashSelfTest shows it again.
-  view=chat
-  SB_SELECT="$chat" SB_SLASH_TEST=1 "$bin_dir/Switchboard" >"$shots/$view.log" 2>&1 &
+  # The keystroke check runs in the session's Inbox field.
+  view=inbox
+  SB_INBOX="$session" SB_SLASH_TEST=1 "$bin_dir/Switchboard" >"$shots/$view.log" 2>&1 &
   app_pid=$!
   wait_for 120 app_gone || fail "the app did not finish the slash check in the $view"
   end_app
@@ -875,8 +891,8 @@ check_slash() {
   field_logged slashtest "$view" 'down, tab: "/probe-cmd-user-only " open false focused true cursor at end true'
   field_logged slashtest "$view" 'return on /probe-d: "/probe-default " open false'
   field_logged slashtest "$view" 'return again: ""'
-  [ "$(grep -cxF 'slashtest: hidden after send: true' "$shots/$view.log")" = 3 ] ||
-    fail "the $view field did not hide after each of its three sends"
+  [ "$(grep -cxF 'slashtest: item after send: true field in window true' "$shots/$view.log")" = 3 ] ||
+    fail "the $view field did not stay on the session's item after each of its three sends"
   field_logged slashtest "$view" 'enter on /probe-d: "/probe-default " open false focused true'
   field_logged slashtest "$view" 'enter again: ""'
   field_logged slashtest "$view" "exact name: open true rows probe-user-only"
@@ -890,10 +906,10 @@ check_slash() {
   field_logged slashtest "$view" 'held tab on /probe-d: "/probe-default " focused true'
   field_logged slashtest "$view" done
 
-  got=$(sent_texts "$chat")
-  [ "$got" = '["/probe-default","/probe-default","/probe-user-only"]' ] || fail "the chat sent $got"
+  got=$(sent_texts "$session")
+  [ "$got" = '["/probe-default","/probe-default","/probe-user-only"]' ] || fail "the session sent $got"
   save_shots
-  echo "ok: slash (session rows, chat)"
+  echo "ok: slash (session and chat rows, Inbox)"
 }
 
 if wants slash; then check_slash; fi
@@ -1091,7 +1107,7 @@ check_boarddrag() {
     [[ $result == posted* ]]
   }
 
-  # A launch argument sets the lanes for this run only. A card is draggable only in Group lanes.
+  # A launch argument sets the lanes for this run only. A card is draggable only in Project lanes.
   SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -boardLanes group >>"$shots/app.log" 2>&1 &
   app_pid=$!
   wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
@@ -1216,12 +1232,12 @@ check_links() {
   pinned
   wait_for 10 lane_shows || fail "the lane of $group does not show its Links link inside the window: $(app anchors group-links-)"
   wait_for 10 clicked "group-links-$group" || fail "the app could not click the Links link of $group: $result"
-  wait_for 10 popover_lists || fail "the Links popover does not list the group's link and $b's link, or lists the artifact link: $result"
+  wait_for 10 popover_lists || fail "the Links popover does not list the project's link and $b's link, or lists the artifact link: $result"
   app snapshot "$shots/group-links.png" >/dev/null
   app width restore >/dev/null
   end_app
   save_shots
-  echo "ok: links (side panel rows and Remove, the group's Links popover, 1024 pt)"
+  echo "ok: links (side panel rows and Remove, the project's Links popover, 1024 pt)"
 }
 
 if wants links; then check_links; fi
@@ -1392,7 +1408,7 @@ check_group() {
   check=group
   local shots="$home/shots/group" group rfc notes artifact result
   mkdir "$shots"
-  echo "Checking a group's description author, links, and notes on the Board…"
+  echo "Checking a project's description author, links, and notes on the Board…"
   new_session group-work
   group=$(sb group add group-context "$session" --json | jq -r '.id')
   CLAUDECODE=1 sb group describe "$group" "Ship the flag cache." >/dev/null

@@ -320,8 +320,7 @@ private struct NoReports: View {
   }
 }
 
-/// How to give sbd a PostHog key: where to make it, its scopes, and the command that adds it to the login Keychain.
-/// The list's empty state and Settings ▸ Self-driving show it.
+/// The list's empty state while the key fails: what the last read says, and the way to Settings ▸ Self-driving.
 struct SelfDrivingKeySetup: View {
   @EnvironmentObject var model: BoardModel
   let list: SelfDrivingList?
@@ -332,26 +331,14 @@ struct SelfDrivingKeySetup: View {
       if let error = list?.error, error.code != .noKey {
         Text(error.message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
       }
-      if let url = URL(string: SelfDriving.keyURL(appURL: list?.appURL ?? SelfDrivingSettings().appURL)) {
-        HStack(spacing: Spacing.xSmall) {
-          Text("1. Make a personal API key in PostHog.")
-          Link("Open API Keys", destination: url)
-        }
-      }
-      Text("2. Give it these scopes from “AI & context management tools”: \(SelfDriving.keyScopes).")
-      Text("3. Run this command in Terminal and paste the key when it asks. It stores the key in your login Keychain.")
+      Text(
+        "Paste a PostHog personal API key in Settings ▸ Self-driving. It checks the key and saves it to your login Keychain."
+      )
       HStack(spacing: Spacing.small) {
-        Text(verbatim: SelfDriving.keyCommand)
-          .font(.system(.caption, design: .monospaced))
-          .textSelection(.enabled)
-        Spacer(minLength: 0)
-        Button("Copy Command") { DraftCopy.copy(SelfDriving.keyCommand) }
+        Button("Open Settings…") { model.openSettings(.selfDriving) }
+        Button("Try Again") { model.refreshSelfDriving(olderThan: 0) }
+          .disabled(list?.reading ?? true)
       }
-      .padding(Spacing.small)
-      .background(RoundedRectangle(cornerRadius: Radius.small).fill(.quaternary))
-      Text(SelfDriving.scopeDelay).font(.caption).foregroundStyle(.secondary)
-      Button("Try Again") { model.refreshSelfDriving(olderThan: 0) }
-        .disabled(list?.reading ?? true)
     }
     .fixedSize(horizontal: false, vertical: true)
   }

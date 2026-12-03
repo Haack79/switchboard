@@ -49,10 +49,11 @@ enum SourceAudit {
   /// set`, so a command in any other file would read an empty stdin on a host. `main.swift` reads a hook's payload,
   /// and a host refuses `hook`. `MCPServer.swift` serves `mcp-server`, which a host refuses. `Groups.swift` and
   /// `Account.swift` read a terminal's answer after an `isatty` check, which a pipe fails. `Drafts.swift` reads
-  /// `draft post --text -`, which refuses inside Claude Code, and a host refuses every `draft-*` op.
+  /// `draft post --text -`, which refuses inside Claude Code, and a host refuses every `draft-*` op. `SelfDriving.swift`
+  /// reads the key for `self-driving key`, and a host refuses `selfdriving-key`.
   static let sbStdinReaders: Set<String> = [
     "sb/main.swift", "sb/Triage.swift", "sb/MCPServer.swift", "sb/Groups.swift", "sb/Account.swift",
-    "sb/Drafts.swift",
+    "sb/Drafts.swift", "sb/SelfDriving.swift",
   ]
 
   /// The one file of `sb` that reads the variables that mark a command that an agent runs.

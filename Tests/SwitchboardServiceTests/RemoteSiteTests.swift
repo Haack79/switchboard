@@ -679,6 +679,37 @@ private func leaveUnanswered(_ shape: String, _ b: SiteBench, sourceLocation: So
     }
   }
 
+  /// `earlier` is the token file that the last connection left, at mode 0644.
+  @Test(.timeLimit(.minutes(1)), arguments: [nil, "old"])
+  func setupCopiesTheConnectionsClaudeTokenToAFileOnlyItsOwnerReads(earlier: String?) throws {
+    try withSite(environment: { _ in "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01 test' " }) { b in
+      let path = "\(b.boxHome)/.sb/claude-token"
+      if let earlier {
+        try FileManager.default.createDirectory(atPath: "\(b.boxHome)/.sb", withIntermediateDirectories: true)
+        try Data(earlier.utf8).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+      }
+
+      try b.ready()
+
+      #expect(try String(contentsOfFile: path, encoding: .utf8) == "sk-ant-oat01 test")
+      let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
+      #expect(mode == 0o600)
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func setupRemovesTheLastConnectionsClaudeTokenWhenThisConnectionHasNone() throws {
+    try withSite(environment: { _ in "unset CLAUDE_CODE_OAUTH_TOKEN; " }) { b in
+      try FileManager.default.createDirectory(atPath: "\(b.boxHome)/.sb", withIntermediateDirectories: true)
+      try Data("old\n".utf8).write(to: URL(fileURLWithPath: "\(b.boxHome)/.sb/claude-token"))
+
+      try b.ready()
+
+      #expect(kindOfFile(at: "\(b.boxHome)/.sb/claude-token") == nil)
+    }
+  }
+
   /// A link at one of the box's folders would lead setup's writes, and its chmod, into the folder that it leads to.
   @Test(.timeLimit(.minutes(1)), arguments: [".sb", ".sb/bin", ".sb/sessions"])
   func aLinkAtOneOfTheBoxesFoldersFailsSetupAndChangesNothingWhereItLeads(linked: String) throws {
@@ -2968,5 +2999,52 @@ private func session(_ id: String, host: String?) -> Session {
 
       #expect(!ran)
     }
+  }
+}
+
+/// The lines that start a remote session's `claude.sh`, sourced by each shell that a box may run.
+@Suite struct LauncherPreambleTests {
+  /// Sources the preamble in `shell` under `set -u`, which a user's startup files may turn on. SB_HOME names a new
+  /// folder that holds `copied` as `claude-token`. It returns what a child process of that shell then prints for
+  /// CLAUDE_CODE_OAUTH_TOKEN and PATH.
+  private func sourced(in shell: String, token: String?, copied: String?) throws -> (token: String?, path: String) {
+    let dir = try makeShortTempFolder()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    if let copied { try Data(copied.utf8).write(to: URL(fileURLWithPath: "\(dir)/claude-token")) }
+    try RemoteSite.launcherPreamble.write(toFile: "\(dir)/claude.sh", atomically: true, encoding: .utf8)
+    var env = ["SB_HOME": dir, "PATH": "/usr/bin:/bin", "HOME": dir]
+    env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    let r = try runCommand(
+      shell,
+      [
+        "-c",
+        #"set -u; . "$SB_HOME/claude.sh"; /bin/sh -c 'printf "%s\n%s\n" "${CLAUDE_CODE_OAUTH_TOKEN-<unset>}" "$PATH"'"#,
+      ],
+      env: env, timeout: 10)
+    #expect(r.status == 0, "\(r.stderr)")
+    let lines = r.stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    try #require(lines.count >= 2, "\(lines)")
+    return (lines[0] == "<unset>" ? nil : lines[0], lines[1])
+  }
+
+  private static let shells = ["/bin/sh", "/bin/bash", "/bin/zsh"]
+
+  @Test(arguments: shells)
+  func itExportsTheTokenThatSetupCopied(shell: String) throws {
+    let result = try sourced(in: shell, token: nil, copied: "sk-ant-oat01-copied")
+
+    #expect(result.token == "sk-ant-oat01-copied")
+    #expect(result.path.hasPrefix("/tmp/sbt.") && result.path.hasSuffix("/bin:/usr/bin:/bin"), "\(result.path)")
+  }
+
+  @Test(arguments: shells)
+  func aTokenThatThePaneAlreadyHasWins(shell: String) throws {
+    #expect(
+      try sourced(in: shell, token: "sk-ant-oat01-own", copied: "sk-ant-oat01-copied").token == "sk-ant-oat01-own")
+  }
+
+  @Test(arguments: shells)
+  func withoutACopiedTokenItSetsNone(shell: String) throws {
+    #expect(try sourced(in: shell, token: nil, copied: nil).token == nil)
   }
 }

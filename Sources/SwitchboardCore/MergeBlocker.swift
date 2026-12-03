@@ -5,8 +5,12 @@ enum MergeBlocker: Equatable, Sendable {
   case draft, conflict, dependency
   case queue(TrunkQueueState)
   case checksFailed, checksRunning
+  /// The rollup failed only because check runs were cancelled.
+  case checksCancelled
   /// GitHub has not computed the mergeability yet.
   case mergeabilityUnknown
+  /// GitLab reports a status that blocks the merge, such as an open discussion.
+  case blocked
   /// The poll did not read the mergeability.
   case mergeabilityUnread
   case noChecks
@@ -45,6 +49,7 @@ extension Attention {
     // no checks, because both are common for a few seconds after a push, and
     // that pair must keep the PR out of Needs you.
     if pr.checksFailed { return .checksFailed }
+    if pr.checksCancelled { return .checksCancelled }
     if let defaultBranch = pr.defaultBranch, pr.base != defaultBranch {
       return .base(pr.base, defaultBranch: defaultBranch)
     }
@@ -59,6 +64,7 @@ extension Attention {
     if pr.checksRunning { return .checksRunning }
     switch pr.mergeable {
     case .mergeable, .conflicting: break
+    case .blocked: return .blocked
     case .unknown: return .mergeabilityUnknown
     case nil: return .mergeabilityUnread
     }

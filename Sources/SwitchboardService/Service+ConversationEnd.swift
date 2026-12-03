@@ -205,7 +205,7 @@ extension Service {
     let name = name.flatMap { $0.isEmpty ? nil : $0 }
     if let group = ended.chat {
       let description = try queue.sync { () throws -> String? in
-        guard let found = groups[group] else { throw APIError("the group \(group) was removed") }
+        guard let found = groups[group] else { throw APIError("the project \(group) was removed") }
         return found.description
       }
       try ensureChatFolder(group, description: description)
@@ -214,7 +214,7 @@ extension Service {
     }
     awaitMCPServers()
     return try queue.sync {
-      if let group = ended.chat, groups[group] == nil { throw APIError("the group \(group) was removed") }
+      if let group = ended.chat, groups[group] == nil { throw APIError("the project \(group) was removed") }
       let id = try createConversation(
         chat: ended.chat, name: name, prompt: nil, account: ended.claudeConfigDir, mcp: ended.mcp
       ).id

@@ -333,7 +333,7 @@ extension Service {
     ["Stop", "StopFailure", "idle", "SessionEnd", "stopped", "exited"].contains(event.kind) && !event.fromSubagent
   }
 
-  // MARK: Run here anyway
+  // MARK: Run here
 
   /// Arms the bypass for the command that starts the text, when claude gets the text. A text without a command
   /// arms nothing. Runs on the state queue.

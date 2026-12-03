@@ -46,7 +46,7 @@ private func activityReport(_ a: Args) {
     print("")
     print("messages you wrote: \(report.sends), with \(report.repeatedSends.count) texts sent more than once")
     for r in report.repeatedSends {
-      let to = r.sessions > 0 ? "to \(r.sessions) sessions" : "as group messages"
+      let to = r.sessions > 0 ? "to \(r.sessions) sessions" : "as project messages"
       print("  \(r.count) times \(to), closest \(seconds(r.minGapMs)) apart")
     }
   }
