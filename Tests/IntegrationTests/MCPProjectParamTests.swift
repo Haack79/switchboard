@@ -23,11 +23,13 @@ import Testing
     try groupList(sbd).groups.first { $0.id == id }
   }
 
-  /// For `.idPrefix`, the shortest prefix of Flags' id that Billing's id does not start with.
-  func flags(_ s: Scope, _ how: Naming) -> JSON {
+  /// For `.idPrefix`, the shortest prefix of Flags' id that Billing's id does not start with. The prefix is always
+  /// shorter than the id, because sbd matches a full id before it tries prefixes.
+  func flags(_ s: Scope, _ how: Naming) throws -> JSON {
     let id = s.group.id
     guard how == .idPrefix else { return .string(name(id, s.group.name, how)) }
-    return .string((1..<id.count).lazy.map { String(id.prefix($0)) }.first { !s.other.id.hasPrefix($0) } ?? id)
+    let prefix = (1..<id.count).lazy.map { String(id.prefix($0)) }.first { !s.other.id.hasPrefix($0) }
+    return .string(try #require(prefix, "\(id) and \(s.other.id) differ only in their last character"))
   }
 
   /// The session that runs the server's claude: the Manager for an unscoped server, the Flags chat for a scoped one.

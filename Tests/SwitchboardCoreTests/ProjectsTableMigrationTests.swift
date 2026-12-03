@@ -200,6 +200,27 @@ import os
     #expect(!tables.contains("groups"))
     let backup = try #require(tables.first { $0.hasPrefix("groups_backup_") })
     #expect(try sqliteJSON(path, "SELECT json FROM \(backup) WHERE id IS NULL").count == 1)
+    #expect(try sqliteJSON(path, "SELECT json FROM projects WHERE id IS NULL").isEmpty)
+  }
+
+  /// A json column declared `COLLATE NOCASE` compares json that differs only in case as equal. The comparison
+  /// must still see the conflict.
+  @Test func aCollidingRowThatDiffersOnlyInCaseSurvivesInABackupTable() throws {
+    let path = try databasePath()
+    defer { removeFolder(path) }
+    let old = Self.flags
+    try makeDatabase(path, projects: [Self.flags.renamed("FLAGS")])
+    try sqlite(
+      path,
+      "CREATE TABLE Groups (id TEXT PRIMARY KEY, json TEXT COLLATE NOCASE NOT NULL); INSERT INTO Groups (id, json) VALUES (\(literal(old.id)), \(literal(old.json)));"
+    )
+
+    _ = try Store(path: path)
+
+    let tables = try groupTables(path)
+    let backup = try #require(tables.first { $0.hasPrefix("groups_backup_") })
+    #expect(try rows(backup, path) == byId([old]))
+    #expect(try rows("projects", path) == byId([Self.flags.renamed("FLAGS")]))
   }
 
   /// SQLite matches table names in any case, so an old build's `SELECT ... FROM groups` read a table declared as

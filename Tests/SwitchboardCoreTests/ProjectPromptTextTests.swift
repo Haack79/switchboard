@@ -202,7 +202,8 @@ private let oldProjectToolNames = MCPProjectToolSchemaTests.groupTools
   /// A guide that names a tool the chat's scoped server lacks leads the chat to a call that fails. A backticked name may also be a
   /// tool parameter, such as `no_project`.
   @Test func everyToolThatTheChatGuideNamesIsOneTheScopedServerLists() {
-    let scoped = MCPToolServer.allTools.filter { !MCPToolServer.unscopedOnly.contains($0.name) }
+    let hidden = MCPToolServer.unscopedOnly.union(MCPToolServer.managerOnly)
+    let scoped = MCPToolServer.allTools.filter { !hidden.contains($0.name) }
     let names = Set(scoped.flatMap { [$0.name] + $0.properties.keys })
     let backticked = Chat.guide.matches(of: #/`([a-z]+(?:_[a-z]+)+)`/#).map { String($0.output.1) }
 

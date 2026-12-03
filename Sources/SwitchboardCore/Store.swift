@@ -81,10 +81,12 @@ public final class Store {
       let tables = try groupTables()
       guard tables.contains("groups") else { return }
       guard tables.contains("projects") else { return try exec("ALTER TABLE groups RENAME TO projects") }
-      try exec("INSERT OR IGNORE INTO projects (id, json) SELECT id, json FROM groups")
-      // INSERT OR IGNORE also skips a row that breaks a NOT NULL constraint. The query compares every groups row.
+      try exec("INSERT OR IGNORE INTO projects (id, json) SELECT id, json FROM groups WHERE id IS NOT NULL")
+      // A row with a NULL id stays out of projects, because a delete by id can't remove it. INSERT OR IGNORE also
+      // skips a row that breaks a NOT NULL constraint. The query compares every groups row, so the backup keeps both.
+      // COLLATE BINARY overrides a NOCASE that an old json column may declare.
       let missing = try query(
-        "SELECT g.id FROM groups g LEFT JOIN projects p ON p.id = g.id WHERE p.id IS NULL OR g.json IS NOT p.json ORDER BY g.id",
+        "SELECT g.id FROM groups g LEFT JOIN projects p ON p.id = g.id WHERE p.id IS NULL OR g.json IS NOT p.json COLLATE BINARY ORDER BY g.id",
         []
       ) { $0.optionalText(0) ?? "NULL" }
       if missing.isEmpty { return try exec("DROP TABLE groups") }
