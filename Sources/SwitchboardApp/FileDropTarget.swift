@@ -25,9 +25,7 @@ struct FileDropTarget: NSViewRepresentable {
   final class DropView: NSView {
     var drop: ([URL]) -> [URL] = { _ in [] }
     var targeted: (Bool) -> Void = { _ in }
-    var receiveFiles: FilePromises.ReceiveFiles = { promise, folder, queue, reader in
-      promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue, reader: reader)
-    }
+    var receiveFiles: FilePromises.ReceiveFiles = FilePromises.receivePromisedFiles
     /// Keeps a promised file that the draft left out. A promise can move its file, as the screenshot thumbnail
     /// does when it is dropped, so deleting it would lose the only copy.
     var keep: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftTerm
 import SwiftUI
+import SwitchboardCore
 
 /// A terminal that attaches to one of sbd's tmux panes. Closing the view ends
 /// only the tmux client, so the pane keeps running in sbd.
@@ -19,6 +20,9 @@ struct TerminalPane: NSViewRepresentable {
   var loadBlockSources: BlockSourcesLoader? = nil
   /// Runs on a key or a click aimed at this terminal, as `TerminalWake` decides. Pass it only while claude is stopped.
   var wake: (() -> Void)? = nil
+  /// Whether a drop on the pane pastes. Pass false while the pane's program does not run, because tmux drops input
+  /// to such a pane.
+  var acceptsDrops = true
 
   func makeCoordinator() -> Coordinator { Coordinator(onExit: onExit) }
 
@@ -41,6 +45,7 @@ struct TerminalPane: NSViewRepresentable {
   func updateNSView(_ view: PaddedTerminalView, context: Context) {
     view.onFocus = onFocus
     view.wake = wake
+    view.acceptsDrops = acceptsDrops
     view.focusWhenInWindow = takesFocus
     view.terminal.newlineOnShiftReturn = newlineOnShiftReturn
     view.showCopyButtons(loadBlockSources)
@@ -71,7 +76,8 @@ struct TerminalPane: NSViewRepresentable {
 
 /// Holds a terminal view inset from its left and right edges, and fills the inset with the terminal's
 /// background color. SwiftTerm computes columns and rows from its own frame, so the terminal sizes itself
-/// to the inset width.
+/// to the inset width. A drop anywhere on the view, margins and copy button included, pastes into the terminal,
+/// because AppKit's drag hit test passes over subviews that register no drag types.
 final class PaddedTerminalView: NSView {
   static let horizontalPadding: CGFloat = 10
 
@@ -87,9 +93,69 @@ final class PaddedTerminalView: NSView {
     addSubview(holder)
     placeTerminal()
     applyBackground()
+    registerForDraggedTypes(
+      [.fileURL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+  /// False while the pane's program does not run. The view then refuses every drag.
+  var acceptsDrops = true
+  lazy var paste: (String) -> Void = { [unowned self] in terminal.pasteText($0) }
+  var receiveFiles: FilePromises.ReceiveFiles = FilePromises.receivePromisedFiles
+  /// Each drop of promised files gets a folder of its own in this folder.
+  var dropsFolder = Home().drops
+  /// What the drag that is over the view would do, which `draggingEntered` decides once per drag.
+  private var dragOperation: NSDragOperation = []
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    dragOperation = TerminalDrop.operation(for: sender.draggingPasteboard, acceptsDrops: acceptsDrops)
+    return dragOperation
+  }
+
+  // SwiftUI can turn off `acceptsDrops` while a drag is over the view.
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { acceptsDrops ? dragOperation : [] }
+
+  /// Pastes the dropped files' escaped paths, or the promised images' paths once they arrive, or else the text.
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard acceptsDrops else { return false }
+    let pasteboard = sender.draggingPasteboard
+    let urls = pasteboard.fileURLs
+    if !urls.isEmpty { return pasteFiles(urls) }
+    let promises = FilePromises.imagePromises(pasteboard)
+    if !promises.isEmpty {
+      // The folder stays after the paste. A promise can move its file there, and claude reads the file later.
+      let folder = URL(fileURLWithPath: dropsFolder).appendingPathComponent(UUID().uuidString)
+      guard
+        (try? FileManager.default.createDirectory(
+          at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
+      else { return false }
+      FilePromises.receive(promises, into: folder, receiveFiles: receiveFiles) { [weak self] urls in
+        _ = self?.pasteFiles(urls.filter { FileManager.default.fileExists(atPath: $0.path) })
+      }
+      return true
+    }
+    guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
+    pasteAndFocus(text)
+    return true
+  }
+
+  /// Pastes the files' escaped paths. It beeps and returns false when the view refuses drops, there are no files,
+  /// or a path holds a control character.
+  private func pasteFiles(_ urls: [URL]) -> Bool {
+    // Claude can stop while promised files arrive.
+    guard acceptsDrops, let text = TerminalDrop.text(paths: urls.map(\.path)) else {
+      NSSound.beep()
+      return false
+    }
+    pasteAndFocus(text)
+    return true
+  }
+
+  private func pasteAndFocus(_ text: String) {
+    paste(text)
+    window?.makeFirstResponder(terminal)
+  }
 
   var onFocus: (() -> Void)?
   /// While true, the terminal takes keyboard focus as soon as this view is in a window.

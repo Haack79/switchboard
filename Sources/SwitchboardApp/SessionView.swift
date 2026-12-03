@@ -16,17 +16,15 @@ final class SessionViewState: ObservableObject {
 }
 
 /// One session of any kind: its state and actions, and the Claude terminal and the shell side by side. The user
-/// types to Claude in its terminal. The field that sends Claude a message, with images, shows only on request or
-/// while it holds a draft. A Manager conversation, a group chat, and the operator also show their conversation
-/// controls and strips.
+/// types to Claude in its terminal, and a file dropped on either terminal pastes its path there. The field that
+/// sends Claude a message, with images, shows only on request or while it holds a draft. A Manager conversation, a
+/// group chat, and the operator also show their conversation controls and strips.
 struct SessionView: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
   @StateObject private var ui = SessionViewState()
   @StateObject private var connection = TerminalConnection()
   @AppStorage("sessionSidePanel") private var showsSidePanel = true
-  /// True while a file drag is over the Claude terminal.
-  @State private var dropTargeted = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -136,9 +134,9 @@ struct SessionView: View {
             command: terminals.attachCommand(.claude), takesFocus: model.terminalFocus == session.id,
             onFocus: { [model, id = session.id] in model.releaseTerminalFocus(id) }, newlineOnShiftReturn: true,
             loadBlockSources: { [model, id = session.id] done in model.loadBlockSources(id, then: done) },
-            wake: session.wakesOnTerminalInput ? { [model, id = session.id] in model.wake(id) } : nil
+            wake: session.wakesOnTerminalInput ? { [model, id = session.id] in model.wake(id) } : nil,
+            acceptsDrops: SessionView.claudeAcceptsDrops(session)
           )
-          .overlay { imageDrop }
         }
         .frame(minWidth: SessionView.claudeMinWidth, idealWidth: 760)
         if session.shellClosed != true {
@@ -168,21 +166,9 @@ struct SessionView: View {
     }
   }
 
-  /// SwiftTerm takes no drops, so a file dropped on the Claude terminal attaches to the draft and shows the field.
-  private var imageDrop: some View {
-    FileDropTarget(isTargeted: $dropTargeted) { [model, session] urls in
-      let draft = model.messageDraft(for: session)
-      let shown = SessionView.showsMessageField(revealed: model.revealedMessageField == session.id, draft: draft)
-      model.revealMessageField(session.id, focus: false)
-      let left = draft.add(dropped: urls)
-      // A field that appears with an error already set never sees the error change, so it would not announce it.
-      if !shown, let error = draft.error { AccessibilityNotification.Announcement(error).post() }
-      return left
-    }
-    .overlay {
-      if dropTargeted { Rectangle().stroke(Color.accentColor, lineWidth: 2).allowsHitTesting(false) }
-    }
-  }
+  /// Whether a drop on the Claude terminal pastes. tmux drops input to the pane while claude does not run. A queued
+  /// session gets no `wake`, so this reads whether claude runs instead.
+  static func claudeAcceptsDrops(_ session: SessionSummary) -> Bool { session.live }
 
   /// Whether the terminal view shows the Message Claude field. A draft with anything to send or an error always
   /// shows, so text typed in the Inbox summary, or kept across a relaunch, is never hidden.

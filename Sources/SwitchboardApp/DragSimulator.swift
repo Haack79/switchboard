@@ -29,21 +29,24 @@ enum DragSimulator {
   static func route(_ board: NSPasteboard, at point: NSPoint, in window: NSWindow) -> String {
     guard let target = destination(in: window, at: point, for: board) else { return "<none>" }
     let operation = target.draggingEntered(DraggingInfo(window: window, location: point, pasteboard: board))
-    target.draggingExited(nil)
+    if target.responds(to: #selector(NSDraggingDestination.draggingExited(_:))) { target.draggingExited(nil) }
     return "targets \(type(of: target)) \(operation == .copy ? "copy" : "\(operation.rawValue)")"
   }
 
   /// Drops the pasteboard on the view that AppKit picks at the point, and returns that view's class, with
-  /// "-refused" when the view refused the drop.
+  /// "-refused" when the view refused the drop. Like AppKit, it skips the optional steps that the view does not
+  /// implement, because NSView raises an exception for some of them.
   static func drop(_ board: NSPasteboard, at point: NSPoint, in window: NSWindow) -> String {
     guard let target = destination(in: window, at: point, for: board) else { return "<none>" }
     let info = DraggingInfo(window: window, location: point, pasteboard: board)
     let name = "\(type(of: target))"
+    let implements = { (selector: Selector) in target.responds(to: selector) }
     guard !target.draggingEntered(info).isEmpty, !target.draggingUpdated(info).isEmpty,
-      target.prepareForDragOperation(info), target.performDragOperation(info)
+      !implements(#selector(NSDraggingDestination.prepareForDragOperation(_:))) || target.prepareForDragOperation(info),
+      target.performDragOperation(info)
     else { return "\(name)-refused" }
-    target.concludeDragOperation(info)
-    target.draggingEnded(info)
+    if implements(#selector(NSDraggingDestination.concludeDragOperation(_:))) { target.concludeDragOperation(info) }
+    if implements(#selector(NSDraggingDestination.draggingEnded(_:))) { target.draggingEnded(info) }
     return name
   }
 

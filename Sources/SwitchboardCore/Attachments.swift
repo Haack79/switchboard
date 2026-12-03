@@ -111,12 +111,28 @@ public enum Attachments {
     return out as Data
   }
 
-  /// The path with a backslash before each space, as a terminal escapes a dropped file's path.
+  /// The path with a backslash before each shell special ASCII character and each whitespace character, as a
+  /// terminal escapes a dropped file's path. Claude Code, a shell, and `split` all read it back as the path when the
+  /// path holds no control character. sbd names its copies without them, and a terminal drop refuses them.
   public static func escapedPath(_ path: String) -> String {
-    path.replacingOccurrences(of: " ", with: "\\ ")
+    var out = String.UnicodeScalarView()
+    for scalar in path.unicodeScalars {
+      if escapes(scalar) { out.append("\\") }
+      out.append(scalar)
+    }
+    return String(out)
   }
 
-  /// The text, then a line of the escaped paths.
+  private static let shellSpecials = Set(##" !"#$&'()*;<>?[\]^`{|}~"##.unicodeScalars)
+  /// Claude Code keeps a backslash before a character that JavaScript's `.` does not match. A shell drops a
+  /// backslash and a new line together.
+  private static let lineTerminators: Set<Unicode.Scalar> = ["\n", "\r", "\u{2028}", "\u{2029}"]
+
+  private static func escapes(_ scalar: Unicode.Scalar) -> Bool {
+    shellSpecials.contains(scalar) || (scalar.properties.isWhitespace && !lineTerminators.contains(scalar))
+  }
+
+  /// The text, then a line of the paths, each escaped by `escapedPath` and separated by a space.
   public static func message(text: String, paths: [String]) -> String {
     let line = paths.map(escapedPath).joined(separator: " ")
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)

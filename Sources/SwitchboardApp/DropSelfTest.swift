@@ -6,6 +6,11 @@ import SwitchboardCore
 /// the session that SB_SELECT selected (or SB_INBOX focused), first without focus and then with it. Each drop
 /// goes through `DragSimulator` at the field's center. Each step logs the draft's chips, error, and text to
 /// standard error. The last step clicks Send, and the app quits at the end.
+///
+/// SB_TERMINAL_DROP_TEST=<folder> writes `a b.png` and `c(1).png` there and waits for the terminals of the session
+/// that SB_SELECT selected. It logs the view that AppKit's drag hit test picks in the Claude pane's left margin, over
+/// its copy button when one shows, and at the shell pane's center. It then drops both files at the Claude pane's
+/// center, logs the view that took the drop, and quits.
 @MainActor
 enum DropSelfTest {
   static func start(_ model: BoardModel) {
@@ -24,6 +29,47 @@ enum DropSelfTest {
       log("done")
       NSApp.terminate(nil)
     }
+  }
+
+  static func startTerminalDrop(_ model: BoardModel) {
+    guard let folder = ProcessInfo.processInfo.environment["SB_TERMINAL_DROP_TEST"] else { return }
+    Task { @MainActor in
+      do {
+        try await dropOnTerminal(model, folder: folder)
+      } catch {
+        log("error: \(error)")
+      }
+      log("done")
+      NSApp.terminate(nil)
+    }
+  }
+
+  private static func dropOnTerminal(_ model: BoardModel, folder: String) async throws {
+    let names = ["a b.png", "c(1).png"]
+    for name in names { try png.write(to: URL(fileURLWithPath: "\(folder)/\(name)")) }
+    let files = pasteboard(names.map { URL(fileURLWithPath: "\(folder)/\($0)") as NSURL })
+    log("folder \(files.fileURLs.first?.deletingLastPathComponent().path ?? "<none>")")
+    await TerminalSelfTest.waitForAttach(model)
+    let panes = TerminalSelfTest.panes().compactMap(PaddedTerminalView.containing)
+    guard let claude = panes.first, let window = claude.window else { return log("no terminal pane") }
+    // A paste before tmux passes on the stand-in's bracketed paste mode would arrive without its brackets.
+    for _ in 0..<100 where !claude.terminal.terminalStateSnapshot().bracketedPasteMode { await pause() }
+    log("bracketed paste: \(claude.terminal.terminalStateSnapshot().bracketedPasteMode)")
+    func target(_ name: String, at point: NSPoint) {
+      let view = DragSimulator.destination(in: window, at: point, for: files)
+      log("\(name): \(view.map { "\(type(of: $0))" } ?? "<none>")")
+    }
+    let frame = claude.convert(claude.bounds, to: nil)
+    target("left margin", at: NSPoint(x: frame.minX + 4, y: frame.midY))
+    if let button = claude.copyOverlay?.button, button.window != nil, !button.isHidden {
+      target("copy button", at: center(of: button))
+    } else {
+      log("copy button: none")
+    }
+    if panes.count > 1 { target("shell pane", at: center(of: panes[1])) } else { log("shell pane: none") }
+    log("claude pane: \(DragSimulator.drop(files, at: center(of: claude), in: window))")
+    log("first responder is the terminal: \(window.firstResponder === claude.terminal)")
+    try? await Task.sleep(for: .seconds(1))
   }
 
   private static func run(_ field: NSTextField, _ draft: MessageField.Draft, folder: String) async throws {

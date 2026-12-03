@@ -101,7 +101,7 @@
 # in /tmp when it exits, whether or not the checks passed. It keeps the app's
 # log, the screen, and the pane PNGs in .build/gui-test/terminal. After any
 # failure it also keeps sbd's log in .build/gui-test/sbd.log.
-# Each launch sets SB_TERMINAL_TEST, SB_QUIT_FILE, SB_DRAFT_TEST, SB_SHELL_TEST,
+# Each launch sets SB_TERMINAL_TEST, SB_TERMINAL_DROP_TEST, SB_QUIT_FILE, SB_DRAFT_TEST, SB_SHELL_TEST,
 # SB_DROP_TEST, SB_KEY_TEST, SB_SLASH_TEST, or SB_WAKE_TEST, so the app runs hidden and never takes focus. SB_TEST_VISIBLE=1
 # shows the app as a normal launch does.
 set -euo pipefail
@@ -257,7 +257,7 @@ fail() {
   echo "--- sbd log" >&2
   tail -n 20 "$home/sbd.log" >&2 || true
   local log
-  for log in "$home/shots/$check/app.log" "$home/shots/$check/session.log" "$home/shots/$check/inbox.log" "$home/shots/$check/chat.log"; do
+  for log in "$home/shots/$check/app.log" "$home/shots/$check/drop.log" "$home/shots/$check/session.log" "$home/shots/$check/inbox.log" "$home/shots/$check/chat.log"; do
     [ -f "$log" ] || continue
     echo "--- ${log##*/}" >&2
     tail -n 20 "$log" >&2 || true
@@ -361,6 +361,47 @@ check_terminal() {
   for png in pane-start pane-resized pane-end pane-padded; do
     [ -s "$shots/$png.png" ] || fail "missing $png.png"
   done
+
+  # A drop of two files on the Claude pane reaches the stand-in as one bracketed paste of their escaped paths, with a
+  # space after each. The unit tests cover the escaping. AppKit's drag hit test must pick the padded view that holds
+  # the terminal, in its margin and on the shell pane too. The first session's stand-in reads no input after the checks
+  # above, so the drop goes to a new session.
+  local first=$session
+  new_session terminal-drop
+  # The Claude pane refuses drops until sbd reports claude live.
+  session_live() { sb ls --json | jq -e --arg id "$session" '.[] | select(.id == $id) | .live' >/dev/null; }
+  wait_for 30 session_live || fail "sbd never reported the drop session live"
+  rx_bytes() { sb screen "$session" | sed -n 's/^rx //p' | tr '\n' ' ' | tr -s ' ' | sed 's/ $//'; }
+  local before folder line drop
+  before=$(rx_bytes)
+  mkdir "$shots/drop"
+  SB_SELECT="$session" SB_TERMINAL_DROP_TEST="$shots/drop" "$bin_dir/Switchboard" >"$shots/drop.log" 2>&1 &
+  app_pid=$!
+  wait_for 240 app_gone || fail "the app did not finish the terminal drop"
+  end_app
+  grep -qx 'droptest: done' "$shots/drop.log" || fail "the terminal drop did not reach the end"
+  grep -qx 'droptest: bracketed paste: true' "$shots/drop.log" || fail "the Claude pane never turned on bracketed paste"
+  for line in "left margin: PaddedTerminalView" "shell pane: PaddedTerminalView" "claude pane: PaddedTerminalView" \
+    "first responder is the terminal: true"; do
+    grep -qxF "droptest: $line" "$shots/drop.log" || fail "the terminal drop did not log: $line"
+  done
+  grep -qx 'droptest: copy button: \(none\|PaddedTerminalView\)' "$shots/drop.log" ||
+    fail "a drag over the copy button does not reach the padded view: $(grep '^droptest: copy button' "$shots/drop.log")"
+  folder=$(sed -n 's/^droptest: folder //p' "$shots/drop.log")
+  [ -n "$folder" ] || fail "the terminal drop did not log its folder"
+  drop=$(printf '\e[200~%s/a\\ b.png %s/c\\(1\\).png \e[201~' "$folder" "$folder" | od -An -tx1 | tr '\n' ' ' | tr -s ' ' |
+    sed 's/^ //; s/ $//')
+  dropped() { [ "$(rx_bytes)" = "${before:+$before }$drop" ]; }
+  if ! wait_for 10 dropped; then
+    echo "expected: ${before:+$before }$drop" >&2
+    echo "received: $(rx_bytes)" >&2
+    fail "the stand-in did not receive the dropped paths"
+  fi
+  sb screen "$session" >"$shots/drop-screen.txt"
+  # A full run starts many sessions, so the drop session stops to leave its live slot to the later checks.
+  sb stop "$session" >/dev/null
+  session=$first
+  save_shots
   echo "ok: $check (sizes ${sizes[*]})"
 }
 

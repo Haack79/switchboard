@@ -183,8 +183,16 @@ import os
   final class Source: @unchecked Sendable {
     var calls: [(folder: URL, reader: @Sendable (URL, (any Error)?) -> Void)] = []
 
-    @MainActor init(_ view: FileDropTarget.DropView) {
-      view.receiveFiles = { [unowned self] _, folder, _, reader in calls.append((folder, reader)) }
+    /// The stand-in for AppKit's receive call, for a view's `receiveFiles`.
+    var receiveFiles: FilePromises.ReceiveFiles {
+      { [unowned self] _, folder, _, reader in calls.append((folder, reader)) }
+    }
+
+    init() {}
+
+    @MainActor convenience init(_ view: FileDropTarget.DropView) {
+      self.init()
+      view.receiveFiles = receiveFiles
     }
 
     /// Writes the promise's file, if `data` is set, and runs its reader from another thread.

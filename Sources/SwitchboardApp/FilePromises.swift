@@ -9,6 +9,14 @@ enum FilePromises {
   typealias ReceiveFiles =
     (NSFilePromiseReceiver, URL, OperationQueue, @escaping @Sendable (URL, (any Error)?) -> Void) -> Void
 
+  /// The `ReceiveFiles` that a view uses outside the tests.
+  nonisolated static func receivePromisedFiles(
+    _ promise: NSFilePromiseReceiver, into folder: URL, queue: OperationQueue,
+    reader: @escaping @Sendable (URL, (any Error)?) -> Void
+  ) {
+    promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue, reader: reader)
+  }
+
   /// The drag's promises, when every file that they promise is an image. A drag that also promises another kind
   /// of file, such as a screen recording, gets an empty list.
   static func imagePromises(_ pasteboard: NSPasteboard) -> [NSFilePromiseReceiver] {

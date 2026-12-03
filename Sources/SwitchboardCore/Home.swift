@@ -25,6 +25,9 @@ public struct Home: Sendable {
   public var log: String { "\(path)/sbd.log" }
   /// Where the app saves the message fields' unsent text and images.
   public var drafts: String { "\(path)/drafts" }
+  /// Where a terminal receives the files that a drag promises, one folder per drop. Nothing deletes them, because a
+  /// promise can move its file there, as the screenshot thumbnail does.
+  public var drops: String { "\(path)/drops" }
   /// Holds `on` while `sb autocontinue on` is in force.
   public var autoContinue: String { "\(path)/auto-continue" }
   /// sbd's cache of open issues from the configured sources.
