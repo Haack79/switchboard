@@ -223,8 +223,7 @@ enum TerminalDropTests {
     /// A drop on the side margins or on the copy button reaches this view, because AppKit's drag hit test picks
     /// the nearest registered ancestor.
     @Test func registersFileURLsTextAndFilePromises() {
-      let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-      #expect(Set(view.registeredDraggedTypes) == Set([.fileURL, .string] + promises))
+      #expect(Set(view.registeredDraggedTypes) == MessageAttachmentTests.dropTypes)
     }
 
     /// A registered terminal would take the drag from its holder over the text and paste through its own code.

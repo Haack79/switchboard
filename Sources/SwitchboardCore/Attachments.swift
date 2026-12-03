@@ -165,7 +165,7 @@ public enum Attachments {
         escaped = true
       } else if c == " " {
         if !current.isEmpty { paths.append(String(current)) }
-        current = String.UnicodeScalarView()
+        current.removeAll()
       } else {
         current.append(c)
       }

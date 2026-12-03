@@ -9,6 +9,9 @@ import os
 @Suite final class MessageAttachmentTests {
   static let png = DropSelfTest.png
 
+  static let dropTypes: Set<NSPasteboard.PasteboardType> =
+    Set([.fileURL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+
   let folder: String
 
   init() throws {
@@ -163,8 +166,7 @@ import os
   }
 
   @Test func dropViewRegistersFileURLsTextAndFilePromises() {
-    let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-    #expect(Set(FileDropTarget.DropView().registeredDraggedTypes) == Set([.fileURL, .string] + promises))
+    #expect(Set(FileDropTarget.DropView().registeredDraggedTypes) == Self.dropTypes)
   }
 
   /// A provider's delegate, which names the promised file. AppKit asks it to write the file only during a real drag.
