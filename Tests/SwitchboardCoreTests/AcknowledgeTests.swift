@@ -1085,3 +1085,20 @@ extension AcknowledgeTests {
     }
   }
 }
+
+extension AcknowledgeTests {
+  @Suite struct AcknowledgmentOfARuleBesideTheAsk {
+    /// The item of a reply that asks shows the ask beside the rule that decides the state, so the user saw both.
+    @Test func itRecordsTheAsksKind() throws {
+      let f = facts(turn("I compared both.\n\nWhich database should I use?") + [try prEvent(2, mergeablePR())])
+      let v = Attention.evaluate(session(), f, now: now)
+      try #require(v.source == .rule, "\(v.state): \(v.reason)")
+      try #require(Triage.item(f, v, kind: .work)?.besideAsk == true)
+
+      let kinds = try #require(Acknowledgment(v, f).kinds)
+
+      #expect(kinds.contains(.question), "\(kinds)")
+      #expect(kinds.count == 2, "\(kinds)")
+    }
+  }
+}

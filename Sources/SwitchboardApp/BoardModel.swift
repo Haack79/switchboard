@@ -1687,7 +1687,10 @@ final class BoardModel: ObservableObject {
     let merge = action.isMerge
     if merge, merging.contains(session) { return }
     guard choosing.insert(key).inserted else { return }
-    var args: [String: JSON] = ["session": .string(session), "option": .string(String(number)), "ref": .string(ref)]
+    var args: [String: JSON] = [
+      "session": .string(session), "option": .string(String(number)), "ref": .string(ref),
+      "action": .string(action.rawValue),
+    ]
     if let text { args["text"] = .string(text) }
     if merge { merging.insert(session) }
     perform(

@@ -636,12 +636,18 @@ public enum Triage {
   /// own, and its options after the item's. None of the rule's options is the main option, because the ask leads.
   /// A rule's review panel and overdue waits become the item's.
   static func addHolds(_ rules: [Verdict], to item: inout TriageItem) {
+    guard !rules.isEmpty else { return }
     item.callouts.insert(contentsOf: rules.map(holdCallout), at: 0)
-    if !rules.isEmpty { item.besideAsk = true }
+    item.besideAsk = true
+    // `primary` no longer picks a lone option beside a rule, so the turn's lone option says that it is the main one.
+    if item.options.count == 1, !item.options[0].recommended, item.options[0].caution == nil {
+      item.options[0].recommended = true
+    }
     for rule in rules {
       if let review = rule.review { item.review = review }
       if !rule.overdueWaits.isEmpty { item.details.overdueWaits = rule.overdueWaits }
-      for var option in rule.options where !item.offers(option) {
+      // A multi-select item ticks every send option, so a rule's message would join the answers to the ask.
+      for var option in rule.options where !item.offers(option) && !item.isTickable(option) {
         option.recommended = false
         item.options.append(option)
       }
@@ -650,8 +656,10 @@ public enum Triage {
 
   /// The one callout of a rule beside the reply's ask. The rule's own callouts become its body.
   static func holdCallout(_ rule: Verdict) -> Callout {
-    let body = rule.callouts.map { $0.body.isEmpty ? $0.title : "\($0.title): \($0.body)" }
-    return ruleCallout(rule, body: body.joined(separator: "\n"))
+    let lines = rule.callouts.map { $0.body.isEmpty ? $0.title : "\($0.title): \($0.body)" }
+    // The title cuts a long reason short, and the reason can end with why a request's hold ended.
+    let reason = rule.reason.count > ruleTitleLength ? [capitalized(rule.reason)] : []
+    return ruleCallout(rule, body: (reason + lines).joined(separator: "\n"))
   }
 
   /// The callout that gives a rule's reason. It is a warning when the rule needs the user.
@@ -666,10 +674,15 @@ public enum Triage {
   /// what the turn found and doesn't repeat its title. A running turn's reply belongs to an earlier turn.
   private static func addLastReply(_ facts: SessionFacts, _ verdict: Verdict, to item: inout TriageItem) {
     let reply = facts.lastReply ?? ""
-    guard !facts.turnRunning else { return }
+    guard !facts.turnRunning, !facts.promptSinceReply else { return }
     let turn = facts.triage?.value.summary ?? closingSection(reply)
     guard !turn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     item.summary = (verdict.summary.map { $0 + "\n" } ?? "") + lastReplyLabel + "\n" + turn
+    if let summary = facts.triage, let pr = facts.pr,
+      let callout = prChangedCallout(TriageItem(summary.value, source: .summary), pr: PRSummary(pr))
+    {
+      item.callouts.append(callout)
+    }
   }
 
   /// Puts the callout that says that the PR changed ahead of the item's own callouts. A rule's callouts go ahead of it.

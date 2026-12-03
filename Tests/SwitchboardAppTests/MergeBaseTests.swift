@@ -45,3 +45,19 @@ private func conflicted(_ state: PRState = .open, session: AttentionState = .nee
     #expect(s.mergeBase == nil)
   }
 }
+
+@Suite struct MergeBaseButtonMessageTests {
+  /// The item's own message asks the session to pull first, and sbd matches the button's message to the conflict's rule.
+  @Test func theButtonSendsTheItemsMessageWhenTheItemOffersTheMerge() {
+    let behind = "Pull origin/feature first, because it has 1 commit that this branch lacks. Then merge origin/main in."
+    let item = TriageItem(
+      title: "Which database should I use?", kind: .question, summary: "",
+      options: [TriageOption(label: "Merge main", action: .send, message: behind)], source: .fallback)
+
+    #expect(MergeBaseButton.message(item, base: "main") == behind)
+  }
+
+  @Test func theButtonSendsThePlainMessageWithoutTheItemsMerge() {
+    #expect(MergeBaseButton.message(nil, base: "main") == Attention.mergeBaseMessage(base: "main"))
+  }
+}

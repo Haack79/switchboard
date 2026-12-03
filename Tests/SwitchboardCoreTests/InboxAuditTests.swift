@@ -56,6 +56,24 @@ private func ruleItem(summary: String = "Fix Depot CI on #42: tests.", callouts:
 private func checks(_ s: SessionSummary) -> [InboxAudit.Check] { InboxAudit.check(s).map(\.check) }
 
 @Suite struct InboxAuditTests {
+  /// An Operator's reply gets no item of its own, so its rule item leads by design.
+  @Test func anOperatorsRuleItemWhileItsReplyAsksIsNoFinding() {
+    let s = summary(state: .needsYou, reply: question, item: ruleItem()) { $0.kind = .operator }
+
+    #expect(!checks(s).contains(.mixedButtons))
+  }
+
+  /// The item of a reply that asks carries the rule's button, which messages the session while its job runs.
+  @Test func aRulesButtonBesideTheAskWhileAJobRunsIsAFinding() {
+    var item = TriageItem(
+      title: "Which database should I use?", kind: .question, summary: "", options: [fixChecks], source: .fallback)
+    item.besideAsk = true
+
+    let s = summary(state: .needsYou, reply: question, item: item) { $0.backgroundJobs = 1 }
+
+    #expect(checks(s).contains(.sendWhileBusy))
+  }
+
   @Test func aQuestionWithoutAnItemIsAFindingUnlessTheUserSetItAside() {
     #expect(checks(summary(state: .waiting, reply: question)) == [.unansweredQuestion])
     #expect(checks(summary(state: .readyForReview, reply: question)) == [.unansweredQuestion])

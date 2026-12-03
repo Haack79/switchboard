@@ -41,7 +41,10 @@ public struct Acknowledgment: Codable, Equatable, Sendable, SeenVerdict {
 
   /// The acknowledgment of the verdict for a session with these facts.
   public init(_ verdict: Verdict, _ facts: SessionFacts) {
-    self.init(state: verdict.state, reason: verdict.reason, head: facts.pr?.headSha, kinds: verdict.holdKinds)
+    // A rule that leads the verdict can show beside the reply's ask, and the item then shows the ask too.
+    let ask = verdict.source != .reply && Triage.replyAsks(facts, verdict)
+    let kinds = verdict.holdKinds.map { ask ? $0 + [Attention.classify(facts.lastReply ?? "").holdKind] : $0 }
+    self.init(state: verdict.state, reason: verdict.reason, head: facts.pr?.headSha, kinds: kinds)
   }
 
   /// Whether the user saw this verdict. When both sides have hold kinds, the state and the head must match, and the

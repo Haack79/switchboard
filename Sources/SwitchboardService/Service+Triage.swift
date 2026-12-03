@@ -92,6 +92,10 @@ extension Service {
     } else {
       guard let key = args["option"]?.string else { throw APIError("name an option, by number or label") }
       option = try item.option(key)
+      // A poll can change the rules beside a reply's ask without a new ref, which moves the options under a number.
+      if let action = args["action"]?.string, action != option.action.rawValue {
+        throw APIError("\(name) has a new item since you looked. Look again")
+      }
     }
     // Claude Code may not approve its own prompt, act on its own PR, or answer the operator's report for the user.
     if item.source == .card || item.source == .report || option.action.needsClick {

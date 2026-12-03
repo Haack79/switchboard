@@ -1237,6 +1237,30 @@ private func replyOnlyItem(_ reply: String) throws -> TriageItem {
     #expect(built.summary.contains("Done. CI is green."), "\(built.summary)")
   }
 
+  /// A turn can end without a Stop, as when the user presses Escape. Its prompt answered the reply that the facts keep.
+  @Test func aPromptAfterTheReplyKeepsTheRulesSummary() throws {
+    var f = try turnFacts(failedDepotPR(), reply: foundReply)
+    f.promptSinceReply = true
+    f.turnRunning = false
+
+    let built = try #require(item(f, now: 10))
+
+    try #require(built.source == .rule)
+    #expect(!built.summary.contains("Last reply:"), "\(built.summary)")
+  }
+
+  /// The model wrote the turn's summary while the PR read differently, so the item says that the PR changed.
+  @Test func aSummaryOfAnOlderPRGetsThePRChangedCallout() throws {
+    let seen = TriageSeen(pr: "#42 every check passed", state: .needsYou)
+    let f = try turnFacts(failedDepotPR(), reply: foundReply, then: [triageEvent(1, seen: seen)])
+
+    let built = try #require(item(f, now: 10))
+
+    try #require(built.source == .rule)
+    #expect(built.summary.contains("It asks which one."), "\(built.summary)")
+    #expect(built.callouts.contains { $0.title.hasPrefix(Triage.prChangedPrefix) }, "\(built.callouts)")
+  }
+
   @Test func anEmptyReplyKeepsTheRulesSummary() throws {
     let f = try turnFacts(failedDepotPR(), reply: "")
     let v = Attention.evaluate(session(), f, now: 10)
@@ -1347,6 +1371,71 @@ private func replyOnlyItem(_ reply: String) throws -> TriageItem {
   }
 
   @Test func thePromptSaysThatAlsoLinesGiveNoOptionAndNoTitle() {
-    #expect(TriageSummarizer.system.contains("Also:"))
+    #expect(TriageSummarizer.system.contains("Don't write an option, a callout, or a title for it"))
+  }
+}
+
+@Suite struct TriageAddHolds {
+  static let usePostgres = TriageOption(label: "Use Postgres", action: .send, message: "Use Postgres.")
+  static let useSQLite = TriageOption(label: "Use SQLite", action: .send, message: "Use SQLite.")
+
+  static func question(_ options: [TriageOption], multiSelect: Bool = false) -> TriageItem {
+    TriageItem(
+      title: "Which database should I use?", kind: .question, summary: "", options: options, multiSelect: multiSelect,
+      source: .summary)
+  }
+
+  static var conflict: Verdict {
+    var v = Verdict(state: .needsYou, reason: "merge main in; #42 conflicts with main")
+    v.options = [TriageOption(label: "Merge main", action: .send, message: "Merge main in.", recommended: true)]
+    return v
+  }
+
+  @Test func theTurnsLoneOptionStaysTheMainOneBesideARuleWithoutButtons() {
+    var item = Self.question([Self.usePostgres])
+
+    Triage.addHolds([Verdict(state: .needsYou, reason: "2 waits are overdue")], to: &item)
+
+    #expect(item.primary?.label == "Use Postgres")
+  }
+
+  @Test func theTurnsLoneOptionStaysTheMainOneBesideARulesButton() {
+    var item = Self.question([Self.usePostgres])
+
+    Triage.addHolds([Self.conflict], to: &item)
+
+    #expect(item.options.map(\.label) == ["Use Postgres", "Merge main"])
+    #expect(item.primary?.label == "Use Postgres")
+  }
+
+  /// A multi-select item ticks every send option, so the rule's message would go out with the answers.
+  @Test func aMultiSelectItemGetsTheRulesCalloutWithoutItsSendButton() {
+    var item = Self.question([Self.usePostgres, Self.useSQLite], multiSelect: true)
+
+    Triage.addHolds([Self.conflict], to: &item)
+
+    #expect(item.options.map(\.label) == ["Use Postgres", "Use SQLite"])
+    #expect(item.callouts.map(\.title) == ["Merge main in: #42 conflicts with main"])
+  }
+
+  /// The title cuts a long reason short, so the callout's body gives the whole reason.
+  @Test func aLongReasonGoesWholeIntoTheCalloutsBody() throws {
+    var rule = Self.conflict
+    rule.reason += " (you asked at 2026-12-02 18:19; " + String(repeating: "x", count: 80) + "; it asked a question)"
+    var item = Self.question([])
+
+    Triage.addHolds([rule], to: &item)
+
+    let callout = try #require(item.callouts.first)
+    #expect(callout.body.hasPrefix(Triage.capitalized(rule.reason)), "\(callout.body)")
+    #expect(callout.body.contains("it asked a question"))
+  }
+
+  @Test func aShortReasonStaysOutOfTheCalloutsBody() throws {
+    var item = Self.question([])
+
+    Triage.addHolds([Self.conflict], to: &item)
+
+    #expect(try #require(item.callouts.first).body == "")
   }
 }
