@@ -18,6 +18,8 @@ import Testing
     case linkedPath
     /// `projects."<real path>".trust_level = "untrusted"` at the top level.
     case dottedKey
+    /// The dotted table with the value as a multi-line basic string.
+    case multiLineString
     var testDescription: String { rawValue }
   }
 
@@ -31,6 +33,7 @@ import Testing
       let linked = realRepo.hasPrefix("/private/tmp/") ? String(realRepo.dropFirst("/private".count)) : realRepo
       return "[projects.\"\(linked)\"]\ntrust_level = \"untrusted\"\n"
     case .dottedKey: return "projects.\"\(realRepo)\".trust_level = \"untrusted\"\n"
+    case .multiLineString: return "[projects.\"\(realRepo)\"]\ntrust_level = \"\"\"\nuntrusted\"\"\"\n"
     }
   }
 
@@ -87,6 +90,68 @@ import Testing
       }
     ) { _ in true }
     #expect(sbd.codexLaunches().count == launches)
+  }
+
+  /// Codex merges the launch's `sb` permission profile into one that the account's config defines, which would let the
+  /// model's shell reach more than sbd's socket. A config that sbd can't read could hide either setting.
+  @Test(arguments: [
+    "[permissions.sb.network.unix_sockets]\n\"/tmp/build-cache.sock\" = \"allow\"\n",
+    "model = 'gpt-5\n",
+  ])
+  func anAccountConfigThatCouldWidenTheLaunchIsRefused(_ config: String) throws {
+    let sbd = try Instance.codexInstance()
+    let repo = try sbd.makeRepo()
+    try writeConfig(sbd, config)
+
+    let r = try sbd.run(["new", "--account", Instance.codexName, "--prompt", "hello", repo])
+
+    #expect(r.status != 0, "sb new succeeded: \(r.stdout)")
+    #expect(r.stderr.contains("config.toml"), "\(r.stderr)")
+    #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+  }
+
+  /// sbd trusts the repo, so Codex also loads the repo's own `.codex/config.toml`, which can widen the profile too.
+  @Test func aRepoConfigThatDefinesTheProfileIsRefused() throws {
+    let sbd = try Instance.codexInstance()
+    let repo = try sbd.makeRepo()
+    try FileManager.default.createDirectory(atPath: "\(repo)/.codex", withIntermediateDirectories: true)
+    try "[permissions.sb.network]\ndangerously_allow_all_unix_sockets = true\n".write(
+      toFile: "\(repo)/.codex/config.toml", atomically: true, encoding: .utf8)
+
+    let r = try sbd.run(["new", "--account", Instance.codexName, "--prompt", "hello", repo])
+
+    #expect(r.status != 0, "sb new succeeded: \(r.stdout)")
+    #expect(r.stderr.contains(".codex/config.toml defines permissions.sb"), "\(r.stderr)")
+    #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+  }
+
+  /// The refusal comes before sbd makes the spawn's branch and worktree, so a retry after the user fixes the config
+  /// can make them.
+  @Test(arguments: [false, true]) func aRefusedSpawnLeavesNoBranchOrWorktree(_ profile: Bool) throws {
+    let repos = try Repos()
+    let sbd = try Instance.codexInstance(repos)
+    let checkout = "\(repos.root)/acme/widgets"
+    try writeConfig(
+      sbd,
+      profile
+        ? "[permissions.sb.network.unix_sockets]\n\"/tmp/build-cache.sock\" = \"allow\"\n"
+        : Self.toml(.dottedTable, checkout))
+    let spawn = [
+      "spawn", "--json", "--repo", "acme/widgets", "--branch", "review-task", "--account", Instance.codexName,
+      "--prompt", "hello",
+    ]
+
+    let refused = try sbd.run(spawn)
+
+    #expect(refused.status != 0, "sb spawn succeeded: \(refused.stdout)")
+    #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+    #expect(try !SpawnTests().branchExists(checkout, "review-task"))
+    #expect(try SpawnTests().worktrees(of: checkout).count == 1)
+
+    try writeConfig(sbd, "")
+    let retried = try sbd.run(spawn)
+
+    #expect(retried.status == 0, "\(retried.stderr)")
   }
 
   /// Another repo's untrusted entry, or this repo's trusted one, doesn't stop the launch.

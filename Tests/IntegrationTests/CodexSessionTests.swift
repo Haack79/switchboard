@@ -81,6 +81,65 @@ import Testing
     sbd.expectClaudeNeverRan(in: [folder], since: claudeRuns)
   }
 
+  /// A folder that also holds a Claude login matches both agents, so sbd refuses it as account discovery does.
+  @Test func aCodexSessionWhoseFolderGainedAClaudeLoginRefusesToLaunch() throws {
+    let sbd = try Instance.codexInstance()
+    let s = try sbd.idleCodex(try sbd.makeRepo())
+    try sbd.stop(s.id)
+    let launches = sbd.codexLaunches().count
+    let claudeRuns = sbd.stubCalls().count
+    FileManager.default.createFile(atPath: "\(sbd.codexHome)/.claude.json", contents: Data("{}".utf8))
+    let before = [sbd.codexHome: sbd.tree(sbd.codexHome)]
+    let seen = try sbd.events(s.id).map(\.id).max() ?? 0
+
+    let r = try sbd.run(["send", s.id, "again"])
+
+    let refusal = try sbd.waitFor(
+      "the refusal", timeout: 15,
+      fetch: { () -> String? in
+        sbd.advanceClockQuietly()
+        let text = r.stderr + (try sbd.events(s.id, after: seen).map(\.data.text).joined(separator: "\n"))
+        return text.contains("Claude login") ? text : nil
+      }
+    ) { _ in true }
+    #expect(sbd.codexLaunches().count == launches, "\(refusal)")
+    sbd.expectClaudeNeverRan(in: [sbd.codexHome], since: claudeRuns, before: before)
+  }
+
+  /// Codex compresses a cold rollout to `.jsonl.zst`. A resume still opens the saved thread, so its SessionStart
+  /// doesn't replace the thread id.
+  @Test func aResumeAfterCodexCompressedTheRolloutOpensTheSavedThread() throws {
+    let sbd = try Instance.codexInstance()
+    let s = try sbd.idleCodex(try sbd.makeRepo())
+    let thread = try sbd.get(s.id).claudeSessionId
+    try sbd.stop(s.id)
+    let root = "\(sbd.codexHome)/sessions"
+    let rollout = try #require(
+      FileManager.default.enumerator(atPath: root)?.compactMap { $0 as? String }.first {
+        $0.hasSuffix("-\(thread).jsonl")
+      })
+    try FileManager.default.moveItem(atPath: "\(root)/\(rollout)", toPath: "\(root)/\(rollout).zst")
+
+    try sbd.sb("send", s.id, "again")
+
+    try sbd.waitFor(s.id, "the resumed turn", timeout: 30) { $0.lastReply == "Done: again" }
+    #expect(Array(sbd.codexLaunches().last?.prefix(2) ?? []) == ["resume", thread], "\(sbd.codexLaunches())")
+    #expect(try sbd.get(s.id).claudeSessionId == thread)
+  }
+
+  /// The rollout lists no commands, and Codex runs none of Claude's.
+  @Test func aCodexSessionListsNoSlashCommands() throws {
+    let sbd = try Instance.codexInstance()
+    let repo = try sbd.makeRepo()
+    try FileManager.default.createDirectory(atPath: "\(repo)/.claude/commands", withIntermediateDirectories: true)
+    try "Cut a release.".write(toFile: "\(repo)/.claude/commands/release.md", atomically: true, encoding: .utf8)
+    let s = try sbd.idleCodex(repo)
+
+    let answer = try sbd.client.call("slash-commands", ["session": .string(s.id)])
+
+    #expect(answer["commands"]?.array?.isEmpty == true, "\(answer.text)")
+  }
+
   // MARK: sb get
 
   @Test func sbGetPrintsTheAgent() throws {
@@ -391,6 +450,18 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: "\(repo)/made"))
   }
 
+  /// Codex takes a deny as the tool's result and goes on until Stop, so the deny records that the turn continues.
+  @Test func aDenyWithoutAMessageLeavesTheTurnToCodexsStop() throws {
+    let sbd = try Instance.codexInstance(autoMode: false)
+    let s = try sbd.newCodex(try sbd.makeRepo(), prompt: "perm touch made")
+    try sbd.waitFor(s.id, "the card", timeout: 30) { !$0.cards.isEmpty }
+
+    try sbd.sb("deny", s.id)
+
+    let answered = try #require(try sbd.events(s.id, kind: "answered").last)
+    #expect(answered.data["continues"]?.bool == true, "\(answered.data.text)")
+  }
+
   // MARK: Messages before the first prompt
 
   /// Codex sends SessionStart only at a thread's first prompt. A message queued before the tick marked codex running
@@ -493,6 +564,22 @@ import Testing
       return try !sbd.events(s.id, kind: "hooks-missing").isEmpty
     }
     #expect(try sbd.sb("get", s.id).localizedCaseInsensitiveContains("hook"))
+  }
+
+  /// A thread title that holds `] Action Required` is no approval dialog, so the idle session takes a message.
+  @Test func aThreadTitleThatNamesActionRequiredIsNoDialog() throws {
+    let sbd = try Instance.codexInstance()
+    let prompt = "[ui] Action Required banner"
+    let s = try sbd.newCodex(try sbd.makeRepo(), prompt: prompt)
+    try sbd.waitFor(s.id, "the reply", timeout: 30) { $0.lastReply == "Done: \(prompt)" }
+
+    try sbd.sb("send", s.id, "next")
+
+    try sbd.waitFor(s.id, "the reply to next", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Done: next"
+    }
+    #expect(try sbd.events(s.id, kind: "action-required").isEmpty)
   }
 
   // MARK: Background jobs

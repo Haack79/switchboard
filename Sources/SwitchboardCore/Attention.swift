@@ -84,7 +84,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// Set while a prompt that sbd launched claude with or started to paste has no UserPromptSubmit yet. It holds the
   /// launch's or the `pasting` event's time, or the time of a later SessionStart, as `Service` moves its in-flight
   /// window. A built-in command's paste does not set it, because Claude Code sends no UserPromptSubmit for one.
-  /// `requeued` clears it, and so does `trust_closed`, because both move the message to the queue.
+  /// `requeued` clears it, and so does `trust_closed`, because both move the message to the queue. For a Codex
+  /// session that runs none of sbd's hooks, `rollout-turn-ended` clears it once the rollout shows the prompt's turn
+  /// ended.
   public var promptOnItsWaySince: Int64?
 
   /// How long a prompt that sbd passed at launch counts as pending when claude takes none. Past it, the session
@@ -390,7 +392,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       subagents = []
     case "pasting":
       if !SlashCommand.isBuiltIn(prompt: d["text"]?.string ?? "") { promptOnItsWaySince = event.t }
-    case "requeued":
+    case "requeued", "rollout-turn-ended":
       promptOnItsWaySince = nil
     case "UserPromptSubmit":
       promptOnItsWaySince = nil

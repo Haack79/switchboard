@@ -114,6 +114,27 @@ private let newForm = [
     #expect(context.anchored)
     #expect(context.steps.map(\.text) == ["Looking", "Fixed it"])
   }
+
+  /// `steps` counts the steps before the anchor, as Claude's `ItemContext` does.
+  @Test(arguments: [TranscriptAnchor.reply("B"), .end])
+  func theContextHoldsTheAnchorAndTheStepsBeforeIt(_ anchor: TranscriptAnchor) throws {
+    let messages = ["A", "B"].map { eventMsg(["type": "agent_message", "message": .string($0)]) }
+
+    let context = try rollout(messages).context(anchor: anchor, steps: 1)
+
+    #expect(context.anchored)
+    #expect(context.steps.map(\.text) == ["A", "B"])
+    #expect(!context.more)
+  }
+
+  @Test func aStepBeyondTheCountIsMore() throws {
+    let messages = ["A", "B", "C"].map { eventMsg(["type": "agent_message", "message": .string($0)]) }
+
+    let context = try rollout(messages).context(anchor: .reply("C"), steps: 1)
+
+    #expect(context.steps.map(\.text) == ["B", "C"])
+    #expect(context.more)
+  }
 }
 
 /// A `session_meta` line.
@@ -184,6 +205,8 @@ private func meta(
   }
 }
 
+private func untrusted(_ toml: String) throws -> [String] { try CodexConfig.read(toml).untrustedProjects }
+
 @Suite struct CodexUntrustedProjects {
   @Test(arguments: [
     "[projects.\"/repo\"]\ntrust_level = \"untrusted\"",
@@ -194,27 +217,112 @@ private func meta(
     "[projects]\n\"/repo\".trust_level = \"untrusted\"",
     "[projects.\"/repo\"] # mine\r\ntrust_level = \"untrusted\" # for now\r\n",
     "[[profiles]]\nname = \"x\"\n[projects.\"/repo\"]\ntrust_level = \"untrusted\"",
+    "[projects.\"/repo\"]\ntrust_level = \"\"\"untrusted\"\"\"",
+    "[projects.\"/repo\"]\ntrust_level = \"\"\"\nuntrusted\"\"\"",
+    "[projects.\"/repo\"]\ntrust_level = '''untrusted'''",
+    "[projects.\"/repo\"]\ntrust_level = '''\nuntrusted'''",
+    "[projects.\"/repo\"]\ntrust_level = \"\"\"un\\\n    trusted\"\"\"",
+    "[projects.\"/repo\"]\ntrust_level = \"\\U00000075ntrusted\"",
+    "[projects.\"\\u002Frepo\"]\ntrust_level = \"untrusted\"",
+    "projects = { \"/repo\" = { note = [1, { a = \"}\" }], trust_level = \"untrusted\" } }",
+    "projects = {\n  \"/repo\" = { trust_level = \"untrusted\" },\n}",
   ])
-  func eachFormOfTheKeyIsRead(_ toml: String) {
-    #expect(CodexConfig.untrustedProjects(toml) == ["/repo"])
+  func eachFormOfTheKeyIsRead(_ toml: String) throws {
+    #expect(try untrusted(toml) == ["/repo"])
   }
 
-  @Test func aTrustedProjectIsNotListed() {
-    #expect(CodexConfig.untrustedProjects("[projects.\"/repo\"]\ntrust_level = \"trusted\"").isEmpty)
+  @Test(arguments: [
+    "[projects.\"/repo\"]\ntrust_level = \"trusted\"", "[projects.\"/repo\"]\ntrust_level = \"\"\"trusted\"\"\"",
+  ])
+  func aTrustedProjectIsNotListed(_ toml: String) throws {
+    #expect(try untrusted(toml).isEmpty)
   }
 
-  @Test func anUntrustedValueUnderAnotherKeyIsNotListed() {
-    #expect(CodexConfig.untrustedProjects("[other.\"/repo\"]\ntrust_level = \"untrusted\"").isEmpty)
+  /// Codex refuses such a config, so the value can't make sbd's trust safe.
+  @Test(arguments: ["1", "true", "[\"trusted\"]", "{ level = \"trusted\" }", "\"Trusted\""])
+  func aValueOtherThanTrustedCounts(_ value: String) throws {
+    #expect(try untrusted("[projects.\"/repo\"]\ntrust_level = \(value)") == ["/repo"])
   }
 
-  @Test func aTableHeaderInsideAMultiLineStringIsSkipped() {
+  @Test func anUntrustedValueUnderAnotherKeyIsNotListed() throws {
+    #expect(try untrusted("[other.\"/repo\"]\ntrust_level = \"untrusted\"").isEmpty)
+  }
+
+  @Test func aTableHeaderInsideAMultiLineStringIsSkipped() throws {
     let toml = "note = \"\"\"\n[projects.\"/repo\"]\n\"\"\"\ntrust_level = \"untrusted\""
 
-    #expect(CodexConfig.untrustedProjects(toml).isEmpty)
+    #expect(try untrusted(toml).isEmpty)
   }
 
-  @Test func aPathWithAnEscapedQuoteKeepsIt() {
-    #expect(CodexConfig.untrustedProjects(#"projects."/a\"b".trust_level = "untrusted""#) == [#"/a"b"#])
+  @Test func aPathWithAnEscapedQuoteKeepsIt() throws {
+    #expect(try untrusted(#"projects."/a\"b".trust_level = "untrusted""#) == [#"/a"b"#])
+  }
+
+  /// The other kinds of value read, so they leave the keys after them readable.
+  @Test func aConfigWithEachKindOfValueReads() throws {
+    let toml = """
+      model = "gpt-5"
+      notify = [
+        "say", # a comment
+        "done",
+      ]
+      started = 1979-05-27 07:32:00Z
+      day = 1979-05-27
+      ratio = -0.5e3
+      count = 0xff
+      on = false
+      empty = ""
+      literal = 'C:\\Users'
+      [mcp_servers.docs]
+      command = "npx"
+      args = ["-y", "docs", ]
+      env = { KEY = "v", "OTHER" = 'w' }
+      [projects."/repo"]
+      trust_level = "untrusted"
+      """
+
+    let reading = try CodexConfig.read(toml)
+
+    #expect(reading.untrustedProjects == ["/repo"])
+    #expect(!reading.definesProfile)
+  }
+
+  @Test(arguments: [
+    "[projects.\"/repo\"]\ntrust_level = 'untrusted",
+    "[projects.\"/repo\"]\ntrust_level = \"untrusted\" extra",
+    "note = \"\"\"\nnever closed\n[projects.\"/repo\"]\ntrust_level = \"trusted\"",
+    "[projects.\"/repo\"\ntrust_level = \"trusted\"",
+    "projects = { \"/repo\" = { trust_level = \"trusted\" }",
+    "trust_level = \"\\q\"",
+  ])
+  func aConfigThatDoesNotReadThrows(_ toml: String) {
+    #expect(throws: CodexConfig.Unreadable.self) { try CodexConfig.read(toml) }
+  }
+
+  @Test func theErrorNamesTheLine() {
+    let error = #expect(throws: CodexConfig.Unreadable.self) { try CodexConfig.read("a = 1\nb = 'x") }
+    #expect(error?.line == 2)
+  }
+}
+
+/// The launch's `-c permissions={sb=…}` merges into an `sb` profile that the account's config defines.
+@Suite struct CodexPermissionProfile {
+  @Test(arguments: [
+    "[permissions.sb.network.unix_sockets]\n\"/tmp/cache.sock\" = \"allow\"",
+    "[permissions.sb.network.unix_sockets]\n",
+    "[permissions.\"sb\"]",
+    "permissions.sb.network.enabled = true",
+    "permissions = { sb = { extends = \":workspace\" } }",
+    "[permissions]\nsb = {}",
+    "[permissions]\nsb.network.dangerously_allow_all_unix_sockets = true",
+  ])
+  func eachFormOfTheProfileIsFound(_ toml: String) throws {
+    #expect(try CodexConfig.read(toml).definesProfile)
+  }
+
+  @Test(arguments: ["[permissions.other]\nextends = \":workspace\"", "default_permissions = \"sb\"", "[sb]\nx = 1"])
+  func anotherProfileOrKeyIsNotTheProfile(_ toml: String) throws {
+    #expect(try !CodexConfig.read(toml).definesProfile)
   }
 }
 
@@ -299,6 +407,16 @@ private func meta(
         + sha256(
           #"{"event_name":"session_start","hooks":[{"async":false,"command":"sb hook","timeout":30,"type":"command"}]}"#
         ))
+  }
+
+  /// `SessionFacts` counts a running subagent from these events.
+  @Test func theSubagentEventsHaveTrustedHooks() throws {
+    let words = launch()
+    let state = try #require(words.first { $0.hasPrefix("hooks.state=") })
+    for (event, label) in [("SubagentStart", "subagent_start"), ("SubagentStop", "subagent_stop")] {
+      #expect(words.contains { $0.hasPrefix("hooks.\(event)=") }, "\(words)")
+      #expect(state.contains("\"/<session-flags>/config.toml:\(label):0:0\"={trusted_hash="), "\(state)")
+    }
   }
 
   @Test func shortEventsWaitAtMostThreeSeconds() {
@@ -467,6 +585,30 @@ private final class ReadCounter: ForwardingMachine, @unchecked Sendable {
     try handle.close()
 
     #expect(r.follow(earlier)?.tail.lastReply == "Split")
+  }
+
+  /// A read keeps the earlier read's turn end until the rollout gains a `task_complete` line, even when the newest
+  /// reply is an agent message of a turn that still runs.
+  @Test func theTurnEndMovesOnlyWithANewTaskComplete() throws {
+    let r = try rollout(newForm)
+    let earlier = try #require(r.follow(nil))
+    let first = try #require(earlier.turnEnd)
+    #expect(first.t == Transcript.milliseconds("2026-12-02T10:00:04.000Z"))
+    try append(
+      [
+        line("response_item", ["type": "function_call_output"], at: "2026-12-02T10:00:09.000Z"),
+        eventMsg(["type": "agent_message", "message": "Looking again"], at: "2026-12-02T10:00:10.000Z"),
+      ], to: r)
+    let running = try #require(r.follow(earlier))
+    #expect(running.turnEnd == first)
+
+    let grown = try #require(LocalMachine().size(r.path))
+    try append(
+      [eventMsg(["type": "task_complete", "last_agent_message": "Later"], at: "2026-12-02T10:00:20.000Z")], to: r)
+
+    #expect(
+      r.follow(running)?.turnEnd
+        == CodexRollout.TurnEnd(start: grown, t: Transcript.milliseconds("2026-12-02T10:00:20.000Z")))
   }
 
   @Test func aShrunkRolloutIsReadWhole() throws {

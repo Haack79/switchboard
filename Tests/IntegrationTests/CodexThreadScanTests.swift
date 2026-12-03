@@ -4,8 +4,9 @@ import Testing
 
 /// Old Risk 4: when codex runs none of sbd's hooks, sbd learns the thread id from a rollout under the account's
 /// `sessions/<launch date>/`. It adopts one only when exactly one rollout was created after the launch, in the
-/// session's folder, by the CLI TUI, and owned by no other session. These tests turn off the stub's hooks, and most
-/// turn off its own rollout too, so the only candidates are the ones the test writes.
+/// session's folder, by the CLI TUI, holds a prompt that sbd sent the session, and is owned by no other session.
+/// These tests turn off the stub's hooks. Most also turn off its own rollout, so the only candidates are the ones the
+/// test writes.
 @Suite(.blocking(timeLimit: .seconds(180))) struct CodexThreadScanTests {
   /// A Codex session in a new repo whose codex ran no hook and, with `ownRollout` false, wrote no rollout, after
   /// its first prompt reached the screen.
@@ -51,6 +52,83 @@ import Testing
     try rollout.write(in: sbd.codexHome)
 
     try waitForThread(sbd, silent.session, rollout.id)
+  }
+
+  /// A session whose codex exits before the hook wait ends still adopts the thread that its rollout shows, so the
+  /// next message resumes that thread.
+  @Test func aSessionThatExitsBeforeTheHookWaitAdoptsItsThread() throws {
+    let sbd = try Instance.codexInstance()
+    let silent = try silentSession(sbd, ownRollout: true)
+    let thread = try sbd.codexThread(in: silent.repo)
+
+    try sbd.stop(silent.session.id)
+
+    try waitForThread(sbd, silent.session, thread)
+    try sbd.sb("send", silent.session.id, "again")
+    _ = try sbd.waitFor("the resume", timeout: 30, fetch: { sbd.codexLaunches().last }) {
+      $0.prefix(2) == ["resume", thread]
+    }
+  }
+
+  /// A session that stopped before the rollout started could not own it.
+  @Test func aSessionThatStoppedBeforeTheRolloutStartedIsNoRival() throws {
+    let sbd = try Instance.codexInstance()
+    let repo = try sbd.makeRepo()
+    let gone = try sbd.newCodex(repo, name: "gone")
+    try sbd.stop(gone.id)
+
+    let silent = try silentSession(sbd, ownRollout: true, repo: repo)
+
+    try waitForThread(sbd, silent.session, try sbd.codexThread(in: repo))
+  }
+
+  /// A session that stopped after the rollout started could own it, so sbd adopts it for neither session.
+  @Test func aSessionThatStoppedAfterTheRolloutStartedIsARival() throws {
+    let sbd = try Instance.codexInstance()
+    let one = try silentSession(sbd, name: "one")
+    let two = try silentSession(sbd, name: "two", repo: one.repo)
+    let started = Date()
+    try sbd.stop(one.session.id)
+
+    try HandRollout(cwd: real(one.repo), started: started).write(in: sbd.codexHome)
+
+    try sbd.waitFor(two.session.id, "thread-ambiguous", timeout: 30) { _ in
+      sbd.advanceClockQuietly()
+      return (try? sbd.events(two.session.id).contains { $0.kind == "thread-ambiguous" }) ?? false
+    }
+    #expect(try sbd.get(two.session.id).claudeSessionId == "")
+  }
+
+  /// A thread that started after the session's codex exited is not its thread.
+  @Test func aRolloutThatStartedAfterTheExitIsNotAdopted() throws {
+    let sbd = try Instance.codexInstance()
+    let silent = try silentSession(sbd)
+    try HandRollout(cwd: real(silent.repo), started: Date().addingTimeInterval(5)).write(in: sbd.codexHome)
+
+    try sbd.stop(silent.session.id)
+    try tick(sbd, seconds: 20)
+
+    #expect(try sbd.get(silent.session.id).claudeSessionId == "")
+  }
+
+  /// An adopted session takes the messages after its first prompt, each once its turn shows complete in the rollout.
+  @Test func anAdoptedSessionTakesTheNextMessages() throws {
+    let sbd = try Instance.codexInstance()
+    let silent = try silentSession(sbd, ownRollout: true)
+    try waitForThread(sbd, silent.session, try sbd.codexThread(in: silent.repo))
+    try sbd.waitFor(silent.session.id, "the reply from the rollout", timeout: 30) { summary in
+      sbd.advanceClockQuietly()
+      return summary.lastReply == "Done: hello"
+    }
+
+    for text in ["again", "third"] {
+      try sbd.sb("send", silent.session.id, text)
+      try sbd.waitFor(silent.session.id, "the reply to \(text)", timeout: 30) { summary in
+        sbd.advanceClockQuietly()
+        return summary.lastReply == "Done: \(text)"
+      }
+      #expect(sbd.codexInputCount(text) == 1)
+    }
   }
 
   /// A resume after the adoption opens the adopted thread.
@@ -135,6 +213,8 @@ import Testing
     case otherSource
     /// The reviewer's subagent thread in the same folder.
     case guardian
+    /// A thread of a codex that the user started in another terminal, in the same folder and account.
+    case standaloneTerminal
     var testDescription: String { rawValue }
   }
 
@@ -151,6 +231,7 @@ import Testing
     case .guardian:
       rollout.source = ["subagent": ["other": "guardian"]]
       rollout.parent = UUID().uuidString.lowercased()
+    case .standaloneTerminal: rollout.prompt = "a turn in another terminal"
     }
     try rollout.write(in: sbd.codexHome)
   }

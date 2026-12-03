@@ -179,6 +179,9 @@ struct HandRollout {
   var source: JSON = "cli"
   /// The thread that a subagent's rollout belongs to. Codex writes it as `parent_thread_id` and as `session_id`.
   var parent: String?
+  /// The turn's user message. sbd adopts only a thread whose rollout holds a prompt that it sent, and
+  /// `CodexThreadScanTests.silentSession` sends "hello".
+  var prompt = "hello"
 
   /// Writes the rollout under the home's `sessions/YYYY/MM/DD`, named after the local start time, with a
   /// `session_meta` line and one turn, and returns its path.
@@ -205,6 +208,9 @@ struct HandRollout {
     let turn = try String(contentsOfFile: "\(Recording.codexFolder)/rollout-turn.jsonl", encoding: .utf8)
       .replacingOccurrences(of: "{{session_id}}", with: id)
       .replacingOccurrences(of: "{{timestamp}}", with: time)
+      .replacingOccurrences(
+        of: "Reply with {{nonce}} and nothing else.", with: String(JSON.string(prompt).text.dropFirst().dropLast())
+      )
       .replacingOccurrences(of: "{{nonce}}", with: "hand")
       .replacingOccurrences(of: "{{reply}}", with: "hand")
     try FileManager.default.createDirectory(atPath: day, withIntermediateDirectories: true)

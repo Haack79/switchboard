@@ -91,11 +91,13 @@ extension Service {
         command: schedule.prompt, shell: env["SHELL"], fallback: config.shell ?? TerminalHost.loginShell())
       return (shell, env)
     }
+    // A Codex session's model is a Codex model, which claude can't run.
     let model =
       schedule.model
-      ?? SessionModel.launch(
-        kind: session.kind, stored: session.model, coordinatorModel: managerModel,
-        operatorModel: operatorSettings.model)
+      ?? (session.runningAgent == .claude
+        ? SessionModel.launch(
+          kind: session.kind, stored: session.model, coordinatorModel: managerModel,
+          operatorModel: operatorSettings.model) : nil)
     let argv = ScheduleRun.headlessArguments(
       claude: claude, kind: session.kind, model: model,
       permissionMode: PermissionMode.forLaunch(session, resume: false, lastReported: nil),

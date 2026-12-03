@@ -9,6 +9,9 @@ extension Service {
   /// operator, each row carries the label of the hook's decision, and the
   /// rows include the plugin skills that only the user can call.
   func slashCommands(_ args: JSON) throws -> JSON {
+    guard try queue.sync(execute: { supports(.slashCommands, entries[try lookup(args)]!.session) }) else {
+      return ["commands": [], "listing": false]
+    }
     let (id, findTranscript, account, cwd, machine, cached, decide) = try queue.sync {
       () -> (
         String, () -> (any Conversation)?, String?, String, any Machine, (path: String, state: SkillListing.State)?,

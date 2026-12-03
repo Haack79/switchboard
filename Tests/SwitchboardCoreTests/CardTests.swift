@@ -136,6 +136,17 @@ let turnEnds = [
     #expect(f.openPermission == nil)
   }
 
+  /// Codex takes a deny as the tool's result and goes on until Stop.
+  @Test func aDenyThatContinuesLeavesTheTurnRunningUntilStop() {
+    let denied = permissionTurn() + [event("answered", 4, ["card": 3, "behavior": "deny", "continues": true])]
+
+    let f = facts(denied)
+
+    #expect(f.turnRunning)
+    #expect(f.openPermission == nil)
+    #expect(!facts(denied + [event("Stop", 5, ["last_assistant_message": "ok"])]).turnRunning)
+  }
+
   @Test func answeringAQuestionClearsIt() {
     let f = facts(questionTurn() + [event("answered", 4, ["card": 3, "behavior": "allow"])])
     #expect(f.cards.isEmpty)

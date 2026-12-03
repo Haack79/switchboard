@@ -136,6 +136,15 @@ extension CodexRollout {
 
   public static func isThreadId(_ id: String) -> Bool { UUID(uuidString: id) != nil }
 
+  /// Codex compresses a cold rollout to `.jsonl.zst`, which a resume still opens.
+  public static func hasArchive(_ id: String, named: String?, account: String, on machine: any Machine) -> Bool {
+    guard isThreadId(id) else { return false }
+    if let named, isFile(named, of: id), machine.exists(named + ".zst") { return true }
+    return days("\(account)/sessions", folders: machine.list).contains { day in
+      machine.list(day).contains { $0.hasPrefix("rollout-") && $0.hasSuffix("-\(id).jsonl.zst") }
+    }
+  }
+
   /// Whether `name` names a rollout file, and with a `thread`, the rollout of that thread.
   static func isRollout(_ name: String, thread: String? = nil) -> Bool {
     name.hasPrefix("rollout-") && name.hasSuffix(thread.map { "-\($0).jsonl" } ?? ".jsonl")
@@ -151,6 +160,14 @@ extension CodexRollout {
     public var size: UInt64
     /// The byte after the newline of the newest line that the read parsed, where the next line starts.
     var end: UInt64
+    /// The newest `task_complete` line that a read reached.
+    public var turnEnd: TurnEnd?
+  }
+
+  /// A `task_complete` line: where it starts in the rollout, and when Codex wrote it.
+  public struct TurnEnd: Equatable, Sendable {
+    public var start: UInt64
+    public var t: Int64?
   }
 
   /// The tail that `tail()` gives, read back only to the end of the newest line that `earlier` parsed. It returns
@@ -161,6 +178,7 @@ extension CodexRollout {
     if let earlier, earlier.size == size { return earlier }
     let base = earlier.flatMap { $0.size < size ? $0 : nil }
     var tail = base?.tail ?? TranscriptTail()
+    var turnEnd: TurnEnd?
     let from = base?.end ?? 0
     var newest: Int64?
     var end: UInt64?
@@ -170,6 +188,7 @@ extension CodexRollout {
       guard let line = Self.line(data) else { return false }
       if end == nil { end = start + UInt64(data.count) + 1 }
       if newest == nil { newest = line.t }
+      if turnEnd == nil, Self.endsTurn(line) { turnEnd = TurnEnd(start: start, t: line.t) }
       guard let reply = Self.reply(line), !reply.isEmpty else { return false }
       tail.lastReply = reply
       tail.hasReplies = true
@@ -177,7 +196,7 @@ extension CodexRollout {
     }
     guard read else { return nil }
     if let newest { tail.lastActivity = newest }
-    return Followed(tail: tail, size: size, end: end ?? from)
+    return Followed(tail: tail, size: size, end: end ?? from, turnEnd: turnEnd ?? base?.turnEnd)
   }
 
   public func messages(limit: Int, mark: SentMark?) -> [ChatMessage] {
@@ -199,7 +218,7 @@ extension CodexRollout {
       guard let m = Self.message(data), m.role == .assistant else { return false }
       let step = TranscriptStep(kind: .text, text: m.text, t: m.t)
       if found {
-        if anchored.count >= steps {
+        if anchored.count > steps {
           more = true
           return true
         }
@@ -255,9 +274,13 @@ extension CodexRollout {
     markers.contains { data.range(of: $0) != nil }
   }
 
+  private static func endsTurn(_ line: Line) -> Bool {
+    line.type == "event_msg" && line.payload["type"]?.string == "task_complete"
+  }
+
   /// The reply that a `task_complete` line ends its turn with.
   private static func reply(_ line: Line) -> String? {
-    guard line.type == "event_msg", line.payload["type"]?.string == "task_complete" else {
+    guard endsTurn(line) else {
       return message(line).flatMap { $0.role == .assistant ? $0.text : nil }
     }
     return line.payload["last_agent_message"]?.string

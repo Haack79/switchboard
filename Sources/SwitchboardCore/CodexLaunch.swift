@@ -85,7 +85,7 @@ struct CodexHook: Equatable, Sendable {
   /// that Escape stopped. Codex sends no Stop then.
   static let events = [
     "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop",
-    "Interrupt",
+    "SubagentStart", "SubagentStop", "Interrupt",
   ]
   /// Codex clamps the timeout of these events' hooks to 1 to 3 s and warns at start about a longer one.
   static let shortEvents: Set = ["SessionEnd", "Interrupt"]
@@ -125,112 +125,272 @@ struct CodexHook: Equatable, Sendable {
 
 /// Reads an account's Codex `config.toml`.
 public enum CodexConfig {
-  /// The project paths that the config marks `trust_level = "untrusted"`, as written. It reads the forms that
-  /// TOML allows for the key `projects.<path>.trust_level`: a table header, a dotted key, and an inline table,
-  /// with basic or literal strings. It skips any line that it can't read.
-  public static func untrustedProjects(_ toml: String) -> [String] {
-    var table: [String] = []
-    var found: [String] = []
-    var lines = toml.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).makeIterator()
-    while let raw = lines.next() {
-      var s = Scanner(String(raw))
-      s.skipSpaces()
-      if s.atEnd || s.peek == "#" { continue }
-      if s.peek == "[" {
-        s.advance()
-        let array = s.peek == "["
-        if array { s.advance() }
-        if let path = s.keyPath() { table = path }
-        continue
-      }
-      guard let key = s.keyPath(), s.take("=") else { continue }
-      s.skipSpaces()
-      // A multi-line string can hold text that reads as a table, so its lines are skipped.
-      for quote in [String(repeating: "\"", count: 3), "'''"] where s.rest.hasPrefix(quote) {
-        if !s.rest.dropFirst(3).contains(quote) {
-          while let next = lines.next(), !next.contains(quote) {}
-        }
-      }
-      for (path, value) in s.values(at: table + key) where value == "untrusted" {
-        if path.count == 3, path[0] == "projects", path[2] == "trust_level" { found.append(path[1]) }
-      }
-    }
-    return found
+  /// What an account's config sets under the keys that a Codex launch overrides with `-c`.
+  public struct Reading: Equatable, Sendable {
+    /// The project paths, as written, whose `trust_level` is anything but the string `trusted`.
+    public var untrustedProjects: [String]
+    /// Whether the config defines anything under `permissions.sb`. Codex merges the launch's `sb` profile into it.
+    public var definesProfile: Bool
   }
 
-  /// Reads one line of TOML from its start.
-  private struct Scanner {
-    var chars: [Character]
+  /// Why the scanner can't read a config. Each valid TOML document reads, so a config that doesn't is invalid or
+  /// uses a form that the scanner lacks.
+  public struct Unreadable: Error, CustomStringConvertible {
+    public var line: Int
+    public var description: String { "can't read line \(line)" }
+  }
+
+  /// Reads every key of the config: table headers, dotted keys, and inline tables, with all four kinds of string.
+  public static func read(_ toml: String) throws(Unreadable) -> Reading {
+    var scanner = Scanner(toml)
+    let keys: [(path: [String], value: Value)]
+    do { keys = try scanner.document() } catch { throw Unreadable(line: scanner.line) }
+    return Reading(
+      untrustedProjects: keys.compactMap { key in
+        let path = key.path
+        guard path.count == 3, path[0] == "projects", path[2] == "trust_level", key.value != .string("trusted")
+        else { return nil }
+        return path[1]
+      },
+      definesProfile: keys.contains { $0.path.starts(with: ["permissions", "sb"]) })
+  }
+
+  enum Value: Equatable {
+    case string(String)
+    case table
+    /// A number, a boolean, a date, or an array.
+    case other
+  }
+
+  struct Malformed: Error {}
+
+  /// Reads TOML 1.0, and the newlines and trailing comma that TOML 1.1 allows in an inline table.
+  struct Scanner {
+    var chars: [Unicode.Scalar]
     var i = 0
+    var keys: [(path: [String], value: Value)] = []
 
-    init(_ text: String) { chars = Array(text) }
+    init(_ text: String) {
+      chars = Array(text.unicodeScalars)
+      if chars.first == "\u{FEFF}" { i = 1 }
+    }
 
+    var line: Int { chars[..<min(i, chars.count)].filter { $0 == "\n" }.count + 1 }
     var atEnd: Bool { i >= chars.count }
-    var peek: Character? { atEnd ? nil : chars[i] }
-    var rest: String { String(chars[min(i, chars.count)...]) }
+    var peek: Unicode.Scalar? { atEnd ? nil : chars[i] }
 
-    mutating func advance() { i += 1 }
+    func starts(with text: String) -> Bool {
+      let scalars = Array(text.unicodeScalars)
+      return i + scalars.count <= chars.count && Array(chars[i..<(i + scalars.count)]) == scalars
+    }
 
-    mutating func skipSpaces() { while let c = peek, c == " " || c == "\t" { i += 1 } }
+    mutating func document() throws(Malformed) -> [(path: [String], value: Value)] {
+      var table: [String] = []
+      while true {
+        skipBlank(newlines: true)
+        guard !atEnd else { return keys }
+        if peek == "[" {
+          i += 1
+          let array = peek == "["
+          if array { i += 1 }
+          table = try keyPath()
+          try expect("]")
+          if array { try expect("]") }
+          keys.append((table, .table))
+        } else {
+          let key = try keyPath()
+          try expect("=")
+          try value(at: table + key)
+        }
+        skipBlank(newlines: false)
+        guard atEnd || newline() else { throw Malformed() }
+      }
+    }
 
-    mutating func take(_ c: Character) -> Bool {
+    mutating func skipSpaces() { while peek == " " || peek == "\t" { i += 1 } }
+
+    /// Skips spaces, comments, and with `newlines`, line ends.
+    mutating func skipBlank(newlines: Bool) {
+      while true {
+        skipSpaces()
+        if peek == "#" {
+          while let c = peek, c != "\n", c != "\r" { i += 1 }
+        }
+        guard newlines, newline() else { return }
+      }
+    }
+
+    mutating func newline() -> Bool {
+      if peek == "\n" {
+        i += 1
+        return true
+      }
+      if starts(with: "\r\n") {
+        i += 2
+        return true
+      }
+      return false
+    }
+
+    mutating func expect(_ c: Unicode.Scalar) throws(Malformed) {
       skipSpaces()
+      guard peek == c else { throw Malformed() }
+      i += 1
+    }
+
+    mutating func keyPath() throws(Malformed) -> [String] {
+      var parts: [String] = []
+      repeat {
+        skipSpaces()
+        parts.append(try key())
+        skipSpaces()
+      } while take(".")
+      return parts
+    }
+
+    mutating func take(_ c: Unicode.Scalar) -> Bool {
       guard peek == c else { return false }
       i += 1
       return true
     }
 
-    /// A dotted key of bare, basic, and literal parts.
-    mutating func keyPath() -> [String]? {
-      var parts: [String] = []
-      repeat {
-        skipSpaces()
-        guard let part = key() else { return nil }
-        parts.append(part)
-      } while take(".")
-      return parts
-    }
-
-    mutating func key() -> String? {
-      if peek == "\"" || peek == "'" { return string() }
+    mutating func key() throws(Malformed) -> String {
+      if peek == "\"" || peek == "'" { return try string() }
       let start = i
-      while let c = peek, c.isLetter || c.isNumber || c == "_" || c == "-" { i += 1 }
-      return i > start ? String(chars[start..<i]) : nil
-    }
-
-    /// A one-line basic or literal string.
-    mutating func string() -> String? {
-      guard let quote = peek else { return nil }
-      let start = i
-      i += 1
-      while let c = peek, c != quote {
-        i += quote == "\"" && c == "\\" ? 2 : 1
+      while let c = peek,
+        ("a"..."z").contains(c) || ("A"..."Z").contains(c) || ("0"..."9").contains(c) || c == "_"
+          || c == "-"
+      {
+        i += 1
       }
-      guard peek == quote else { return nil }
-      i += 1
-      let body = String(chars[(start + 1)..<(i - 1)])
-      return quote == "'" ? body : JSON.parse("\"\(body)\"")?.string
+      guard i > start else { throw Malformed() }
+      return String(String.UnicodeScalarView(chars[start..<i]))
     }
 
-    /// The strings that the value holds, each with its full key. An inline table's values count, and other values
-    /// are skipped.
-    mutating func values(at path: [String]) -> [([String], String)] {
+    /// Records the value at `path`, with the keys of an inline table under it. `path` nil records nothing, as for an
+    /// array's items.
+    mutating func value(at path: [String]?) throws(Malformed) {
       skipSpaces()
-      if peek == "\"" || peek == "'" { return string().map { [(path, $0)] } ?? [] }
-      guard take("{") else { return [] }
-      var out: [([String], String)] = []
-      while !take("}") {
-        guard let key = keyPath(), take("=") else { return out }
-        out += values(at: path + key)
-        guard take(",") || peekAfterSpaces == "}" else { return out }
+      switch peek {
+      case "\"", "'":
+        let text = try string()
+        if let path { keys.append((path, .string(text))) }
+      case "{":
+        i += 1
+        if let path { keys.append((path, .table)) }
+        skipBlank(newlines: true)
+        while !take("}") {
+          let key = try keyPath()
+          try expect("=")
+          try value(at: path.map { $0 + key })
+          skipBlank(newlines: true)
+          if take(",") {
+            skipBlank(newlines: true)
+          } else if peek != "}" {
+            throw Malformed()
+          }
+        }
+      case "[":
+        i += 1
+        if let path { keys.append((path, .other)) }
+        skipBlank(newlines: true)
+        while !take("]") {
+          try value(at: nil)
+          skipBlank(newlines: true)
+          if take(",") {
+            skipBlank(newlines: true)
+          } else if peek != "]" {
+            throw Malformed()
+          }
+        }
+      default:
+        // A number, a boolean, or a date, which may hold a space between its date and its time.
+        let start = i
+        while let c = peek, !",]}#\n\r".unicodeScalars.contains(c) { i += 1 }
+        guard chars[start..<i].contains(where: { $0 != " " && $0 != "\t" }) else { throw Malformed() }
+        if let path { keys.append((path, .other)) }
       }
-      return out
     }
 
-    var peekAfterSpaces: Character? {
-      var j = i
-      while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
-      return j < chars.count ? chars[j] : nil
+    /// A basic or literal string, on one line or several.
+    mutating func string() throws(Malformed) -> String {
+      guard let quote = peek else { throw Malformed() }
+      let multiLine = starts(with: String(repeating: Character(quote), count: 3))
+      i += multiLine ? 3 : 1
+      // A newline right after the opening quotes is not part of the string.
+      if multiLine { _ = newline() }
+      var text = String.UnicodeScalarView()
+      while true {
+        guard let c = peek else { throw Malformed() }
+        if c == quote {
+          guard multiLine else {
+            i += 1
+            return String(text)
+          }
+          var run = 0
+          while i + run < chars.count, chars[i + run] == quote { run += 1 }
+          if run >= 3 {
+            // Up to two quotes can end the string's text before its closing quotes.
+            guard run <= 5 else { throw Malformed() }
+            text.append(contentsOf: repeatElement(quote, count: run - 3))
+            i += run
+            return String(text)
+          }
+          text.append(contentsOf: repeatElement(quote, count: run))
+          i += run
+        } else if c == "\\" && quote == "\"" {
+          i += 1
+          if multiLine, lineEndingBackslash() { continue }
+          text.append(try escape())
+        } else if c == "\n" || c == "\r" {
+          guard multiLine, newline() else { throw Malformed() }
+          text.append("\n")
+        } else {
+          text.append(c)
+          i += 1
+        }
+      }
+    }
+
+    /// After a backslash in a multi-line basic string: skips the spaces, line ends, and spaces after it when only
+    /// spaces stand between it and its line end.
+    mutating func lineEndingBackslash() -> Bool {
+      let start = i
+      skipSpaces()
+      guard newline() else {
+        i = start
+        return false
+      }
+      repeat { skipSpaces() } while newline()
+      return true
+    }
+
+    mutating func escape() throws(Malformed) -> Unicode.Scalar {
+      guard let c = peek else { throw Malformed() }
+      i += 1
+      switch c {
+      case "b": return "\u{08}"
+      case "t": return "\t"
+      case "n": return "\n"
+      case "f": return "\u{0C}"
+      case "r": return "\r"
+      case "e": return "\u{1B}"
+      case "\"": return "\""
+      case "\\": return "\\"
+      case "x": return try hex(2)
+      case "u": return try hex(4)
+      case "U": return try hex(8)
+      default: throw Malformed()
+      }
+    }
+
+    mutating func hex(_ count: Int) throws(Malformed) -> Unicode.Scalar {
+      guard i + count <= chars.count, chars[i..<(i + count)].allSatisfy(\.properties.isASCIIHexDigit),
+        let value = UInt32(String(String.UnicodeScalarView(chars[i..<(i + count)])), radix: 16),
+        let scalar = Unicode.Scalar(value)
+      else { throw Malformed() }
+      i += count
+      return scalar
     }
   }
 }

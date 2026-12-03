@@ -1472,14 +1472,23 @@ public final class Service {
     }
     var args = args
     args.branch = branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
-    // An unknown group, an unknown account, an account that differs from
-    // the group's, or the operator's name fails here, before prepareFolder makes a worktree.
+    // An unknown group, an unknown account, an account that differs from the group's, the operator's name, or a
+    // Codex account or config.toml that refuses the repo fails here, before prepareFolder makes a worktree.
     try refuseOperatorName(args.name ?? args.branch)
-    try queue.sync {
-      let probe = try probeSession(parent: args.parent, group: args.group)
-      if case .codex = try accountForNew(named: args.account, parent: probe.parent, for: probe), args.planMode == true {
-        throw APIError(Self.codexPlanModeRefusal)
+    let path = (args.path as NSString).standardizingPath
+    let codexFolder: String? = try queue.sync {
+      var probe = try probeSession(parent: args.parent, group: args.group)
+      guard case .codex(let account) = try accountForNew(named: args.account, parent: probe.parent, for: probe) else {
+        return nil
       }
+      probe.name = args.name ?? args.branch ?? (path as NSString).lastPathComponent
+      probe.planMode = args.planMode
+      if let refusal = codexAccountRefusal(probe, folder: account.folder) { throw APIError(refusal) }
+      return account.folder
+    }
+    if let codexFolder {
+      let project = (try? mainCheckout(of: path)) ?? realFolder(path)
+      if let refusal = codexConfigRefusal(folder: codexFolder, project: project, cwd: path) { throw APIError(refusal) }
     }
     let folder = try prepareFolder(args, at: mac)
     let main = try? mainCheckout(of: folder.cwd)
@@ -1803,13 +1812,18 @@ public final class Service {
   /// account that claude runs under. A shell profile or a wrapper can pick
   /// that account. Before a SessionStart for the conversation, as for an
   /// imported one, this looks in the account that the pane sets. A session
-  /// that sbd never started claude for has none.
+  /// that sbd never started claude for has none. An archive that the agent can resume from, such as a compressed
+  /// Codex rollout, counts.
   /// For a session on a host, it throws `HostUnread` unless the host answered every read of the lookup, so a
   /// lookup that got no answer never starts the conversation again.
   func hasTranscript(_ session: Session) throws -> Bool {
     let named = entries[session.id]?.facts.transcriptPath
     return try site(for: session).confirmed("the transcript lookup of \(session.id)") {
+      // Only Codex archives conversations. Codex runs only on this Mac. A host's account lookup can throw.
       try transcriptFile(session, named: named, on: $0) != nil
+        || (session.started && session.host == nil
+          && adapter(for: session).conversation.hasArchive(
+            session.claudeSessionId, named: named, account: try conversationAccount(of: session), on: $0))
     }
   }
 
@@ -1861,8 +1875,8 @@ public final class Service {
 
   private var pasteSettleMs: Int64 { Int64(config.pasteSettleSeconds * 1000) }
 
-  /// Whether the session is a Codex session that took no prompt since its launch. Codex sends SessionStart only at a
-  /// thread's first prompt, so such a session has sent none.
+  /// Whether the session is a Codex session with no SessionStart since its launch and no prompt on its way. Codex
+  /// sends SessionStart only at a thread's first prompt, and a codex that runs none of sbd's hooks never sends one.
   static func awaitsFirstThread(_ e: Entry) -> Bool {
     e.session.agent == .codex && !e.facts.startedSinceLaunch && e.facts.promptOnItsWaySince == nil
   }

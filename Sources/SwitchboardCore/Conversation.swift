@@ -16,6 +16,9 @@ public protocol Conversation: Sendable {
   ) -> Self?
   /// Whether the file at `path` is the file of the conversation `id`.
   static func isFile(_ path: String, of id: String) -> Bool
+  /// Whether the agent can resume the conversation `id` from a file that `find` skips because the readers can't
+  /// read it. `named` is the file that the conversation's last SessionStart named.
+  static func hasArchive(_ id: String, named: String?, account: String, on machine: any Machine) -> Bool
 
   func tail() -> TranscriptTail
   func messages(limit: Int, mark: SentMark?) -> [ChatMessage]
@@ -36,6 +39,10 @@ extension Conversation {
   public func isFile(of id: String) -> Bool { Self.isFile(path, of: id) }
 
   public var exists: Bool { machine.exists(path) }
+
+  public static func hasArchive(_ id: String, named: String?, account: String, on machine: any Machine) -> Bool {
+    false
+  }
 
   public var size: UInt64? { machine.size(path) }
 }

@@ -430,7 +430,8 @@ extension SessionFacts {
         return
       }
       guard d["behavior"]?.string == "deny" else { return }
-      if d["message"]?.string == nil {
+      // An event without `continues`, as Claude Code's deny records, ends the turn.
+      if d["message"]?.string == nil && d["continues"]?.bool != true {
         endTurn()
       } else if let running = runningTool, answered.isCall(running.tool, running.input) {
         runningTool = nil

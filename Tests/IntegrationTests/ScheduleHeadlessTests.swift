@@ -517,6 +517,18 @@ extension Instance {
     #expect(try sbd.get(s.id).schedules == nil)
   }
 
+  /// A Codex session's model is a Codex model, which claude can't run, so a Claude run without `--model` passes none.
+  @Test func aClaudeRunOnACodexSessionGetsNoCodexModel() throws {
+    let sbd = try Instance.codexInstance()
+    let s = try sbd.idleCodex(try sbd.makeRepo(), ["--model", "gpt-5.1-codex"])
+    let schedule = try addHeadless(sbd, s.id, account: "A")
+
+    try runNow(sbd, s.id, schedule.id)
+
+    let run = try stubRun(sbd, schedule.id)
+    #expect(!run.options.contains("gpt-5.1-codex"), "\(run)")
+  }
+
   @Test func anAccountThatSbdDoesNotHaveIsRefused() throws {
     let sbd = try Instance(accounts: ["A"], inheriting: .unset)
     try sbd.sb("account", "use", "A")

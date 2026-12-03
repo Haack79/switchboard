@@ -49,6 +49,10 @@ enum AgentFeature: CaseIterable {
   case alwaysAllowExtra
   /// A message can carry images.
   case images
+  /// A deny without a message interrupts the turn. Codex takes the deny as the tool's result and goes on until Stop.
+  case denyInterrupts
+  /// The user can type the agent's slash commands, which its transcript and command folders list.
+  case slashCommands
 }
 
 extension AllowExtra {

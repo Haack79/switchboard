@@ -141,6 +141,10 @@ extension Service {
     let repo =
       try args["path"]?.string.map { ($0.expandingTilde as NSString).standardizingPath }
       ?? checkout(of: session.followup?.repository)
+    if session.agent == .codex {
+      let project = (try? mainCheckout(of: repo)) ?? realFolder(repo)
+      if let refusal = codexConfigRefusal(folder: account, project: project, cwd: repo) { throw APIError(refusal) }
+    }
     let named = [args["branch"]?.string, session.branch].compactMap { $0 }.first { !$0.isEmpty }
     let branch = named ?? config.branchPrefix + Followup.slug(session.name)
     if named == nil {

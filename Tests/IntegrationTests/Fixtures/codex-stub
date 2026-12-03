@@ -182,11 +182,13 @@ if [ -n "$resuming" ]; then
     echo "Error: resume needs a thread id" >&2
     exit 1
   fi
-  rollout=$(find "$CODEX_HOME/sessions" -name "rollout-*-$thread.jsonl" 2>/dev/null | head -1)
+  rollout=$(find "$CODEX_HOME/sessions" \( -name "rollout-*-$thread.jsonl" -o -name "rollout-*-$thread.jsonl.zst" \) 2>/dev/null | head -1)
   if [ -z "$rollout" ]; then
     echo "Error: no rollout found for thread id $thread" >&2
     exit 1
   fi
+  # A test writes a compressed rollout as plain JSON lines, so dropping .zst stands for decompressing it.
+  case $rollout in *.zst) mv "$rollout" "${rollout%.zst}" && rollout=${rollout%.zst} ;; esac
 fi
 
 # conf <key>: the value of the last -c for the key, or nothing.

@@ -20,7 +20,8 @@ import Testing
 
   /// The events whose hooks sbd needs for a Codex session.
   static let neededEvents: Set = [
-    "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "Interrupt",
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SubagentStart",
+    "SubagentStop", "Interrupt",
   ]
 
   /// The permission profile that lets the model's shell reach only the socket.

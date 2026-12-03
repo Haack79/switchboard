@@ -84,27 +84,62 @@ extension Service {
     return (codexSessionRefusal(session, project: project), project)
   }
 
-  /// Why codex can't launch for the local Codex session whose `codexProject` is `project`: `codexAccountRefusal`,
-  /// or the account's config.toml marks the project untrusted, which the launch's own trust would override.
+  /// Why codex can't launch for the local Codex session whose `codexProject` is `project`: `codexAccountRefusal` or
+  /// `codexConfigRefusal`.
   func codexSessionRefusal(_ session: Session, project: String) -> String? {
     let folder = session.claudeConfigDir ?? ""
-    if let refusal = codexAccountRefusal(session, folder: folder) { return refusal }
-    let config = (try? String(contentsOfFile: "\(folder)/config.toml", encoding: .utf8)) ?? ""
-    let untrusted = CodexConfig.untrustedProjects(config).contains { path in
-      path == project || realFolder(path) == project
+    return codexAccountRefusal(session, folder: folder)
+      ?? codexConfigRefusal(folder: folder, project: project, cwd: session.cwd)
+  }
+
+  /// Why codex can't launch in `project` at `cwd` under the Codex account in `folder`, because the launch's `-c`
+  /// settings would override a config that Codex loads. The account's config.toml marks the project untrusted. Or
+  /// the account's config, or a project config that Codex loads because the launch trusts the project, defines the
+  /// `sb` permission profile, which Codex would merge into the launch's own. sbd refuses a config that it can't read.
+  /// It reads no state, so any queue may call it.
+  func codexConfigRefusal(folder: String, project: String, cwd: String) -> String? {
+    let account = "\(folder)/config.toml"
+    let unchecked = "so it can't check the trust and permission settings that the Codex launch overrides"
+    for path in [account] + Self.codexProjectConfigs(cwd) where FileManager.default.fileExists(atPath: path) {
+      guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+        return "sbd can't read \(path), \(unchecked)"
+      }
+      let reading: CodexConfig.Reading
+      do { reading = try CodexConfig.read(text) } catch { return "sbd \(error) of \(path), \(unchecked)" }
+      if reading.definesProfile {
+        return
+          "\(path) defines permissions.sb, which Codex would merge into the profile that limits the model's shell to sbd's socket. Rename that profile first"
+      }
+      if path == account, reading.untrustedProjects.contains(where: { $0 == project || realFolder($0) == project }) {
+        return "\(path) marks \(project) untrusted, and sbd won't trust it for Codex. Trust it in Codex first"
+      }
     }
-    guard untrusted else { return nil }
-    return "\(folder)/config.toml marks \(project) untrusted, and sbd won't trust it for Codex. Trust it in Codex first"
+    return nil
+  }
+
+  /// The project configs that Codex loads for a trusted project at `cwd`: `.codex/config.toml` in each folder from
+  /// the repo's top folder down to `cwd`, or in `cwd` alone outside a repo.
+  static func codexProjectConfigs(_ cwd: String) -> [String] {
+    var folders: [String] = []
+    var folder = (cwd as NSString).standardizingPath
+    while !folder.isEmpty {
+      folders.append(folder)
+      if FileManager.default.fileExists(atPath: "\(folder)/.git") {
+        return folders.map { "\($0)/.codex/config.toml" }
+      }
+      guard folder != "/" else { break }
+      folder = (folder as NSString).deletingLastPathComponent
+    }
+    return ["\((cwd as NSString).standardizingPath)/.codex/config.toml"]
   }
 
   /// Why codex can't start for the Codex session under the account in `folder` before the session has a folder. The
-  /// account folder no longer counts as a Codex account, so neither agent may run on its thread. Or the session asks
-  /// for plan mode, which no Codex flag starts.
+  /// account folder no longer counts as a Codex account, or it also holds a Claude login or a Claude name, so neither
+  /// agent may run on its thread. Or the session asks for plan mode, which no Codex flag starts.
   func codexAccountRefusal(_ session: Session, folder: String) -> String? {
-    guard codexName(folder) != nil else {
-      return
-        "\(folder) no longer counts as a Codex account, so sbd runs neither Codex nor Claude on \(session.name)'s Codex thread"
-    }
+    let neither = "sbd runs neither Codex nor Claude on \(session.name)'s Codex thread"
+    guard codexName(folder) != nil else { return "\(folder) no longer counts as a Codex account, so \(neither)" }
+    if let clash = CodexAccount(folder: folder).clash { return "\(clash). \(neither)" }
     return session.planMode == true ? Self.codexPlanModeRefusal : nil
   }
 

@@ -4,9 +4,9 @@ import Testing
 
 @testable import SwitchboardService
 
-/// `readyForPaste` for a Codex session that took no prompt since its launch. The paste settle wait counts from the
-/// launch. Codex's own dialog sends no hook and starts no turn. Only an open permission or question keeps a paste
-/// from pressing Enter on it.
+/// `readyForPaste` for a Codex session with no SessionStart since its launch and no prompt on its way. The paste
+/// settle wait counts from the launch. Codex's own dialog sends no hook and starts no turn. Only an open permission
+/// or question keeps a paste from pressing Enter on it.
 @Suite struct CodexPasteReadyTests {
   static let launch: Int64 = 10 * 60_000
 
@@ -37,6 +37,18 @@ import Testing
     try #require(Service.awaitsFirstThread(e))
 
     #expect(try Self.ready(e))
+  }
+
+  /// A codex that runs none of sbd's hooks sends no UserPromptSubmit, so the paste waits until the rollout shows the
+  /// prompt's turn ended.
+  @Test func aHooklessSessionTakesAPasteOnceTheRolloutShowsThePromptsTurnEnded() throws {
+    let pasted = Self.entry([("pasting", ["text": "hello"]), ("hooks-missing", [:])])
+    try #require(!Service.awaitsFirstThread(pasted))
+    #expect(try !Self.ready(pasted))
+
+    let ended = Self.entry([("pasting", ["text": "hello"]), ("hooks-missing", [:]), ("rollout-turn-ended", [:])])
+
+    #expect(try Self.ready(ended))
   }
 
   @Test func codexsOwnDialogRefusesAPaste() throws {

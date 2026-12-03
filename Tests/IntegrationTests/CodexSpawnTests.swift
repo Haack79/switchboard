@@ -76,6 +76,25 @@ extension Instance {
 
   /// End to end: the Codex parent's model runs sb spawn in its own shell, through the socket-only sandbox profile,
   /// with the variables that Codex sets there and no CLAUDECODE.
+  /// A child inherits its parent's Codex folder, which may since hold a Claude login. sbd refuses the folder before it
+  /// makes the child's branch and worktree.
+  @Test func aChildOfAParentWhoseFolderGainedAClaudeLoginMakesNoWorktree() throws {
+    let repos = try Repos()
+    let sbd = try Instance.codexInstance(repos)
+    let checkout = "\(repos.root)/acme/widgets"
+    let parent = try sbd.idleCodex(try sbd.makeRepo("lead"))
+    FileManager.default.createFile(atPath: "\(sbd.codexHome)/.claude.json", contents: Data("{}".utf8))
+
+    let r = try sbd.run(
+      ["spawn", "--json", "--repo", "acme/widgets", "--branch", "kid", "--prompt", "Go."],
+      env: try sbd.codexShell(parent.id))
+
+    #expect(r.status != 0, "sb spawn succeeded: \(r.stdout)")
+    #expect(r.stderr.contains("Claude login"), "\(r.stderr)")
+    #expect(try !SpawnTests().branchExists(checkout, "kid"))
+    #expect(try SpawnTests().worktrees(of: checkout).count == 1)
+  }
+
   @Test func aCodexParentsModelSpawnsACodexChildFromItsShell() throws {
     let repos = try Repos()
     let sbd = try Instance.codexInstance(repos)
@@ -220,6 +239,30 @@ extension Instance {
     #expect(sbd.codexHome(of: f.id).map(real) == real(sbd.codexHome))
     #expect(sbd.codexLaunch(of: f.id)?.value(after: "-m", "--model") == nil)
     sbd.expectClaudeNeverRan(in: [sbd.codexHome])
+  }
+
+  /// The repo trust check comes before the follow-up's worktree and start, so the follow-up keeps waiting to start and
+  /// starts once the user trusts the repo.
+  @Test func aFollowupInAnUntrustedRepoKeepsWaitingToStart() throws {
+    let repos = try Repos()
+    let sbd = try Instance.codexInstance(repos)
+    let checkout = "\(repos.root)/acme/widgets"
+    let config = "\(sbd.codexHome)/config.toml"
+    try CodexRepoTrustTests.toml(.dottedTable, checkout).write(toFile: config, atomically: true, encoding: .utf8)
+    let f = try add(sbd, ["prompt": "Fix it.", "repository": "acme/widgets", "account": .string(Instance.codexName)])
+
+    let refused = try sbd.run(["followup", "start", f.id])
+
+    #expect(refused.status != 0, "\(refused.stdout)")
+    #expect(refused.stderr.contains("untrusted"), "\(refused.stderr)")
+    #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+    #expect(try sbd.get(f.id).state == .notStarted)
+    #expect(try SpawnTests().worktrees(of: checkout).count == 1)
+
+    try "".write(toFile: config, atomically: true, encoding: .utf8)
+    try sbd.sb("followup", "start", f.id)
+
+    try sbd.waitFor(f.id, "the follow-up's first turn", timeout: 30) { $0.lastReply == "Done: Fix it." }
   }
 
   /// How a Codex session adds a follow-up.

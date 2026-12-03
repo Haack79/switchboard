@@ -210,6 +210,9 @@ extension Service {
     // The hook's thread notices a closed request only every 0.25 s, so this
     // checks again first.
     if let request = held[card.id], !request.hookGone() {
+      if case .deny(message: nil) = reply.decision, !adapter(of: id).features.contains(.denyInterrupts) {
+        data["continues"] = true
+      }
       request.resolve(hookOutput(reply.decision, for: id))
       if extra == .autoMode { try update(id) { $0.autoMode = true } }
       return answered("hook")
