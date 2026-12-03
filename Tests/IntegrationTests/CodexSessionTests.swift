@@ -105,6 +105,24 @@ import Testing
     #expect(line.localizedCaseInsensitiveContains("codex"), "\(line)")
   }
 
+  /// A model can forge a hook's session_id, so `sb get` shows its control characters as escapes.
+  @Test(arguments: [true, false]) func sbGetEscapesAForgedSessionId(_ codex: Bool) throws {
+    let sbd = try Instance.codexInstance()
+    let s = codex ? try sbd.newCodex(try sbd.makeRepo()) : try sbd.new()
+    if !codex { try sbd.waitFor(s.id, "SessionStart") { $0.live } }
+    let forged = "forged\u{1B}[2Kid"
+    let payload: JSON = ["hook_event_name": "SessionStart", "session_id": .string(forged), "cwd": .string(s.cwd)]
+    let answer = try sbd.sendLine(
+      Instance.hookLine(session: .string(s.id), payload: payload, id: nil), to: sbd.home.socket)
+    try #require(answer?["ok"] == true, "\(answer?.text ?? "no answer")")
+    try sbd.waitFor(s.id, "the forged id", timeout: 10) { $0.claudeSessionId == forged }
+
+    let text = try sbd.sb("get", s.id)
+
+    #expect(!text.contains("\u{1B}"), "\(text)")
+    #expect(text.contains("forged\\u{1b}[2Kid"), "\(text)")
+  }
+
   // MARK: The thread id
 
   /// codex starts its thread at the first prompt, so a session with no prompt has no thread id.
@@ -362,6 +380,43 @@ import Testing
     let done = try sbd.waitFor(s.id, "the reply", timeout: 30) { $0.lastReply == "Denied: use the tmp folder" }
     #expect(done.cards.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: "\(repo)/made"))
+  }
+
+  // MARK: Messages before the first prompt
+
+  /// Codex sends SessionStart only at a thread's first prompt. A message queued before the tick marked codex running
+  /// is pasted once the tick does. The `hold-snapshot` gate keeps the tick from seeing codex until the message waits.
+  @Test func aMessageQueuedBeforeCodexRunsIsPastedOnceTheTickMarksItRunning() throws {
+    let sbd = try Instance.codexInstance()
+    sbd.hold("hold-snapshot")
+    defer { try? sbd.release("hold-snapshot") }
+    let s = try sbd.newCodex(try sbd.makeRepo())
+    try sbd.waitFor("codex's prompt", timeout: 15) { try sbd.screen(s.id).contains("for shortcuts") }
+    try #require(try sbd.sb("send", s.id, "early") == "queued\n")
+
+    try sbd.release("hold-snapshot")
+
+    try sbd.waitFor(s.id, "the reply", timeout: 30) { $0.lastReply == "Done: early" }
+    #expect(sbd.codexInputCount("early") == 1)
+  }
+
+  /// A message that arrives after the tick marked codex running, but within `pasteSettleSeconds` of a launch with no
+  /// prompt, is pasted when that wait ends.
+  @Test func aMessageWithinTheSettleWaitOfAPromptlessLaunchIsPastedWhenTheWaitEnds() throws {
+    let settle: Int64 = 8_000
+    let sbd = try Instance.codexInstance(config: ["pasteSettleSeconds": .number(Double(settle) / 1000)])
+    let s = try sbd.newCodex(try sbd.makeRepo())
+    try sbd.waitFor("the tick to mark codex running", timeout: 15) { try !sbd.events(s.id, kind: "running").isEmpty }
+    let launch = try #require(try sbd.events(s.id).last { $0.kind == "started" }?.t)
+
+    try #require(try sbd.sb("send", s.id, "early") == "queued\n")
+
+    let sent = try #require(try sbd.events(s.id, "sent", text: "early").first?.t)
+    try #require(
+      sent - launch < settle, "the send came \(sent - launch) ms after the launch, too late to test the wait")
+    try sbd.waitFor(s.id, "the reply", timeout: 40) { $0.lastReply == "Done: early" }
+    let pasting = try #require(try sbd.events(s.id, "pasting", text: "early").first?.t)
+    #expect(pasting - launch >= settle, "pasted \(pasting - launch) ms after the launch")
   }
 
   // MARK: The rollout reader

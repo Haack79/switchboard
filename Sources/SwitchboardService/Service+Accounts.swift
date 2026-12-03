@@ -68,6 +68,15 @@ extension Service {
   /// `codexSessionRefusal` decides.
   func codexLaunchRefusal(_ id: String) -> String? { launchCheck(id).refusal }
 
+  /// Why a headless run that names no account can't run for `id`. A Codex session's own account is a Codex account.
+  /// A headless run starts claude.
+  func headlessSessionRefusal(_ id: String) -> String? {
+    if let session = entries[id]?.session, session.runningAgent == .codex {
+      return "\(mention(id)) runs Codex, and a headless run starts claude. Pass --account with a Claude account"
+    }
+    return codexLaunchRefusal(id)
+  }
+
   /// `codexLaunchRefusal`, and for a local Codex session the `codexProject` that the check read, so a launch reads
   /// it once.
   func launchCheck(_ id: String) -> (refusal: String?, codexProject: String?) {

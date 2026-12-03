@@ -1847,8 +1847,10 @@ public final class Service {
   /// message is on its way. A claude that shows a dialog at startup, such as
   /// the workspace trust dialog, has not reported SessionStart. A paused session takes no paste.
   /// A session that `awaitsFirstThread` counts from the launch once the tick marks it running.
-  private func readyForPaste(_ id: String, now: Int64) -> Bool {
-    guard let e = entries[id], Pause.blocker(e.session) == nil, e.facts.live, !e.facts.turnRunning else {
+  func readyForPaste(_ id: String, now: Int64) -> Bool {
+    guard let e = entries[id], Pause.blocker(e.session) == nil, e.facts.live, !e.facts.turnRunning,
+      e.facts.openPermission == nil, e.facts.openQuestion == nil
+    else {
       return false
     }
     guard let start = Self.awaitsFirstThread(e) ? e.facts.lastLaunch : e.facts.lastStart else { return false }
@@ -2009,7 +2011,8 @@ public final class Service {
       guard claudeState(id) != .unknown else { return }
       let now = nowMs()
       guard readyForPaste(id, now: now) else {
-        if e.facts.live, !e.facts.turnRunning, let start = e.facts.lastStart, start >= (e.facts.lastLaunch ?? 0) {
+        let settledFrom = Self.awaitsFirstThread(e) ? e.facts.lastLaunch : e.facts.lastStart
+        if e.facts.live, !e.facts.turnRunning, let start = settledFrom, start >= (e.facts.lastLaunch ?? 0) {
           let startWait = max(0, pasteSettleMs - (now - start))
           let flightWait = e.inFlight.map { max(0, Service.inFlightMs - (now - $0.since)) } ?? 0
           let wait = max(startWait, flightWait)
@@ -3075,6 +3078,7 @@ public final class Service {
           } else if let e = entries[id], Self.awaitsFirstThread(e) {
             record(id, "running")
             entries[id]?.unreportedSince = nil
+            deliverPending(id, after: config.pasteSettleSeconds)
           } else if let since = entries[id]?.unreportedSince {
             if now - since > Service.unreportedMs {
               record(id, "running")

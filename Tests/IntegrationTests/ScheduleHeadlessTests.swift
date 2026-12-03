@@ -505,6 +505,18 @@ extension Instance {
     #expect(try sbd.get(s.id).schedules == nil)
   }
 
+  /// A Codex session's own account is a Codex account, so a headless schedule on it needs `--account`.
+  @Test func aCodexSessionRefusesTheAddWithoutAnAccount() throws {
+    let sbd = try Instance.codexInstance()
+    let s = try sbd.idleCodex(try sbd.makeRepo())
+
+    let r = try sbd.run(headlessArgs(s.id, "check the queue"))
+
+    #expect(r.status != 0, Comment(rawValue: r.stdout))
+    #expect(r.stderr.contains("runs Codex"), Comment(rawValue: r.stderr))
+    #expect(try sbd.get(s.id).schedules == nil)
+  }
+
   @Test func anAccountThatSbdDoesNotHaveIsRefused() throws {
     let sbd = try Instance(accounts: ["A"], inheriting: .unset)
     try sbd.sb("account", "use", "A")
@@ -566,6 +578,24 @@ extension Instance {
     #expect(last.error?.contains("Codex") == true, "\(last)")
     #expect(sbd.headlessStubRuns(of: made.id).isEmpty)
     sbd.expectClaudeNeverRan(in: [sbd.account("B")], since: calls, headlessSince: headless, before: before)
+  }
+
+  /// An edit that clears the account of a Codex session's headless schedule leaves the run to the session's account,
+  /// which is a Codex account.
+  @Test func aRunOfACodexSessionsScheduleWithoutAnAccountFailsAndStartsNoClaude() throws {
+    let sbd = try Instance.codexInstance()
+    let s = try sbd.idleCodex(try sbd.makeRepo())
+    let made = try addHeadless(sbd, s.id, account: "A")
+    try sbd.sb("schedule", "edit", made.id, "--account", "")
+    try #require(try current(sbd, s.id, made.id)?.account == nil)
+    let headless = sbd.headlessAccounts().count
+
+    let last = try runNow(sbd, s.id, made.id)
+
+    #expect(last.outcome == .failed, "\(last)")
+    #expect(last.error?.contains("runs Codex") == true, "\(last)")
+    #expect(sbd.headlessStubRuns(of: made.id).isEmpty)
+    #expect(sbd.headlessAccounts().count == headless)
   }
 
   /// Decision 17: the schedule's account must have quota. The run fails, shows in the Loops tab, and moves on.

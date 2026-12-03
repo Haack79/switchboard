@@ -193,17 +193,24 @@ import Testing
     #expect(after.claudeSessionId == "")
   }
 
-  /// A rollout that one session adopted is not another's, even when both sessions launched before it.
-  @Test func twoSessionsInOneFolderNeverAdoptTheSameRollout() throws {
+  /// A rollout that started after two sessions in one folder launched could be either's, so sbd adopts it for
+  /// neither and records `thread-ambiguous` on both.
+  @Test func aRolloutThatTwoSessionsCouldOwnIsAdoptedByNeither() throws {
     let sbd = try Instance.codexInstance()
     let first = try silentSession(sbd, name: "one")
     let second = try silentSession(sbd, name: "two", repo: first.repo)
     let rollout = HandRollout(cwd: real(first.repo), started: Date())
 
     try rollout.write(in: sbd.codexHome)
-    try tick(sbd, seconds: 20)
 
-    let owners = try [first.session.id, second.session.id].filter { try sbd.get($0).claudeSessionId == rollout.id }
-    #expect(owners.count <= 1, "\(owners)")
+    for s in [first.session, second.session] {
+      try sbd.waitFor(s.id, "thread-ambiguous", timeout: 30) { _ in
+        sbd.advanceClockQuietly()
+        return (try? sbd.events(s.id).contains { $0.kind == "thread-ambiguous" }) ?? false
+      }
+    }
+    for s in [first.session, second.session] {
+      #expect(try sbd.get(s.id).claudeSessionId == "")
+    }
   }
 }

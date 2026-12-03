@@ -40,4 +40,4 @@ What Codex sessions don't have yet:
 - PR links: sbd finds a Codex session's PR from its branch alone, because Codex writes no `pr-link` line.
 - Messages from claude, such as a background task's notification or another session's message, aren't recognized in a Codex prompt.
 - The empty prompt box check: sbd doesn't check the prompt box before it pastes a message.
-- Scheduled runs, the Manager, and chats run only on Claude accounts.
+- Headless scheduled runs (`sb schedule --headless`), the Manager, and chats run only on Claude accounts.

@@ -454,7 +454,7 @@ extension SessionFacts {
       } else {
         cardGone = closed.hookClosed ? .dialogLeftAfterHookClosed : .dialogLeft
       }
-    case "Stop", "StopFailure", "SessionEnd", "stopped", "exited", "idle",
+    case "Stop", "StopFailure", "SessionEnd", "stopped", "exited", "idle", "Interrupt",
       "Notification" where d["notification_type"]?.string == "idle_prompt":
       cards.removeAll { !$0.outlivesTurn }
     case "UserPromptSubmit":

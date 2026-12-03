@@ -955,9 +955,9 @@ func printSession(_ s: SessionSummary) {
   for a in (s.artifacts ?? []).newestFirst { print("  artifact: \(a.title)  \(a.url)  (\(a.caption()))".printable) }
   for l in (s.links ?? []).reversed() { print(linkLine(l)) }
   if s.agent == .codex {
-    print("  codex thread: \(s.claudeSessionId.isEmpty ? "none until the first prompt" : s.claudeSessionId)")
+    print("  codex thread: \(s.claudeSessionId.isEmpty ? "none until the first prompt" : s.claudeSessionId)".printable)
   } else {
-    print("  claude session: \(s.claudeSessionId)")
+    print("  claude session: \(s.claudeSessionId)".printable)
   }
   if let r = s.lastReply { print("  last reply: \(oneLine(r, max: 200))".printable) }
   printPause(s)

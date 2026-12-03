@@ -252,7 +252,12 @@ private func meta(
   }
 
   @Test func aResumeStartsWithTheThread() {
-    #expect(Array(launch(thread: "t1").prefix(3)) == ["resume", "t1", "--no-daemon"])
+    let thread = "0197a3c2-5b1e-7c4a-9d2f-3e8b6a1c4d70"
+    #expect(Array(launch(thread: thread).prefix(3)) == ["resume", thread, "--no-daemon"])
+  }
+
+  @Test func aThreadThatIsNotAUUIDPassesNoResume() {
+    #expect(Array(launch(thread: "--dangerously-bypass-approvals-and-sandbox").prefix(1)) == ["--no-daemon"])
   }
 
   @Test func aNewThreadPassesNoResume() {

@@ -52,7 +52,7 @@ func editTurn() -> [Event] {
 let turnEnds = [
   event("Stop", 4, ["last_assistant_message": "ok"]), event("StopFailure", 4), event("SessionEnd", 4),
   event("stopped", 4), event("exited", 4), event("Notification", 4, ["notification_type": "idle_prompt"]),
-  event("UserPromptSubmit", 4, ["prompt": "do this instead"]),
+  event("UserPromptSubmit", 4, ["prompt": "do this instead"]), event("Interrupt", 4),
 ]
 
 @Suite struct CardTracking {

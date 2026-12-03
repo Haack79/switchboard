@@ -109,7 +109,7 @@ extension Service {
   private func headlessClaude(_ id: String, _ session: Session, _ schedule: Schedule) throws -> String {
     if let folder = schedule.account {
       if let name = codexName(folder) { throw APIError(Self.codexRefusal(name)) }
-    } else if let refusal = codexLaunchRefusal(id) {
+    } else if let refusal = headlessSessionRefusal(id) {
       throw APIError(refusal)
     }
     let folder = schedule.account ?? paneAccountFolder(id)
