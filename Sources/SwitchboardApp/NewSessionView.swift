@@ -87,6 +87,17 @@ struct NewSessionView: View {
       groups.first { $0.id == group }?.account
     }
 
+    /// Why Start can't send plan mode, or nil when it can. sbd runs the session under the group's account, else
+    /// the chosen one, else the parent's, else the active one, which is a Claude account. No flag starts Codex in
+    /// plan mode, so sbd refuses plan mode on a Codex account.
+    func planModeRefusal(accounts: [AccountInfo], groups: [GroupSummary], parent: SessionSummary?) -> String? {
+      let chosen = account.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard planMode, let folder = groupAccount(groups) ?? (chosen.isEmpty ? nil : chosen) ?? parent?.account,
+        AccountInfo.agent(ofFolder: folder, in: accounts) == .codex
+      else { return nil }
+      return "Codex has no plan mode, so a session on \(Account.name(ofFolder: folder)) can't start in it."
+    }
+
     /// What Start sends, or nil before a repository is chosen. The branch goes only with a worktree. A group
     /// with an account gets no account, because sbd refuses one that differs from the group's.
     func request(worktree: Bool, groups: [GroupSummary]) -> NewSession? {
@@ -118,6 +129,7 @@ struct NewSessionView: View {
 
   var body: some View {
     let parentSession = form.parent.flatMap(model.summary)
+    let planModeRefusal = form.planModeRefusal(accounts: model.accounts, groups: model.groups, parent: parentSession)
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
         Text("New Session").font(.title2.bold())
@@ -150,14 +162,18 @@ struct NewSessionView: View {
         if let account = form.groupAccount(model.groups) {
           Text(GroupAccountMenu.label(account, accounts: model.accounts, usage: model.usage))
             .help("This project runs its sessions under this account")
-        } else if model.sessionAccounts.count > 1 {
+        } else if model.accounts.count > 1 {
           Picker("Account", selection: $form.account) {
             Text(Self.defaultAccountLabel(parent: parentSession, active: model.activeAccount)).tag("")
-            ForEach(model.sessionAccounts) { Text($0.name).tag($0.folder) }
+            ForEach(model.accounts) { Text($0.name).tag($0.folder) }
           }
         }
         Toggle("Start in plan mode", isOn: $form.planMode)
           .help("Claude writes a plan and waits for your approval before it edits a file")
+          .clickAnchor("new-session-plan-mode")
+        if let planModeRefusal {
+          Text(planModeRefusal).secondaryCaption()
+        }
         if form.manualMode {
           Text("Starts in manual mode, because someone outside your team wrote the issue.")
             .secondaryCaption()
@@ -181,7 +197,8 @@ struct NewSessionView: View {
           dismiss()
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(form.repo == nil)
+        .disabled(form.repo == nil || planModeRefusal != nil)
+        .clickAnchor("new-session-start")
       }
     }
     .padding(20)

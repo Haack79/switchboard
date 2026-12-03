@@ -1103,9 +1103,9 @@ final class BoardModel: ObservableObject {
   /// The account that new sessions without a parent use.
   var activeAccount: AccountInfo? { accounts.first(where: \.active) }
 
-  /// The accounts that sessions can run on. The New Session sheet, the group account menu, and the move menus
-  /// offer them. sbd lists Codex accounts but runs no session on one yet.
-  var sessionAccounts: [AccountInfo] { accounts.filter(\.agent.runsSessions) }
+  /// The accounts that Settings offers as the account for new sessions. sbd's `account-use` takes only a Claude
+  /// account, because its own claude calls run under the active account.
+  var activeAccountChoices: [AccountInfo] { accounts.filter { $0.agent == .claude } }
 
   /// The active account's folder. It is the default folder until the accounts load.
   var activeAccountFolder: String { activeAccount?.folder ?? ClaudeAccount.defaultFolder }
@@ -1128,7 +1128,7 @@ final class BoardModel: ObservableObject {
   /// gets no offer, because a moved session's next resume would ask for /login.
   var moveTarget: AccountInfo? {
     guard let active = activeAccount, usage.first(where: { $0.folder == active.folder })?.signedOut != true,
-      sessionAccounts.contains(where: { !$0.active && $0.sessions > 0 })
+      activeAccountChoices.contains(where: { !$0.active && $0.sessions > 0 })
     else { return nil }
     return active
   }
@@ -1321,11 +1321,24 @@ final class BoardModel: ObservableObject {
     }
   }
 
+  /// Sets the group's account the way its lane menu does. When sessions would move to the account, it sets
+  /// nothing and returns them, so the caller asks first.
+  @discardableResult
+  func requestGroupAccount(_ id: String, _ folder: String) -> [SessionSummary] {
+    let moves = groupAccountMoves(group: id, folder: folder)
+    if moves.isEmpty { setGroupAccount(id, folder) }
+    return moves
+  }
+
   /// The group's work sessions that move to the account at their next launch.
-  /// A follow-up that hasn't started has no conversation to move.
+  /// A follow-up that hasn't started has no conversation to move. No session moves between agents, and a Codex
+  /// thread never moves, so sbd answers a change to another agent's account with a refusal and moves nobody.
   /// sbd moves every member, so this lists the ones that the org filter hides too.
   func groupAccountMoves(group: String, folder: String) -> [SessionSummary] {
-    allSessions.filter { $0.group == group && $0.kind == .work && !$0.cwd.isEmpty && $0.account != folder }
+    guard AccountInfo.agent(ofFolder: folder, in: accounts) == .claude else { return [] }
+    return allSessions.filter {
+      $0.group == group && $0.kind == .work && !$0.cwd.isEmpty && $0.account != folder && $0.runningAgent == .claude
+    }
   }
   func acceptSuggestion(_ id: String) { answerSuggestion(id, "accept") }
   func declineSuggestion(_ id: String) { answerSuggestion(id, "decline") }

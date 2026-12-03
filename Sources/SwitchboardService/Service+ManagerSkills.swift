@@ -59,7 +59,7 @@ extension Service {
       transcriptFinder(id), slashListings[id], mac.machine, home.managerFolder
     )
     return { [self] in
-      let listing = skillListing(id, findTranscript: findTranscript, machine: machine, cached: cached)
+      let listing = skillListing(id, findTranscript: findTranscript, cached: cached)
       return SkillCatalog.discover(account: account, cwd: cwd, listing: listing, machine: machine)
     }
   }

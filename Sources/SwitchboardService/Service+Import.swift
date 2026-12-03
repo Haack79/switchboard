@@ -74,10 +74,7 @@ extension Service {
     chosen.removeAll { stuck[$0.session.id] != nil }
     let sessions = withGitFacts(chosen.map(\.session))
     let tails = concurrentMap(sessions) { s in
-      Transcript.find(s.id, account: s.account, cwd: s.cwd, on: mac.machine).map {
-        Transcript.tail($0, on: mac.machine)
-      }
-        ?? TranscriptTail()
+      ClaudeTranscript.find(s.id, account: s.account, cwd: s.cwd, on: mac.machine)?.tail() ?? TranscriptTail()
     }
     var imported: [SessionSummary] = []
     try queue.sync {
@@ -231,7 +228,7 @@ extension Service {
     guard !running.isEmpty else { return [:] }
     let snapshot: Snapshot
     do {
-      snapshot = try mac.readSnapshot(claudeProgram: claudeProgram)
+      snapshot = try mac.readSnapshot(programs: [claudeProgram])
     } catch {
       return Dictionary(
         uniqueKeysWithValues: running.map {

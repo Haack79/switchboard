@@ -1113,11 +1113,33 @@ public struct TriageSettings: Codable, Equatable, Sendable {
   /// Goes to every work session and group chat as `--append-system-prompt`. A Manager conversation and the
   /// operator get their own prompt instead. Empty turns it off.
   public var systemPrompt =
-    "\(TriageSettings.choiceGuidance) The exception is a turn that ends with three or more separate decisions of your own for the user: list them in your reply, then write them with `sb summary set` and its decisions field, and don't call AskUserQuestion. Don't write decisions for a list of work you finished. `sb summary help` shows the format. When you write a reply to a comment or review on your GitHub PR for the user to post, put it in `sb summary set` as a draft with `replyTo` set to the comment's `html_url` from `gh api`, copied as is. Leave `replyTo` out if you don't have that URL. Don't post the reply yourself, because the user's Post button in the Inbox is the approval. \(ChildQuestions.guidance) \(ChildChanges.guidance) \(SessionLink.guidance) \(BranchSwitch.guidance) \(EventSubscriptions.guidance)"
+    "\(TriageSettings.claudeDecisions) Don't write decisions for a list of work you finished. `sb summary help` shows the format. When you write a reply to a comment or review on your GitHub PR for the user to post, put it in `sb summary set` as a draft with `replyTo` set to the comment's `html_url` from `gh api`, copied as is. Leave `replyTo` out if you don't have that URL. Don't post the reply yourself, because the user's Post button in the Inbox is the approval. \(ChildQuestions.guidance) \(ChildChanges.guidance) \(SessionLink.guidance) \(BranchSwitch.guidance) \(EventSubscriptions.guidance)"
 
   /// The rule that the default `systemPrompt` starts with. A Manager conversation gets it alone.
   public static let choiceGuidance =
     "When you need the user to choose between options, ask with the AskUserQuestion tool instead of asking in prose. Put the option you recommend first."
+
+  /// The start of the default `systemPrompt`: `choiceGuidance` and the decisions rule that makes an exception to it.
+  static let claudeDecisions =
+    "\(choiceGuidance) The exception is a turn that ends with three or more separate decisions of your own for the user: list them in your reply, then write them with `sb summary set` and its decisions field, and don't call AskUserQuestion."
+
+  /// `choiceGuidance` for an agent without AskUserQuestion.
+  static let codexChoice =
+    "When you need the user to choose between options, ask in your reply and put the option you recommend first."
+
+  /// `claudeDecisions` for an agent without AskUserQuestion.
+  static let codexDecisions =
+    "\(codexChoice) When a turn ends with three or more separate decisions of your own for the user, list them in your reply, then write them with `sb summary set` and its decisions field."
+
+  /// The text that a launch of the agent gets. Codex has no AskUserQuestion tool, so its text has `codexDecisions`
+  /// in place of `claudeDecisions` and `codexChoice` in place of `choiceGuidance`. A custom `systemPrompt` that
+  /// holds neither text goes to Codex unchanged.
+  public func systemPrompt(for agent: Agent) -> String {
+    guard agent == .codex else { return systemPrompt }
+    // `claudeDecisions` starts with `choiceGuidance`, so it is replaced first.
+    return systemPrompt.replacingOccurrences(of: Self.claudeDecisions, with: Self.codexDecisions)
+      .replacingOccurrences(of: Self.choiceGuidance, with: Self.codexChoice)
+  }
 
   public init() {}
 

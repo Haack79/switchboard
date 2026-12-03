@@ -268,7 +268,9 @@ final class GitHubPoller {
     var id: String
     var cwd: String
     var claudeSessionId: String
-    var configDir: String
+    var agent: Agent
+    /// Nil while the session's host is not ready.
+    var configDir: String?
     /// The site that holds the session's folder and transcript.
     var site: any SessionSite
     /// The branch that sbd shows for the session.
@@ -418,8 +420,8 @@ final class GitHubPoller {
     let sessions: [Watched] = service.queue.sync {
       service.entries.map { id, e in
         Watched(
-          id: id, cwd: e.session.cwd, claudeSessionId: e.session.claudeSessionId,
-          configDir: service.transcriptAccount(e.session),
+          id: id, cwd: e.session.cwd, claudeSessionId: e.session.claudeSessionId, agent: e.session.runningAgent,
+          configDir: try? service.conversationAccount(of: e.session),
           site: service.site(for: e.session), branch: e.branch, kind: e.session.kind, facts: e.facts)
       }
     }
@@ -584,7 +586,10 @@ final class GitHubPoller {
       t.transcript.folder = nil
       t.transcript.path = nil
     }
-    readTranscript(&t.transcript, configDir: s.configDir, cwd: s.cwd, at: site, projects: &shared.projects)
+    // A Codex rollout holds no pr-link lines, so only the branch lookup finds a Codex session's PR.
+    if s.agent == .claude {
+      readTranscript(&t.transcript, configDir: s.configDir, cwd: s.cwd, at: site, projects: &shared.projects)
+    }
     tracked[s.id] = t
   }
 
@@ -776,24 +781,26 @@ final class GitHubPoller {
   /// the session's project folder, it searches every project folder. Then it
   /// looks only in the cwd's folder and that one.
   private func readTranscript(
-    _ t: inout Transcript, configDir: String, cwd: String, at site: any SessionSite,
+    _ t: inout Transcript, configDir: String?, cwd: String, at site: any SessionSite,
     projects: inout [SitePath: [String]]
   ) {
     let machine = site.machine
-    if t.path == nil {
+    if t.path == nil, let configDir {
       let known = t.folder
-      t.path = SwitchboardCore.Transcript.find(t.claudeSessionId, account: configDir, cwd: cwd, on: machine) { root in
-        if let known { return [known] }
-        let folder = SitePath(root, at: site)
-        if projects[folder] == nil { projects[folder] = machine.list(root) }
-        return projects[folder]!
-      }
+      t.path =
+        ClaudeTranscript.find(t.claudeSessionId, account: configDir, cwd: cwd, on: machine) { root in
+          if let known { return [known] }
+          let folder = SitePath(root, at: site)
+          if projects[folder] == nil { projects[folder] = machine.list(root) }
+          return projects[folder]!
+        }?.path
       if let path = t.path { t.folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent }
     }
-    guard let path = t.path, let size = machine.size(path), size != UInt64(t.offset) else { return }
+    guard let path = t.path else { return }
+    let transcript = ClaudeTranscript(path: path, machine: machine)
+    guard let size = transcript.size, size != UInt64(t.offset) else { return }
     if size < UInt64(t.offset) { t.offset = 0 }
-    guard let data = machine.read(path, from: UInt64(t.offset), count: nil), !data.isEmpty else { return }
-    let (link, consumed) = GitHub.lastPRLink(in: data)
+    guard let (link, consumed) = transcript.lastPRLink(from: UInt64(t.offset)) else { return }
     t.offset += consumed
     if let link, link != t.link {
       t.link = link

@@ -119,10 +119,15 @@ struct MessageField: View {
   /// The ranked rows for the text's query, whether the list shows them, and the highlighted row.
   private typealias Slash = (rows: [SlashCommand], open: Bool, highlighted: String?)
 
+  /// The rows until sbd answers. Codex has no slash commands.
+  private var builtIns: [SlashCommand] {
+    model.sessions.first { $0.id == session }?.runningAgent == .codex ? [] : SlashCommand.builtIns
+  }
+
   private var slash: Slash {
     let rows =
       SlashCompletion.query(draft.text).map {
-        SlashCommands.rank(model.slashCommands[session] ?? SlashCommand.builtIns, query: $0)
+        SlashCommands.rank(model.slashCommands[session] ?? builtIns, query: $0)
       } ?? []
     let open = completion.isOpen(text: draft.text, rows: rows, focused: focused, composing: TextInput.isComposing)
     return (rows, open, completion.highlight(in: rows))

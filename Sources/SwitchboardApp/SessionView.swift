@@ -114,10 +114,10 @@ struct SessionView: View {
     } else if let terminals = connection.terminals {
       HSplitView {
         VStack(spacing: 0) {
-          paneLabel("Claude") {
+          paneLabel(session.runningAgent.displayName) {
             if session.shellClosed == true {
               Button("Open Shell") { model.setShellOpen(session.id, true) }
-                .help("Start a shell in the session's folder beside the Claude terminal")
+                .help("Start a shell in the session's folder beside the \(session.runningAgent.displayName) terminal")
             }
           }
           TerminalPane(

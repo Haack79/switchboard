@@ -56,7 +56,8 @@ import SwitchboardCore
 /// `2 of 4 | 104,103,102,101`. `context-menu <anchor>|<item>[|<item>…]` runs the item at that path in the context
 /// menu of the view with that click anchor, and reports `ran`, `disabled`, or what it could not find. `sheet-text`
 /// reports the main window's sheet's texts and then its button titles, each between bars, or `no sheet`.
-/// `press-sheet-button <title>` clicks that button in the sheet and reports `pressed`.
+/// `press-sheet-button <title>` clicks that button in the sheet and reports `pressed`. `banner` reports the error that
+/// the window's banner shows, on one line, or `none`.
 @MainActor
 enum ShellSelfTest {
   /// The shortcuts that `nav-keys` sends, in order. Search Sessions is last, because it opens a sheet. New
@@ -268,6 +269,8 @@ enum ShellSelfTest {
       return titleList(texts + sheet.descendants(NSButton.self).map(\.title))
     case "press-sheet-button":
       return pressSheetButton(rest)
+    case "banner":
+      return model.actionError.map { $0.replacingOccurrences(of: "\n", with: " ") } ?? "none"
     default:
       return "unknown command"
     }

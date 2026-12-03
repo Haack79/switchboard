@@ -53,7 +53,9 @@ public struct Session: Codable, Equatable, Sendable {
   public var repo: String?
   public var branch: String?
   /// The conversation that a resume opens. It follows `/clear` and `/resume`
-  /// in the pane, because each SessionStart reports the current one.
+  /// in the pane, because each SessionStart reports the current one. A Codex session holds its Codex thread id
+  /// here. Codex makes the thread at the first prompt, so the id is empty until the first SessionStart, and a
+  /// launch with an empty id starts a new thread.
   public var claudeSessionId: String
   public var model: String?
   /// Milliseconds since the epoch.
@@ -146,6 +148,10 @@ public struct Session: Codable, Equatable, Sendable {
   /// `LaunchSettings.merged(env:)` and `args(current:)`, so a key deleted from config.json stays with the sessions
   /// that started with it. Nil for a host session, whose panes get neither, and until a local session first starts.
   public var launchSettings: LaunchSettings?
+  /// The agent that runs the session, set once when sbd creates the session from its account's kind and never
+  /// changed. Nil means Claude, as in a session that an older sbd stored.
+  public var agent: Agent?
+  public var runningAgent: Agent { agent ?? .claude }
 
   public var kind: SessionKind { SessionKind(isOperator: isOperator, manager: manager, chat: chat) }
 
@@ -304,7 +310,11 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   /// The numbers of every PR that the session has had except its current one, in ascending order. Nil when it
   /// had none. Only this Mac gets them.
   public var earlierPRs: [Int]?
+  /// The session's conversation, or for a Codex session its thread, which is empty until the thread starts.
   public var claudeSessionId: String
+  /// The agent that runs the session. An sbd that predates Codex sessions sends nil.
+  public var agent: Agent?
+  public var runningAgent: Agent { agent ?? .claude }
   public var state: AttentionState
   public var reason: String
   /// When the session entered its state, in ms since the epoch.
@@ -358,7 +368,7 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   public var decisionsSent: Bool?
   /// Whether the last decisions submit reached the session, or nil before any submit.
   public var decisionsDelivery: DecisionsDelivery?
-  /// The Claude account's folder, or nil when the session never recorded one.
+  /// The account's folder, or nil when the session never recorded one.
   public var account: String?
   /// Whether `sb cleanup` can remove the worktree of a finished PR, or did.
   public var cleanup: CleanupStatus?

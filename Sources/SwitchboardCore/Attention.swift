@@ -72,13 +72,21 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public var trustLaunch: Int64?
   /// Whether claude exited at the workspace trust dialog since its last launch.
   public var exitedAtTrust = false
+  /// Whether the last launch's agent took a prompt and reported no SessionStart, so it runs none of sbd's hooks, as
+  /// `hooks-missing` records. The next launch and the next SessionStart clear it.
+  public var hooksMissing = false
+  /// Whether more than one Codex thread could be the session's, so sbd adopted none, as `thread-ambiguous`
+  /// records. The next launch, the next SessionStart, and `thread-adopted` clear it.
+  public var threadAmbiguous = false
   /// Whether the main session sent any hook since the last launch. Claude
   /// sends none while the trust dialog shows.
   public var hookSinceLaunch = false
   /// Set while a prompt that sbd launched claude with or started to paste has no UserPromptSubmit yet. It holds the
   /// launch's or the `pasting` event's time, or the time of a later SessionStart, as `Service` moves its in-flight
   /// window. A built-in command's paste does not set it, because Claude Code sends no UserPromptSubmit for one.
-  /// `requeued` clears it, and so does `trust_closed`, because both move the message to the queue.
+  /// `requeued` clears it, and so does `trust_closed`, because both move the message to the queue. For a Codex
+  /// session that runs none of sbd's hooks, `rollout-turn-ended` clears it once the rollout shows the prompt's turn
+  /// ended.
   public var promptOnItsWaySince: Int64?
 
   /// How long a prompt that sbd passed at launch counts as pending when claude takes none. Past it, the session
@@ -302,6 +310,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// claude did not send. A refusal in the pane sends no hook, so
   /// `dialog_closed` and `card_closed` can be the only record of the answer.
   static let activityKinds = Set(hookKinds).union([
+    "Interrupt",
     "created", "imported", "followup", "started", "resumed", "followup-started", "sent", "answered",
     "dialog_closed", "card_closed", "wait", "wait-cleared", "note", "note-removed", "note-resolved", "done", "undone",
     "account-moved", "account-move-skipped", "idle", "ack", "unack",
@@ -336,6 +345,8 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     case "SessionStart":
       live = true
       lastStart = event.t
+      hooksMissing = false
+      threadAmbiguous = false
       if promptOnItsWaySince != nil { promptOnItsWaySince = event.t }
       transcriptPath = d["transcript_path"]?.string
     case "running":
@@ -352,6 +363,8 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       docket.apply(d)
     case "started", "resumed":
       lastLaunch = event.t
+      hooksMissing = false
+      threadAmbiguous = false
       lastLaunchPrompt = d["prompt"]?.string
       lastResumeTrigger = event.kind == "resumed" ? d["trigger"]?.string.flatMap(LaunchTrigger.init) : nil
       exitedAtTrust = false
@@ -379,7 +392,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       subagents = []
     case "pasting":
       if !SlashCommand.isBuiltIn(prompt: d["text"]?.string ?? "") { promptOnItsWaySince = event.t }
-    case "requeued":
+    case "requeued", "rollout-turn-ended":
       promptOnItsWaySince = nil
     case "UserPromptSubmit":
       promptOnItsWaySince = nil
@@ -400,7 +413,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       } else if d["tool_input"]?["run_in_background"]?.bool != true {
         runningTool = call
       }
-    case "PermissionRequest" where !fromSubagent:
+    case "PermissionRequest" where !fromSubagent && d[Card.releasedKey] == nil:
       let call = Attention.call(tool, d, event.t)
       if tool == "AskUserQuestion" {
         if openQuestion == nil { openQuestion = call }
@@ -441,10 +454,26 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       lastReply = d["last_assistant_message"]?.string
       promptSinceReply = false
       userPromptSinceReply = nil
-    case "StopFailure", "idle":
+    case "hooks-missing":
+      hooksMissing = true
+    case "thread-ambiguous":
+      threadAmbiguous = true
+    case "thread-adopted":
+      threadAmbiguous = false
+      transcriptPath = d["transcript_path"]?.string
+    case "action-required":
+      // Codex's pane title shows its own approval dialog, which sends no hook.
+      if d["shown"]?.bool == true {
+        if openPermission == nil && openQuestion == nil {
+          openPermission = ToolCall(tool: Attention.notificationPromptTool, summary: "a prompt", since: event.t)
+        }
+      } else if openPermission?.tool == Attention.notificationPromptTool {
+        openPermission = nil
+      }
+    case "StopFailure", "idle", "Interrupt":
       // An API, login, or usage limit error ends the turn without a Stop. So
       // does Escape, which sbd finds out from `claude agents` and records as
-      // idle. `applyTurnFailure` keeps the error.
+      // idle, and which Codex reports with Interrupt. `applyTurnFailure` keeps the error.
       endTurn()
     case "skill_blocked":
       // Claude Code sends no Stop after it blocks a prompt. A subagent's blocked call leaves the main call running.
@@ -692,7 +721,7 @@ public enum ReplyKind: Equatable, Sendable {
 /// and the GitHub poller provide. Their only CI rule is a failed Depot job, and
 /// they have no rule for a PR that Trunk's queue holds.
 public enum Attention {
-  static let notificationPromptTool = "prompt"
+  public static let notificationPromptTool = "prompt"
   public static let dayMs: Int64 = 24 * 3600 * 1000
   public static let staleAfterMs: Int64 = 2 * dayMs
   /// A subagent with no event for this long is taken to have lost its
@@ -774,6 +803,10 @@ public enum Attention {
     }
     if facts.exitedAtTrust { return trustExitVerdict }
     if let v = openPromptVerdict(facts) { return v }
+    if facts.threadAmbiguous {
+      return Verdict(state: .needsYou, reason: "can't tell which Codex thread is this session's")
+    }
+    if facts.hooksMissing { return Verdict(state: .needsYou, reason: "codex runs none of Switchboard's hooks") }
     if let held = facts.heldAsk {
       // A clarifying turn would read Working and then take its reply's state, which would drop the Inbox item,
       // fire a banner, and notify the parent.
