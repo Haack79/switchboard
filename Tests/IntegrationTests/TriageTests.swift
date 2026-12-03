@@ -374,7 +374,9 @@ let offerDeleteBranchReply = Instance.root.appendingPathComponent(
     github.change(MergeTests.number) { $0["mergeable"] = "MERGEABLE" }
     try sbd.poll(all: true)
 
-    let after = try sbd.waitFor(s.id, "the reply to decide the state") { $0.reason != conflict }
+    let after = try sbd.waitFor(s.id, "the reply to decide the state") {
+      $0.reason == "read its last reply and decide what's next"
+    }
     #expect(after.state == .needsYou)
   }
 
