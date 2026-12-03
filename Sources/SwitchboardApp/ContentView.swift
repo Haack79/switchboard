@@ -468,7 +468,8 @@ struct SessionRow: View {
         .help(
           session.waitsToStart
             ? "not started"
-            : !session.runsClaude ? "docket review" : session.live ? "claude is running" : "claude is stopped")
+            : !session.runsClaude
+              ? "docket review" : "\(session.runningAgent.rawValue) is \(session.live ? "running" : "stopped")")
       VStack(alignment: .leading, spacing: 2) {
         HStack {
           Text(session.name).fontWeight(.medium).lineLimit(1)

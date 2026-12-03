@@ -66,7 +66,7 @@ extension Service {
       runner == .script && !approved ? try scriptAuthority(args, origin: origin, caller: caller) : nil
     if runner == .headless {
       try checkHeadlessCaller(id, args, origin: origin, caller: caller)
-      if request.account == nil, let refusal = codexLaunchRefusal(id) { throw APIError(refusal) }
+      if request.account == nil, let refusal = headlessSessionRefusal(id) { throw APIError(refusal) }
       request.account = try request.account.map(headlessAccountFolder)
     }
     let group = try request.gate.flatMap { try topupGroup($0, args, origin: origin, caller: caller) }

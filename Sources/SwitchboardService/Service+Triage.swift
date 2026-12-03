@@ -92,6 +92,13 @@ extension Service {
     } else {
       guard let key = args["option"]?.string else { throw APIError("name an option, by number or label") }
       option = try item.option(key)
+      // A poll can change the rules beside a reply's ask without a new ref, which moves the options under a number.
+      if let action = args["action"]?.string, action != option.action.rawValue {
+        throw APIError("\(name) has a new item since you looked. Look again")
+      }
+      if let label = args["label"]?.string, label != option.label {
+        throw APIError("\(name) has a new item since you looked. Look again")
+      }
     }
     // Claude Code may not approve its own prompt, act on its own PR, or answer the operator's report for the user.
     if item.source == .card || item.source == .report || option.action.needsClick {
@@ -173,14 +180,14 @@ extension Service {
   /// The session's last assistant reply from its transcript, which is read
   /// off the state queue, else the one its Stop hook reported.
   private func reply(_ request: Request, origin: RequestOrigin) throws -> JSON {
-    let (id, findTranscript, machine, hooked, turnRunning) = try queue.sync {
-      () -> (String, () -> String?, any Machine, String?, Bool) in
+    let (id, findTranscript, hooked, turnRunning) = try queue.sync {
+      () -> (String, () -> (any Conversation)?, String?, Bool) in
       try requireOnHost(request, origin: origin)
       let id = try lookup(request.args)
       let facts = entries[id]!.facts
-      return (id, transcriptFinder(id), try site(of: id).machine, facts.lastReply, facts.turnRunning)
+      return (id, transcriptFinder(id), facts.lastReply, facts.turnRunning)
     }
-    let text = findTranscript().flatMap { Transcript.tail($0, on: machine).lastReply }
+    let text = findTranscript()?.tail().lastReply
     guard let reply = text ?? hooked else { throw APIError("\(id) has no reply yet") }
     return [
       "session": .string(id), "reply": .string(reply), "source": .string(text == nil ? "hook" : "transcript"),
@@ -194,16 +201,16 @@ extension Service {
   /// assistant-only read, it returns only Claude's steps, so it serves any
   /// session. It reads the transcript off the state queue.
   private func itemContext(_ args: JSON) throws -> JSON {
-    let (id, ref, anchor, findTranscript, machine) = try queue.sync {
-      () -> (String, String?, TranscriptAnchor, () -> String?, any Machine) in
+    let (id, ref, anchor, findTranscript) = try queue.sync {
+      () -> (String, String?, TranscriptAnchor, () -> (any Conversation)?) in
       let id = try lookup(args)
       let item = summary(id).triage
       let facts = entries[id]!.facts
       let anchor = TranscriptAnchor.of(item: item, facts: facts)
-      return (id, item?.ref, anchor, transcriptFinder(id), try site(of: id).machine)
+      return (id, item?.ref, anchor, transcriptFinder(id))
     }
     let steps = min(max(args["steps"]?.int ?? ItemContext.defaultSteps, 1), ItemContext.maxSteps)
-    let read = findTranscript().map { Transcript.context($0, anchor: anchor, steps: steps, on: machine) }
+    let read = findTranscript()?.context(anchor: anchor, steps: steps)
     return try JSON(
       encoding: ItemContext(
         session: id, ref: ref, anchor: anchor.kind, anchored: read?.anchored ?? false, more: read?.more ?? false,
@@ -212,16 +219,18 @@ extension Service {
 
   /// Runs on the state queue. It returns a function that finds the session's
   /// transcript, so that the file checks and the folder search run off the queue.
-  func transcriptFinder(_ id: String) -> () -> String? {
+  func transcriptFinder(_ id: String) -> () -> (any Conversation)? {
     let e = entries[id]!
     let session = e.session
-    let account = session.host == nil ? paneAccountFolder(id) : transcriptAccount(session)
-    let known = e.facts.transcriptPath
+    // A host whose site is not ready has no known folder, so the finder searches nothing.
+    let account = try? conversationAccount(of: session)
     let machine = site(for: session).machine
+    let conversation = adapter(for: session).conversation
+    let known = e.facts.transcriptPath.map { conversation.init(path: $0, machine: machine) }
     return {
-      if let known, machine.exists(known) { return known }
-      return session.started
-        ? Transcript.find(session.claudeSessionId, account: account, cwd: session.cwd, on: machine) : nil
+      if let known, known.exists { return known }
+      guard session.started, let account else { return nil }
+      return conversation.find(session.claudeSessionId, account: account, cwd: session.cwd, on: machine)
     }
   }
 
@@ -278,9 +287,8 @@ extension Service {
     config.triage.account.flatMap { claudeAccount(folder: $0) }
   }
 
-  /// Starts the summary of the turn that just ended, when `verdict`, the
-  /// session's current verdict, comes from the last reply and no card or
-  /// rule decides it. The result is a `triage` event keyed by the Stop event.
+  /// Starts the summary of the turn that just ended, when `Triage.needsSummary` says that its item shows one. The
+  /// result is a `triage` event keyed by the Stop event.
   /// sbd calls it after each event and tick, and once at startup. A turn gets
   /// one attempt per run of sbd.
   func summarizeTurn(_ id: String, _ verdict: Verdict) {
@@ -299,6 +307,7 @@ extension Service {
     let reply = e.facts.lastReply ?? ""
     let state = verdict.state
     guard Triage.summarizes(e.session.kind) else { return }
+    let also = Triage.rulesBesideAsk(e.facts, verdict).map(\.reason)
     // `fold` calls this deep inside whatever recorded the event, such as a poll that the poller's timer runs on the
     // `sbd.github` queue, whose GCD thread has a 512 KB stack. `summary` and the evaluation under it take about
     // 190 KB of stack in a debug build. The block below runs them later on a state-queue thread, whose stack holds
@@ -309,7 +318,7 @@ extension Service {
       var session = summary(id)
       // The summary describes the turn for when the item shows, so the model reads sbd's state, not a snooze's Waiting.
       session.state = state
-      let input = TriageSummarizer.input(session: session, reply: reply)
+      let input = TriageSummarizer.input(session: session, reply: reply, also: also)
       let seen = TriageSeen(pr: session.pr?.line, state: state)
       let env = headlessEnv(session: id, account: triage.account)
       triageJobs.addOperation { [self] in

@@ -182,8 +182,22 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     #expect(v.reason != CodeModeRefusal.settings.reason(account: defaultAccount))
   }
 
-  /// A session whose last reply gave the Inbox item shows the refusal's rule item instead.
+  /// A session whose last reply doesn't ask shows the refusal's rule item, with the whole reason above the reply.
   @Test func theInboxItemOfASessionWithAReplyIsTheRefusal() throws {
+    let f = facts([
+      event("SessionStart", 1), event("UserPromptSubmit", 2, ["prompt": "go"]),
+      event("Stop", 3, ["last_assistant_message": "Done: it's pushed."]), event("SessionEnd", 4),
+      event("resumed", 5, ["trigger": "send"]), refused(6, .settings, retry: false, launch: 5),
+    ])
+
+    let item = try #require(Triage.liveItem(f, Attention.evaluate(session(), f, now: 7)))
+
+    #expect(item.source == .rule)
+    #expect(item.summary.contains(CodeModeRefusal.settings.reason(account: defaultAccount)), "\(item.summary)")
+  }
+
+  /// A reply that asks leads the Inbox item, and the refusal holds the session beside the ask.
+  @Test func aReplyThatAsksShowsTheRefusalBesideTheAsk() throws {
     let f = facts([
       event("SessionStart", 1), event("UserPromptSubmit", 2, ["prompt": "go"]),
       event("Stop", 3, ["last_assistant_message": "Should I push?"]), event("SessionEnd", 4),
@@ -192,8 +206,7 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
 
     let item = try #require(Triage.liveItem(f, Attention.evaluate(session(), f, now: 7)))
 
-    #expect(item.source == .rule)
-    #expect(item.summary.contains(CodeMode.variable), "\(item.summary)")
+    #expect(item.callouts.contains { "\($0.title) \($0.body)".contains(CodeMode.variable) }, "\(item.callouts)")
   }
 
   @Test func theOperatorShowsTheRefusalToo() throws {

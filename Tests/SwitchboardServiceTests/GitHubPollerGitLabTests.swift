@@ -368,7 +368,8 @@ import os
       facts.pr = pr
       facts.dependencies = edges
       return GitHubPoller.Watched(
-        id: id, cwd: h.home.path, claudeSessionId: "u-\(id)", configDir: "", site: site, branch: nil, kind: .work,
+        id: id, cwd: h.home.path, claudeSessionId: "u-\(id)", agent: .claude, configDir: "", site: site, branch: nil,
+        kind: .work,
         facts: facts)
     }
     let owned = [("base", gitLabBase), ("gh", github)].map { (id: $0.0, pr: $0.1) }
@@ -546,7 +547,8 @@ import os
     var facts = SessionFacts()
     facts.pr = github
     let watch = GitHubPoller.Watched(
-      id: "gh", cwd: h.home.path, claudeSessionId: "u-gh", configDir: "", site: site, branch: nil, kind: .work,
+      id: "gh", cwd: h.home.path, claudeSessionId: "u-gh", agent: .claude, configDir: "", site: site, branch: nil,
+      kind: .work,
       facts: facts)
 
     let edges = h.poller.dependencies(
@@ -669,7 +671,8 @@ import os
     try gitRepo(dir, origin: "https://git.example.com/acme/widgets.git")
     let site = h.service.site(for: session("s", cwd: dir))
     let watch = GitHubPoller.Watched(
-      id: "s", cwd: dir, claudeSessionId: "u-s", configDir: "", site: site, branch: "feature", kind: .work,
+      id: "s", cwd: dir, claudeSessionId: "u-s", agent: .claude, configDir: "", site: site, branch: "feature",
+      kind: .work,
       facts: SessionFacts())
     var shared = GitHubPoller.Shared()
 
@@ -691,7 +694,8 @@ import os
       var facts = SessionFacts()
       facts.pr = pr
       let watch = GitHubPoller.Watched(
-        id: id, cwd: h.home.path, claudeSessionId: "u-\(id)", configDir: "", site: site, branch: nil, kind: .work,
+        id: id, cwd: h.home.path, claudeSessionId: "u-\(id)", agent: .claude, configDir: "", site: site, branch: nil,
+        kind: .work,
         facts: facts)
       var shared = GitHubPoller.Shared()
       return h.poller.queue.sync {
@@ -855,7 +859,8 @@ import os
     var facts = SessionFacts()
     facts.pr = stacked
     let watch = GitHubPoller.Watched(
-      id: "stacked", cwd: h.home.path, claudeSessionId: "u-stacked", configDir: "", site: site, branch: nil,
+      id: "stacked", cwd: h.home.path, claudeSessionId: "u-stacked", agent: .claude, configDir: "", site: site,
+      branch: nil,
       kind: .work, facts: facts)
 
     let edges = h.poller.dependencies(
@@ -1043,7 +1048,7 @@ private final class NamedGitSite: SessionSite {
   func scoped<T>(_ what: String, _ body: (SiteScope) throws -> T) throws -> T {
     try body(SiteScope(site: self, require: {}))
   }
-  func readSnapshot(claudeProgram: String) throws -> Service.Snapshot { throw APIError("unused") }
+  func readSnapshot(programs: Set<String>) throws -> Service.Snapshot { throw APIError("unused") }
   func processes() throws -> ProcessTable { throw APIError("unused") }
   func alive(_ pids: Set<Int>) throws -> Set<Int> { throw APIError("unused") }
   func folderUsers(_ folder: String) throws -> [FolderUser] { throw APIError("unused") }

@@ -97,12 +97,15 @@ extension MCPToolServer {
         "base": string("The commit that the branch starts from, such as origin/main. A follow-up takes none."),
         "name": string("The session's name."),
         "model": string(
-          "The model to run, such as opus. Leave it out unless the user asked for a model: the session then runs config.json's `model`, opus by default."
+          "The model to run, such as opus. Leave it out unless the user asked for a model: the session then runs config.json's `model`, opus by default. A Codex account ignores config.json's `model` and takes a codex model name. Without one, codex runs its own default model."
         ),
-        "account": string("The Claude account, by name or folder."),
+        "account": string(
+          "The Claude or Codex account, by name or folder. A Codex account runs the session in codex instead of claude. Default: your project's account, else your own."
+        ),
         "followup": boolean("Adds a follow-up instead of starting the session."),
         "planMode": boolean(
-          "Starts claude in plan mode, so it writes a plan and waits for approval before it edits a file."),
+          "Starts the session in plan mode, so it writes a plan and waits for approval before it edits a file. Codex has no plan mode, so Switchboard refuses it for a Codex account."
+        ),
         "after": string("For a follow-up, a PR such as pr:123 whose merge moves it to Needs you."),
         "wait": string(
           "A state such as done. Sets a session wait on the new session in the same call, and you resume when it reaches that state. In a Manager conversation, the operator resumes instead of you. To be resumed yourself, omit `wait` and call `set_wait` with `here: true`."

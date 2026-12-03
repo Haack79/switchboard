@@ -807,8 +807,8 @@ func warn(_ message: String) {
   FileHandle.standardError.write(Data("sb: \(controlsEscaped(message))\n".utf8))
 }
 
-func refuseInsideClaudeCode(_ message: String) {
-  if ProcessInfo.processInfo.environment["CLAUDECODE"] != nil { die(message) }
+func refuseInsideAgent(_ message: String) {
+  if insideAgent() { die(message) }
 }
 
 func die(_ message: String) -> Never {
@@ -921,6 +921,7 @@ func printSession(_ s: SessionSummary) {
   }
   print("  folder:  \(s.cwd)")
   if let account = s.account { print("  account: \(Account.name(ofFolder: account))") }
+  if let agent = s.agent { print("  agent: \(agent.rawValue)") }
   if let mode = s.permissionMode { print("  mode:    \(PermissionMode.title(mode))".printable) }
   if let b = s.branch { print("  branch:  \(b)") }
   if let note = s.branchSwitchNote { print("  warning: \(note)".printable) }
@@ -953,7 +954,11 @@ func printSession(_ s: SessionSummary) {
   for p in s.plans ?? [] { printPlan(p, indent: "  ") }
   for a in (s.artifacts ?? []).newestFirst { print("  artifact: \(a.title)  \(a.url)  (\(a.caption()))".printable) }
   for l in (s.links ?? []).reversed() { print(linkLine(l)) }
-  print("  claude session: \(s.claudeSessionId)")
+  if s.agent == .codex {
+    print("  codex thread: \(s.claudeSessionId.isEmpty ? "none until the first prompt" : s.claudeSessionId)".printable)
+  } else {
+    print("  claude session: \(s.claudeSessionId)".printable)
+  }
   if let r = s.lastReply { print("  last reply: \(oneLine(r, max: 200))".printable) }
   printPause(s)
   printQueue(s)
