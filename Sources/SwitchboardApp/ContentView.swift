@@ -762,7 +762,18 @@ struct BoardView: View {
           // ⇧⌘G shows the Board with the new group's name field, which closes when it loses focus while empty.
           .onAppear { if !model.namingGroup { focused = true } }
           .onChange(of: model.boardJumps, initial: true) {
-            if let id = model.boardFocus { proxy.scrollTo(id, reduceMotion: reduceMotion) }
+            guard let id = model.boardFocus else { return }
+            // The lazy stack builds only the lanes near the visible area. A scroll finds no card in a lane that the
+            // stack has not built. A card that has no frame is not built. The first scroll puts the card's lane at
+            // the top. The second scroll waits a turn of the run loop. SwiftUI builds the lane before that turn.
+            guard boardGeometry.frames[id] == nil,
+              let lane = layout.lanes.first(where: { $0.cells.joined().contains { $0.id == id } })
+            else {
+              proxy.scrollTo(id, reduceMotion: reduceMotion)
+              return
+            }
+            proxy.scrollTo(lane.id, anchor: .top)
+            DispatchQueue.main.async { proxy.scrollTo(id, reduceMotion: reduceMotion) }
           }
         }
       }
