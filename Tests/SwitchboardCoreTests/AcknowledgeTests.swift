@@ -100,6 +100,16 @@ extension AcknowledgeTests {
       #expect(f.acknowledgment == nil)
     }
 
+    /// A notify outcome can repeat the hold kind that the user acknowledged, so its `wait-resolved` ends the
+    /// acknowledgment.
+    @Test(arguments: [(Wait.Then.notify, true), (.resume, false), (.caller, false)])
+    func aResolvedWaitClearsTheAcknowledgmentOnlyWhenItNotifies(_ then: Wait.Then, clears: Bool) throws {
+      let wait = waitOn(.ci, pr: Wait.PullRequest(number: 42), then: then)
+      let f = facts(turn("Done.") + [try ackEvent(2, .needsYou, readTheReply), try resolved(wait, "CI passed", 3)])
+
+      #expect((f.acknowledgment == nil) == clears)
+    }
+
     @Test func userPromptSubmitClearsTheAcknowledgment() throws {
       let f = facts(
         turn("Done.") + [try ackEvent(2, .needsYou, readTheReply), event("UserPromptSubmit", 3, ["prompt": "more"])])

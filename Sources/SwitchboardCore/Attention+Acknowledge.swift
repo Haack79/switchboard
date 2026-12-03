@@ -7,14 +7,17 @@ public protocol SeenVerdict {
   var reason: String { get }
   /// The PR's head commit when the user acted, or nil without a PR.
   var head: String? { get }
+  func covers(_ verdict: Verdict, _ facts: SessionFacts) -> Bool
 }
 
 extension SeenVerdict {
   /// Whether the user saw this verdict for a session with these facts: the
   /// state, the reason, and the PR's head commit are the ones that the user saw.
-  public func covers(_ verdict: Verdict, _ facts: SessionFacts) -> Bool {
+  public func coversReason(_ verdict: Verdict, _ facts: SessionFacts) -> Bool {
     state == verdict.state && reason == verdict.reason && head == facts.pr?.headSha
   }
+
+  public func covers(_ verdict: Verdict, _ facts: SessionFacts) -> Bool { coversReason(verdict, facts) }
 }
 
 /// The Inbox item that the user marked as seen, as an `ack` event recorded it.
@@ -45,7 +48,7 @@ public struct Acknowledgment: Codable, Equatable, Sendable, SeenVerdict {
   /// user must have seen every kind that the verdict shows. A changed count or name in a reason then keeps the
   /// acknowledgment. A hold of a new kind ends it. Without kinds, the reason must match too.
   public func covers(_ verdict: Verdict, _ facts: SessionFacts) -> Bool {
-    guard let kinds, let now = verdict.holdKinds else { return (self as SeenVerdict).covers(verdict, facts) }
+    guard let kinds, let now = verdict.holdKinds else { return coversReason(verdict, facts) }
     return state == verdict.state && head == facts.pr?.headSha && now.allSatisfy(kinds.contains)
   }
 }
@@ -94,6 +97,11 @@ extension SessionFacts {
       acknowledgment = nil
     // A new pause or reminder raises a new reminder, whose reason can repeat the acknowledged one.
     case "paused", "pause-reminder": acknowledgment = nil
+    // A wait that resolves with notify brings an outcome of the same hold kind that the user acknowledged.
+    case "wait-resolved":
+      if let json = event.data["wait"], let wait = try? JSONCoding.convert(json, to: Wait.self), wait.then == .notify {
+        acknowledgment = nil
+      }
     default: if let before, openPrompts.opened(since: before) { acknowledgment = nil }
     }
   }

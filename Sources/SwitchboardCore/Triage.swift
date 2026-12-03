@@ -624,7 +624,7 @@ public enum Triage {
 
   /// Whether the last reply asks something that no prompt answered, while a rule decides the verdict. The reply's
   /// item then leads, and the rule adds a callout. A failed removal's item offers Retry and Keep, so it leads.
-  static func replyAsks(_ facts: SessionFacts, _ verdict: Verdict) -> Bool {
+  public static func replyAsks(_ facts: SessionFacts, _ verdict: Verdict) -> Bool {
     !verdict.removalFailed && !verdict.savedAtAsk && !facts.turnRunning && !facts.promptSinceReply
       && !facts.promptOpen && replyAsk(facts.lastReply ?? "") != nil
   }

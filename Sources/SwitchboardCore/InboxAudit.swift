@@ -94,7 +94,9 @@ public enum InboxAudit {
     if !(s.lastReply ?? "").isEmpty, normalized(item.summary).hasPrefix(normalized(item.title)) {
       out.append(Finding(.summaryRepeatsTitle, "the summary of \"\(item.title)\" says nothing about its last reply"))
     }
-    if s.replyAnswered != true, let ask = Triage.replyAsk(s.lastReply ?? "") {
+    if s.replyAnswered != true, s.pause == nil, s.removal?.state != .failed,
+      let ask = Triage.replyAsk(s.lastReply ?? "")
+    {
       out.append(Finding(.mixedButtons, "\"\(item.title)\" leads while the session asks \"\(ask)\""))
     }
     guard item.options.contains(where: { $0.action == .send }) else { return out }
