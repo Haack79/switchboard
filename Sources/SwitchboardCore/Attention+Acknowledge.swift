@@ -97,11 +97,6 @@ extension SessionFacts {
       acknowledgment = nil
     // A new pause or reminder raises a new reminder, whose reason can repeat the acknowledged one.
     case "paused", "pause-reminder": acknowledgment = nil
-    // A wait that resolves with notify brings an outcome of the same hold kind that the user acknowledged.
-    case "wait-resolved":
-      if let json = event.data["wait"], let wait = try? JSONCoding.convert(json, to: Wait.self), wait.then == .notify {
-        acknowledgment = nil
-      }
     default: if let before, openPrompts.opened(since: before) { acknowledgment = nil }
     }
   }

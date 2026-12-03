@@ -600,12 +600,9 @@ public enum Triage {
       addPRChange(to: &item, pr: facts.pr)
       if verdict.source != .reply { addRule(verdict, to: &item) }
       for rule in verdict.also { addRule(rule, to: &item) }
-    } else if fromReply(facts, verdict) {
-      item = turnItem(facts, verdict)
-      addHolds(verdict.also, to: &item)
-    } else if replyAsks(facts, verdict) {
-      item = turnItem(facts, Attention.replyVerdict(facts.lastReply ?? ""))
-      addHolds([verdict] + verdict.also, to: &item)
+    } else if fromReply(facts, verdict) || replyAsks(facts, verdict) {
+      item = turnItem(facts, verdict.source == .reply ? verdict : Attention.replyVerdict(facts.lastReply ?? ""))
+      addHolds(rulesBesideAsk(facts, verdict), to: &item)
     } else {
       item = ruleItem(verdict)
       addLastReply(facts, verdict, to: &item)
@@ -624,9 +621,15 @@ public enum Triage {
 
   /// Whether the last reply asks something that no prompt answered, while a rule decides the verdict. The reply's
   /// item then leads, and the rule adds a callout. A failed removal's item offers Retry and Keep, so it leads.
-  public static func replyAsks(_ facts: SessionFacts, _ verdict: Verdict) -> Bool {
+  static func replyAsks(_ facts: SessionFacts, _ verdict: Verdict) -> Bool {
     !verdict.removalFailed && !verdict.savedAtAsk && !facts.turnRunning && !facts.promptSinceReply
       && !facts.promptOpen && replyAsk(facts.lastReply ?? "") != nil
+  }
+
+  /// The rules that the turn's item shows beside the reply's ask, or none when a rule's own item leads.
+  public static func rulesBesideAsk(_ facts: SessionFacts, _ verdict: Verdict) -> [Verdict] {
+    if fromReply(facts, verdict) { return verdict.also }
+    return replyAsks(facts, verdict) ? [verdict] + verdict.also : []
   }
 
   /// Adds each rule that holds the session beside the reply's ask. Each rule gives one callout, ahead of the item's
