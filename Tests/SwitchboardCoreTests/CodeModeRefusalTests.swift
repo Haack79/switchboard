@@ -44,36 +44,50 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
   // MARK: Reading the pane
 
   @Test func aSettingsFileThatTurnsCodeModeOffReadsAsSettings() {
-    #expect(CodeModeRefusal(screen: pane(settingsText)) == .settings)
+    #expect(CodeModeRefusal(screen: pane(settingsText), deadMessage: stopped) == .settings)
   }
 
   @Test func theShellReadsAsShell() {
-    #expect(CodeModeRefusal(screen: pane(shellText)) == .shell)
+    #expect(CodeModeRefusal(screen: pane(shellText), deadMessage: stopped) == .shell)
   }
 
   @Test func anUnsetVariableReadsAsOff() {
-    #expect(CodeModeRefusal(screen: pane(offText)) == .off)
+    #expect(CodeModeRefusal(screen: pane(offText), deadMessage: stopped) == .off)
   }
 
   @Test func theOrganizationsSettingsReadAsManaged() {
-    #expect(CodeModeRefusal(screen: pane(managedText)) == .managed)
+    #expect(CodeModeRefusal(screen: pane(managedText), deadMessage: stopped) == .managed)
   }
 
   @Test func anotherErrorIsNoRefusal() {
-    #expect(CodeModeRefusal(screen: pane("No conversation found with session ID: \(id)")) == nil)
+    #expect(CodeModeRefusal(screen: pane("No conversation found with session ID: \(id)"), deadMessage: stopped) == nil)
   }
 
   /// The pane keeps the scrollback of earlier runs. A refusal that a later run's output follows belongs to an earlier
   /// launch, and a conversation that quotes the error is no refusal either.
   @Test func aRefusalAboveLaterOutputIsNoRefusal() {
     let later = (1...12).map { "⏺ line \($0) of the resumed conversation" }.joined(separator: "\n")
-    #expect(CodeModeRefusal(screen: pane("\(offText)\n\(stopped)\n\(later)\n\nError: something else")) == nil)
+    #expect(
+      CodeModeRefusal(screen: pane("\(offText)\n\(stopped)\n\(later)\n\nError: something else"), deadMessage: stopped)
+        == nil)
   }
 
   /// A later launch that fails with a one-line error leaves the earlier refusal within the pane's last lines.
   @Test(arguments: [offText, managedText])
   func aRefusalThatALaterLaunchsErrorFollowsIsNoRefusal(_ text: String) {
-    #expect(CodeModeRefusal(screen: pane("\(text)\n\(stopped)\nNo conversation found with session ID: \(id)")) == nil)
+    #expect(
+      CodeModeRefusal(
+        screen: pane("\(text)\n\(stopped)\nNo conversation found with session ID: \(id)"), deadMessage: stopped) == nil)
+  }
+
+  /// A wrapper around claude can print a line after the refusal, before tmux writes the dead message.
+  @Test func aLineAfterTheRefusalKeepsTheRefusal() {
+    #expect(CodeModeRefusal(screen: pane("\(offText)\nclaude exited with status 1"), deadMessage: stopped) == .off)
+  }
+
+  @Test func aRefusalAboveLaterLinesThatNameSettingsIsNoRefusal() {
+    let errors = (1...6).map { "settings.json validation error at line \($0)" }.joined(separator: "\n")
+    #expect(CodeModeRefusal(screen: pane("\(offText)\n\(errors)"), deadMessage: stopped) == nil)
   }
 
   // MARK: Which panes sbd reads

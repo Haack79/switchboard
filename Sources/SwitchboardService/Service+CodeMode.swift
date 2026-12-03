@@ -24,15 +24,16 @@ extension Service {
       }
     }
     guard !reads.isEmpty else { return }
-    let screens = reads.map { ($0, try? $0.site.deadScreen($0.pane)) }
+    let screens = reads.map { s in (s, Result { try s.site.deadScreen(s.pane) }) }
     queue.sync {
       for (s, screen) in screens {
         guard due(s.id)?.facts.lastLaunch == s.launch else { continue }
-        // A failed local read means that the pane is gone, so it counts as a read. A host's read can fail for a
-        // moment, so a later tick reads it again.
-        guard screen != nil || s.site.hostName == nil else { continue }
+        // A host that didn't answer may answer the next tick's read. Any other failure counts as a read.
+        if case .failure(let error) = screen, error is HostUnread { continue }
         entries[s.id]?.codeModeChecked = s.launch
-        if let cause = screen.flatMap(CodeModeRefusal.init(screen:)) {
+        if let text = try? screen.get(),
+          let cause = CodeModeRefusal(screen: text, deadMessage: Service.stoppedPaneMessage)
+        {
           recordCodeModeRefusal(s.id, cause, launchedAt: s.launch)
         }
       }

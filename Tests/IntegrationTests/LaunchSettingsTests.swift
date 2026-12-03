@@ -404,7 +404,10 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
   func accountFolder(_ sbd: Instance, _ s: SessionSummary) throws -> String {
     let call = try #require(sbd.stubCalls().last { $0.args.contains(s.claudeSessionId) })
     let folder = call.account.isEmpty ? "\(sbd.home.path)/claude" : call.account
-    try #require(folder.hasPrefix("\(sbd.home.path)/"), "the stub's account \(folder) is outside the test's home")
+    func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+    try #require(
+      resolved(folder).hasPrefix("\(resolved(sbd.home.path))/"),
+      "the stub's account \(folder) is outside the test's home")
     return folder
   }
 
@@ -487,8 +490,9 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     #expect(!launcher.contains(codeMode), "\(launcher)")
     let settings = try String(contentsOfFile: "\(folder)/claude-settings.json", encoding: .utf8)
     #expect(JSON.parse(settings)?["env"] == nil, "\(settings)")
-    let r = try sbd.sqlite("SELECT json_extract(json, '$.codeMode') FROM sessions WHERE id = '\(s.id)'")
-    #expect(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(r.stdout)")
+    let r = try sbd.sqlite(
+      "SELECT coalesce(json_extract(json, '$.codeMode'), 'none') FROM sessions WHERE id = '\(s.id)'")
+    #expect(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "none", "\(r.stdout)")
   }
 
   /// `/clear` in the pane starts another conversation, which didn't start in Code Mode, so its resumes leave Code Mode
@@ -498,7 +502,7 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
     try failResumesWithout(sbd, codeMode)
     try sbd.sb("send", s.id, "again")
     try sbd.waitFor(s.id, "the resumed reply", timeout: 30) { $0.lastReply == "Done: again" }
-    let query = "SELECT json_extract(json, '$.codeMode') FROM sessions WHERE id = '\(s.id)'"
+    let query = "SELECT coalesce(json_extract(json, '$.codeMode'), 'none') FROM sessions WHERE id = '\(s.id)'"
     try #require(try sbd.sqlite(query).stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
     let next = UUID().uuidString.lowercased()
 
@@ -506,7 +510,7 @@ private let codeMode = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
 
     try sbd.waitFor(s.id, "the new conversation") { $0.claudeSessionId == next }
     let r = try sbd.sqlite(query)
-    #expect(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(r.stdout)")
+    #expect(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "none", "\(r.stdout)")
   }
 
   /// The account's settings.json turns Code Mode off, which no environment or `--settings` file of sbd overrides. sbd
