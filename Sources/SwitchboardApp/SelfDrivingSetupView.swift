@@ -42,7 +42,7 @@ struct SelfDrivingSetupView: View {
           SelfDrivingReviewerPicker(
             rows: Self.reviewerRows(
               loaded: draft.loaded?.reviewers ?? [], selected: draft.fields.reviewers, members: setup?.members ?? []),
-            selected: $draft.fields.reviewers)
+            selected: $draft.reviewers)
           if let error = setup?.membersError { caption(error) }
           if setup?.membersLimited == true { caption(SelfDriving.membersLimitedHint) }
           TextField("Tags", text: $draft.fields.tags, prompt: Text("Tags, separated by commas"))
@@ -74,6 +74,7 @@ struct SelfDrivingSetupView: View {
     }
     // The Settings window keeps the pane between opens, so a change through `sb self-driving` shows in it.
     .onChange(of: model.selfDrivingList.map(Fields.init)) { reload() }
+    .onChange(of: model.selfDrivingSetup?.members) { draft.offerOwner(model.selfDrivingSetup?.members ?? []) }
   }
 
   /// The key's projects, plus the saved project when the list lacks it, so the picker never changes it on its own.
@@ -132,7 +133,7 @@ struct SelfDrivingSetupView: View {
 
   private func reload() {
     guard let list = model.selfDrivingList else { return }
-    draft.load(list)
+    draft.load(list, members: model.selfDrivingSetup?.members ?? [])
   }
 
   private func save() {
@@ -149,22 +150,56 @@ struct SelfDrivingSetupView: View {
   }
 }
 
-/// The pane's fields and the stored values that they loaded. Save sends the fields.
+/// The pane's fields and the stored values that they loaded. Save sends the fields. While no reviewer is stored, the
+/// draft checks the key's owner as the reviewer, until the user edits the reviewers.
 struct SelfDrivingSetupDraft {
   typealias Fields = SelfDrivingSetupView.Fields
 
   var fields = Fields()
   /// The values that the fields loaded, or nil before sbd's first answer. The pane can open before it.
   private(set) var loaded: Fields?
+  /// The key owner whom the draft checked.
+  private var offered: String?
+  private var reviewersEdited = false
 
-  /// Whether Save sends anything: the user changed a field, and a project is picked.
+  /// The reviewers as the picker sets them. A change through this property counts as the user's edit, so the draft
+  /// never checks the owner after it.
+  var reviewers: [String] {
+    get { fields.reviewers }
+    set {
+      fields.reviewers = newValue
+      reviewersEdited = true
+    }
+  }
+
+  /// Whether Save sends anything: the fields differ from the loaded values, and a project is picked.
   var canSave: Bool { fields != loaded && fields.projectId > 0 }
 
-  /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save.
-  mutating func load(_ list: SelfDrivingList) {
-    guard loaded == nil || fields == loaded else { return }
+  /// Whether the fields hold the loaded values, or the loaded values plus the draft's own check of the owner.
+  private var untouched: Bool {
+    guard let loaded, fields != loaded else { return true }
+    guard let offered, !reviewersEdited, loaded.reviewers.isEmpty else { return false }
+    var withOwner = loaded
+    withOwner.reviewers = [offered]
+    return fields == withOwner
+  }
+
+  /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save. Then it
+  /// checks the owner among `members`.
+  mutating func load(_ list: SelfDrivingList, members: [PostHogMember]) {
+    guard untouched else { return }
     loaded = Fields(list)
     fields = Fields(list)
+    offerOwner(members)
+  }
+
+  /// Makes the owner among `members` the only reviewer, while no reviewer is stored and the user hasn't edited the
+  /// reviewers. A replaced key can belong to another person, so a new member list moves the check to its owner. A list
+  /// without an owner, such as a project-limited key's empty list, clears the check.
+  mutating func offerOwner(_ members: [PostHogMember]) {
+    guard let loaded, loaded.reviewers.isEmpty, !reviewersEdited else { return }
+    offered = members.first(where: \.isKeyOwner)?.uuid
+    fields.reviewers = offered.map { [$0] } ?? []
   }
 
   /// The fields to send, which become the loaded values, or nil when no project is picked.
