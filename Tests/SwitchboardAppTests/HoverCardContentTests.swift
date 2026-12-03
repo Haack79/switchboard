@@ -102,7 +102,7 @@ private func everything() -> SessionSummary {
   @Test func theCardLeavesOutTheOldLinePrefixes() {
     let shown = texts(content(everything()))
 
-    for prefix in ["Summary:", "Last reply:", "Group:", "Account:", "Last activity"] {
+    for prefix in ["Summary:", "Last reply:", "Group:", "Project:", "Account:", "Last activity"] {
       #expect(!shown.contains { $0.contains(prefix) }, "\(prefix)")
     }
   }

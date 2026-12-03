@@ -251,7 +251,7 @@ public struct QueueStatus: Equatable, Sendable {
   /// Why a top-up that has started the sessions `started` can't start one more, or nil when it can. It counts each
   /// started session as active and leaves its row out, because sbd may not have read its repository yet.
   public static func startRefusal(_ rows: [Row], gate: Schedule.Gate, started: [String]) -> String? {
-    let full = "the group has its target of \(gate.target) active sessions"
+    let full = "the project has its target of \(gate.target) active sessions"
     switch compute(rows.filter { !started.contains($0.id) }, gate: gate).decision {
     case .open(let reasons): return "the gate opened: \(reasons.joined(separator: "; "))"
     case .gated: return full

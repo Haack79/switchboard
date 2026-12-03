@@ -6,7 +6,7 @@ import SwitchboardCore
 let scheduleSubcommands = ["ls", "rm", "pause", "resume", "edit", "run", "log"]
 
 /// The flags of `sb schedule <session> --topup` that set the gate.
-let topupFlags = ["--group", "--repo", "--target", "--template-file", "--rubric-file"]
+let topupFlags = ["--project", "--repo", "--target", "--template-file", "--rubric-file"]
 
 /// `sb schedule <session> --every <interval> <prompt>` adds a schedule, and
 /// `--topup` with each of `topupFlags` adds a gate to it. `--headless` runs the
@@ -144,7 +144,7 @@ func topupGate(_ a: Args) -> JSON? {
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { die("can't read \(flag) \(value)") }
     return text
   }
-  let group = need("--group")
+  let group = need("--project")
   let repo = need("--repo")
   let targetValue = need("--target")
   guard let target = Int(targetValue) else { die("--target needs a number of sessions, not \(targetValue)") }
@@ -156,8 +156,8 @@ func topupGate(_ a: Args) -> JSON? {
   ]
 }
 
-/// The name of each group that a schedule's gate names, by id. sbd keeps the group's id in the gate, so a rename
-/// shows the new name. A group that sbd no longer has, or a failed read, leaves the id.
+/// The name of each project that a schedule's gate names, by id. sbd keeps the project's id in the gate, so a rename
+/// shows the new name. A project that sbd no longer has, or a failed read, leaves the id.
 func gateGroupNames(_ schedules: [Schedule]) -> [String: String] {
   guard schedules.contains(where: { $0.gate != nil }), let answer = try? client.call("group-ls"),
     let list = try? JSONCoding.convert(answer, to: GroupList.self)

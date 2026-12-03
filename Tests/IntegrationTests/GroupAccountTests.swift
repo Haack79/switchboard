@@ -386,7 +386,7 @@ import Testing
       let result = try decode(AccountMove.self, r.stdout)
       #expect(result.moved.isEmpty)
       #expect(result.blocked.map(\.session) == [live.id])
-      #expect(result.blocked.first?.reason.contains("its group Flags runs its sessions under the account") == true)
+      #expect(result.blocked.first?.reason.contains("its project Flags runs its sessions under the account") == true)
     }
     let kept = try sbd.get(live.id)
     #expect(kept.account == sbd.account("B"))

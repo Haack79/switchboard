@@ -368,7 +368,7 @@ extension Instance {
   /// The dry run saves the session's artifact group too, so a store that can't save it refuses before the
   /// worktree goes.
   @Test func refusesBeforeRemovingTheWorktreeWhenTheStoreCannotKeepTheArtifactsOnTheGroup() throws {
-    try refusesWhenTheStoreCannotDelete("groups", branch: true, statement: "INSERT") { sbd, s in
+    try refusesWhenTheStoreCannotDelete("projects", branch: true, statement: "INSERT") { sbd, s in
       _ = try sbd.addArtifactGroup("Flags", s.id)
       try sbd.postArtifactHook(s.id)
     }

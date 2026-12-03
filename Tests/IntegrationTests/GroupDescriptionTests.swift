@@ -235,7 +235,9 @@ import Testing
     try sbd.sb("group", "note", "Flags", "Ask Ana first.")
     _ = try describe(sbd, "Flags", "Ship the cache.")
 
-    #expect(try !sent(sbd, c.id).contains { $0.contains("this group's description") })
+    let sentTexts = try sent(sbd, c.id)
+    #expect(!sentTexts.contains { $0.contains("this project's description") }, "\(sentTexts)")
+    #expect(!sentTexts.contains { $0.contains("this group's description") }, "\(sentTexts)")
   }
 
   // MARK: Length
@@ -416,7 +418,7 @@ import Testing
     _ = try shared.branched(sbd, repo, "haacked/flag-evaluations-perf")
     let mcp = try MCPClient(sbd)
 
-    let g = try mcp.call("suggest_groups", ["accept": "prefix:flag-evaluations"]).decode(GroupSummary.self)
+    let g = try mcp.call("suggest_projects", ["accept": "prefix:flag-evaluations"]).decode(GroupSummary.self)
 
     #expect(g.description == "Sessions on the flag-evaluations branch prefix")
   }
@@ -678,7 +680,7 @@ import Testing
     let billing = try add(sbd, "Billing")
     let mcp = try MCPClient(sbd)
 
-    let groups = try mcp.call("list_groups").decode(GroupList.self).groups
+    let groups = try mcp.call("list_projects").decode(GroupList.self).groups
 
     let byId = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
     #expect(byId[flags.id]?.description == "Ship the cache.")
@@ -692,7 +694,7 @@ import Testing
     _ = try add(sbd, "Billing", description: "Retry payments.")
     let mcp = try MCPClient(sbd, group: flags.id)
 
-    let groups = try mcp.call("list_groups").decode(GroupList.self).groups
+    let groups = try mcp.call("list_projects").decode(GroupList.self).groups
 
     #expect(groups.map(\.description) == ["Ship the cache."])
   }
@@ -704,7 +706,7 @@ import Testing
 
     _ = try describe(sbd, "Flags", "New text.")
 
-    let groups = try mcp.call("list_groups").decode(GroupList.self).groups
+    let groups = try mcp.call("list_projects").decode(GroupList.self).groups
     #expect(groups.first { $0.id == flags.id }?.description == "New text.")
   }
 

@@ -18,19 +18,19 @@ See [The Inbox](docs/inbox.md).
 
 ### The Board: every pull request from In progress to Merging
 
-The Board puts each session's task in a column: In progress, Waiting, In review, Approved, or Merging. It has a lane per repo or per group. A card says what it waits on, such as a reviewer or CI, and offers the next step, such as Merge, Nudge, or a request to merge main in.
+The Board puts each session's task in a column: In progress, Waiting, In review, Approved, or Merging. It has a lane per repo or per project. A card says what it waits on, such as a reviewer or CI, and offers the next step, such as Merge, Nudge, or a request to merge main in.
 
 ![The Board, with lanes for four repos and cards in the In progress, Waiting, In review, Approved, and Merging columns](docs/images/board.png)
 
 See [Sessions](docs/sessions.md#the-board).
 
-### Group chats and the Manager
+### Project chats and the Manager
 
-Put related sessions in a group, and the group gets a chat: a Claude session that starts, follows, and messages only that group's sessions. The Manager is a conversation that does the same across every session. Both work through `sb`, so they can start sessions, set waits, and report back. A group chat and the Manager can each hold several conversations. The sidebar lists the Manager's, and a column beside a group chat lists the group's, where you start, switch between, rename, and delete them. `sb chat <group> --new`, `--ls`, `--session`, and `--end` do the same for a group chat from a terminal, and `sb rename` renames a conversation.
+Put related sessions in a project, and the project gets a chat: a Claude session that starts, follows, and messages only that project's sessions. The Manager is a conversation that does the same across every session. Both work through `sb`, so they can start sessions, set waits, and report back. A project chat and the Manager can each hold several conversations. The sidebar lists the Manager's, and a column beside a project chat lists the project's, where you start, switch between, rename, and delete them. `sb chat <project> --new`, `--ls`, `--session`, and `--end` do the same for a project chat from a terminal, and `sb rename` renames a conversation.
 
-![A group chat for the Payments group: Claude reports the state of each session in the group and links to them](docs/images/group-chat.png)
+![A project chat for the Payments project: Claude reports the state of each session in the project and links to them](docs/images/group-chat.png)
 
-See [Groups](docs/groups.md) and [The Manager](docs/manager.md).
+See [Projects](docs/projects.md) and [The Manager](docs/manager.md).
 
 ### Usage across Claude accounts
 
@@ -122,7 +122,7 @@ Everything in the app also works from `sb`, and every command takes `--json`. Se
 - [The sb command](docs/cli.md)
 - [Accounts](docs/accounts.md)
 - [The Manager](docs/manager.md)
-- [Groups](docs/groups.md): group chats and plan documents
+- [Projects](docs/projects.md): project chats and plan documents
 - [Live cap and auto-continue](docs/live-cap.md)
 - [Follow-ups, issues, and docket reviews](docs/follow-ups-and-issues.md)
 - [sb on a remote host](docs/remote-hosts.md)

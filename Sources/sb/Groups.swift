@@ -9,56 +9,56 @@ func group(_ a: Args) {
     guard let list = resultUnlessJSON(a, "group-ls", as: GroupList.self) else { return }
     printGroups(list)
   case "show":
-    // From a host, sbd answers only for the group of the session that `session` names. So the CLI always sends it.
+    // From a host, sbd answers only for the project of the session that `session` names. So the CLI always sends it.
     var args: [String: JSON] = [:]
     if let ref = words.first { args["group"] = .string(ref) }
     if let session = ProcessInfo.processInfo.environment["SB_SESSION_ID"] { args["session"] = .string(session) }
     guard let g = resultUnlessJSON(a, "group-show", args, as: GroupSummary.self) else { return }
     printGroupDetail(g)
   case "add":
-    guard let name = words.first else { die("group add needs a name") }
+    guard let name = words.first else { die("project add needs a name") }
     var args: [String: JSON] = [
       "name": .string(name), "sessions": .array(words.dropFirst().map(JSON.string)), "by": by,
     ]
     args.merge(a.strings(["--note": "note", "--description": "description"])) { $1 }
     printGroup(call("group-add", args), json: a.json)
   case "rm":
-    guard let ref = words.first else { die("group rm needs a group") }
+    guard let ref = words.first else { die("project rm needs a project") }
     guard let result = resultUnlessJSON(a, "group-rm", ["group": .string(ref)]) else { return }
     let ungrouped = result["ungrouped"]?.array?.count ?? 0
-    print("removed \(result["removed"]?.string ?? ref); \(ungrouped) ungrouped")
+    print("removed \(result["removed"]?.string ?? ref); \(ungrouped) moved to \(BoardRows.ungroupedTitle)")
   case "move", "mv":
-    if words.isEmpty { die("group move needs a session") }
+    if words.isEmpty { die("project move needs a session") }
     var args: [String: JSON] = ["sessions": .array(words.map(JSON.string))]
-    if a.switches.contains("--ungrouped") {
+    if a.switches.contains("--no-project") {
       args["ungrouped"] = true
     } else if let to = a.values["--to"] {
       args["group"] = .string(to)
     } else {
-      die("group move needs --to <group> or --ungrouped")
+      die("project move needs --to <project> or --no-project")
     }
     guard let moved = resultUnlessJSON(a, "group-move", args, as: [SessionSummary].self) else { return }
     for s in moved { print("\(s.id)  \(s.name)".printable) }
   case "note":
-    guard let ref = words.first, words.count > 1 else { die("group note needs a group and text") }
+    guard let ref = words.first, words.count > 1 else { die("project note needs a project and text") }
     printGroup(
       call("group-note", ["group": .string(ref), "text": .string(words.dropFirst().joined(separator: " ")), "by": by]),
       json: a.json)
   case "describe":
-    guard let ref = words.first else { die("group describe needs a group, and text or --clear") }
+    guard let ref = words.first else { die("project describe needs a project, and text or --clear") }
     var args: [String: JSON] = ["group": .string(ref), "by": by]
     if a.switches.contains("--clear") {
       args["clear"] = true
     } else if words.count > 1 {
       args["text"] = .string(words.dropFirst().joined(separator: " "))
     } else {
-      die("group describe needs text, or --clear")
+      die("project describe needs text, or --clear")
     }
     printGroup(call("group-describe", args), json: a.json)
   case "link":
     groupLink(a, Array(words.dropFirst()), sub: words.first, by: by)
   case "account":
-    guard let ref = words.first else { die("group account needs a group, and an account or --clear") }
+    guard let ref = words.first else { die("project account needs a project, and an account or --clear") }
     var args: [String: JSON] = ["group": .string(ref)]
     if a.switches.contains("--clear") {
       args["clear"] = true
@@ -92,26 +92,26 @@ func group(_ a: Args) {
       let stays = s.staying().map { "; \($0)" } ?? ""
       print("\(s.id)  \(s.action): \(s.sessions.joined(separator: ", ")) (\(s.reason))\(stays)".printable)
     }
-    print("\nAccept one with: sb group suggest --accept <id>, or decline it with --decline <id>")
+    print("\nAccept one with: sb project suggest --accept <id>, or decline it with --decline <id>")
   default:
-    die("usage: sb group ls|show|add|rm|move|note|describe|link|account|suggest")
+    die("usage: sb project ls|show|add|rm|move|note|describe|link|account|suggest")
   }
 }
 
-/// `sb group link add <group> <url> [--title T]` and `sb group link rm <group> <link-id>`.
+/// `sb project link add <project> <url> [--title T]` and `sb project link rm <project> <link-id>`.
 private func groupLink(_ a: Args, _ words: [String], sub: String?, by: JSON) {
   switch sub {
   case "add":
-    guard words.count == 2 else { die("group link add needs a group and a URL") }
+    guard words.count == 2 else { die("project link add needs a project and a URL") }
     var args: [String: JSON] = ["group": .string(words[0]), "url": .string(words[1]), "by": by]
     if let title = a.values["--title"] { args["title"] = .string(title) }
     printGroup(call("group-link-add", args), json: a.json)
   case "rm":
-    guard words.count == 2 else { die("group link rm needs a group and a link id") }
+    guard words.count == 2 else { die("project link rm needs a project and a link id") }
     printGroup(
       call("group-link-rm", ["group": .string(words[0]), "link": .string(words[1]), "by": by]), json: a.json)
   default:
-    die("usage: sb group link add <group> <url> [--title T] | rm <group> <link-id>")
+    die("usage: sb project link add <project> <url> [--title T] | rm <project> <link-id>")
   }
 }
 
@@ -132,7 +132,7 @@ private func printGroupHeader(_ g: GroupSummary) {
 
 private func printGroups(_ list: GroupList) {
   if list.groups.isEmpty && list.ungrouped.isEmpty {
-    print("No groups. Add one with: sb group add <name> [<session>...]")
+    print("No projects. Add one with: sb project add <name> [<session>...]")
   }
   for g in list.groups {
     print("\(g.name)  (\(g.id))".printable)
@@ -147,7 +147,7 @@ private func printGroups(_ list: GroupList) {
   }
 }
 
-/// One group with every note in full and each note's author, for `sb group show`.
+/// One project with every note in full and each note's author, for `sb project show`.
 private func printGroupDetail(_ g: GroupSummary) {
   print("\(g.name)  (\(g.id))".printable)
   printGroupHeader(g)
@@ -181,7 +181,7 @@ func sendGroup(_ a: Args, group: String) {
   if author == .claude {
     guard let from = ProcessInfo.processInfo.environment["SB_SESSION_ID"] else {
       die(
-        "SB_SESSION_ID is not set. Inside Claude, a message to a group waits for the user's decision in Switchboard. That works only in a session that Switchboard started. Ask the user to run sb send --group \(group) with the message in their own terminal."
+        "SB_SESSION_ID is not set. Inside Claude, a message to a project waits for the user's decision in Switchboard. That works only in a session that Switchboard started. Ask the user to run sb send --project \(group) with the message in their own terminal."
       )
     }
     args["from"] = .string(from)
@@ -205,9 +205,9 @@ func sendGroup(_ a: Args, group: String) {
   printDeliveries(sent)
 }
 
-/// Waits for the user's decision on a group message that Claude asked for.
+/// Waits for the user's decision on a project message that Claude asked for.
 func awaitGroupMessage(_ a: Args, id text: String) {
-  guard let id = Int64(text) else { die("--pending needs the id that sb send --group printed") }
+  guard let id = Int64(text) else { die("--pending needs the id that sb send --project printed") }
   let timeout = a.values["--timeout"].map { Double($0) ?? -1 } ?? 60
   guard timeout >= 0 else { die("--timeout needs a number of seconds") }
   let status: GroupSend

@@ -23,7 +23,7 @@ sb wait <session> --kind date --until 2h --note "check the dashboard"
 sb wait <session> --kind session --target flag-cache
 sb wait <session> --clear
 sb schedule <session> --every 30m "Run the Waiting audit"
-sb schedule Operator --every 30m --topup --group Infra --repo owner/name --target 5 --template-file template.md --rubric-file rubric.md
+sb schedule Operator --every 30m --topup --project Infra --repo owner/name --target 5 --template-file template.md --rubric-file rubric.md
 sb schedule ls                # the schedules, the next due first; ls <session> for one session's
 sb schedule pause|resume|rm <id>
 sb schedule <session> --every 1h --timeout 5m --script 'git fetch --prune'   # runs a shell command; see Script schedules
@@ -44,7 +44,7 @@ sb issue <session> 174       # sets the issue that the tile shows; also owner/na
 sb issue <session> --clear
 sb done <session>
 sb pause <session> --reason "free CPU" --until "#1190"   # stops claude and holds its messages until #1190 merges or you resume it
-sb pause <group> --until 2h  # pauses each session in the group; --group <group> when a session has the same name
+sb pause <project> --until 2h  # pauses each session in the project; --project <project> when a session has the same name
 sb pause <session> --reason "waiting on the deploy" --remind-after 5d   # moves it to Needs you in 5 days; it stays paused and its messages stay held
 sb pause <session> --remind-again 1d   # moves a paused session's reminder; --clear-reminder clears it
 sb pause <session> --reason "waiting on Slack" --until <slack thread link> --remind-after 5d   # moves it to Needs you with the link when someone else answers in the thread, or after 5 days; it never resumes on its own
@@ -68,7 +68,7 @@ sb allow --auto <session>    # allow, and switch the session to auto mode
 sb deny <session> Use the Makefile instead.
 sb answer <session> cherry "red, blue"
 sb mcp                       # the shared MCP servers
-sb mcp-server [--group G]    # the MCP server for Claude, on stdin and stdout
+sb mcp-server [--project <project>]  # the MCP server for Claude, on stdin and stdout
 sb host                      # the remote hosts in config.json and each host's ssh link
 sb host connect <host>       # opens the host's ssh link, keeps it open, and sets up ~/.sb there (needs tmux, git, python3); an open link keeps a devbox running
 sb host disconnect <host>    # closes the host's ssh link
@@ -128,7 +128,7 @@ A headless run obeys the holds, the timeout (30m by default, or the interval whe
 
 ## Session links
 
-`sb focus` brings the app to the front, launching it if it isn't running, and selects the session as a sidebar click does. A `switchboard://session/<id>` link does the same from any app, and `sb focus` opens that link. A link can also name a session, as `switchboard://session/<name>` with the name percent-encoded, such as `switchboard://session/Fix%20CI%20chat`. A name link matches an exact, case-sensitive name, and an id link matches a full id only, never an id prefix. Names aren't unique and change on rename, so the links that Switchboard writes always carry the id. A link clicked in the app selects its session at once, or the error banner says why it can't: the session was removed, the app has no session with that id or name, more than one session has the name, or the link isn't one Switchboard can open. A link from another app also fails at once for a removed session or a name that more than one session has. An id or name the app doesn't list yet, such as a session that `sb new` just made, is selected when a refresh lists it, and after three refreshes that don't, the error banner says the app has no such session. `sb get --json`, `sb ls --json`, and the MCP `get_session` and `list_sessions` tools show a session's link as `url`. The Manager guide, each group chat's guide, and the default `triage.systemPrompt` tell Claude to write a session it names as a Markdown link to that URL, such as `[fix-cache](switchboard://session/swb_eb4ec)`.
+`sb focus` brings the app to the front, launching it if it isn't running, and selects the session as a sidebar click does. A `switchboard://session/<id>` link does the same from any app, and `sb focus` opens that link. A link can also name a session, as `switchboard://session/<name>` with the name percent-encoded, such as `switchboard://session/Fix%20CI%20chat`. A name link matches an exact, case-sensitive name, and an id link matches a full id only, never an id prefix. Names aren't unique and change on rename, so the links that Switchboard writes always carry the id. A link clicked in the app selects its session at once, or the error banner says why it can't: the session was removed, the app has no session with that id or name, more than one session has the name, or the link isn't one Switchboard can open. A link from another app also fails at once for a removed session or a name that more than one session has. An id or name the app doesn't list yet, such as a session that `sb new` just made, is selected when a refresh lists it, and after three refreshes that don't, the error banner says the app has no such session. `sb get --json`, `sb ls --json`, and the MCP `get_session` and `list_sessions` tools show a session's link as `url`. The Manager guide, each project chat's guide, and the default `triage.systemPrompt` tell Claude to write a session it names as a Markdown link to that URL, such as `[fix-cache](switchboard://session/swb_eb4ec)`.
 
 In the app, text that `sbd` or Claude wrote links the sessions it names: Manager and chat replies, Inbox cards and their Details, notes, and wait lines. A live session's id shows as the session's name, linked to the session, and a removed session's id shows its name with no link. A Markdown link to a session's URL, such as `[docs-refresh](switchboard://session/sdcs7r)`, shows as its label, and a bare `switchboard://session/…` URL shows as a link. Wait lines parse no other Markdown, but they also draw the `[label](switchboard://session/…)` form as its label, so a pasted Copy Link reads as the session's name. A session wait's line, such as `docs-refresh to reach Done`, links the name to the session that the wait is on. The line keeps the name that the session had when the wait was set. Text inside a button, such as an Inbox row's title or a Board card's line, shows names with no link. A click on a session link selects the session as described above. On macOS 15 and later, resting the pointer on a session link shows a card with the session's name, id, state, and PR. For a link that doesn't resolve, the card shows the written name or id and the reason that the error banner would give. macOS 14 shows no card, and text that names a session by its id has a tooltip with the session's name and id.
 

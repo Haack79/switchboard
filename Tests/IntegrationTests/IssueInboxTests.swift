@@ -891,4 +891,19 @@ private final class Inbox {
     #expect(r.status != 0)
     #expect(r.stderr.contains("acme/ledger#9999"))
   }
+
+  /// sb reads `--group` as an alias of `--project`, and writes nothing to stderr for it.
+  @Test(arguments: ["--group", "--project"]) func startWithAProjectFlagPutsTheSessionInTheProject(_ flag: String) throws
+  {
+    let inbox = try Inbox()
+    try inbox.seed(fourBuckets)
+    let flags = try addGroup(inbox.sbd, "Flags")
+
+    let r = try inbox.sbd.run("issues", "start", "acme/ledger#4312", "--preset", "go", flag, "Flags", "--json")
+
+    #expect(r.status == 0, "\(r.stderr)")
+    #expect(r.stderr.isEmpty, "\(r.stderr)")
+    let s = try JSONCoding.decode(SessionSummary.self, from: r.stdout)
+    #expect(s.group == flags.id)
+  }
 }

@@ -51,7 +51,7 @@ private let operatorSession = session("o", kind: .operator)
   }
 
   @Test func allTitleSaysAllGroups() {
-    #expect(GroupFilter.allTitle == "All Groups")
+    #expect(GroupFilter.allTitle == "All Projects")
   }
 
   // MARK: key(of:known:)
@@ -229,7 +229,7 @@ private let operatorSession = session("o", kind: .operator)
     let last = entries.last
     #expect(last?.key == ungrouped)
     #expect(last?.title == BoardRows.ungroupedTitle)
-    #expect(last?.title == "Ungrouped")
+    #expect(last?.title == "No Project")
     #expect(last?.count == 2)
   }
 
@@ -292,10 +292,10 @@ private let operatorSession = session("o", kind: .operator)
   // MARK: label
 
   @Test(arguments: [
-    ([] as [String], "All Groups"),
+    ([] as [String], "All Projects"),
     (["g1"], "Infra"),
     (["g1", "g2"], "Infra, Web"),
-    (["g1", ungrouped], "Infra, Ungrouped"),
+    (["g1", ungrouped], "Infra, No Project"),
     (["g1", "g2", "g3"], "Infra +2"),
     (["g1", "g2", "g3", ungrouped], "Infra +3"),
   ])

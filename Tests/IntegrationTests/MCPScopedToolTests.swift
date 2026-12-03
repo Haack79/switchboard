@@ -14,18 +14,22 @@ import Testing
       .subtracting(MCPToolServerTests.managerOnly)
     #expect(names.count == expected.count)
     #expect(Set(names) == expected)
+    let instructions = try #require(mcp.initialized["instructions"]?.string)
+    #expect(instructions.contains("only the sessions in project Flags"), "\(instructions)")
+    #expect(instructions.contains("send_to_project"), "\(instructions)")
+    #expect(!instructions.lowercased().contains("group"), "\(instructions)")
   }
 
   /// The tools that a scope leaves out, with arguments that would succeed without one.
   enum GroupWideTool: String, CaseIterable {
-    case addGroup = "add_group"
-    case removeGroup = "remove_group"
-    case suggestGroups = "suggest_groups"
+    case addGroup = "add_project"
+    case removeGroup = "remove_project"
+    case suggestGroups = "suggest_projects"
 
     func args(_ s: Scope) -> [String: JSON] {
       switch self {
       case .addGroup: ["name": "Fresh", "sessions": [.string(s.member.id)]]
-      case .removeGroup: ["group": .string(s.group.id)]
+      case .removeGroup: ["project": .string(s.group.id)]
       case .suggestGroups: [:]
       }
     }
@@ -40,6 +44,8 @@ import Testing
     let result = try mcp.call(tool.rawValue, tool.args(s))
 
     #expect(result.isError)
+    #expect(result.text.contains("acts on other projects, so a server for project Flags"), "\(result.text)")
+    #expect(!result.text.lowercased().contains("group"), "\(result.text)")
     #expect(try groupList(sbd) == before)
   }
 
@@ -99,7 +105,7 @@ import Testing
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: s.group.id)
 
-    let groups = try mcp.call("list_groups").decode(GroupList.self)
+    let groups = try mcp.call("list_projects").decode(GroupList.self)
 
     #expect(groups.groups.map(\.id) == [s.group.id])
     #expect(!groups.ungrouped.contains(s.loose.id))
@@ -111,7 +117,7 @@ import Testing
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: s.group.id, env: inside(s.loose.id))
 
-    let pending = try mcp.call("send_group", ["text": "Rebase on main."]).decode(GroupSend.self)
+    let pending = try mcp.call("send_to_project", ["text": "Rebase on main."]).decode(GroupSend.self)
 
     #expect(pending.group == s.group.id)
     #expect(pending.targets.map(\.id) == [s.member.id])
@@ -125,10 +131,10 @@ import Testing
     let sbd = try Instance()
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: s.group.id, env: inside(s.loose.id))
-    var args: [String: JSON] = ["group": .string(s.other.name), "text": "Rebase on main."]
+    var args: [String: JSON] = ["project": .string(s.other.name), "text": "Rebase on main."]
     if withTargets { args["targets"] = [.string(s.outside.id)] }
 
-    let result = try mcp.call("send_group", args)
+    let result = try mcp.call("send_to_project", args)
 
     #expect(result.isError)
     #expect(try sbd.cards().isEmpty)
@@ -139,10 +145,10 @@ import Testing
     let sbd = try Instance()
     let s = try scope(sbd)
     let card = try openPending(
-      MCPClient(sbd, env: inside(s.loose.id)), ["group": .string(s.other.name), "text": "Rebase on main."])
+      MCPClient(sbd, env: inside(s.loose.id)), ["project": .string(s.other.name), "text": "Rebase on main."])
     let scoped = try MCPClient(sbd, group: s.group.id, env: inside(s.loose.id))
 
-    let result = try scoped.call("send_group", ["pending": .number(Double(card)), "timeout": 0])
+    let result = try scoped.call("send_to_project", ["pending": .number(Double(card)), "timeout": 0])
 
     #expect(result.isError)
     #expect(result.json?["targets"] == nil)
@@ -153,7 +159,7 @@ import Testing
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: s.group.id)
 
-    let noted = try mcp.call("add_group_note", ["text": "Ask Ana first."]).decode(GroupSummary.self)
+    let noted = try mcp.call("add_project_note", ["text": "Ask Ana first."]).decode(GroupSummary.self)
 
     #expect(noted.id == s.group.id)
     #expect(noted.notes.map(\.text) == ["Ask Ana first."])
@@ -165,9 +171,10 @@ import Testing
     let mcp = try MCPClient(sbd, group: s.group.id)
 
     let result = try mcp.call(
-      "add_group_note", ["group": .string(name(s.other.id, s.other.name, how)), "text": "Ask Ana first."])
+      "add_project_note", ["project": .string(name(s.other.id, s.other.name, how)), "text": "Ask Ana first."])
 
     #expect(result.isError)
+    #expect(result.text.contains("is not project Flags"), "\(result.text)")
     #expect(try groupList(sbd).groups.first { $0.id == s.other.id }?.notes.isEmpty == true)
   }
 
@@ -191,7 +198,7 @@ import Testing
       "set_wait", ["session": .string(s.member.id), "kind": "session", "target": .string(s.outside.name)])
 
     #expect(result.isError)
-    #expect(result.text.contains("is not in group"))
+    #expect(result.text.contains("is not in project"))
     #expect(try sbd.get(s.member.id).waits.isEmpty)
   }
 
@@ -210,7 +217,7 @@ import Testing
 
   // MARK: Artifacts
 
-  /// A scoped server's `list_groups` carries its group's artifacts and no other group's.
+  /// A scoped server's `list_projects` carries its project's artifacts and no other project's.
   @Test func aScopedListGroupsCarriesOnlyTheScopesArtifacts() throws {
     let sbd = try Instance()
     let s = try scope(sbd)
@@ -222,7 +229,7 @@ import Testing
         url: outsidePage, artifactId: "55555555-1111-2222-3333-444444444444", title: "Outside"))
     let mcp = try MCPClient(sbd, group: s.group.id)
 
-    let result = try mcp.call("list_groups")
+    let result = try mcp.call("list_projects")
 
     let groups = try #require(result.json?["groups"]?.array)
     #expect(groups.compactMap { $0["id"]?.string } == [s.group.id])
@@ -237,7 +244,7 @@ import Testing
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: s.group.id)
 
-    let result = try mcp.call("add_group_artifact", ["url": .string("\(artifactPageURL)#top")])
+    let result = try mcp.call("add_project_artifact", ["url": .string("\(artifactPageURL)#top")])
 
     #expect(!result.isError, "\(result.text)")
     #expect(result.json?["id"]?.string == s.group.id)
@@ -255,7 +262,8 @@ import Testing
 
     for how in Naming.allCases {
       let result = try mcp.call(
-        "add_group_artifact", ["group": .string(name(s.other.id, s.other.name, how)), "url": .string(artifactPageURL)])
+        "add_project_artifact",
+        ["project": .string(name(s.other.id, s.other.name, how)), "url": .string(artifactPageURL)])
       #expect(result.isError, "\(how)")
     }
 
@@ -269,7 +277,7 @@ import Testing
     let id = try sbd.addGroupLink(group: s.group.id, url: artifactPageURL, by: .claude)
     let mcp = try MCPClient(sbd, group: s.group.id)
 
-    let result = try mcp.call("remove_group_artifact", ["link": .string(id)])
+    let result = try mcp.call("remove_project_artifact", ["link": .string(id)])
 
     #expect(!result.isError, "\(result.text)")
     #expect(result.json?["id"]?.string == s.group.id)
@@ -286,10 +294,10 @@ import Testing
 
     for how in Naming.allCases {
       let result = try mcp.call(
-        "remove_group_artifact", ["group": .string(name(s.other.id, s.other.name, how)), "link": .string(theirs)])
+        "remove_project_artifact", ["project": .string(name(s.other.id, s.other.name, how)), "link": .string(theirs)])
       #expect(result.isError, "\(how)")
     }
-    let unnamed = try mcp.call("remove_group_artifact", ["link": .string(theirs)])
+    let unnamed = try mcp.call("remove_project_artifact", ["link": .string(theirs)])
 
     #expect(unnamed.isError)
     #expect(try sbd.groupLinks(s.other.id).map(\.id) == [theirs])

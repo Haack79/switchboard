@@ -26,7 +26,7 @@ struct SessionFilterMenu: View {
     }
     .accessibilityLabel("Filter")
     .accessibilityValue(label)
-    .help(AppShortcut.filterSessions.help("Show sessions from some GitHub orgs or groups only"))
+    .help(AppShortcut.filterSessions.help("Show sessions from some GitHub orgs or projects only"))
     .accessibilityIdentifier("session-filter")
     .clickAnchor("session-filter")
     .popover(isPresented: $model.showingFilter, arrowEdge: .bottom) {
@@ -35,7 +35,7 @@ struct SessionFilterMenu: View {
   }
 }
 
-/// The popover of the filter: an Orgs section and a Groups section.
+/// The popover of the filter: an Orgs section and a Projects section.
 private struct SessionFilterList: View {
   @EnvironmentObject var model: BoardModel
   var orgEntries: [FilterEntry]
@@ -50,9 +50,10 @@ private struct SessionFilterList: View {
           entry.key == OrgFilter.localKey ? "Sessions with no GitHub remote" : "Sessions in \(entry.title) repos"
         }
         Divider().padding(.vertical, 4)
-        FilterSection(heading: "Groups", filter: $model.groupFilter, entries: groupEntries, empty: "No groups yet.") {
+        FilterSection(heading: "Projects", filter: $model.groupFilter, entries: groupEntries, empty: "No projects yet.")
+        {
           entry in
-          entry.key == GroupFilter.ungroupedKey ? "Sessions in no group" : "Sessions in \(entry.title)"
+          entry.key == GroupFilter.ungroupedKey ? "Sessions in no project" : "Sessions in \(entry.title)"
         }
         Divider().padding(.vertical, 4)
         Text("The filter only hides sessions. They keep running.")
@@ -114,21 +115,21 @@ private struct FilterSection<Filter: KeyFilter>: View {
 }
 
 extension SessionFilter.Scope {
-  /// "the org filter", "the group filter", or "the filters".
+  /// "the org filter", "the project filter", or "the filters".
   var filterName: String {
     switch self {
     case .orgs: "the org filter"
-    case .groups: "the group filter"
+    case .groups: "the project filter"
     case .both: "the filters"
     }
   }
 
-  /// What the filter selects, as in "in these orgs": "orgs", "groups", or "orgs and groups".
+  /// What the filter selects, as in "in these orgs": "orgs", "projects", or "orgs and projects".
   var selection: String {
     switch self {
     case .orgs: "orgs"
-    case .groups: "groups"
-    case .both: "orgs and groups"
+    case .groups: "projects"
+    case .both: "orgs and projects"
     }
   }
 }
@@ -185,7 +186,7 @@ struct FilterHidesAll: View {
     }
   }
 
-  /// "The group filter hides every session".
+  /// "The project filter hides every session".
   static func title(scope: SessionFilter.Scope) -> String {
     Triage.capitalized(scope.filterName) + (scope == .both ? " hide" : " hides") + " every session"
   }

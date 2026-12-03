@@ -39,7 +39,7 @@ extension MCPToolServer {
   static let schedule = string("The id of the schedule.")
   static let interval = string(
     "The interval: one number and one unit, s, m, h, d, or w, such as 30m. The shortest is 1m.")
-  static let group = string("A group: an id, a unique id prefix, or a unique name.")
+  static let project = string("A project: an id, a unique id prefix, or a unique name.")
   static let full = boolean("True returns every field. False, the default, returns the brief form.")
 
   static let allTools = sessionTools + pauseTools
@@ -52,7 +52,7 @@ extension MCPToolServer {
     ),
     Tool(
       "get_session",
-      "Shows one session: its id, name, url, state, reason, PR, and open waits. Pass `full: true` for every field, such as its folder, branch, last reply, notes, cards, its group's name and description, and its artifacts and links. Get the full form before you act on the session.",
+      "Shows one session: its id, name, url, state, reason, PR, and open waits. Pass `full: true` for every field, such as its folder, branch, last reply, notes, cards, its project's id in `group`, its project's name and description in `groupName` and `groupDescription`, and its artifacts and links. Get the full form before you act on the session.",
       ["session": session, "full": full],
       required: ["session"]),
     Tool(
@@ -77,12 +77,12 @@ extension MCPToolServer {
       "Sends a message to one session. Depending on the session's state, it pastes the message, queues it, or resumes the session with it.",
       ["session": session, "text": string("The message.")], required: ["session", "text"]),
     Tool(
-      "send_group",
-      "Asks to send a message to every session in a group except the calling session. It sends nothing itself. Switchboard shows the user the message and its targets, and the user sends or cancels it there. The answer has a `pending` id. Call again with only `pending` to wait up to `timeout` seconds for the decision. The decision is pending, sent, cancelled, or expired. Pending means the user has not decided yet, and the other three are final. A call with the same text opens a second request.",
+      "send_to_project",
+      "Asks to send a message to every session in a project except the calling session. It sends nothing itself. Switchboard shows the user the message and its targets, and the user sends or cancels it there. The answer has a `pending` id, and the project's id in `group`. Call again with only `pending` to wait up to `timeout` seconds for the decision. The decision is pending, sent, cancelled, or expired. Pending means the user has not decided yet, and the other three are final. A call with the same text opens a second request.",
       [
-        "group": group, "text": string("The message."),
+        "project": project, "text": string("The message."),
         "pending": integer(
-          "The id from an earlier send_group answer. Pass it without text to wait for that request's decision."),
+          "The id from an earlier send_to_project answer. Pass it without text to wait for that request's decision."),
         "timeout": integer(
           "The number of seconds to wait for the decision when `pending` is set. Default 30, at most \(MCPToolServer.maxPendingWait)."
         ),
@@ -161,39 +161,46 @@ extension MCPToolServer {
       "Removes a link that `add_link` added to the calling session. It refuses a link that the user added and a link that Switchboard found.",
       ["link": string("The link's id: the `id` of a link in `get_session` with `full`.")], required: ["link"]),
     Tool(
-      "list_groups",
-      "Lists the groups with their descriptions, sessions, notes, links, and artifacts, then the sessions in no group. A group's artifacts include its links to claude.ai artifacts."
+      "list_projects",
+      "Lists the projects with their descriptions, sessions, notes, links, and artifacts, then the sessions in no project. The answer keeps older key names: the projects are in `groups`, and the sessions in no project are in `ungrouped`. A project's artifacts include its links to claude.ai artifacts."
     ),
     Tool(
-      "add_group", "Adds a group.",
+      "add_project", "Adds a project.",
       [
-        "name": string("The group's name."), "sessions": strings("The sessions to move into it."),
+        "name": string("The project's name."), "sessions": strings("The sessions to move into it."),
         "note": string("A note."),
         "description": string(
-          "One line on what the group is for, at most \(SessionGroup.descriptionLimit) characters."),
+          "One line on what the project is for, at most \(SessionGroup.descriptionLimit) characters."),
       ], required: ["name"]),
-    Tool("remove_group", "Removes a group. Its sessions become ungrouped.", ["group": group], required: ["group"]),
     Tool(
-      "move_to_group", "Moves sessions into a group, or into no group with `ungrouped`.",
+      "remove_project", "Removes a project. Its sessions move to no project.", ["project": project],
+      required: ["project"]),
+    Tool(
+      "move_to_project", "Moves sessions into a project, or into no project with `no_project`.",
       [
-        "sessions": strings("The sessions."), "group": group,
-        "ungrouped": boolean("Moves the sessions into no group."),
+        "sessions": strings("The sessions."), "project": project,
+        "no_project": boolean("Moves the sessions into no project."),
       ], required: ["sessions"]),
     Tool(
-      "add_group_note", "Adds a note to a group.", ["group": group, "text": string("The note.")],
+      "add_project_note", "Adds a note to a project.", ["project": project, "text": string("The note.")],
       required: ["text"]),
     Tool(
-      "add_group_artifact",
-      "Attaches a claude.ai artifact to a group as a link, so it lists among the group's artifacts. It takes only a https://claude.ai/artifact/ or https://claude.ai/code/artifact/ link, and the link's title is its URL.",
-      ["group": group, "url": string("The claude.ai artifact link.")], required: ["url"]),
+      "add_project_artifact",
+      "Attaches a claude.ai artifact to a project as a link, so it lists among the project's artifacts. It takes only a https://claude.ai/artifact/ or https://claude.ai/code/artifact/ link, and the link's title is its URL.",
+      ["project": project, "url": string("The claude.ai artifact link.")], required: ["url"]),
     Tool(
-      "remove_group_artifact",
-      "Removes a link that `add_group_artifact` attached to a group. It refuses a link that the user added.",
-      ["group": group, "link": string("The link's id: the `link` of an artifact in `list_groups`.")],
+      "remove_project_artifact",
+      "Removes a link that `add_project_artifact` attached to a project. It refuses a link that the user added.",
+      [
+        "project": project,
+        "link": string(
+          "The link's id: the `link` of an artifact of the project in the `list_projects` answer, where the projects are in `groups`."
+        ),
+      ],
       required: ["link"]),
     Tool(
-      "suggest_groups",
-      "Lists at most \(GroupSuggestions.defaultLimit) groups suggested from dependencies, branch prefixes, and PR title scopes. With `accept`, it accepts that suggestion instead.",
+      "suggest_projects",
+      "Lists at most \(GroupSuggestions.defaultLimit) projects suggested from dependencies, branch prefixes, and PR title scopes. With `accept`, it accepts that suggestion instead.",
       ["accept": string("The id of a suggestion to accept.")]),
     Tool(
       "plan_artifact",
@@ -219,18 +226,18 @@ extension MCPToolServer {
         "topup": [
           "type": "object",
           "description": .string(
-            "Makes the schedule a work queue top-up. On each run Switchboard counts the active work sessions of the group in the repository. A session needs attention when it is Ready to merge and no wait will merge it, when it is Done or merged and no wait will remove it, or when Switchboard can't read its repository or host. When the group has its target and no session needs attention, Switchboard records the check and sends nothing. When the group is short and no session needs attention, a one-shot judge picks the most important open issues and follow-ups by the rubric, and Switchboard starts each issue with the template as its prompt and each follow-up with its own prompt, arms the removal of its worktree once it is done, and records one report. Otherwise, or when the top-up fails, it sends the prompt with the queue status, the rubric, and the template to the session. Only a Manager conversation, the Operator, or the user can add one, and a group chat can't."
+            "Makes the schedule a work queue top-up. On each run Switchboard counts the active work sessions of the project in the repository. A session needs attention when it is Ready to merge and no wait will merge it, when it is Done or merged and no wait will remove it, or when Switchboard can't read its repository or host. When the project has its target and no session needs attention, Switchboard records the check and sends nothing. When the project is short and no session needs attention, a one-shot judge picks the most important open issues and follow-ups by the rubric, and Switchboard starts each issue with the template as its prompt and each follow-up with its own prompt, arms the removal of its worktree once it is done, and records one report. Otherwise, or when the top-up fails, it sends the prompt with the queue status, the rubric, and the template to the session. Only a Manager conversation, the Operator, or the user can add one, and a project chat can't."
           ),
           "properties": [
-            "group": group,
+            "project": project,
             "repo": string("The repository as owner/name."),
-            "target": integer("How many active work sessions the group should have, 1 to 20."),
+            "target": integer("How many active work sessions the project should have, 1 to 20."),
             "template": string(
               "The prompt of each session started from an issue, with the placeholders {url}, {title}, {number}, {repo}, and {body}."
             ),
             "rubric": string("How to rank the open issues and follow-ups, most important first."),
           ],
-          "required": ["group", "repo", "target", "template", "rubric"],
+          "required": ["project", "repo", "target", "template", "rubric"],
         ],
         "script": string(
           "A shell command to run on each run instead of sending a prompt. It runs in the session's folder with the user's login shell. Send script or prompt, not both, and not with headless."
@@ -313,7 +320,7 @@ extension MCPToolServer {
       ["session": session, "clear": boolean("Set true to remove the highlight.")], required: ["session"]),
     Tool(
       "set_parent",
-      "Moves a session to another parent, or with `clear` true unlinks it from its parent. Unlink a session you started when it is independent work, so you stop hearing about it. The parent stops hearing what changed in the session, and the session stops showing under it. The session keeps its group, account, host, and waits. A session can't change its own parent.",
+      "Moves a session to another parent, or with `clear` true unlinks it from its parent. Unlink a session you started when it is independent work, so you stop hearing about it. The parent stops hearing what changed in the session, and the session stops showing under it. The session keeps its project, account, host, and waits. A session can't change its own parent.",
       [
         "session": session,
         "parent": string("The new parent: an id, a unique id prefix, or a unique name. Leave it out with `clear`."),

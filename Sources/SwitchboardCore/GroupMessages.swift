@@ -50,7 +50,7 @@ extension Card {
   /// The card that a `send_pending` event opens, or nil when its data isn't a group message.
   public init?(groupMessage event: Event) {
     guard let message = try? JSONCoding.convert(event.data, to: GroupMessage.self) else { return nil }
-    self.init(decision: event, kind: .send, tool: "send_group", summary: message.summary)
+    self.init(decision: event, kind: .send, tool: "send_to_project", summary: message.summary)
     send = message
   }
 }

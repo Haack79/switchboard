@@ -37,7 +37,7 @@ struct SwitchboardApp: App {
           .shortcut(.newSession)
           .disabled(model.presentingSheet)
         let newSessionGroup = model.newSessionGroup
-        Button(newSessionGroup.map { "New Session in \($0.name)…" } ?? "New Session in Group…") {
+        Button(newSessionGroup.map { "New Session in \($0.name)…" } ?? "New Session in Project…") {
           model.track(.newSessionInGroup) { model.openNewSession(group: newSessionGroup?.id) }
         }
         .shortcut(.newSessionInGroup)
@@ -48,7 +48,7 @@ struct SwitchboardApp: App {
         Button("Import Sessions…") { model.track(.importSessions) { model.showingImport = true } }
           .shortcut(.importSessions)
           .disabled(model.presentingSheet)
-        Button("New Group") { model.track(.newGroup) { model.startNewGroup() } }
+        Button("New Project") { model.track(.newGroup) { model.startNewGroup() } }
           .shortcut(.newGroup)
           .disabled(model.presentingSheet)
         Button("New Loop…") { model.track(.newLoop) { model.loopEditor = .new } }

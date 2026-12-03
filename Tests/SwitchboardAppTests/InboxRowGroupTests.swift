@@ -61,11 +61,11 @@ private func namedGroupSession(_ name: String?) -> SessionSummary {
 
   @Test(arguments: ["Billing", "*Billing*", "100% done"])
   func groupedRowNamesItsGroupVerbatim(_ name: String) {
-    #expect(labels(host(namedGroupSession(name)), contain: "Group \(name)"))
+    #expect(labels(host(namedGroupSession(name)), contain: "Project \(name)"))
   }
 
   @Test func ungroupedRowNamesNoGroup() {
-    #expect(!labels(host(needsItem("work")), contain: "Group"))
+    #expect(!labels(host(needsItem("work")), contain: "Project"))
   }
 
   @Test func longGroupNameTruncatesTheChip() {
@@ -85,6 +85,6 @@ private func namedGroupSession(_ name: String?) -> SessionSummary {
   }
 
   @Test func longGroupNameStillNamesTheWholeGroup() {
-    #expect(labels(host(namedGroupSession(Self.longName), width: 200), contain: "Group \(Self.longName)"))
+    #expect(labels(host(namedGroupSession(Self.longName), width: 200), contain: "Project \(Self.longName)"))
   }
 }
