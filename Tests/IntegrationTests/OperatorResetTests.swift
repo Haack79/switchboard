@@ -72,7 +72,7 @@ import Testing
 
   /// An operator that had two turns, after its reset. Returns the operator before the reset (with the old id), after
   /// it (with the new id), and the reset event. The turns run under the default limit of 20. `maxTurns` drops to 2 only
-  /// after the test reads the operator. sbd's tick runs every second. A lower limit set before the turns could let a
+  /// after the test reads the operator. sbd ticks on its own timer. A lower limit set before the turns could let a
   /// tick reset the operator before the test reads its old id.
   func rotatedOperator(_ sbd: Instance) throws -> (old: SessionSummary, new: SessionSummary, reset: Event) {
     let old = try operatorAfter(sbd)
