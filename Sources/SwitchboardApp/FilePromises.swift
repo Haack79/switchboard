@@ -31,8 +31,9 @@ enum FilePromises {
     return images ? promises : []
   }
 
-  /// Creates a folder named with a new UUID in `parent`, then receives the promises into it as `receive` does and
-  /// passes the folder to `done` with the files. Returns false, and receives nothing, when it can't create the folder.
+  /// Creates a folder in `parent` with a new UUID as its name. Then it receives the promises into the folder and
+  /// passes the folder and the files to `done` on the main queue, in the order of the promises. A failed promise's
+  /// file is missing from the folder. Returns false, and receives nothing, when it can't create the folder.
   static func receive(
     _ promises: [NSFilePromiseReceiver], intoNewFolderIn parent: URL, attributes: [FileAttributeKey: Any]? = nil,
     receiveFiles: ReceiveFiles, then done: @escaping @MainActor (_ folder: URL, _ files: [URL]) -> Void
@@ -49,7 +50,7 @@ enum FilePromises {
   /// Receives the promised files into the folder and calls `done` on the main queue with their URLs, in the order
   /// of the promises. Each promise writes one file per promised type. The reader of a failed promise deletes any
   /// part of the file that it wrote, so a reader of the URL finds the file missing.
-  static func receive(
+  private static func receive(
     _ promises: [NSFilePromiseReceiver], into folder: URL, receiveFiles: ReceiveFiles,
     then done: @escaping @MainActor ([URL]) -> Void
   ) {

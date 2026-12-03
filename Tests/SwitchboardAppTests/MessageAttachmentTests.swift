@@ -163,7 +163,8 @@ import os
   }
 
   @Test func dropViewRegistersFileURLsTextAndFilePromises() {
-    #expect(Set(FileDropTarget.DropView().registeredDraggedTypes) == Set(FilePromises.draggedTypes))
+    let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    #expect(Set(FileDropTarget.DropView().registeredDraggedTypes) == Set([.fileURL, .string] + promises))
   }
 
   /// A provider's delegate, which names the promised file. AppKit asks it to write the file only during a real drag.

@@ -95,7 +95,7 @@ enum TerminalDropTests {
   }
 
   /// Lets the main queue run the blocks queued on it, such as the one that a promise's last reader queues.
-  @MainActor static func settle() async {
+  @MainActor static func drainMainQueue() async {
     for _ in 0..<5 {
       await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
         DispatchQueue.main.async { done.resume() }
@@ -215,7 +215,7 @@ enum TerminalDropTests {
     }
 
     func waitForPaste() async {
-      await SwitchboardAppTests.settle { !pasted.isEmpty }
+      await settle { !pasted.isEmpty }
     }
 
     // MARK: Registration
@@ -223,7 +223,8 @@ enum TerminalDropTests {
     /// A drop on the side margins or on the copy button reaches this view, because AppKit's drag hit test picks
     /// the nearest registered ancestor.
     @Test func registersFileURLsTextAndFilePromises() {
-      #expect(Set(view.registeredDraggedTypes) == Set(FilePromises.draggedTypes))
+      let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+      #expect(Set(view.registeredDraggedTypes) == Set([.fileURL, .string] + promises))
     }
 
     /// A registered terminal would take the drag from its holder over the text and paste through its own code.
@@ -275,7 +276,7 @@ enum TerminalDropTests {
 
       view.acceptsDrops = false
       source.fulfill(0, "shot.png", DropSelfTest.png)
-      await TerminalDropTests.settle()
+      await TerminalDropTests.drainMainQueue()
 
       #expect(pasted.isEmpty)
       #expect(FileManager.default.fileExists(atPath: source.calls[0].folder.appendingPathComponent("shot.png").path))
@@ -365,6 +366,7 @@ enum TerminalDropTests {
       let received = source.calls[0].folder
       #expect(received.deletingLastPathComponent().path == drops)
       #expect(UUID(uuidString: received.lastPathComponent) != nil)
+      #expect(try FileManager.default.attributesOfItem(atPath: received.path)[.posixPermissions] as? Int == 0o700)
       #expect(pasted == ["\(received.path)/Screenshot\\ 2026-12-02\\ at\\ 9.41.00\\\u{202F}PM.png "])
     }
 
@@ -375,7 +377,7 @@ enum TerminalDropTests {
       try #require(source.calls.count == 1)
       source.fulfill(0, "shot.png", DropSelfTest.png)
       await waitForPaste()
-      await TerminalDropTests.settle()
+      await TerminalDropTests.drainMainQueue()
 
       #expect(FileManager.default.fileExists(atPath: source.calls[0].folder.appendingPathComponent("shot.png").path))
     }
@@ -388,6 +390,16 @@ enum TerminalDropTests {
       await waitForPaste()
 
       #expect(pasted == ["\(source.calls[0].folder.path)/2.png \(source.calls[1].folder.path)/1.png "])
+    }
+
+    @Test func aFailedPromisePastesOnlyTheImagesThatArrived() async throws {
+      #expect(drop(boards.board([boards.promise("broken.png"), boards.promise("shot.png")])))
+      try #require(source.calls.count == 2)
+      source.fulfill(0, "broken.png", DropSelfTest.png.prefix(16), error: MessageAttachmentTests.PromiseFailed())
+      source.fulfill(1, "shot.png", DropSelfTest.png)
+      await waitForPaste()
+
+      #expect(pasted == ["\(source.calls[1].folder.path)/shot.png "])
     }
 
     /// A promise takes precedence over the drag's text.
@@ -407,7 +419,7 @@ enum TerminalDropTests {
       #expect(drop(boards.board([boards.promise(name)])))
       try #require(source.calls.count == 1)
       source.fulfill(0, name, DropSelfTest.png)
-      await TerminalDropTests.settle()
+      await TerminalDropTests.drainMainQueue()
 
       #expect(pasted.isEmpty)
       #expect(FileManager.default.fileExists(atPath: source.calls[0].folder.appendingPathComponent(name).path))
@@ -418,7 +430,7 @@ enum TerminalDropTests {
       let board = boards.board([boards.promise("Screen Recording.mov", type: "com.apple.quicktime-movie")])
 
       #expect(!view.performDragOperation(dragging(board)))
-      await TerminalDropTests.settle()
+      await TerminalDropTests.drainMainQueue()
 
       #expect(source.calls.isEmpty)
       #expect(pasted.isEmpty)

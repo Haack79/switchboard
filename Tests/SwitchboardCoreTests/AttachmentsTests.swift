@@ -616,6 +616,9 @@ enum PathReaders {
       "\(base)/\"double\".png",
       "\(base)/ends with backslash\\",
       "\(base)/a\\ b.png",
+      "\(base)/a\u{2028}b.png",
+      "\(base)/a\u{2029}b.png",
+      "\(base)/\u{0600} a.png",
     ]
 
   @Test(arguments: edges)
