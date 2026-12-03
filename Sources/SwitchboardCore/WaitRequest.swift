@@ -49,9 +49,9 @@ public struct WaitRequest: Codable, Equatable, Sendable {
     }
     let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
     let reviewer = who?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if reviewer?.isEmpty == true { throw APIError("who is blank. Name the reviewer or leave who out") }
     var wait = Wait(
-      id: id, kind: kind, who: reviewer?.isEmpty == false ? reviewer : nil, service: service,
-      note: trimmed?.isEmpty == false ? trimmed : nil,
+      id: id, kind: kind, who: reviewer, service: service, note: trimmed?.isEmpty == false ? trimmed : nil,
       by: try Author(parsing: by), created: now, then: kind.defaultThen)
     if let then {
       if let value = Wait.Then(rawValue: then) {

@@ -963,33 +963,27 @@ import os
     #expect(notes.allSatisfy { $0.hasSuffix("/merge_requests/5/notes") }, "\(notes)")
   }
 
-  /// A merge read without its notes could settle a review wait as "the PR merged first" while the reviewer's
-  /// approval sits in the notes that failed to load.
+  /// A merged read without its notes would settle a review wait as "the PR merged first" while the reviewer's
+  /// approval sits in the notes that failed to load. The merge itself still reaches the stored read.
   @Test(arguments: [500, 403, 404])
-  func aFailedNotesReadKeepsTheLastRead(_ status: Int) throws {
+  func aFailedNotesReadStoresTheMergeRequestAndMarksItsNotesUnread(_ status: Int) throws {
     let h = try signedIn()
-    h.poller.store(stored(page), comments: [], polled: 0)
     h.poller.gitlabClient.transport = { req in
       let url = try #require(req.url)
       if url.path(percentEncoded: true).hasSuffix("/notes") { return (status, [:], Data(#"{"message":"no"}"#.utf8)) }
-      if url.path(percentEncoded: true).hasSuffix("/merge_requests/4") {
-        return (200, [:], Data(#"{"iid":4,"state":"merged","sha":"abc","merged_at":"2026-01-01T00:00:05Z"}"#.utf8))
-      }
       return try gitlabReply(url)
     }
 
     _ = h.poller.readGitLab([page], now: 1, reviewed: [page: 0])
 
-    let read = try #require(h.poller.prs[page])
-    #expect(read.polled == 0)
-    #expect(read.pr.state == .open)
+    #expect(h.poller.prs[page]?.pr.number == 4)
+    #expect(h.poller.gitlabNotesUnread == [page])
   }
 
-  @Test func notesThatAreNotAListKeepTheLastReadAndLog() throws {
+  @Test func notesThatAreNotAListAreUnreadAndLogOnce() throws {
     let h = try signedIn()
     let lines = OSAllocatedUnfairLock(initialState: [String]())
     h.poller.gitlabClient.log = { line in lines.withLock { $0.append(line) } }
-    h.poller.store(stored(page), comments: [], polled: 0)
     h.poller.gitlabClient.transport = { req in
       let url = try #require(req.url)
       if url.path(percentEncoded: true).hasSuffix("/notes") { return (200, [:], Data(#"{"message":"odd"}"#.utf8)) }
@@ -999,8 +993,49 @@ import os
     _ = h.poller.readGitLab([page], now: 1, reviewed: [page: 0])
     _ = h.poller.readGitLab([page], now: 2, reviewed: [page: 0])
 
-    #expect(h.poller.prs[page]?.polled == 0)
+    #expect(h.poller.gitlabNotesUnread == [page])
     #expect(lines.withLock { $0 }.count == 1, "\(lines.withLock { $0 })")
+  }
+
+  @Test func aReadWithoutTheNotesNeededLeavesNoNotesUnread() throws {
+    let h = try signedIn()
+    h.poller.gitlabNotesUnread = [page]
+    h.poller.gitlabClient.transport = { req in try gitlabReply(try #require(req.url)) }
+
+    _ = h.poller.readGitLab([page], now: 1, reviewed: [:])
+
+    #expect(h.poller.gitlabNotesUnread.isEmpty)
+  }
+
+  @Test func aReviewWaitDoesNotResolveFromAMergeWhoseNotesAreUnread() throws {
+    let h = try signedIn()
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      let path = url.path(percentEncoded: true)
+      if path.hasSuffix("/notes") { return (500, [:], Data()) }
+      if path.hasSuffix("/merge_requests/4") {
+        return (
+          200, [:],
+          Data(
+            #"{"iid":4,"state":"merged","source_branch":"feature","target_branch":"main","sha":"abc","merged_at":"2026-01-01T00:00:05Z"}"#
+              .utf8)
+        )
+      }
+      return try gitlabReply(url)
+    }
+    let wait = Wait(
+      id: "w", kind: .review, pr: Wait.PullRequest(repository: "acme/widgets", number: 4, host: "gitlab.com"),
+      who: "ada", created: 1, then: .notify)
+    h.service.queue.sync {
+      var s = session("s", cwd: h.home.path)
+      s.waits = [wait]
+      h.service.entries["s"] = Service.Entry(session: s)
+    }
+
+    let result = h.poller.poll(all: true)
+
+    #expect(h.poller.prs[page]?.pr.state == .merged)
+    #expect(result["resolved"]?.int == 0, "\(result)")
   }
 
   /// A `--since` wait can count a review older than the newest page of notes.
@@ -1050,6 +1085,52 @@ import os
     #expect(seen.queries.count == 1, "\(seen.queries)")
   }
 
+  @Test func notesThatGoBackFurtherThanThePageCapAreUnread() throws {
+    let h = try signedIn()
+    let seen = OSAllocatorPagesProbe()
+    let since = Transcript.milliseconds("2026-01-01T09:00:00Z")!
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      guard url.path(percentEncoded: true).hasSuffix("/notes") else { return try gitlabReply(url) }
+      seen.record(url.query ?? "")
+      let chatter = (0..<100).map { _ in
+        #"{"body":"hi","system":false,"author":{"username":"bo"},"created_at":"2026-01-01T11:00:00Z"}"#
+      }
+      return (200, [:], Data("[\(chatter.joined(separator: ","))]".utf8))
+    }
+
+    _ = h.poller.readGitLab([page], now: 1, reviewed: [page: since])
+
+    #expect(seen.queries.count == GitHubPoller.gitlabBranchPages, "\(seen.queries)")
+    #expect(h.poller.gitlabNotesUnread == [page])
+  }
+
+  @Test func anUndatedNoteDoesNotEndTheNotesRead() throws {
+    let h = try signedIn()
+    let seen = OSAllocatorPagesProbe()
+    let since = Transcript.milliseconds("2026-01-01T09:00:00Z")!
+    h.poller.gitlabClient.transport = { req in
+      let url = try #require(req.url)
+      guard url.path(percentEncoded: true).hasSuffix("/notes") else { return try gitlabReply(url) }
+      seen.record(url.query ?? "")
+      if (url.query ?? "").contains("page=2") {
+        let approval =
+          #"{"body":"approved this merge request","system":true,"author":{"username":"ada"},"created_at":"2026-01-01T09:05:00Z"}"#
+        return (200, [:], Data("[\(approval)]".utf8))
+      }
+      let chatter = (0..<99).map { _ in
+        #"{"body":"hi","system":false,"author":{"username":"bo"},"created_at":"2026-01-01T11:00:00Z"}"#
+      }
+      let undated = #"{"body":"hi","system":false,"author":{"username":"bo"},"created_at":null}"#
+      return (200, [:], Data("[\((chatter + [undated]).joined(separator: ","))]".utf8))
+    }
+
+    _ = h.poller.readGitLab([page], now: 1, reviewed: [page: since])
+
+    #expect(seen.queries.count == 2, "\(seen.queries)")
+    #expect(h.poller.prs[page]?.pr.reviews.map(\.author) == ["ada"])
+  }
+
   @Test func aFailedNotesReadLogsOnceUntilANotesReadSucceeds() throws {
     let h = try signedIn()
     let lines = OSAllocatedUnfairLock(initialState: [String]())
@@ -1071,7 +1152,7 @@ import os
     _ = h.poller.readGitLab([page], now: 4, reviewed: [page: 0])
 
     #expect(lines.withLock { $0 }.count == 2, "\(lines.withLock { $0 })")
-    #expect(h.poller.prs[page]?.polled == 3)
+    #expect(h.poller.gitlabNotesUnread == [page])
   }
 
   @Test(arguments: [

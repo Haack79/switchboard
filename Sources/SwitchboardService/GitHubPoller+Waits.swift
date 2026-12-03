@@ -119,6 +119,7 @@ extension GitHubPoller {
     queuedWaits = queuedWaits.filter { id in interest.waits.contains { $0.wait.id == id } }
     let settled = interest.waits.compactMap { session, wait -> Settled? in
       guard let id = prId(of: wait, session: session), let read = prs[id], read.polled >= wait.created,
+        !((wait.kind == .review || wait.kind == .botReview) && gitlabNotesUnread.contains(id)),
         case let comments = keptComments(read.comments), let pr = shown(id, last: nil),
         let settlement =
           (wait.kind == .deploy

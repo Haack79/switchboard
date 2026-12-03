@@ -306,16 +306,23 @@ public enum GitLab {
       else { return nil }
       return (at, Review(author: author, state: state, submittedAt: created))
     }
-    let sorted = found.sorted { $0.at < $1.at }
     // GitLab writes a submitted review's verdict and its diff comments as separate notes. The verdict names the
-    // review, so a comment near a verdict by the same author is part of that review.
-    return sorted.filter { comment in
-      comment.review.state != "COMMENTED"
-        || !sorted.contains { other in
-          other.review.state != "COMMENTED" && other.review.author == comment.review.author
-            && abs(other.at - comment.at) <= submissionWindowMs
-        }
-    }.map(\.review)
+    // review, so a comment near a verdict by the same author joins the verdict, which takes the later time.
+    var merged: [(at: Int64, review: Review)] = found.filter { $0.review.state != "COMMENTED" }
+    for comment in found where comment.review.state == "COMMENTED" {
+      let verdict = merged.firstIndex { other in
+        other.review.author == comment.review.author && abs(other.at - comment.at) <= submissionWindowMs
+      }
+      guard let verdict else {
+        merged.append(comment)
+        continue
+      }
+      if comment.at > merged[verdict].at {
+        merged[verdict].at = comment.at
+        merged[verdict].review.submittedAt = comment.review.submittedAt
+      }
+    }
+    return merged.sorted { $0.at < $1.at }.map(\.review)
   }
 
   /// How far apart in time the notes of one submitted review can be.

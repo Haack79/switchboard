@@ -566,6 +566,19 @@ extension GitLabMergeRequest {
     #expect(reviewWait().resolution(of: pr) == outcome)
   }
 
+  /// A standalone diff comment soon after a verdict from before the wait still settles the wait.
+  @Test func aCommentJustAfterAnEarlierVerdictStillResolvesTheWait() throws {
+    let pr = try #require(
+      gitlabPR(notes: [
+        gitlabNote("nit", at: "2030-06-15T12:00:30.000Z", system: false, type: "DiffNote"),
+        gitlabNote("approved this merge request", at: beforeWait),
+      ]))
+
+    let settlement = try #require(reviewWait().settlement(of: pr))
+    #expect(settlement.met)
+    #expect(settlement.changedAt == Transcript.milliseconds("2030-06-15T12:00:30.000Z"))
+  }
+
   @Test func anotherReviewersCommentNearAVerdictStillCounts() {
     let reviews = GitLab.reviews(of: [
       gitlabNote("nit", by: "bo", at: later, system: false, type: "DiffNote"),

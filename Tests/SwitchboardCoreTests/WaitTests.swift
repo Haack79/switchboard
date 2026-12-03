@@ -387,10 +387,9 @@ func request(_ kind: Wait.Kind, adding field: WaitField) -> WaitRequest {
     #expect(throws: APIError.self) { try buildWait(WaitRequest(kind: kind)) }
   }
 
-  @Test(arguments: ["", "  "])
-  func aBlankReviewerIsNoReviewer(_ who: String) throws {
-    #expect(throws: APIError.self) { try buildWait(WaitRequest(kind: "review", who: who)) }
-    #expect(try buildWait(WaitRequest(kind: "bot-review", who: who)).who == nil)
+  @Test(arguments: ["review", "bot-review", "approval"], ["", "  "])
+  func aBlankReviewerIsRefused(_ kind: String, _ who: String) {
+    #expect(throws: APIError.self) { try buildWait(WaitRequest(kind: kind, who: who)) }
   }
 
   @Test(arguments: Wait.Kind.allCases)
