@@ -137,6 +137,68 @@ extension BoardModel {
     reloadReport(id)
   }
 
+  /// Reads what the stored key can see into `selfDrivingSetup`. A refusal from sbd shows as the key's error. With
+  /// `keepingOnFailure`, an `other` error, such as an outage, leaves the loaded setup on screen.
+  func loadSelfDrivingSetup(keepingOnFailure keep: Bool = false) {
+    selfDrivingSetupRequests += 1
+    let request = selfDrivingSetupRequests
+    selfDrivingSetupLoading = true
+    let send = send
+    selfDrivingWork.async {
+      let setup = Self.decode(SelfDrivingSetup.self, Result { try send("selfdriving-setup", [:]) }) {
+        SelfDrivingSetup(keyError: $0)
+      }
+      Task { @MainActor in
+        guard request == self.selfDrivingSetupRequests else { return }
+        if keep, setup.keyError?.code == .other {
+          self.selfDrivingSetupLoading = false
+        } else {
+          self.replaceSelfDrivingSetup(setup)
+        }
+      }
+    }
+  }
+
+  /// Sends a pasted key to sbd, which checks it and saves it when `save` is true. A saved key's answer replaces
+  /// `selfDrivingSetup`. A save that failed for a reason other than a refused key rereads the setup, because the
+  /// write can land before its read-back fails.
+  /// `done` gets the answer, or sbd's refusal as an unsaved answer.
+  func checkSelfDrivingKey(_ key: String, save: Bool, done: @escaping (SelfDrivingKeyResult) -> Void) {
+    let send = send
+    selfDrivingWork.async {
+      let reply = Result { try send("selfdriving-key", ["key": .string(key), "save": .bool(save)]) }
+      let answer = Self.decode(SelfDrivingKeyResult.self, reply) {
+        SelfDrivingKeyResult(saved: false, setup: SelfDrivingSetup(keyError: $0))
+      }
+      Task { @MainActor in
+        if answer.saved {
+          self.replaceSelfDrivingSetup(answer.setup)
+        } else if save, answer.setup.keyError?.code != .refused {
+          self.loadSelfDrivingSetup(keepingOnFailure: true)
+        }
+        done(answer)
+      }
+    }
+  }
+
+  /// Shows a setup answer and drops the answers of the reads that started before it.
+  private func replaceSelfDrivingSetup(_ setup: SelfDrivingSetup) {
+    selfDrivingSetupRequests += 1
+    selfDrivingSetupLoading = false
+    selfDrivingSetup = setup
+  }
+
+  /// sbd's reply as `T`, or `failure` of an `other` error for a refusal or a reply that isn't a `T`.
+  private nonisolated static func decode<T: Decodable>(
+    _ type: T.Type, _ reply: Result<JSON, Error>, failure: (SelfDrivingError) -> T
+  ) -> T {
+    do {
+      return try JSONCoding.convert(try reply.get(), to: T.self)
+    } catch {
+      return failure(SelfDrivingError(code: .other, message: "\(error)"))
+    }
+  }
+
   /// Saves Settings ▸ Self-driving. `done` gets sbd's refusal, or nil, so the pane can show it.
   func saveSelfDrivingSettings(
     enabled: Bool, projectId: Int, reviewers: [String], tags: [String], done: @escaping (String?) -> Void

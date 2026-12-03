@@ -423,7 +423,7 @@ public struct Wait: Codable, Equatable, Sendable {
   ///
   /// - `ci`: the head commit's rollup is SUCCESS, or FAILURE or ERROR, or the
   ///   head commit's Depot run has a failed job. A Depot failure names the
-  ///   failed jobs.
+  ///   failed jobs. A failure from cancelled runs alone says so.
   /// - `review` and `bot-review`: a review that was submitted after
   ///   `countsAfter`, by `who`, or by any app when a `bot-review` wait has no
   ///   `who`. The outcome names the newest one.
@@ -462,6 +462,7 @@ public struct Wait: Codable, Equatable, Sendable {
     case .ci:
       if pr.checksPassed { return Settlement("the checks passed", met: true) }
       if let depot = pr.depotFailure { return Settlement(depot.outcome, met: false) }
+      if pr.checksCancelled { return Settlement("the checks were cancelled", met: false) }
       return pr.checksFailed ? Settlement("the checks failed", met: false) : ended
     case .review, .botReview:
       let verbs = ["APPROVED": "approved", "CHANGES_REQUESTED": "requested changes", "COMMENTED": "reviewed"]
@@ -696,11 +697,11 @@ extension Attention {
   /// even while other waits stay open. Needs you while an open wait is past
   /// its recheck time, naming each overdue wait. Otherwise Waiting while the
   /// session has an open wait.
-  static func waitVerdict(_ session: Session, _ facts: SessionFacts, now: Int64) -> Verdict? {
+  static func waitVerdict(_ waits: [Wait], _ facts: SessionFacts, now: Int64) -> Verdict? {
     if let outcome = facts.waitOutcome {
       return Verdict(state: .needsYou, reason: oneLine(outcome), kind: .info, byWaitRule: true)
     }
-    guard let waits = session.waits, !waits.isEmpty else { return nil }
+    guard !waits.isEmpty else { return nil }
     let overdue = waits.filter { $0.isOverdue(now: now) }
     if !overdue.isEmpty {
       return Verdict(

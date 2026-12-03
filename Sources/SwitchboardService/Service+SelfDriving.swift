@@ -46,6 +46,13 @@ extension Service {
       return try JSON(encoding: poller.report(id: args["id"]?.string ?? ""))
     case "selfdriving-run":
       return try JSON(encoding: poller.run(id: args["id"]?.string ?? ""))
+    case "selfdriving-setup":
+      return try JSON(encoding: poller.setup())
+    case "selfdriving-key":
+      guard let key = args["key"]?.string else { throw APIError("selfdriving-key needs the key") }
+      // The error leaves out the value, because a client that misplaces the key would see it echoed.
+      if let save = args["save"], save.bool == nil { throw APIError("save is true or false") }
+      return try JSON(encoding: poller.checkKey(key, save: args["save"]?.bool ?? false))
     default:
       throw APIError("unknown request \(op)")
     }
@@ -71,10 +78,10 @@ extension Service {
     }
     if let value = args["reviewers"] {
       guard let reviewers = value.strings?.map({ $0.trimmingCharacters(in: .whitespaces) }) else {
-        throw APIError("reviewers is a list of PostHog team UUIDs")
+        throw APIError("reviewers is a list of PostHog user UUIDs")
       }
       if let bad = reviewers.first(where: { UUID(uuidString: $0) == nil }) {
-        throw APIError("\(bad) isn't a PostHog team UUID")
+        throw APIError("\(bad) isn't a PostHog user UUID")
       }
       changes["reviewers"] = .array(reviewers.map(JSON.string))
     }

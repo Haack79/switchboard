@@ -15,7 +15,7 @@ extension Service {
       // The operator's reports reopen even while a wait or a prompt gives it an item that hides Undo Acknowledge.
       let reopensReports = e.session.kind == .operator && !e.facts.acknowledgedReports.isEmpty
       // An acknowledgment that finished a session without a PR shows as Done, not as acknowledged.
-      let finished = Attention.finishedWithoutPR(e.session, e.facts, now: now) != nil
+      let finished = Attention.finishedWithoutPR(kind: e.session.kind, e.facts, now: now) != nil
       guard shown(id, verdict, now: now).acknowledged || verdict.requested || reopensReports || finished else {
         throw APIError("\(e.session.name) isn't acknowledged")
       }

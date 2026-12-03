@@ -294,9 +294,9 @@ extension Instance {
     #expect(try cardMessage(sbd, s.id)["summary"]?["callouts"]?.array?.isEmpty == true)
   }
 
-  /// `Verdict ==` compares only the state and the reason, and the reason
-  /// stays "approved by stamphog" across both polls. A review that such a
-  /// comparison kept from the first poll would leave the rows amber.
+  /// `Verdict ==` compares only the state and the reason. The approval on
+  /// the head drops "on an older commit" from the reason, and the rows must
+  /// turn green with it.
   @Test func resolvingTheThreadApprovingTheHeadAndClearingTheGapTurnsEveryRowGreen() throws {
     let github = try FakeGitHub()
     needsALook(github)
@@ -316,7 +316,8 @@ extension Instance {
     try pollAgain(sbd)
 
     let after = try sbd.getJSON(s.id)
-    #expect(after["reason"] == before["reason"])
+    #expect(before["reason"]?.string == "#18303 is ready to merge, approved by stamphog on an older commit")
+    #expect(after["reason"]?.string == "#18303 is ready to merge, approved by stamphog")
     let message = try #require(after["triage"]?["message"])
     #expect(message["review"]?["amber"] == [])
     #expect(message["action"]?["options"]?.array?.first?["label"]?.string == "Merge #18303")

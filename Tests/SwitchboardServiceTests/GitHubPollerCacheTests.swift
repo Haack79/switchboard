@@ -10,13 +10,15 @@ final class PollerHarness {
   let service: Service
   let poller: GitHubPoller
 
-  init() throws {
+  /// The poller doesn't start, so a `pollSeconds` above 0 sets the poll intervals without starting a poll timer.
+  init(pollSeconds: Double = 0) throws {
     home = Home(path: try makeShortTempFolder())
     let gh = "\(home.path)/gh"
     try "#!/bin/sh\necho token\n".write(toFile: gh, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh)
     let config: JSON = [
-      "claude": "/usr/bin/false", "github": ["gh": .string(gh), "url": "http://127.0.0.1:9", "pollSeconds": 0],
+      "claude": "/usr/bin/false",
+      "github": ["gh": .string(gh), "url": "http://127.0.0.1:9", "pollSeconds": .number(pollSeconds)],
       "depot": ["enabled": false], "trunk": ["path": .string("\(home.path)/trunk")],
     ]
     try config.text.write(toFile: home.config, atomically: true, encoding: .utf8)

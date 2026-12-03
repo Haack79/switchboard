@@ -2,14 +2,10 @@ import Foundation
 import SwitchboardCore
 
 /// A client for PostHog's MCP endpoint. Each operation opens a fresh MCP session (initialize, then
-/// `notifications/initialized`) and makes exactly one `tools/call` of `exec`. Nothing is retried, so a failed run
-/// is never sent twice. Every request of one operation shares one deadline: each request's timeout is the time left,
-/// and no request is sent once none is left. URLSession's timeout counts only idle time, so the default transport
-/// also cancels a request that runs past it.
+/// `notifications/initialized`) and makes exactly one `tools/call` of `exec`. The client retries nothing, so it never
+/// sends a failed run twice. Every request of one operation shares one `PostHogHTTP` deadline.
 struct PostHogClient {
-  /// Sends a request and answers its status, its headers, and its body. The header names are lowercase, as
-  /// `httpRequest` gives them.
-  typealias Transport = (URLRequest) throws -> (Int, [String: String], Data)
+  typealias Transport = PostHogHTTP.Transport
 
   let url: URL
   let projectId: Int
@@ -19,7 +15,7 @@ struct PostHogClient {
 
   init(
     url: URL, projectId: Int, key: String,
-    transport: @escaping Transport = { try httpRequest($0, limit: $0.timeoutInterval) }, deadline: TimeInterval = 30
+    transport: @escaping Transport = PostHogHTTP.live, deadline: TimeInterval = 30
   ) {
     self.url = url
     self.projectId = projectId
@@ -67,13 +63,13 @@ struct PostHogClient {
 private struct MCPOperation {
   let client: PostHogClient
   let tool: String
-  let end: Date
+  let http: PostHogHTTP
   var session: String?
 
   init(client: PostHogClient, tool: String) {
     self.client = client
     self.tool = tool
-    end = Date().addingTimeInterval(client.deadline)
+    http = PostHogHTTP(key: client.key, transport: client.transport, deadline: client.deadline)
   }
 
   mutating func call(_ args: JSON) throws -> JSON {
@@ -93,29 +89,16 @@ private struct MCPOperation {
     return output
   }
 
-  /// Sends one request and returns the JSON-RPC result, or null for a notification. The body is redacted before it is
-  /// read, so no error text holds the key.
+  /// Sends one request and returns the JSON-RPC result, or null for a notification.
   private func send(_ message: JSON, id: Int?) throws -> (JSON, [String: String]) {
-    let left = end.timeIntervalSinceNow
-    guard left > 0 else {
-      throw SelfDrivingError(code: .other, message: "PostHog did not answer within \(Int(client.deadline)) s")
-    }
-    var request = URLRequest(url: client.url, timeoutInterval: left)
+    var request = URLRequest(url: client.url)
     request.httpMethod = "POST"
     for (name, value) in PostHogMCP.headers(key: client.key, projectId: client.projectId, tool: tool, session: session)
     {
       request.setValue(value, forHTTPHeaderField: name)
     }
     request.httpBody = Data(message.text.utf8)
-    let status: Int
-    let headers: [String: String]
-    let data: Data
-    do {
-      (status, headers, data) = try client.transport(request)
-    } catch {
-      throw SelfDrivingError(code: .other, message: "the request to PostHog failed: \(error.localizedDescription)")
-    }
-    let body = PostHogMCP.redact(String(decoding: data, as: UTF8.self), key: client.key)
+    let (status, headers, body) = try http.send(request)
     guard (200..<300).contains(status) else { throw PostHogMCP.classify(status: status, text: body) }
     guard let id else { return (.null, headers) }
     return (try PostHogMCP.reply(body: Data(body.utf8), contentType: headers["content-type"], id: id), headers)
@@ -124,6 +107,42 @@ private struct MCPOperation {
 
 /// The PostHog key in the login Keychain.
 enum PostHogKey {
+  /// Serializes saves, because a second save between the first one's write and read-back would fail the first.
+  private static let saving = NSLock()
+
+  /// Saves the key as the `switchboard-posthog` item through `<security>`, then reads it back. An existing item
+  /// keeps its account, so `-U` updates it instead of adding a second item. No error holds the key.
+  static func save(_ key: String, security: String) throws {
+    try saving.withLock {
+      let service = SelfDriving.keychainService
+      func failure(_ text: String) -> SelfDrivingError {
+        SelfDrivingError(code: .other, message: oneLine(PostHogMCP.redact(text, key: key), max: 300))
+      }
+      let account: String
+      do {
+        account = try Keychain.account(service: service, security: security) ?? NSUserName()
+      } catch {
+        throw failure("sbd couldn't read the login Keychain's \(service) item: \(error)")
+      }
+      guard SelfDriving.isSafeAccount(account) else {
+        throw failure(
+          "The Keychain's \(service) item belongs to the account '\(account)', which sbd can't pass to security safely. Delete it with security delete-generic-password -s \(service), then save the key again."
+        )
+      }
+      var written: Error?
+      do {
+        try Keychain.setGenericPassword(
+          service: service, account: account, value: key, valueCharacters: SelfDriving.keyCharacters, security: security
+        )
+      } catch {
+        written = error
+      }
+      guard (try? read(security: security)) == key else {
+        throw failure("sbd couldn't save the key to the login Keychain\(written.map { ": \($0)" } ?? "")")
+      }
+    }
+  }
+
   /// Runs `<security> find-generic-password -s switchboard-posthog -w` and returns the trimmed key. No error holds
   /// what the program printed to stdout.
   static func read(security: String) throws -> String {
