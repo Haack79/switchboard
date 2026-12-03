@@ -39,14 +39,14 @@ enum TerminalDropTests {
 
   /// The kinds of drag that can reach a terminal.
   enum Drag: String, CaseIterable, CustomTestStringConvertible {
-    case fileURL, folder, imagePromise, nonImagePromise, mixedPromise, text, link, empty
+    case fileURL, folder, imagePromise, nonImagePromise, mixedPromise, text, link, webURL, empty
 
     var testDescription: String { rawValue }
 
     /// Whether a pane where claude runs takes the drag.
     var accepted: Bool {
       switch self {
-      case .fileURL, .folder, .imagePromise, .text, .link: true
+      case .fileURL, .folder, .imagePromise, .text, .link, .webURL: true
       case .nonImagePromise, .mixedPromise, .empty: false
       }
     }
@@ -89,6 +89,7 @@ enum TerminalDropTests {
         board([promise("shot.png"), promise("Screen Recording.mov", type: "com.apple.quicktime-movie")])
       case .text: board(["look at this" as NSString])
       case .link: link("https://example.com/a b")
+      case .webURL: board([NSURL(string: "https://example.org/page")!])
       case .empty: board()
       }
     }
@@ -180,6 +181,7 @@ enum TerminalDropTests {
     let drops: String
     let view = PaddedTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
     var pasted: [String] = []
+    var beeps = 0
     let source = MessageAttachmentTests.Source()
 
     init() throws {
@@ -188,6 +190,7 @@ enum TerminalDropTests {
       drops = "\(NSTemporaryDirectory())terminal-drops-\(id)"
       try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
       view.paste = { [unowned self] in pasted.append($0) }
+      view.beep = { [unowned self] in beeps += 1 }
       view.receiveFiles = source.receiveFiles
       view.dropsFolder = drops
     }
@@ -222,8 +225,8 @@ enum TerminalDropTests {
 
     /// A drop on the side margins or on the copy button reaches this view, because AppKit's drag hit test picks
     /// the nearest registered ancestor.
-    @Test func registersFileURLsTextAndFilePromises() {
-      #expect(Set(view.registeredDraggedTypes) == MessageAttachmentTests.dropTypes)
+    @Test func registersFileURLsWebURLsTextAndFilePromises() {
+      #expect(Set(view.registeredDraggedTypes) == MessageAttachmentTests.dropTypes.union([.URL]))
     }
 
     /// A registered terminal would take the drag from its holder over the text and paste through its own code.
@@ -268,6 +271,17 @@ enum TerminalDropTests {
       #expect(pasted.isEmpty)
     }
 
+    /// SwiftUI can also turn on `acceptsDrops` while a drag is over the view, when claude starts again.
+    @Test func aPaneWhoseClaudeStartsDuringTheDragTakesTheDrag() throws {
+      view.acceptsDrops = false
+      let info = dragging(boards.board([try file("shot.png")]))
+      #expect(view.draggingEntered(info) == [])
+
+      view.acceptsDrops = true
+
+      #expect(view.draggingUpdated(info) == .copy)
+    }
+
     /// A promised file can arrive after claude stops. The file stays, because it can be the only copy.
     @Test func aPromisedImageThatArrivesAfterClaudeStopsPastesNothingAndStays() async throws {
       #expect(drop(boards.board([boards.promise("shot.png")])))
@@ -303,6 +317,14 @@ enum TerminalDropTests {
 
       #expect(drop(boards.board([url])))
       #expect(pasted == ["/tmp/a\\ b.png "])
+    }
+
+    /// A file URL takes precedence over a web URL in the same drag.
+    @Test func aDropOfAFileAndAWebURLPastesThePath() throws {
+      let board = boards.board([try file("shot.png"), NSURL(string: "https://example.org/page")!])
+
+      #expect(drop(board))
+      #expect(pasted == ["\(folder)/shot.png "])
     }
 
     /// A file URL from a drag takes precedence over the drag's text.
@@ -352,6 +374,15 @@ enum TerminalDropTests {
       #expect(pasted == ["https://example.com/a b?q=1&r=2"])
     }
 
+    /// An app can drag a web URL with no text.
+    @Test func aDropOfAWebURLWithoutTextPastesTheURL() throws {
+      let board = boards.board(for: .webURL)
+      try #require(board.availableType(from: [.string]) == nil)
+
+      #expect(drop(board))
+      #expect(pasted == ["https://example.org/page"])
+    }
+
     // MARK: Promises
 
     @Test func aPromisedImageLandsInItsOwnFolderUnderTheDropsFolderAndPastesItsPath() async throws {
@@ -399,6 +430,34 @@ enum TerminalDropTests {
       await waitForPaste()
 
       #expect(pasted == ["\(source.calls[1].folder.path)/shot.png "])
+      #expect(beeps == 1)
+    }
+
+    /// Every promise of a drop writes into one folder. A failed promise's reader can therefore name the file that
+    /// another promise received. That file is the only copy of a screenshot.
+    @Test func aFailedPromisePastesAndKeepsTheFileThatAnotherPromiseReceivedAndBeeps() async throws {
+      #expect(drop(boards.board([boards.promise("broken.png"), boards.promise("shot.png")])))
+      try #require(source.calls.count == 2)
+      source.fulfill(1, "shot.png", DropSelfTest.png)
+      source.fulfill(0, "shot.png", nil, error: MessageAttachmentTests.PromiseFailed())
+      await waitForPaste()
+      await TerminalDropTests.drainMainQueue()
+
+      let shot = source.calls[1].folder.appendingPathComponent("shot.png").path
+      #expect(pasted == ["\(shot) "])
+      #expect(FileManager.default.fileExists(atPath: shot))
+      #expect(beeps == 1)
+    }
+
+    @Test func aDropWhosePromisesAllFailPastesNothingAndBeepsOnce() async throws {
+      #expect(drop(boards.board([boards.promise("a.png"), boards.promise("b.png")])))
+      try #require(source.calls.count == 2)
+      source.fulfill(0, "a.png", nil, error: MessageAttachmentTests.PromiseFailed())
+      source.fulfill(1, "b.png", nil, error: MessageAttachmentTests.PromiseFailed())
+      await TerminalDropTests.drainMainQueue()
+
+      #expect(pasted.isEmpty)
+      #expect(beeps == 1)
     }
 
     /// A promise takes precedence over the drag's text.

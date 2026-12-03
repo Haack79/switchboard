@@ -658,11 +658,14 @@ enum PathReaders {
   }
 
   @Test(arguments: pairs)
-  func sbdsSplitReadsBackTwoEscapedPaths(_ a: String, _ b: String) {
+  func sbdsSplitReadsBackTwoEscapedPaths(_ a: String, _ b: String) throws {
     let folder = "\(Self.base)/x (y) & z"
-    let message = Attachments.message(text: "", paths: ["\(folder)/\(a)", "\(folder)/\(b)"])
+    let paths = ["\(folder)/\(a)", "\(folder)/\(b)"]
 
-    #expect(Attachments.split(message, folder: folder) != nil)
+    let parts = try #require(Attachments.split(Attachments.message(text: "", paths: paths), folder: folder))
+
+    #expect(parts.text == "")
+    #expect(Attachments.unescapedPaths(parts.paths) == paths)
   }
 
   /// Swift counts U+2028 and U+2029 as whitespace. JavaScript's `.` does not match them, so Claude Code keeps

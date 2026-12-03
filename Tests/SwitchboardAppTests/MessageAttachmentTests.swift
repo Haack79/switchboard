@@ -217,6 +217,7 @@ import os
     let view = FileDropTarget.DropView()
     var kept: [String] = []
     var dropped = false
+    var beeps = 0
 
     init() {
       view.drop = { [unowned self] urls in
@@ -226,6 +227,7 @@ import os
       view.keep = { [unowned self] url in
         if FileManager.default.fileExists(atPath: url.path) { kept.append(url.lastPathComponent) }
       }
+      view.beep = { [unowned self] in beeps += 1 }
     }
 
     func waitForDrop() async {
@@ -277,7 +279,7 @@ import os
   }
 
   /// A source can write part of a file before it fails. The part never attaches.
-  @Test func dropViewReportsAFailedPromiseAndAttachesTheRest() async throws {
+  @Test func dropViewBeepsForAFailedPromiseAndAttachesTheRest() async throws {
     let target = Target()
     let source = Source(target.view)
     let (info, promises) = promiseDrag(["broken.png", "shot.png"])
@@ -289,8 +291,29 @@ import os
     await target.waitForDrop()
 
     #expect(target.draft.images.map(\.name) == ["shot.png"])
-    #expect(target.draft.error?.hasPrefix("can't read broken.png") == true)
+    #expect(target.draft.error == nil)
+    #expect(target.beeps == 1)
     #expect(target.kept.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: source.calls[0].folder.path))
+    withExtendedLifetime(promises) {}
+  }
+
+  /// Every promise of a drop writes into one folder. A failed promise's reader can therefore name the file that
+  /// another promise received.
+  @Test func dropViewAttachesTheFileThatAFailedPromiseNamed() async throws {
+    let target = Target()
+    let source = Source(target.view)
+    let (info, promises) = promiseDrag(["broken.png", "shot.png"])
+
+    #expect(target.view.performDragOperation(info))
+    try #require(source.calls.count == 2)
+    source.fulfill(1, "shot.png", Self.png)
+    source.fulfill(0, "shot.png", nil, error: PromiseFailed())
+    await target.waitForDrop()
+
+    #expect(target.draft.images.map(\.name) == ["shot.png"])
+    #expect(target.draft.error == nil)
+    #expect(target.beeps == 1)
     withExtendedLifetime(promises) {}
   }
 

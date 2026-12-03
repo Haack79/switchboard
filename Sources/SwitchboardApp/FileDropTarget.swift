@@ -29,6 +29,7 @@ struct FileDropTarget: NSViewRepresentable {
     /// Keeps a promised file that the draft left out. A promise can move its file, as the screenshot thumbnail
     /// does when it is dropped, so deleting it would lose the only copy.
     var keep: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    var beep: () -> Void = { NSSound.beep() }
 
     /// Which drop view limited each field editor. Every text field in a window shares one field editor, so
     /// focus that moves between two message fields can reach the new field's view before the old one's.
@@ -106,9 +107,10 @@ struct FileDropTarget: NSViewRepresentable {
       if !promises.isEmpty {
         return FilePromises.receive(
           promises, intoNewFolderIn: FileManager.default.temporaryDirectory, receiveFiles: receiveFiles
-        ) { [drop, keep] folder, urls in
+        ) { [drop, keep, beep] folder, urls, failed in
           for url in drop(urls) where FileManager.default.fileExists(atPath: url.path) { keep(url) }
           try? FileManager.default.removeItem(at: folder)
+          if failed { beep() }
         }
       }
       guard let editor = fieldEditor, let text = pasteboard.string(forType: .string) else { return false }
@@ -136,5 +138,10 @@ extension NSPasteboard {
   /// The file URLs on the pasteboard, in the order of its items.
   var fileURLs: [URL] {
     readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+  }
+
+  /// The URLs on the pasteboard that are not file URLs, in the order of its items.
+  var webURLs: [URL] {
+    (readObjects(forClasses: [NSURL.self]) as? [URL] ?? []).filter { !$0.isFileURL }
   }
 }

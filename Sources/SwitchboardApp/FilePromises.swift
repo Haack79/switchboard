@@ -32,27 +32,29 @@ enum FilePromises {
   }
 
   /// Creates a folder in `parent` with a new UUID as its name. Then it receives the promises into the folder and
-  /// passes the folder and the files to `done` on the main queue, in the order of the promises. A failed promise's
-  /// file is missing from the folder. Returns false, and receives nothing, when it can't create the folder.
+  /// calls `done` on the main queue with the folder, the files, and whether any promise failed. The files are in the
+  /// order of the promises. A failed promise's file is not among them. Returns false, and receives nothing, when it
+  /// can't create the folder.
   static func receive(
     _ promises: [NSFilePromiseReceiver], intoNewFolderIn parent: URL, attributes: [FileAttributeKey: Any]? = nil,
-    receiveFiles: ReceiveFiles, then done: @escaping @MainActor (_ folder: URL, _ files: [URL]) -> Void
+    receiveFiles: ReceiveFiles, then done: @escaping @MainActor (_ folder: URL, _ files: [URL], _ failed: Bool) -> Void
   ) -> Bool {
     let folder = parent.appendingPathComponent(UUID().uuidString)
     guard
       (try? FileManager.default.createDirectory(
         at: folder, withIntermediateDirectories: true, attributes: attributes)) != nil
     else { return false }
-    receive(promises, into: folder, receiveFiles: receiveFiles) { done(folder, $0) }
+    receive(promises, into: folder, receiveFiles: receiveFiles) { done(folder, $0, $1) }
     return true
   }
 
-  /// Receives the promised files into the folder and calls `done` on the main queue with their URLs, in the order
-  /// of the promises. Each promise writes one file per promised type. The reader of a failed promise deletes any
-  /// part of the file that it wrote, so a reader of the URL finds the file missing.
+  /// Receives the promised files into the folder and calls `done` on the main queue with the URLs of the files
+  /// that arrived and whether any promise failed. The URLs are in the order of the promises. Each promise writes one
+  /// file per promised type. AppKit says to ignore the URL that a failed reader gets. Every promise writes into the
+  /// same folder, so that URL can name another promise's file.
   private static func receive(
     _ promises: [NSFilePromiseReceiver], into folder: URL, receiveFiles: ReceiveFiles,
-    then done: @escaping @MainActor ([URL]) -> Void
+    then done: @escaping @MainActor (_ files: [URL], _ failed: Bool) -> Void
   ) {
     let received = Received(expected: promises.map(\.fileTypes.count))
     let group = DispatchGroup()
@@ -60,26 +62,29 @@ enum FilePromises {
     for (index, promise) in promises.enumerated() {
       for _ in promise.fileTypes { group.enter() }
       receiveFiles(promise, folder, queue) { url, error in
-        if error != nil { try? FileManager.default.removeItem(at: url) }
-        if received.add(url, at: index) { group.leave() }
+        if received.add(error == nil ? url : nil, at: index) { group.leave() }
       }
     }
-    group.notify(queue: .main) { MainActor.assumeIsolated { done(received.urls) } }
+    group.notify(queue: .main) {
+      let (files, failed) = received.result
+      MainActor.assumeIsolated { done(files, failed) }
+    }
   }
 
-  /// The files that each promise wrote, which the readers add from the operation queue's threads.
+  /// What each promise's reader got. The readers add to it from the operation queue's threads. A nil file stands
+  /// for a reader that got an error.
   private final class Received: @unchecked Sendable {
     private let lock = NSLock()
     private let expected: [Int]
-    private var files: [[URL]]
+    private var files: [[URL?]]
 
     init(expected: [Int]) {
       self.expected = expected
       files = Array(repeating: [], count: expected.count)
     }
 
-    /// Adds the file and returns true, or returns false for a file beyond the count that the promise named.
-    func add(_ url: URL, at index: Int) -> Bool {
+    /// Adds the file and returns true, or returns false for a reader call beyond the count that the promise named.
+    func add(_ url: URL?, at index: Int) -> Bool {
       lock.withLock {
         guard files[index].count < expected[index] else { return false }
         files[index].append(url)
@@ -87,6 +92,11 @@ enum FilePromises {
       }
     }
 
-    var urls: [URL] { lock.withLock { files.flatMap { $0 } } }
+    var result: (files: [URL], failed: Bool) {
+      lock.withLock {
+        let all = files.flatMap { $0 }
+        return (all.compactMap { $0 }, all.contains(nil))
+      }
+    }
   }
 }

@@ -153,7 +153,7 @@ public enum Attachments {
   }
 
   /// Splits the line at each space that no backslash escapes.
-  private static func unescapedPaths(_ line: String) -> [String] {
+  static func unescapedPaths(_ line: String) -> [String] {
     var paths: [String] = []
     var current = String.UnicodeScalarView()
     var escaped = false

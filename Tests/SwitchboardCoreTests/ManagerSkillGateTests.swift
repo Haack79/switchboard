@@ -346,7 +346,8 @@ private func blocks(_ decision: ManagerSkillGate.Decision) -> Bool {
         == "Switchboard blocked /go in this Manager conversation. /go is a work skill, and a Manager rereads "
         + "everything it loads on every later turn. Start a session for it instead: run sb spawn --repo "
         + "<owner/name> --branch <branch> --prompt \"/go …\". To run it here once, run sb send swb_ab12c "
-        + "--run-here \"/go …\" in a terminal. sb manager skills lists the labels.")
+        + "--run-here \"/go …\" in a terminal outside Switchboard. Switchboard's Shell pane can't run it. sb manager "
+        + "skills lists the labels.")
   }
 
   @Test func thePromptReasonNamesSbSpawnWithTheSkillAsThePrompt() {

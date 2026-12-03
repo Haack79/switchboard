@@ -522,7 +522,8 @@ public enum ManagerSkillGate {
     "Switchboard blocked /\(skill) in this Manager conversation. /\(skill) is a work skill, and a Manager rereads "
       + "everything it loads on every later turn. Start a session for it instead: run sb spawn --repo "
       + "<owner/name> --branch <branch> --prompt \"/\(skill) …\". To run it here once, run sb send \(session) "
-      + "--run-here \"/\(skill) …\" in a terminal. sb manager skills lists the labels."
+      + "--run-here \"/\(skill) …\" in a terminal outside Switchboard. Switchboard's Shell pane can't run it. sb "
+      + "manager skills lists the labels."
   }
 
   /// The reason of a PreToolUse deny, which the model reads. It holds only the skill's name.

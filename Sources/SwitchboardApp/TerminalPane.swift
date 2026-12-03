@@ -93,7 +93,7 @@ final class PaddedTerminalView: NSView {
     addSubview(holder)
     placeTerminal()
     applyBackground()
-    registerForDraggedTypes(FilePromises.draggedTypes)
+    registerForDraggedTypes(TerminalDrop.draggedTypes)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -101,21 +101,20 @@ final class PaddedTerminalView: NSView {
   /// False while the pane's program does not run. The view then refuses every drag.
   var acceptsDrops = true
   lazy var paste: (String) -> Void = { [unowned self] in terminal.pasteText($0) }
+  var beep: () -> Void = { NSSound.beep() }
   var receiveFiles: FilePromises.ReceiveFiles = FilePromises.receivePromisedFiles
   /// Each drop of promised files gets a folder of its own in this folder.
   lazy var dropsFolder = Home().drops
-  /// What the drag that is over the view would do, which `draggingEntered` decides once per drag.
-  private var dragOperation: NSDragOperation = []
 
-  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    dragOperation = acceptsDrops ? TerminalDrop.operation(for: sender.draggingPasteboard) : []
-    return dragOperation
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+  // SwiftUI can change `acceptsDrops` while a drag is over the view.
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    acceptsDrops ? TerminalDrop.operation(for: sender.draggingPasteboard) : []
   }
 
-  // SwiftUI can turn off `acceptsDrops` while a drag is over the view.
-  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { acceptsDrops ? dragOperation : [] }
-
-  /// Pastes the dropped files' escaped paths, or the promised images' paths once they arrive, or else the text.
+  /// Pastes the dropped files' escaped paths, or the promised images' paths once they arrive, or else the text, or
+  /// else the web URLs. It beeps when a promise fails.
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard acceptsDrops else { return false }
     let pasteboard = sender.draggingPasteboard
@@ -127,11 +126,13 @@ final class PaddedTerminalView: NSView {
       return FilePromises.receive(
         promises, intoNewFolderIn: URL(fileURLWithPath: dropsFolder), attributes: [.posixPermissions: 0o700],
         receiveFiles: receiveFiles
-      ) { [weak self] _, urls in
-        _ = self?.pasteFiles(urls.filter { FileManager.default.fileExists(atPath: $0.path) })
+      ) { [weak self] _, urls, failed in
+        guard let self else { return }
+        if pasteFiles(urls) && failed { beep() }
       }
     }
-    guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
+    let text = pasteboard.string(forType: .string) ?? TerminalDrop.text(webURLs: pasteboard.webURLs)
+    guard let text, !text.isEmpty else { return false }
     return pasteAndFocus(text)
   }
 
@@ -139,7 +140,7 @@ final class PaddedTerminalView: NSView {
   /// character, or the view refuses drops.
   private func pasteFiles(_ urls: [URL]) -> Bool {
     guard let text = TerminalDrop.text(paths: urls.map(\.path)) else {
-      NSSound.beep()
+      beep()
       return false
     }
     return pasteAndFocus(text)
@@ -149,7 +150,7 @@ final class PaddedTerminalView: NSView {
   private func pasteAndFocus(_ text: String) -> Bool {
     // Claude can stop while promised files arrive.
     guard acceptsDrops else {
-      NSSound.beep()
+      beep()
       return false
     }
     paste(text)
