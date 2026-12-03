@@ -63,6 +63,7 @@ import os
 
   @Test func aFreshDatabaseHasAProjectsTableAndNoGroupsTable() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
 
     _ = try Store(path: path)
 
@@ -71,6 +72,7 @@ import os
 
   @Test func aPopulatedGroupsTableBecomesTheProjectsTable() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     let shape = OldShape.onlyGroups
     try shape.write(path)
 
@@ -83,6 +85,7 @@ import os
 
   @Test func anEmptyGroupsTableBecomesAnEmptyProjectsTable() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try makeDatabase(path, groups: [])
 
     let store = try Store(path: path)
@@ -93,6 +96,7 @@ import os
 
   @Test func aMigratedDatabaseOpensWithItsProjectsUnchangedAndNoGroupsTable() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try makeDatabase(path, projects: [Self.flags, Self.billing])
 
     let store = try Store(path: path)
@@ -105,6 +109,7 @@ import os
   /// An older build that ran after the migration recreates an empty `groups` table.
   @Test func anEmptyGroupsTableBesideProjectsIsDropped() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try makeDatabase(path, groups: [], projects: [Self.flags])
 
     _ = try Store(path: path)
@@ -116,6 +121,7 @@ import os
   /// An older build that ran after the migration stored new groups in a recreated `groups` table.
   @Test func groupsRowsMissingFromProjectsAreCopiedAndGroupsIsDropped() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try OldShape.bothWithNewIds.write(path)
 
     let store = try Store(path: path)
@@ -128,6 +134,7 @@ import os
   /// A row that is the same in both tables loses nothing when `groups` goes, so it needs no backup.
   @Test func aGroupsRowThatMatchesItsProjectsRowIsDroppedWithoutABackup() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try makeDatabase(path, groups: [Self.flags, Self.search], projects: [Self.flags])
 
     _ = try Store(path: path)
@@ -138,6 +145,7 @@ import os
 
   @Test func aCollidingGroupsRowKeepsTheProjectsJSONAndCopiesTheOtherRows() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try OldShape.bothWithCollision.write(path)
 
     let store = try Store(path: path)
@@ -149,6 +157,7 @@ import os
   /// The losing json of a colliding id stays in a backup table that no later open reads as `groups`.
   @Test func aCollidingGroupsRowSurvivesInABackupTable() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try OldShape.bothWithCollision.write(path)
 
     _ = try Store(path: path)
@@ -165,6 +174,7 @@ import os
   /// show that `projects` holds every row.
   @Test func aGroupsRowThatTheCopySkipsSurvivesInABackupTable() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try makeDatabase(path, projects: [Self.flags])
     try sqlite(path, "CREATE TABLE groups (id TEXT PRIMARY KEY, json TEXT); INSERT INTO groups VALUES ('g9', NULL);")
 
@@ -177,12 +187,46 @@ import os
     #expect(try rows("projects", path) == byId([Self.flags]))
   }
 
+  /// SQLite allows a NULL id in a `TEXT PRIMARY KEY` column. The row is not one that `projects` holds unchanged.
+  @Test func aGroupsRowWithANullIdSurvivesInABackupTable() throws {
+    let path = try databasePath()
+    defer { removeFolder(path) }
+    try makeDatabase(path, groups: [], projects: [])
+    try sqlite(path, "INSERT INTO groups (id, json) VALUES (NULL, \(literal(Self.flags.json)));")
+
+    _ = try Store(path: path)
+
+    let tables = try groupTables(path)
+    #expect(!tables.contains("groups"))
+    let backup = try #require(tables.first { $0.hasPrefix("groups_backup_") })
+    #expect(try sqliteJSON(path, "SELECT json FROM \(backup) WHERE id IS NULL").count == 1)
+  }
+
+  /// SQLite matches table names in any case, so an old build's `SELECT ... FROM groups` read a table declared as
+  /// `Groups`.
+  @Test(arguments: [nil, [ProjectsTableMigrationTests.billing]])
+  func aGroupsTableDeclaredWithACapitalIsMigrated(_ projects: [Row]?) throws {
+    let path = try databasePath()
+    defer { removeFolder(path) }
+    try makeDatabase(path, projects: projects)
+    try sqlite(
+      path,
+      "CREATE TABLE Groups (id TEXT PRIMARY KEY, json TEXT NOT NULL); INSERT INTO Groups (id, json) VALUES (\(literal(Self.flags.id)), \(literal(Self.flags.json)));"
+    )
+
+    let store = try Store(path: path)
+
+    #expect(try store.groups().map(\.id) == ([Self.flags] + (projects ?? [])).map(\.id))
+    #expect(try sqliteJSON(path, "SELECT name FROM sqlite_master WHERE lower(name) = 'groups'").isEmpty)
+  }
+
   // MARK: Guards
 
   /// A project that the user deletes after the migration stays deleted on the next open.
   @Test(arguments: OldShape.allCases)
   func aDeletedProjectStaysDeletedAfterReopening(_ shape: OldShape) throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try shape.write(path)
     let store = try Store(path: path)
     for group in try store.groups() { try store.delete(group: group.id) }
@@ -196,6 +240,7 @@ import os
   @Test(arguments: OldShape.allCases)
   func reopeningAMigratedDatabaseChangesNothing(_ shape: OldShape) throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     try shape.write(path)
     _ = try Store(path: path)
     let migrated = try snapshot(path)
@@ -207,6 +252,7 @@ import os
 
   @Test func saveAndDeleteWriteTheProjectsTable() throws {
     let path = try databasePath()
+    defer { removeFolder(path) }
     let store = try Store(path: path)
 
     try store.save(group: SessionGroup(id: "g1", name: "Flags", created: 5))
@@ -217,12 +263,17 @@ import os
     #expect(try groupTables(path) == ["projects"])
   }
 
-  /// A `projects` table without a json column makes the copy fail. sbd must refuse to start rather than run
-  /// on a half-migrated database.
+  /// A trigger makes the copy fail on its second row, after it wrote the first. sbd must refuse to start rather
+  /// than run on a half-migrated database.
   @Test func aMigrationThatFailsThrowsAndLeavesBothTablesAsTheyWere() throws {
     let path = try databasePath()
-    try makeDatabase(path, groups: [Self.billing, Self.search])
-    try sqlite(path, "CREATE TABLE projects (id TEXT PRIMARY KEY); INSERT INTO projects VALUES ('g1');")
+    defer { removeFolder(path) }
+    try makeDatabase(path, groups: [Self.billing, Self.search], projects: [Self.flags])
+    // FAIL keeps the rows that the statement already wrote, so only the transaction removes the first copied row.
+    try sqlite(
+      path,
+      "CREATE TRIGGER fail_second BEFORE INSERT ON projects WHEN (SELECT count(*) FROM projects) >= 2 BEGIN SELECT RAISE(FAIL, 'second row'); END;"
+    )
 
     #expect(throws: (any Error).self) { _ = try Store(path: path) }
 
@@ -237,6 +288,7 @@ import os
   func storesThatOpenAnOldDatabaseAtOnceEachSeeEveryProject(_ shape: OldShape) throws {
     for _ in 0..<20 {
       let path = try databasePath()
+      defer { removeFolder(path) }
       try shape.write(path)
       let seen = OSAllocatedUnfairLock<[String]>(initialState: [])
 
@@ -262,6 +314,11 @@ import os
 /// A database path in a new temporary folder.
 private func databasePath() throws -> String {
   "\(try tempFolder())/sb.db"
+}
+
+/// Removes the folder that `databasePath()` made for `path`.
+private func removeFolder(_ path: String) {
+  try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent)
 }
 
 /// Writes a database in WAL mode with a `groups` and a `projects` table of the old schema. A nil list leaves

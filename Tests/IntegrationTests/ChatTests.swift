@@ -39,7 +39,7 @@ import Testing
     let configs = launchConfigs(sbd, c)
     #expect(configs.count == 2)
     for config in configs {
-      #expect(config?["mcpServers"]?["switchboard"]?["args"] == ["mcp-server", "--project", .string(flags.id)])
+      #expect(config?["mcpServers"]?["switchboard"]?["args"] == ["mcp-server", "--group", .string(flags.id)])
     }
   }
 
@@ -157,7 +157,7 @@ import Testing
     #expect(servers.keys.sorted() == ["switchboard"])
     let server = try #require(servers["switchboard"])
     #expect(server["command"]?.string.map(resolved) == resolved("\(Instance.bin)/sb"))
-    #expect(server["args"] == ["mcp-server", "--project", .string(flags.id)])
+    #expect(server["args"] == ["mcp-server", "--group", .string(flags.id)])
     #expect(server["env"]?["SB_HOME"]?.string.map(resolved) == resolved(sbd.home.path))
     #expect(server["env"]?["SB_SESSION_ID"]?.string == c.id)
   }

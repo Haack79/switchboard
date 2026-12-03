@@ -86,7 +86,7 @@ public final class Store {
       let missing = try query(
         "SELECT g.id FROM groups g LEFT JOIN projects p ON p.id = g.id WHERE p.id IS NULL OR g.json IS NOT p.json ORDER BY g.id",
         []
-      ) { $0.text(0) }
+      ) { $0.optionalText(0) ?? "NULL" }
       if missing.isEmpty { return try exec("DROP TABLE groups") }
       let backup = "groups_backup_\(nowMs())"
       try exec("ALTER TABLE groups RENAME TO \(backup)")
@@ -96,7 +96,10 @@ public final class Store {
 
   private func groupTables() throws -> Set<String> {
     Set(
-      try query("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('groups', 'projects')", []) {
+      // SQLite resolves `groups` to a table declared in any case, such as `Groups`.
+      try query(
+        "SELECT lower(name) FROM sqlite_master WHERE type = 'table' AND lower(name) IN ('groups', 'projects')", []
+      ) {
         $0.text(0)
       })
   }

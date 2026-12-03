@@ -199,10 +199,11 @@ private let oldProjectToolNames = MCPProjectToolSchemaTests.groupTools
     #expect(namesTool(tool, in: Chat.guide), "\(tool)")
   }
 
-  /// A guide that names a tool the server lacks leads the chat to a call that fails. A backticked name may also be a
+  /// A guide that names a tool the chat's scoped server lacks leads the chat to a call that fails. A backticked name may also be a
   /// tool parameter, such as `no_project`.
-  @Test func everyToolThatTheChatGuideNamesIsOneTheServerLists() {
-    let names = Set(MCPToolServer.allTools.flatMap { [$0.name] + $0.properties.keys })
+  @Test func everyToolThatTheChatGuideNamesIsOneTheScopedServerLists() {
+    let scoped = MCPToolServer.allTools.filter { !MCPToolServer.unscopedOnly.contains($0.name) }
+    let names = Set(scoped.flatMap { [$0.name] + $0.properties.keys })
     let backticked = Chat.guide.matches(of: #/`([a-z]+(?:_[a-z]+)+)`/#).map { String($0.output.1) }
 
     let unknown = Set(backticked).subtracting(names).sorted()
