@@ -26,9 +26,6 @@ public protocol Conversation: Sendable {
   /// Folds the conversation's skill listings into `state`, as `SkillListing.read` does. It returns false when a read
   /// of the machine failed.
   func skillListing(from offset: UInt64?, into state: inout SkillListing.State) -> Bool
-  /// The PR of the last PR link in the bytes from `offset` on, and the number of bytes up to the end of the last
-  /// complete line. It is nil when the read failed or found no bytes.
-  func lastPRLink(from offset: UInt64) -> (key: PRKey?, consumed: Int)?
 }
 
 extension Conversation {

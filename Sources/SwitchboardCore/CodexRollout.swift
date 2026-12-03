@@ -34,7 +34,7 @@ public struct CodexRollout: Conversation {
   /// can't be read, because that rollout may hold limits.
   public static func rateLimits(home: String, on machine: any Machine) throws -> Reading? {
     guard let day = newestDay("\(home)/sessions", on: machine) else { return nil }
-    let rollouts = machine.list(day).filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }.sorted(by: >)
+    let rollouts = machine.list(day).filter { isRollout($0) }.sorted(by: >)
     for name in rollouts {
       if let reading = try lastReading("\(day)/\(name)", on: machine) { return reading }
     }
@@ -120,18 +120,23 @@ extension CodexRollout {
     _ id: String, account: String, cwd: String, on machine: any Machine, folders: (String) -> [String]
   ) -> CodexRollout? {
     guard !id.isEmpty else { return nil }
-    let suffix = "-\(id).jsonl"
-    for day in days("\(account)/sessions", folders: folders) {
-      if let name = machine.list(day).first(where: { $0.hasPrefix("rollout-") && $0.hasSuffix(suffix) }) {
-        return CodexRollout(path: "\(day)/\(name)", machine: machine)
+    return withoutActuallyEscaping(folders) { folders in
+      for day in days("\(account)/sessions", folders: folders) {
+        if let name = machine.list(day).first(where: { isFile($0, of: id) }) {
+          return CodexRollout(path: "\(day)/\(name)", machine: machine)
+        }
       }
+      return nil
     }
-    return nil
   }
 
   public static func isFile(_ path: String, of id: String) -> Bool {
-    let name = (path as NSString).lastPathComponent
-    return !id.isEmpty && name.hasPrefix("rollout-") && name.hasSuffix("-\(id).jsonl")
+    !id.isEmpty && isRollout((path as NSString).lastPathComponent, thread: id)
+  }
+
+  /// Whether `name` names a rollout file, and with a `thread`, the rollout of that thread.
+  static func isRollout(_ name: String, thread: String? = nil) -> Bool {
+    name.hasPrefix("rollout-") && name.hasSuffix(thread.map { "-\($0).jsonl" } ?? ".jsonl")
   }
 
   /// The last reply is the newest `task_complete` that carries one, or the newest agent message.
@@ -159,6 +164,7 @@ extension CodexRollout {
     var end: UInt64?
     let read = Transcript.eachLineFromEnd(path, before: size, on: machine) { data, start in
       guard start >= from else { return true }
+      if newest != nil, !Self.holds(data, any: Self.replyMarkers) { return false }
       guard let line = Self.line(data) else { return false }
       if end == nil { end = start + UInt64(data.count) + 1 }
       if newest == nil { newest = line.t }
@@ -220,12 +226,6 @@ extension CodexRollout {
   /// Codex lists no skills in its rollout, so the state stays as it is.
   public func skillListing(from offset: UInt64?, into state: inout SkillListing.State) -> Bool { true }
 
-  /// A rollout holds no PR link lines, so every byte after `offset` is read with no link.
-  public func lastPRLink(from offset: UInt64) -> (key: PRKey?, consumed: Int)? {
-    guard let size = machine.size(path), size > offset else { return nil }
-    return (nil, Int(size - offset))
-  }
-
   /// One rollout line's type, payload, and time.
   private struct Line {
     var type: String?
@@ -242,6 +242,17 @@ extension CodexRollout {
       t: object["timestamp"]?.string.flatMap(Transcript.milliseconds))
   }
 
+  /// Bytes that a line with a reply holds, so a line without any of them needs no JSON decode.
+  private static let replyMarkers = ["task_complete", "agent_message", "AgentMessage"].map { Data($0.utf8) }
+  /// Bytes that a line with a prompt or a reply holds.
+  private static let messageMarkers = ["user_message", "agent_message", "UserMessage", "AgentMessage"].map {
+    Data($0.utf8)
+  }
+
+  private static func holds(_ data: Data, any markers: [Data]) -> Bool {
+    markers.contains { data.range(of: $0) != nil }
+  }
+
   /// The reply that a `task_complete` line ends its turn with.
   private static func reply(_ line: Line) -> String? {
     guard line.type == "event_msg", line.payload["type"]?.string == "task_complete" else {
@@ -251,7 +262,9 @@ extension CodexRollout {
   }
 
   /// The prompt or the reply in a line, in the forms of Codex 0.161 and 0.172.
-  static func message(_ data: Data) -> ChatMessage? { line(data).flatMap(message) }
+  static func message(_ data: Data) -> ChatMessage? {
+    holds(data, any: messageMarkers) ? line(data).flatMap(message) : nil
+  }
 
   private static func message(_ line: Line) -> ChatMessage? {
     guard line.type == "event_msg" else { return nil }
@@ -275,12 +288,12 @@ extension CodexRollout {
     return ChatMessage(role: found.0, text: text, t: line.t)
   }
 
-  /// The day folders under `sessions`, newest first.
-  static func days(_ sessions: String, folders: (String) -> [String]) -> [String] {
+  /// The day folders under `sessions`, newest first. It lists a folder only when the walk reaches it.
+  static func days(_ sessions: String, folders: @escaping (String) -> [String]) -> some Sequence<String> {
     func numbered(_ folder: String) -> [String] {
       folders(folder).filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) }.sorted(by: >).map { "\(folder)/\($0)" }
     }
-    return numbered(sessions).flatMap(numbered).flatMap(numbered)
+    return numbered(sessions).lazy.flatMap(numbered).flatMap(numbered)
   }
 }
 
@@ -317,7 +330,7 @@ extension CodexRollout {
   ) -> [Meta] {
     var found: [Meta] = []
     for day in dayFolders(home: home, from: since, to: now) {
-      for name in machine.list(day) where name.hasPrefix("rollout-") && name.hasSuffix(".jsonl") {
+      for name in machine.list(day) where isRollout(name) {
         let path = "\(day)/\(name)"
         if let meta = cache.threads[path] {
           found.append(meta)
@@ -359,24 +372,30 @@ extension CodexRollout {
   /// The local start time in a rollout's name, `rollout-YYYY-MM-DDTHH-MM-SS-<id>.jsonl`, in ms since the epoch.
   static func startTime(_ name: String) -> Int64? {
     let stamp = name.dropFirst("rollout-".count).prefix("YYYY-MM-DDTHH-MM-SS".count)
+    return nameStamp.date(from: String(stamp)).map { Int64($0.timeIntervalSince1970 * 1000) }
+  }
+
+  private static let nameStamp: DateFormatter = {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
-    f.timeZone = .current
+    f.timeZone = .autoupdatingCurrent
     f.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
-    return f.date(from: String(stamp)).map { Int64($0.timeIntervalSince1970 * 1000) }
-  }
+    return f
+  }()
 
   /// The rollout's first line, read in growing chunks up to 4 MB, because `session_meta` holds Codex's base
   /// instructions. A line longer than that comes back cut. It is nil while Codex has not finished the line, and
   /// when the rollout can't be read.
   static func firstLine(_ path: String, on machine: any Machine) -> Data? {
+    var data = Data()
     var count = 1 << 14
     while true {
-      guard let data = machine.read(path, from: 0, count: count) else { return nil }
-      if let end = data.firstIndex(of: UInt8(ascii: "\n")) { return data[data.startIndex..<end] }
-      if data.count < count { return nil }
-      if count >= 1 << 22 { return data }
-      count *= 2
+      guard let chunk = machine.read(path, from: UInt64(data.count), count: count) else { return nil }
+      if let end = chunk.firstIndex(of: UInt8(ascii: "\n")) { return data + chunk[chunk.startIndex..<end] }
+      data.append(chunk)
+      if chunk.count < count { return nil }
+      if data.count >= 1 << 22 { return data }
+      count = data.count
     }
   }
 

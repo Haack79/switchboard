@@ -168,7 +168,7 @@ import os
     let row = AccountMenu.rows(accounts: accounts + [codex], usage: [])[3]
 
     #expect(!row.canChoose)
-    #expect(row.disabledReason?.contains(Agent.onlyClaudeRunsSessions) == true)
+    #expect(row.disabledReason?.contains(Agent.claudeOnlyUses) == true)
   }
 
   /// A Codex account runs sessions, but only a Claude account can be the one for new sessions (H6 a). A reading,
@@ -389,14 +389,6 @@ final class OpLog: Sendable {
     model.accounts = Self.withCodex
 
     #expect(model.moveTarget == nil)
-  }
-
-  /// The New Session sheet, the group account menu, and the move menus offer every account that runs sessions.
-  @Test func theSessionAccountsIncludeCodexAccounts() {
-    let model = offlineModel()
-    model.accounts = Self.withCodex
-
-    #expect(model.sessionAccounts.map(\.folder) == ["/a", "/b", Self.codexFolder])
   }
 
   /// Settings' "Account for new sessions" picker offers only the accounts that sbd's `account-use` takes (H6 a).

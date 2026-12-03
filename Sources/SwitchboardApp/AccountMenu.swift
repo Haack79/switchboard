@@ -21,7 +21,7 @@ struct AccountRow: Identifiable, Equatable {
   var canChoose: Bool { account.agent == .claude && !account.active && !signedOut }
   var disabledReason: String? {
     guard account.agent == .claude else {
-      return "A \(account.agent.displayName) account: \(Agent.onlyClaudeRunsSessions)."
+      return "A \(account.agent.displayName) account: \(Agent.claudeOnlyUses)."
     }
     return signedOut ? "New sessions can't use it until it signs in." : nil
   }
@@ -35,11 +35,6 @@ extension AccountInfo {
     return accounts.first { ClaudeAccount.normalize($0.folder) == normalized }?.agent
       ?? (CodexAccount.isNamedLikeCodex(folder) ? .codex : .claude)
   }
-}
-
-extension SessionSummary {
-  /// The agent that runs the session. An sbd that predates Codex sessions sends none for a Claude session.
-  var runningAgent: Agent { agent ?? .claude }
 }
 
 /// The toolbar item for the account that new sessions use. Its tooltip names

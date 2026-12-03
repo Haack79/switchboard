@@ -151,6 +151,7 @@ public struct Session: Codable, Equatable, Sendable {
   /// The agent that runs the session, set once when sbd creates the session from its account's kind and never
   /// changed. Nil means Claude, as in a session that an older sbd stored.
   public var agent: Agent?
+  public var runningAgent: Agent { agent ?? .claude }
 
   public var kind: SessionKind { SessionKind(isOperator: isOperator, manager: manager, chat: chat) }
 
@@ -308,6 +309,7 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   public var claudeSessionId: String
   /// The agent that runs the session. An sbd that predates Codex sessions sends nil.
   public var agent: Agent?
+  public var runningAgent: Agent { agent ?? .claude }
   public var state: AttentionState
   public var reason: String
   /// When the session entered its state, in ms since the epoch.

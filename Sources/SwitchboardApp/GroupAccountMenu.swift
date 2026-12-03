@@ -16,8 +16,8 @@ struct GroupAccountMenu: View {
   }
 
   var body: some View {
-    if model.sessionAccounts.count > 1 || group.account != nil {
-      let rows = AccountMenu.rows(accounts: model.sessionAccounts, usage: model.usage)
+    if model.accounts.count > 1 || group.account != nil {
+      let rows = AccountMenu.rows(accounts: model.accounts, usage: model.usage)
       Menu {
         ForEach(rows) { row in
           Button {

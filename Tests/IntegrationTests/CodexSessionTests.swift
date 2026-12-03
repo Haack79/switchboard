@@ -2,8 +2,7 @@ import Foundation
 import SwitchboardCore
 import Testing
 
-/// Stage 6: a Codex session through `sb new`, run by Fixtures/codex-stub. The tests read `agent` as raw JSON, because
-/// SessionSummary gains the field in this stage.
+/// A Codex session through `sb new`, run by Fixtures/codex-stub.
 @Suite(.blocking(timeLimit: .seconds(180))) struct CodexSessionTests {
   // MARK: The agent
 

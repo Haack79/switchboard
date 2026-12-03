@@ -1085,10 +1085,6 @@ final class BoardModel: ObservableObject {
   /// The account that new sessions without a parent use.
   var activeAccount: AccountInfo? { accounts.first(where: \.active) }
 
-  /// The accounts that sessions can run on. The New Session sheet, the group account menu, and the move menus
-  /// offer them.
-  var sessionAccounts: [AccountInfo] { accounts.filter(\.agent.runsSessions) }
-
   /// The accounts that Settings offers as the account for new sessions. sbd's `account-use` takes only a Claude
   /// account, because its own claude calls run under the active account.
   var activeAccountChoices: [AccountInfo] { accounts.filter { $0.agent == .claude } }

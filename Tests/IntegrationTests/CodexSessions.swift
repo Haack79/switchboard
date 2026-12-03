@@ -3,8 +3,7 @@ import SwitchboardCore
 import Testing
 
 /// Helpers for the tests of Codex sessions, which run Fixtures/codex-stub as codex. They read the keys that only a
-/// Codex session has, such as `agent`, as raw JSON, and the launch as the words that the stub received, so they need
-/// no Swift name that a later stage adds.
+/// Codex session has, such as `agent`, as raw JSON, and the launch as the words that the stub received.
 extension Instance {
   /// The name and folder of the Codex account that `codexInstance` makes.
   static let codexName = "codex-work"
@@ -17,6 +16,12 @@ extension Instance {
     let sbd = try Instance(accounts: ["A"], codexAccounts: [".codex-work"], inheriting: .unset, config: settings)
     try sbd.sb("account", "use", "A")
     return sbd
+  }
+
+  /// A `codexInstance` with acme/widgets in its repo roots.
+  static func codexInstance(_ repos: Repos) throws -> Instance {
+    try repos.make("acme/widgets")
+    return try codexInstance(config: ["repoRoots": [.string(repos.root)]])
   }
 
   /// The Codex account's folder, which is the CODEX_HOME of its sessions.

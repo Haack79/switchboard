@@ -8,14 +8,14 @@ struct MoveToAccountMenuItems: View {
   let session: SessionSummary
 
   var body: some View {
-    let lock = SessionAccountMenu.groupLock(for: session, groups: model.groups, accounts: model.sessionAccounts)
+    let lock = SessionAccountMenu.groupLock(for: session, groups: model.groups, accounts: model.accounts)
     if let lock {
       Text(lock.line)
       Divider()
     }
     ForEach(
       SessionAccountMenu.entries(
-        for: session, accounts: model.sessionAccounts, usage: model.usage, groups: model.groups)
+        for: session, accounts: model.accounts, usage: model.usage, groups: model.groups)
     ) { entry in
       Button {
         model.requestAccountMove(session.id, to: entry.folder)
@@ -42,7 +42,7 @@ struct SessionAccountControl: View {
     if let folder = session.account {
       let label = GroupAccountMenu.label(folder, accounts: model.accounts, usage: model.usage)
       Group {
-        if SessionAccountMenu.shows(session, accounts: model.sessionAccounts) {
+        if SessionAccountMenu.shows(session, accounts: model.accounts) {
           Menu {
             MoveToAccountMenuItems(session: session)
           } label: {

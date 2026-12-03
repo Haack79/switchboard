@@ -323,9 +323,16 @@ private func sha256(_ text: String) -> String {
     #expect(codex.contains("sb summary set"))
   }
 
-  @Test func aCustomPromptLosesOnlyTheChoiceRule() {
+  @Test func aCustomPromptGetsTheCodexChoiceRule() {
     var settings = TriageSettings()
     settings.systemPrompt = "\(TriageSettings.choiceGuidance) Run the tests first."
+
+    #expect(settings.systemPrompt(for: .codex) == "\(TriageSettings.codexChoice) Run the tests first.")
+  }
+
+  @Test func aCustomPromptWithoutTheChoiceRuleGoesUnchanged() {
+    var settings = TriageSettings()
+    settings.systemPrompt = "Run the tests first."
 
     #expect(settings.systemPrompt(for: .codex) == "Run the tests first.")
   }

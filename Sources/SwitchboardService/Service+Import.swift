@@ -228,7 +228,7 @@ extension Service {
     guard !running.isEmpty else { return [:] }
     let snapshot: Snapshot
     do {
-      snapshot = try mac.readSnapshot(claudeProgram: claudeProgram)
+      snapshot = try mac.readSnapshot(programs: [claudeProgram])
     } catch {
       return Dictionary(
         uniqueKeysWithValues: running.map {

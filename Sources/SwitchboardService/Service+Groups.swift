@@ -94,7 +94,8 @@ extension Service {
           )
         }
         let account = try resolveAccount(ref)
-        let blocked = members(id).compactMap { groupAccountMismatch($0, folder: account.folder) }
+        let target = self.account(folder: account.folder)
+        let blocked = members(id).compactMap { groupAccountMismatch($0, target) }
         if !blocked.isEmpty {
           throw APIError(
             "the group \(group.name) can't run its sessions under \(account.name): \(blocked.joined(separator: "; ")). Move those sessions out of the group first"
@@ -224,8 +225,8 @@ extension Service {
   /// and one session that can't refuses the whole move.
   private func place(_ ids: [String], in group: String?) throws {
     try refuseUngroupable(ids)
-    if let group = group.flatMap({ groups[$0] }) {
-      let blocked = ids.compactMap { entries[$0].flatMap { joinRefusal($0.session, group) } }
+    if let group = group.flatMap({ groups[$0] }), let bound = group.account.map(account(folder:)) {
+      let blocked = ids.compactMap { entries[$0].flatMap { groupAccountMismatch($0.session, bound) } }
       if !blocked.isEmpty {
         throw APIError(
           "the group \(group.name) runs its sessions under \(Account.name(ofFolder: group.account!)), so it can't take \(blocked.joined(separator: "; "))"
@@ -245,7 +246,7 @@ extension Service {
 
   /// Why the session can't join the group: the group names an account that the session can't run under.
   func joinRefusal(_ session: Session, _ group: SessionGroup) -> String? {
-    group.account.flatMap { groupAccountMismatch(session, folder: $0) }
+    group.account.flatMap { groupAccountMismatch(session, account(folder: $0)) }
   }
 
   private func refuseUngroupable(_ ids: [String]) throws {

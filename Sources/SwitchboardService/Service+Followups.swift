@@ -64,12 +64,7 @@ extension Service {
     session.claudeConfigDir = account?.folder
     session.followup = followup
     session.setStartModes(auto: autoMode, plan: planMode, manual: manualMode, defaultAuto: defaultAutoMode)
-    if case .codex = account {
-      if planMode == true { throw APIError(Self.codexPlanModeRefusal) }
-      session.agent = .codex
-      // Codex names its thread at the first prompt.
-      session.claudeSessionId = ""
-    }
+    if case .codex = account { try makeCodex(&session, model: model) }
     try save(session)
     return summary(session.id)
   }
@@ -130,9 +125,7 @@ extension Service {
       let account = followupAccount(s)
       // The agent that the follow-up stored wins over the kind of its account folder now.
       if s.agent == .codex {
-        var probe = s
-        probe.claudeConfigDir = account
-        if let refusal = codexAccountRefusal(probe) { throw APIError(refusal) }
+        if let refusal = codexAccountRefusal(s, folder: account) { throw APIError(refusal) }
       } else if let name = codexName(account) {
         throw APIError(Self.codexRefusal(name))
       }
@@ -166,10 +159,7 @@ extension Service {
         s.cwd = folder.cwd
         s.branch = folder.branch
         s.repo = folder.repo
-        // A Claude model would make codex fail, so a Codex session keeps only a model that the caller named.
-        if s.agent != .codex {
-          s.model = SessionModel.stored(kind: s.kind, requested: s.model, workModel: config.model)
-        }
+        s.model = startModel(of: s, requested: s.model)
         s.claudeConfigDir = account
         s.done = false
         s.followup?.started = nowMs()

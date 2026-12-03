@@ -112,10 +112,8 @@ extension Service {
         throw APIError("card \(card.id): \(extra.argument) goes only with a behavior of allow")
       }
       let session = entries[card.session]?.session
-      if let session, !adapter(for: session).features.contains(extra.feature) {
-        throw refused(
-          "\(sessionMention(name: session.name, id: session.id)) runs \((session.agent ?? .claude).displayName), which has no \(extra.withoutPhrase)",
-          extra)
+      if let session, !supports(extra.feature, session) {
+        throw refused(agentRefusal(session, "which has no \(extra.withoutPhrase)"), extra)
       }
       if let refusal = card.refusal(extra, sessionName: session?.name) { throw refused(refusal, extra) }
     }
@@ -243,7 +241,7 @@ extension Service {
 
   /// What the session's held PermissionRequest hook prints for the decision, in its agent's form.
   private func hookOutput(_ decision: Decision, for id: String) -> JSON {
-    entries[id].map { adapter(for: $0.session).hookOutput(decision) } ?? decision.hookOutput
+    adapter(of: id).hookOutput(decision)
   }
 
   private func refused(_ reason: String, _ extra: AllowExtra) -> APIError {

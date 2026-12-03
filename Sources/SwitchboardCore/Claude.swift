@@ -495,6 +495,8 @@ public struct ClaudeTranscript: Conversation {
     SkillListing.read(path, from: offset, into: &state, on: machine)
   }
 
+  /// The PR of the last PR link in the bytes from `offset` on, and the number of bytes up to the end of the last
+  /// complete line. It is nil when the read failed or found no bytes.
   public func lastPRLink(from offset: UInt64) -> (key: PRKey?, consumed: Int)? {
     guard let data = machine.read(path, from: offset, count: nil), !data.isEmpty else { return nil }
     return GitHub.lastPRLink(in: data)

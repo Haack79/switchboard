@@ -70,8 +70,8 @@ extension Service {
   private func dueTurnChecks(now: Int64) -> [TurnChecks] {
     var due: [TurnChecks] = []
     for id in entries.keys.sorted() {
-      guard let e = entries[id], adapter(for: e.session).features.contains(.idleProbe), e.facts.live,
-        e.facts.turnRunning, case .running = claudeState(id)
+      guard let e = entries[id], e.facts.live, e.facts.turnRunning, supports(.idleProbe, e.session),
+        case .running = claudeState(id)
       else { continue }
       let activity = e.facts.lastActivity
       guard entries[id]?.turnProbe.check(activity: activity, now: now) == true else { continue }
@@ -101,8 +101,7 @@ extension Service {
     if let session = entries[id]?.session, session.agent == .codex {
       return .codex(CodexAccount(folder: session.claudeConfigDir ?? ""))
     }
-    let folder = localAccountFolder(of: id)
-    return claudeAccount(folder: folder).map(SessionAccount.local) ?? .codex(CodexAccount(folder: folder))
+    return SessionAccount(account(folder: localAccountFolder(of: id)))
   }
 
   /// The folder of the session's transcript account, else the one that its pane sets.
@@ -147,6 +146,22 @@ enum SessionAccount: Hashable {
     case .local(let account): account.folder
     case .codex(let account): account.folder
     case .host(let host): Account.key(ofHost: host)
+    }
+  }
+
+  /// The account of a session on this Mac, or nil for a host.
+  var account: Account? {
+    switch self {
+    case .local(let account): .claude(account)
+    case .codex(let account): .codex(account)
+    case .host: nil
+    }
+  }
+
+  init(_ account: Account) {
+    switch account {
+    case .claude(let account): self = .local(account)
+    case .codex(let account): self = .codex(account)
     }
   }
 }

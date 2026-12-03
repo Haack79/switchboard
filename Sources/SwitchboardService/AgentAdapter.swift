@@ -18,6 +18,8 @@ protocol AgentAdapter {
   func launch(_ id: String, _ session: Session, _ launch: AgentLaunch, in service: Service) throws -> LaunchSpec
   /// What a held PermissionRequest hook prints for the decision.
   func hookOutput(_ decision: Decision) -> JSON
+  /// Rewrites the payload of the session's hook event of `kind` before sbd records it.
+  func prepareHook(_ kind: String, _ payload: inout JSON, of id: String, in service: Service)
 }
 
 extension AgentAdapter {
@@ -38,8 +40,9 @@ enum AgentFeature: CaseIterable {
   case trustDialog
   /// sbd asks the agent which turns sit idle.
   case idleProbe
-  /// sbd records the account of a turn that ended in a StopFailure, whose login may have failed.
-  case stopFailure
+  /// sbd pins the agent's auto-memory folder while the agent names a conversation's folder as `ClaudeFolder.name`
+  /// does.
+  case memoryFolder
   /// An allow can switch the session to auto mode.
   case autoModeExtra
   /// An allow can apply the request's always-allow rule.
@@ -67,12 +70,15 @@ struct AgentLaunch {
   var prompt: String?
   /// The pane's environment before the agent adds its own variables.
   var env: [String: String]
+  /// The `codexProject` of a Codex session, which the start's checks read.
+  var codexProject: String?
 }
 
 /// Claude Code.
 struct ClaudeAdapter: AgentAdapter {
   var conversation: any Conversation.Type { ClaudeTranscript.self }
-  var features: Set<AgentFeature> { Set(AgentFeature.allCases) }
+  private static let all = Set(AgentFeature.allCases)
+  var features: Set<AgentFeature> { Self.all }
 
   func command(for session: Session, in service: Service) -> String { service.claudeCommand(for: session) }
 
@@ -109,6 +115,13 @@ struct ClaudeAdapter: AgentAdapter {
   }
 
   func hookOutput(_ decision: Decision) -> JSON { decision.hookOutput }
+
+  /// The facts replay from the log, so a StopFailure names the account whose login may have failed.
+  func prepareHook(_ kind: String, _ payload: inout JSON, of id: String, in service: Service) {
+    guard kind == "StopFailure", case .object(var fields) = payload else { return }
+    fields["account"] = .string(service.claudeAccount(of: id).key)
+    payload = .object(fields)
+  }
 }
 
 /// OpenAI's Codex CLI, which runs only on this Mac. sbd passes its hooks and their trust with `-c` words, so
@@ -117,7 +130,10 @@ struct CodexAdapter: AgentAdapter {
   var conversation: any Conversation.Type { CodexRollout.self }
   var features: Set<AgentFeature> { [] }
 
-  func command(for session: Session, in service: Service) -> String { service.config.codex }
+  func command(for session: Session, in service: Service) -> String { Self.command(in: service) }
+
+  /// The codex command, which is the same for every session because codex runs only on this Mac.
+  static func command(in service: Service) -> String { service.config.codex }
 
   /// The pane gets no Claude variable, so a claude that the model runs uses its own default account, and `sb`
   /// doesn't take the model's shell for Claude Code's.
@@ -132,7 +148,7 @@ struct CodexAdapter: AgentAdapter {
   func launch(_ id: String, _ session: Session, _ launch: AgentLaunch, in service: Service) throws -> LaunchSpec {
     let words = CodexLaunch(
       thread: launch.resume ? session.claudeSessionId : nil, hookCommand: service.hookCommand,
-      project: service.codexProject(session), socket: service.home.socket,
+      project: launch.codexProject ?? service.codexProject(session), socket: service.home.socket,
       reviewer: launch.permissionMode == PermissionMode.auto, instructions: launch.appendedPrompt, model: launch.model,
       prompt: launch.prompt
     ).words
@@ -141,14 +157,26 @@ struct CodexAdapter: AgentAdapter {
 
   /// Codex fails a hook whose decision has any key besides `behavior` and `message`.
   func hookOutput(_ decision: Decision) -> JSON {
-    var fields: [String: JSON]
-    switch decision {
-    case .allow: fields = ["behavior": "allow"]
-    case .deny(let message):
-      fields = ["behavior": "deny"]
-      if let message { fields["message"] = .string(message) }
+    var output = decision.hookOutput.object ?? [:]
+    var specific = output["hookSpecificOutput"]?.object ?? [:]
+    specific["decision"] = specific["decision"]?.object.map {
+      .object($0.filter { ["behavior", "message"].contains($0.key) })
     }
-    return ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": .object(fields)]]
+    output["hookSpecificOutput"] = .object(specific)
+    return .object(output)
+  }
+
+  /// Codex reports permission_mode default in every mode, so the mode that the launch recorded stands. In auto mode
+  /// Codex's reviewer decides each request, so sbd hands the request back at once and opens no card. An allow from
+  /// sbd would skip the reviewer.
+  func prepareHook(_ kind: String, _ payload: inout JSON, of id: String, in service: Service) {
+    guard case .object(var fields) = payload else { return }
+    fields["permission_mode"] = nil
+    fields["permission_suggestions"] = nil
+    if kind == "PermissionRequest", service.entries[id]?.facts.permissionMode == PermissionMode.auto {
+      fields[Card.releasedKey] = true
+    }
+    payload = .object(fields)
   }
 }
 
@@ -156,7 +184,23 @@ extension Service {
   /// The adapter of the agent that runs the session, which the session stored when sbd created it. It reads no
   /// state, so any queue may call it.
   func adapter(for session: Session) -> any AgentAdapter {
-    session.agent == .codex ? CodexAdapter() : ClaudeAdapter()
+    switch session.runningAgent {
+    case .claude: ClaudeAdapter()
+    case .codex: CodexAdapter()
+    }
+  }
+
+  /// The adapter of the session `id`, or Claude's when `id` names no session.
+  func adapter(of id: String) -> any AgentAdapter { entries[id].map { adapter(for: $0.session) } ?? ClaudeAdapter() }
+
+  /// Whether sbd does `feature` for the session's agent.
+  func supports(_ feature: AgentFeature, _ session: Session) -> Bool {
+    adapter(for: session).features.contains(feature)
+  }
+
+  /// Why sbd refuses a request that the session's agent lacks something for. `lack` ends the sentence.
+  func agentRefusal(_ session: Session, _ lack: String) -> String {
+    "\(sessionMention(name: session.name, id: session.id)) runs \(session.runningAgent.displayName), \(lack)"
   }
 
   /// The last word of the command that starts the session's agent, which names the agent's process.

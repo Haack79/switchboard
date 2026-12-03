@@ -47,9 +47,6 @@ extension Service {
   /// The last word of the claude command, which names claude's process on this Mac.
   var claudeProgram: String { (config.claude as NSString).lastPathComponent }
 
-  /// The last word of the codex command, which names codex's process on this Mac.
-  var codexProgram: String { (config.codex as NSString).lastPathComponent }
-
   /// The claude command at the session's site.
   func claudeCommand(for session: Session) -> String {
     guard let host = session.host else { return config.claude }
@@ -189,7 +186,7 @@ extension Service {
 
   /// A fresh snapshot of the host, read off the state queue.
   func readSnapshot(onHost host: String) throws -> Snapshot {
-    try remoteSite(host).readSnapshot(claudeProgram: claudeProgram(onHost: host))
+    try remoteSite(host).readSnapshot(programs: [claudeProgram(onHost: host)])
   }
 
   /// Whether the session may have a running claude on record: claude reported a SessionStart with no end after

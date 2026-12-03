@@ -8,7 +8,7 @@ extension Service {
   /// under, when sbd created the folder. Without it, claude stops at the
   /// trust dialog and reads no prompt. A Codex folder gets no Claude trust entry.
   func trustOwnFolder(_ id: String) {
-    guard let session = entries[id]?.session, adapter(for: session).features.contains(.trustDialog),
+    guard let session = entries[id]?.session, supports(.trustDialog, session),
       let folder = ClaudeTrust.ownFolder(session, home: home), case .local(let account) = claudeAccount(of: id)
     else { return }
     switch ClaudeTrust.trust(folder, account: account) {
@@ -31,9 +31,8 @@ extension Service {
   func noteTrustDialogs() {
     let due: [(id: String, pane: String, launch: Int64?, site: any SessionSite)] = queue.sync {
       entries.keys.sorted().compactMap { id in
-        guard let e = entries[id], adapter(for: e.session).features.contains(.trustDialog),
-          case .running = claudeState(id),
-          !e.facts.hookSinceLaunch, e.facts.trustLaunch != e.facts.lastLaunch, let site = try? site(of: id)
+        guard let e = entries[id], !e.facts.hookSinceLaunch, e.facts.trustLaunch != e.facts.lastLaunch,
+          supports(.trustDialog, e.session), case .running = claudeState(id), let site = try? site(of: id)
         else { return nil }
         return (id, paneName(id, .claude), e.facts.lastLaunch, site)
       }

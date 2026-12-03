@@ -22,10 +22,8 @@ extension Service {
       if let host = entries[id]?.session.host {
         throw APIError("images can't reach a session on a host yet, and \(id) is on \(host)")
       }
-      if let session = entries[id]?.session, !adapter(for: session).features.contains(.images) {
-        throw APIError(
-          "\(mention(id)) runs \((session.agent ?? .claude).displayName), and sbd can't paste an image into it yet. Send the text alone"
-        )
+      if let session = entries[id]?.session, !supports(.images, session) {
+        throw APIError(agentRefusal(session, "and sbd can't paste an image into it yet. Send the text alone"))
       }
       return id
     }

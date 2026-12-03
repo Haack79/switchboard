@@ -330,7 +330,7 @@ final class GitHubPoller {
     let sessions: [Watched] = service.queue.sync {
       service.entries.map { id, e in
         Watched(
-          id: id, cwd: e.session.cwd, claudeSessionId: e.session.claudeSessionId, agent: e.session.agent ?? .claude,
+          id: id, cwd: e.session.cwd, claudeSessionId: e.session.claudeSessionId, agent: e.session.runningAgent,
           configDir: try? service.conversationAccount(of: e.session),
           site: service.site(for: e.session), branch: e.branch, kind: e.session.kind, facts: e.facts)
       }

@@ -41,12 +41,6 @@ extension Instance {
 /// Stage 7: a Codex account through `sb spawn`, and a Codex parent's own children. A Codex parent's spawn and its own
 /// `sb new` without an account default to the parent's Codex account.
 @Suite(.blocking(timeLimit: .seconds(180))) struct CodexSpawnTests {
-  /// A sbd with the Claude account A active, the Codex account codex-work, and acme/widgets in its repo roots.
-  func instance(_ repos: Repos) throws -> Instance {
-    try repos.make("acme/widgets")
-    return try Instance.codexInstance(config: ["repoRoots": [.string(repos.root)]])
-  }
-
   /// How a parent starts a child.
   enum Command: String, CaseIterable, Sendable, CustomTestStringConvertible {
     case spawn, new
@@ -65,7 +59,7 @@ extension Instance {
   @Test(arguments: Command.allCases)
   func aCodexParentsChildWithoutAnAccountRunsOnTheParentsCodexAccount(_ command: Command) throws {
     let repos = try Repos()
-    let sbd = try instance(repos)
+    let sbd = try Instance.codexInstance(repos)
     let parent = try sbd.idleCodex(try sbd.makeRepo("lead"))
 
     let r = try sbd.run(try command.args(sbd), env: try sbd.codexShell(parent.id))
@@ -84,7 +78,7 @@ extension Instance {
   /// with the variables that Codex sets there and no CLAUDECODE.
   @Test func aCodexParentsModelSpawnsACodexChildFromItsShell() throws {
     let repos = try Repos()
-    let sbd = try instance(repos)
+    let sbd = try Instance.codexInstance(repos)
     let out = "\(sbd.home.path)/spawn.json"
     try #"""
     "\#(Instance.bin)/sb" spawn --json --repo acme/widgets --branch kid --name kid --prompt one >"\#(out)" 2>"\#(out).err"
@@ -106,7 +100,7 @@ extension Instance {
   /// An account that the Codex parent names wins over its own.
   @Test func aClaudeAccountThatACodexParentNamesRunsTheChildOnClaude() throws {
     let repos = try Repos()
-    let sbd = try instance(repos)
+    let sbd = try Instance.codexInstance(repos)
     let parent = try sbd.idleCodex(try sbd.makeRepo("lead"))
 
     let kid = try decode(
@@ -125,7 +119,7 @@ extension Instance {
   /// named.
   @Test func aSpawnedCodexChildGetsAModelOnlyWhenOneIsNamed() throws {
     let repos = try Repos()
-    let sbd = try instance(repos)
+    let sbd = try Instance.codexInstance(repos)
 
     let plain = try decode(
       sbd.sb(
@@ -153,7 +147,7 @@ extension Instance {
   /// starts.
   @Test(arguments: PlanModeSpawn.allCases) func planModeIsRefusedForACodexSpawn(_ shape: PlanModeSpawn) throws {
     let repos = try Repos()
-    let sbd = try instance(repos)
+    let sbd = try Instance.codexInstance(repos)
     let checkout = "\(repos.root)/acme/widgets"
 
     let refusal: String
@@ -209,14 +203,9 @@ extension Instance {
 
 /// Stage 7: follow-ups on a Codex account. A follow-up stores its agent when it is added, and its start runs codex.
 @Suite(.blocking(timeLimit: .seconds(180))) struct CodexFollowupTests {
-  func instance(_ repos: Repos) throws -> Instance {
-    try repos.make("acme/widgets")
-    return try Instance.codexInstance(config: ["repoRoots": [.string(repos.root)]])
-  }
-
   @Test func aFollowupOnACodexAccountStartsACodexSessionInItsWorktree() throws {
     let repos = try Repos()
-    let sbd = try instance(repos)
+    let sbd = try Instance.codexInstance(repos)
 
     let f = try add(sbd, ["prompt": "Fix it.", "repository": "acme/widgets", "account": .string(Instance.codexName)])
 
@@ -250,7 +239,7 @@ extension Instance {
   @Test(arguments: Adding.allCases)
   func aFollowupThatACodexParentAddsWithoutAnAccountStoresTheParentsCodexAccount(_ adding: Adding) throws {
     let repos = try Repos()
-    let sbd = try instance(repos)
+    let sbd = try Instance.codexInstance(repos)
     let parent = try sbd.idleCodex(try sbd.makeRepo("lead"))
 
     let r = try sbd.run(adding.args, env: try sbd.codexShell(parent.id))

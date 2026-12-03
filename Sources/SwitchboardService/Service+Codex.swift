@@ -21,7 +21,7 @@ extension Service {
   /// Runs on each tick, on the state queue, for each local Codex session whose codex runs.
   func superviseCodexSessions(now: Int64) {
     for id in entries.keys.sorted() {
-      guard let e = entries[id], e.session.agent == .codex, e.session.host == nil, case .running = claudeState(id)
+      guard let e = entries[id], Self.isLocalCodex(e.session), case .running = claudeState(id)
       else { continue }
       noteCodexDialog(id)
       if !e.facts.hooksMissing, !e.facts.startedSinceLaunch,
@@ -57,7 +57,7 @@ extension Service {
     let due: [CodexRead] = queue.sync {
       let now = nowMs()
       return entries.keys.sorted().compactMap { id in
-        guard let e = entries[id], e.session.agent == .codex, e.session.host == nil, e.facts.hooksMissing,
+        guard let e = entries[id], Self.isLocalCodex(e.session), e.facts.hooksMissing,
           let launch = e.facts.lastLaunch, case .running = claudeState(id)
         else { return nil }
         let follow = e.codexFollow.flatMap { $0.launch == launch ? $0 : nil } ?? CodexFollow(launch: launch)
@@ -131,14 +131,14 @@ extension Service {
   private func adoptThread(_ id: String, from threads: [CodexRollout.Meta]) {
     guard let e = entries[id], let home = e.session.claudeConfigDir else { return }
     let cwd = realFolder(e.session.cwd)
-    let codex = entries.values.filter { $0.session.agent == .codex && $0.session.host == nil }
+    let codex = entries.values.filter { Self.isLocalCodex($0.session) }
     let owned = Set(codex.map(\.session.claudeSessionId))
+    let candidates = threads.filter { $0.isTUI && $0.cwd == cwd && !owned.contains($0.id) }
+    guard let first = candidates.first else { return }
     let rivals = codex.filter {
       $0.session.id != id && $0.session.claudeSessionId.isEmpty && $0.session.claudeConfigDir == home
         && realFolder($0.session.cwd) == cwd
     }
-    let candidates = threads.filter { $0.isTUI && $0.cwd == cwd && !owned.contains($0.id) }
-    guard let first = candidates.first else { return }
     let contested = rivals.contains { rival in (rival.facts.lastLaunch ?? .max) <= first.started }
     guard candidates.count == 1, !contested else {
       record(
@@ -155,8 +155,8 @@ extension Service {
     record(id, "thread-adopted", ["thread": .string(first.id), "transcript_path": .string(first.path)])
   }
 
-  /// The folder with its links resolved, as Codex writes a rollout's `cwd`.
-  private func realFolder(_ path: String) -> String { ((try? mac.realPath(path)) ?? nil) ?? path }
+  /// Whether the session is a Codex session, which runs only on this Mac.
+  static func isLocalCodex(_ session: Session) -> Bool { session.agent == .codex && session.host == nil }
 }
 
 /// What sbd keeps in memory between ticks to follow the rollouts of one launch of a Codex session that runs none of

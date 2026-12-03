@@ -1046,16 +1046,22 @@ public struct TriageSettings: Codable, Equatable, Sendable {
   static let claudeDecisions =
     "\(choiceGuidance) The exception is a turn that ends with three or more separate decisions of your own for the user: list them in your reply, then write them with `sb summary set` and its decisions field, and don't call AskUserQuestion."
 
-  /// The decisions rule for an agent without AskUserQuestion.
-  static let codexDecisions =
-    "When a turn ends with three or more separate decisions of your own for the user, list them in your reply, then write them with `sb summary set` and its decisions field."
+  /// `choiceGuidance` for an agent without AskUserQuestion.
+  static let codexChoice =
+    "When you need the user to choose between options, ask in your reply and put the option you recommend first."
 
-  /// The text that a launch of the agent gets. Codex has no AskUserQuestion tool, so its text leaves out
-  /// `choiceGuidance` and the decisions rule's mention of the tool.
+  /// `claudeDecisions` for an agent without AskUserQuestion.
+  static let codexDecisions =
+    "\(codexChoice) When a turn ends with three or more separate decisions of your own for the user, list them in your reply, then write them with `sb summary set` and its decisions field."
+
+  /// The text that a launch of the agent gets. Codex has no AskUserQuestion tool, so its text has `codexDecisions`
+  /// in place of `claudeDecisions` and `codexChoice` in place of `choiceGuidance`. A custom `systemPrompt` that
+  /// holds neither text goes to Codex unchanged.
   public func systemPrompt(for agent: Agent) -> String {
     guard agent == .codex else { return systemPrompt }
+    // `claudeDecisions` starts with `choiceGuidance`, so it is replaced first.
     return systemPrompt.replacingOccurrences(of: Self.claudeDecisions, with: Self.codexDecisions)
-      .replacingOccurrences(of: Self.choiceGuidance, with: "").trimmingCharacters(in: .whitespaces)
+      .replacingOccurrences(of: Self.choiceGuidance, with: Self.codexChoice)
   }
 
   public init() {}

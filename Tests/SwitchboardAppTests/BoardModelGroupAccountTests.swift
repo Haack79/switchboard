@@ -178,7 +178,7 @@ extension BoardModelGroupAccount {
     let model = model()
     model.accounts = Self.accounts
 
-    let rows = AccountMenu.rows(accounts: model.sessionAccounts, usage: model.usage)
+    let rows = AccountMenu.rows(accounts: model.accounts, usage: model.usage)
 
     #expect(rows.map(\.account.folder).contains(Self.codexWork))
   }
