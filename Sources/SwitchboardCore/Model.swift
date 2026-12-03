@@ -146,6 +146,9 @@ public struct Session: Codable, Equatable, Sendable {
   /// `LaunchSettings.merged(env:)` and `args(current:)`, so a key deleted from config.json stays with the sessions
   /// that started with it. Nil for a host session, whose panes get neither, and until a local session first starts.
   public var launchSettings: LaunchSettings?
+  /// True once claude refused to resume the conversation because it started in Code Mode. Every later resume turns
+  /// Code Mode on. A new conversation clears it.
+  public var codeMode: Bool?
 
   public var kind: SessionKind { SessionKind(isOperator: isOperator, manager: manager, chat: chat) }
 

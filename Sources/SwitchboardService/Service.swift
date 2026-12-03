@@ -115,6 +115,8 @@ public final class Service {
     var slackJudge: SlackJudgeState?
     /// The user's "Run here anyway" for a work skill in a manager-kind session.
     var skillBypass: SkillBypass?
+    /// The last launch whose dead Claude pane `noteCodeModeRefusals` read.
+    var codeModeChecked: Int64?
 
     var dialogs = DialogWatch()
   }
@@ -1728,6 +1730,10 @@ public final class Service {
       try update(id) { $0.launchSettings = config.launchSettings }
       session = entries[id]!.session
     }
+    if !resume, session.codeMode != nil {
+      try update(id) { $0.codeMode = nil }
+      session = entries[id]!.session
+    }
     let settings: String
     if local {
       try writeClaudeSettings(id, session)
@@ -1757,6 +1763,7 @@ public final class Service {
     try writeLauncher(
       (local ? "" : RemoteSite.launcherPreamble)
         + "# Written by sbd. The Claude pane sources it to start or resume claude.\n"
+        + (session.codeMode == true ? CodeMode.launcherLine : "")
         + ([claudeCommand(for: session)] + spec.args).map(shellQuote).joined(separator: " ") + "\n",
       for: id, at: site)
     let command =
@@ -3112,6 +3119,7 @@ public final class Service {
     endIdleTurns()
     closeGoneDialogs()
     noteTrustDialogs()
+    noteCodeModeRefusals()
   }
 
   var stopPolicy: StopPolicy { StopPolicy(idleStopSeconds: config.idleStopSeconds) }
@@ -3293,6 +3301,7 @@ public final class Service {
     if !memoryPinOff, let base = memoryBase(session) {
       settings["autoMemoryDirectory"] = .string(ClaudeFolder.memoryDirectory(base))
     }
+    if session.codeMode == true { settings["env"] = CodeMode.settingsEnv }
     try JSON.object(settings).text.write(toFile: home.claudeSettings(id), atomically: true, encoding: .utf8)
   }
 

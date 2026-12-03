@@ -1,0 +1,133 @@
+import Foundation
+import Testing
+
+@testable import SwitchboardCore
+
+/// What claude 2.1.335 prints when it refuses to resume a conversation that started in Code Mode, one wording for each
+/// place that turns Code Mode off. sbd reads it off the dead Claude pane, whose last line is sbd's stopped message.
+private let id = "11111111-2222-4333-8444-555555555555"
+private let stopped = "Claude stopped. Switchboard resumes it when you open the session or send it a message."
+private let settingsText = """
+  This session was started in Code Mode (experimental), which CLAUDE_CODE_EXPERIMENTAL_CODE_MODE in your settings \
+  turns off, so it can't be resumed. To resume it, remove that value (from
+  ~/.claude/settings.json, ~/.claude.json or the file given to --settings) and set the variable to 1 in your shell or \
+  in ~/.claude/settings.json.
+  """
+private let shellText = """
+  This session was started in Code Mode (experimental), but CLAUDE_CODE_EXPERIMENTAL_CODE_MODE in your shell turns \
+  Code Mode off, so it can't be resumed.
+  To resume it, run:
+    CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --resume \(id)
+  """
+private let offText = """
+  This session was started in Code Mode (experimental), which is off, so it can't be resumed.
+  To resume it, run:
+    CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --resume \(id)
+  """
+private let managedText =
+  "This session was started in Code Mode (experimental), which your organization's settings don't allow, so it can't be resumed."
+
+private func pane(_ text: String) -> String { "\(text)\n\n\(stopped)\n\n" }
+
+private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: Int64, prompt: String? = nil) -> Event {
+  event(
+    "code_mode_refused", t,
+    [
+      "cause": .string(cause.rawValue), "retry": .bool(retry), "launch": .number(Double(launch)),
+      "prompt": prompt.map(JSON.string) ?? .null,
+    ])
+}
+
+@Suite struct CodeModeRefusalTests {
+  // MARK: Reading the pane
+
+  @Test func aSettingsFileThatTurnsCodeModeOffReadsAsSettings() {
+    #expect(CodeModeRefusal(screen: pane(settingsText)) == .settings)
+  }
+
+  @Test func theShellReadsAsShell() {
+    #expect(CodeModeRefusal(screen: pane(shellText)) == .shell)
+  }
+
+  @Test func anUnsetVariableReadsAsOff() {
+    #expect(CodeModeRefusal(screen: pane(offText)) == .off)
+  }
+
+  @Test func theOrganizationsSettingsReadAsManaged() {
+    #expect(CodeModeRefusal(screen: pane(managedText)) == .managed)
+  }
+
+  @Test func anotherErrorIsNoRefusal() {
+    #expect(CodeModeRefusal(screen: pane("No conversation found with session ID: \(id)")) == nil)
+  }
+
+  /// The pane keeps the scrollback of earlier runs. A refusal that a later run's output follows belongs to an earlier
+  /// launch, and a conversation that quotes the error is no refusal either.
+  @Test func aRefusalAboveLaterOutputIsNoRefusal() {
+    let later = (1...12).map { "⏺ line \($0) of the resumed conversation" }.joined(separator: "\n")
+    #expect(CodeModeRefusal(screen: pane("\(offText)\n\(stopped)\n\(later)\n\nError: something else")) == nil)
+  }
+
+  // MARK: The launch
+
+  @Test func theLauncherLineTurnsCodeModeOnAfterTheShellsRcFiles() {
+    #expect(CodeMode.launcherLine == "export CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1\n")
+  }
+
+  // MARK: The facts
+
+  /// A refusal that sbd retries leaves no Needs you, because the retry follows at once.
+  @Test func aRetriedRefusalLeavesNoReason() {
+    let f = facts([event("resumed", 1, ["trigger": "send"]), refused(2, .settings, retry: true, launch: 1)])
+
+    #expect(f.codeModeRefusal == nil)
+    #expect(f.codeModeRefusedLaunch == 1)
+  }
+
+  @Test func aRefusalAfterTheRetryIsNeedsYouWithTheFilesToEdit() {
+    var s = session()
+    s.claudeConfigDir = "/Users/u/.claude-max"
+    let f = facts([event("resumed", 1, ["trigger": "send"]), refused(2, .settings, retry: false, launch: 1)])
+
+    let v = Attention.evaluate(s, f, now: 3)
+
+    #expect(v.state == .needsYou)
+    #expect(v.reason.contains("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"), "\(v.reason)")
+    #expect(v.reason.contains("/Users/u/.claude-max/settings.json"), "\(v.reason)")
+    #expect(v.reason.contains("/Users/u/.claude-max/.claude.json"), "\(v.reason)")
+  }
+
+  @Test(arguments: [CodeModeRefusal.shell, .managed, .off])
+  func eachOtherCauseHasItsOwnReason(_ cause: CodeModeRefusal) {
+    let f = facts([event("resumed", 1, ["trigger": "send"]), refused(2, cause, retry: false, launch: 1)])
+
+    let v = Attention.evaluate(session(), f, now: 3)
+
+    #expect(v.state == .needsYou)
+    #expect(v.reason == cause.reason(account: "~/.claude"))
+    #expect(v.reason != CodeModeRefusal.settings.reason(account: "~/.claude"))
+  }
+
+  @Test(arguments: ["started", "resumed"])
+  func theNextLaunchClearsTheReason(_ kind: String) {
+    let f = facts([
+      event("resumed", 1, ["trigger": "send"]), refused(2, .settings, retry: false, launch: 1), event(kind, 3),
+    ])
+
+    #expect(f.codeModeRefusal == nil)
+  }
+
+  // MARK: The queue
+
+  /// claude never read the refused launch's prompt, so a restart of sbd puts it back at the front of the queue.
+  @Test func theRefusedLaunchsPromptGoesBackToTheFrontOfTheQueue() {
+    let r = SessionReplay.replaying(
+      [
+        event("sent", 1, ["text": "later", "delivery": .string(Delivery.queued.rawValue)]),
+        event("resumed", 2, ["trigger": "send", "prompt": "fix it"]),
+        refused(3, .off, retry: true, launch: 2, prompt: "fix it"),
+      ], session: session())
+
+    #expect(r.pending == ["fix it", "later"])
+  }
+}
