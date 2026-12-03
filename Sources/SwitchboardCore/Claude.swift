@@ -32,6 +32,8 @@ public struct ClaudeAccount: Hashable, Sendable {
     isDefault ? "~/.claude.json".expandingTilde : "\(folder)/.claude.json"
   }
 
+  public var settingsFile: String { "\(folder)/settings.json" }
+
   /// Sets CLAUDE_CONFIG_DIR to the folder, or removes it for the default account.
   public func apply(to env: inout [String: String]) {
     env["CLAUDE_CONFIG_DIR"] = isDefault ? nil : folder
