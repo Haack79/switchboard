@@ -7,25 +7,29 @@ extension Service {
   /// the Code Mode refusal that it finds. It captures the panes off the state queue.
   func noteCodeModeRefusals() {
     let now = nowMs()
-    let due: [(id: String, pane: String, launch: Int64, site: any SessionSite)] = queue.sync {
+    func due(_ id: String) -> Entry? {
+      guard let e = entries[id],
+        CodeModeRefusal.shouldRead(e.facts, session: e.session, checked: e.codeModeChecked, now: now),
+        claudeState(id) == .stopped
+      else { return nil }
+      return e
+    }
+    let reads: [(id: String, pane: String, launch: Int64, site: any SessionSite)] = queue.sync {
       entries.keys.sorted().compactMap { id in
-        guard let e = entries[id], let launch = e.facts.lastLaunch,
-          CodeModeRefusal.shouldRead(e.facts, session: e.session, checked: e.codeModeChecked, now: now),
-          claudeState(id) == .stopped, let site = try? site(of: id)
-        else { return nil }
+        guard let launch = due(id)?.facts.lastLaunch, let site = try? site(of: id) else { return nil }
         return (id, paneName(id, .claude), launch, site)
       }
     }
-    guard !due.isEmpty else { return }
-    let screens = due.map { ($0, try? $0.site.deadScreen($0.pane)) }
+    guard !reads.isEmpty else { return }
+    let screens = reads.map { ($0, try? $0.site.deadScreen($0.pane)) }
     queue.sync {
-      for case (let s, let screen?) in screens {
-        guard let e = entries[s.id], e.facts.lastLaunch == s.launch,
-          CodeModeRefusal.shouldRead(e.facts, session: e.session, checked: e.codeModeChecked, now: now),
-          claudeState(s.id) == .stopped
-        else { continue }
+      for (s, screen) in screens {
+        guard due(s.id)?.facts.lastLaunch == s.launch else { continue }
+        // A failed read counts as a read, so a missing pane does not start a capture on every tick.
         entries[s.id]?.codeModeChecked = s.launch
-        if let cause = CodeModeRefusal(screen: screen) { recordCodeModeRefusal(s.id, cause, launchedAt: s.launch) }
+        if let cause = screen.flatMap(CodeModeRefusal.init(screen:)) {
+          recordCodeModeRefusal(s.id, cause, launchedAt: s.launch)
+        }
       }
     }
   }
@@ -35,21 +39,23 @@ extension Service {
   /// refusal that Code Mode on can't fix, leaves the session in Needs you with the reason.
   func recordCodeModeRefusal(_ id: String, _ cause: CodeModeRefusal, launchedAt: Int64) {
     guard let e = entries[id] else { return }
-    let retry = e.session.codeMode != true && cause.retryCanHelp
-    var data: [String: JSON] = [
-      "cause": .string(cause.rawValue), "launch": .number(Double(launchedAt)), "retry": .bool(retry),
-    ]
-    data["prompt"] = requeueLaunchPrompt(id, e.facts.lastLaunchPrompt).map(JSON.string)
+    var retry = e.session.codeMode != true && cause.retryCanHelp
+    let prompt = requeueLaunchPrompt(id, e.facts.lastLaunchPrompt)
     if retry {
       do {
         try update(id) { $0.codeMode = true }
       } catch {
         logLine("\(id): can't turn Code Mode on for its resumes: \(error)")
-        data["retry"] = false
+        retry = false
       }
     }
-    record(id, "code_mode_refused", .object(data))
-    guard data["retry"]?.bool == true else { return }
+    record(
+      id, "code_mode_refused",
+      .object([
+        "cause": .string(cause.rawValue), "launch": .number(Double(launchedAt)), "retry": .bool(retry),
+        "prompt": prompt.map(JSON.string) ?? .null,
+      ]))
+    guard retry else { return }
     do {
       try launch(id, prompt: nil, trigger: e.facts.lastResumeTrigger ?? .pending)
     } catch {

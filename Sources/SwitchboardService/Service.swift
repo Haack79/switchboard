@@ -1726,12 +1726,14 @@ public final class Service {
     let resume = try hasTranscript(session)
     // A resume keeps the saved config, so a key deleted from config.env still reaches the conversation that started
     // with it.
-    if local, !resume || session.launchSettings == nil, session.launchSettings != config.launchSettings {
-      try update(id) { $0.launchSettings = config.launchSettings }
-      session = entries[id]!.session
-    }
-    if !resume, session.codeMode != nil {
-      try update(id) { $0.codeMode = nil }
+    let refreshSettings =
+      local && (!resume || session.launchSettings == nil) && session.launchSettings != config.launchSettings
+    let clearCodeMode = !resume && session.codeMode != nil
+    if refreshSettings || clearCodeMode {
+      try update(id) {
+        if refreshSettings { $0.launchSettings = config.launchSettings }
+        if clearCodeMode { $0.codeMode = nil }
+      }
       session = entries[id]!.session
     }
     let settings: String

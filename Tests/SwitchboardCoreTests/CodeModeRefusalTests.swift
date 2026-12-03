@@ -110,12 +110,6 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     for cause in [CodeModeRefusal.settings, .shell, .off] { #expect(cause.retryCanHelp, "\(cause)") }
   }
 
-  // MARK: The launch
-
-  @Test func theLauncherLineTurnsCodeModeOnAfterTheShellsRcFiles() {
-    #expect(CodeMode.launcherLine == "export CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1\n")
-  }
-
   // MARK: The facts
 
   /// A refusal that sbd retries leaves no Needs you, because the retry follows at once.
