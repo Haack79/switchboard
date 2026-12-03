@@ -296,7 +296,7 @@ extension LinkRowsTests {
       #expect(rows.map(\.id) == ["g/lx", "g/ly", "s1/la", "s1/lz", "s2/lb"])
     }
 
-    @Test(arguments: [(LinkAuthor.you, "group · added by you 2h ago"), (.claude, "group · added by Claude 2h ago")])
+    @Test(arguments: [(LinkAuthor.you, "project · added by you 2h ago"), (.claude, "project · added by Claude 2h ago")])
     func aGroupRowsCaptionStartsWithGroup(_ by: LinkAuthor, _ caption: String) {
       #expect(groupRows([linkFixture("l1", by: by, t: now - 2 * hour)]).map(\.caption) == [caption])
     }
@@ -344,7 +344,7 @@ extension LinkRowsTests {
     }
 
     @Test func aGroupLinksSpokenTitleNamesTheGroup() {
-      #expect(groupRows([linkFixture("l1", url: linearURL)]).map(\.spokenTitle) == ["Linear ENG-12 from group"])
+      #expect(groupRows([linkFixture("l1", url: linearURL)]).map(\.spokenTitle) == ["Linear ENG-12 from project"])
     }
 
     @Test func aGroupLinkAndASessionLinkWithTheSameIdAndURLGiveTwoRows() {

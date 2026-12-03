@@ -6,17 +6,17 @@ func whoAsks() -> [String: JSON] {
   fromArg.merging(["by": .string(author.rawValue)]) { $1 }
 }
 
-/// `sb pause <session|group> [--until WHEN] [--reason R] [--message M] [--remind-after WHEN] [--json]`, or
-/// `sb resume <session|group> [--message M | --prompt M] [--json]`, with `--group G` in place of the ref. Each flag in
+/// `sb pause <session|project> [--until WHEN] [--reason R] [--message M] [--remind-after WHEN] [--json]`, or
+/// `sb resume <session|project> [--message M | --prompt M] [--json]`, with `--project P` in place of the ref. Each flag in
 /// `flags` that is given goes to sbd under its request field. sbd reads WHEN on its own clock, and refuses `--message`
 /// with `--prompt`.
 ///
-/// It sends the ref as `session`, which sbd reads as a group when no session matches it, or `--group` as `group`.
-/// A group prints one line per session, such as `paused  s4k2p  flag-cache`.
+/// It sends the ref as `session`, which sbd reads as a project when no session matches it, or `--project` as
+/// `group`. A project prints one line per session, such as `paused  s4k2p  flag-cache`.
 func targetCommand(_ op: String, _ a: Args, flags: [String: String]) {
   var args = whoAsks().merging(a.strings(flags)) { $1 }
-  if let group = a.values["--group"] {
-    if !a.positional.isEmpty { die("\(op) takes a session or --group, not both") }
+  if let group = a.values["--project"] {
+    if !a.positional.isEmpty { die("\(op) takes a session or --project, not both") }
     args["group"] = .string(group)
   } else {
     args["session"] = .string(a.session(op))
@@ -51,7 +51,7 @@ func pauseKeepWaitingCommand(_ a: Args) {
 /// Ends sb when `a` has a `pause` flag other than `mode`, the flag of a command that changes only one part of a
 /// pause.
 private func refuseOtherPauseFlags(_ a: Args, mode: String, changes part: String) {
-  let valued = ["--until", "--reason", "--message", "--remind-after", "--remind-again", "--group"]
+  let valued = ["--until", "--reason", "--message", "--remind-after", "--remind-again", "--project"]
   let switches = ["--clear-reminder", "--keep-waiting"]
   let given = valued.filter { a.values[$0] != nil } + switches.filter { a.switches.contains($0) }
   if let flag = given.first(where: { $0 != mode }) {

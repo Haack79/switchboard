@@ -665,10 +665,10 @@ let everyGroupShape = [
   func laneTitles(_ model: BoardModel) -> [String] { model.boardLayout(lanes: .group).lanes.map(\.title) }
 
   @Test(arguments: [
-    (GroupFilter(), ["Infra", "Web", "Empty", "Ungrouped"]),
+    (GroupFilter(), ["Infra", "Web", "Empty", "No Project"]),
     (GroupFilter(keys: ["g1"]), ["Infra"]),
-    (GroupFilter(keys: [GroupFilter.ungroupedKey]), ["Ungrouped"]),
-    (GroupFilter(keys: ["g1", GroupFilter.ungroupedKey]), ["Infra", "Ungrouped"]),
+    (GroupFilter(keys: [GroupFilter.ungroupedKey]), ["No Project"]),
+    (GroupFilter(keys: ["g1", GroupFilter.ungroupedKey]), ["Infra", "No Project"]),
     (GroupFilter(keys: ["g1", "g2"]), ["Infra", "Web"]),
   ])
   func theGroupFilterHidesWholeLanes(_ filter: GroupFilter, _ titles: [String]) {
@@ -747,7 +747,7 @@ let everyGroupShape = [
   @Test func groupEntriesUnderAllOrgsCountEveryGroupAndItsChat() {
     let model = model(GroupFilter())
 
-    #expect(model.groupEntries.map(\.title) == ["Infra", "Web", "Empty", "Ungrouped"])
+    #expect(model.groupEntries.map(\.title) == ["Infra", "Web", "Empty", "No Project"])
     #expect(model.groupEntries.map(\.count) == [4, 3, 0, 2])
     #expect(model.groupEntries.map(\.needsYou) == [2, 2, 0, 1])
   }

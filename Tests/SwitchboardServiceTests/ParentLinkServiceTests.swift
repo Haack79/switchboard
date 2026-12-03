@@ -432,7 +432,7 @@ extension Service {
       [groupChat("c1", of: "g1"), work("boss", group: "g1"), work("kid", parent: "boss", group: group)],
       ["session": "kid", "clear": true, "by": "claude", "scope": "g1", "caller": "c1"])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
   }
 
   @Test(.timeLimit(.minutes(1)), arguments: [String?.none, "g2"])
@@ -441,7 +441,7 @@ extension Service {
       [groupChat("c1", of: "g1"), work("outsider", group: group), work("kid", group: "g1")],
       ["session": "kid", "parent": "outsider", "by": "claude", "scope": "g1", "caller": "c1"])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
   }
 
   /// A name that matches no session gets the same refusal as one outside the group, so a chat can't learn which
@@ -463,7 +463,7 @@ extension Service {
       [groupChat("c1", of: "g1"), work("kid", group: "g1")],
       ["session": "kid", "parent": "nosuch", "by": "claude", "scope": "g1", "caller": "c1"])
 
-    #expect(error.contains("nosuch is not in group"), "\(error)")
+    #expect(error.contains("nosuch is not in project"), "\(error)")
   }
 
   @Test(.timeLimit(.minutes(1)))
@@ -472,7 +472,7 @@ extension Service {
       [groupChat("c1", of: "g1"), work("member", group: "g1"), work("kid", group: "g2")],
       ["session": "kid", "parent": "member", "by": "claude", "scope": "g1", "caller": "c1"])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
   }
 
   // MARK: The rules of a set

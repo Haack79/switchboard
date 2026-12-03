@@ -445,7 +445,7 @@ public struct Schedule: Codable, Equatable, Sendable {
         Dependencies.sameRepo(gate.repo, otherGate.repo)
       {
         return
-          "schedule \(other.id) already tops up \(otherGate.repo) for this group on the session. Edit it or remove it with: sb schedule rm \(other.id)"
+          "schedule \(other.id) already tops up \(otherGate.repo) for this project on the session. Edit it or remove it with: sb schedule rm \(other.id)"
       }
     }
     return nil
@@ -589,7 +589,7 @@ public struct ScheduleRequest: Codable, Equatable, Sendable {
       throw APIError("a top-up sends its prompt into the session, so it can't run headless or as a script")
     }
     try Schedule.refuseRunOptions(runner, account: account, model: model, timeout: timeout)
-    if gate != nil && group == nil { throw APIError("a top-up needs a group") }
+    if gate != nil && group == nil { throw APIError("a top-up needs a project") }
     guard let every else { throw APIError("a schedule needs every, an interval such as 30m") }
     let (ms, next) = try Schedule.interval(every, after: now)
     var schedule: Schedule

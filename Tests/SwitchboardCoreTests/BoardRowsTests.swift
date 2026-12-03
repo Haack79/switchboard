@@ -35,7 +35,7 @@ import Testing
     let rows = BoardRows.make(sessions: sessions, groups: [group("g1", "Flags", ["a"])])
 
     #expect(rows.map(\.group) == ["g1", nil])
-    #expect(rows.last?.title == "Ungrouped")
+    #expect(rows.last?.title == "No Project")
     #expect(rows.last?.sessions.map(\.id) == ["u1", "u2"])
   }
 
@@ -48,7 +48,7 @@ import Testing
   @Test func keepsTheRowOfAGroupWithNoSessionsOnTheBoard() {
     let rows = layout([summary("u")], [group("g1", "Flags", [])])
 
-    #expect(rows == ["g1 Flags: ", "- Ungrouped: u"])
+    #expect(rows == ["g1 Flags: ", "- No Project: u"])
   }
 
   @Test func givesNoRowsForAnEmptyBoard() {
@@ -66,6 +66,6 @@ import Testing
   @Test func aSessionWhoseGroupIsNotListedStaysOnTheBoardAsUngrouped() {
     let rows = layout([summary("a", group: "gone")], [group("g1", "Flags", [])])
 
-    #expect(rows == ["g1 Flags: ", "- Ungrouped: a"])
+    #expect(rows == ["g1 Flags: ", "- No Project: a"])
   }
 }

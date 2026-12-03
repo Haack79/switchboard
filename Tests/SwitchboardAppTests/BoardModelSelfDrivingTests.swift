@@ -417,7 +417,7 @@ private let p0Billing = reportFixture("b0", priority: "P0", tags: ["billing"])
   /// Settings is its own window, so sbd's refusal reaches the pane and not the main window's banner.
   @Test func aRefusedSaveReachesDoneAndNotTheBanner() async {
     let sbd = FakeSelfDrivingSbd()
-    sbd.refuse("selfdriving-settings", "team-a isn't a PostHog team UUID")
+    sbd.refuse("selfdriving-settings", "team-a isn't a PostHog user UUID")
     let model = offlineModel()
     model.send = sbd.send
     var refusal: String?? = nil
@@ -428,7 +428,7 @@ private let p0Billing = reportFixture("b0", priority: "P0", tags: ["billing"])
     await settle { refusal != nil }
     await grace()
 
-    #expect(refusal == .some("team-a isn't a PostHog team UUID"))
+    #expect(refusal == .some("team-a isn't a PostHog user UUID"))
     #expect(model.actionError == nil)
     #expect(model.selfDrivingList == nil)
   }

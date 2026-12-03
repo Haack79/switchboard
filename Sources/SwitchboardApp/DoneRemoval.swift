@@ -80,10 +80,10 @@ extension BoardModel {
   }
 
   nonisolated static let unreadOrgReason = "sbd hasn't read its org yet"
-  nonisolated static let unlistedGroupsReason = "sbd hasn't listed the groups yet"
+  nonisolated static let unlistedGroupsReason = "sbd hasn't listed the projects yet"
   nonisolated static let unlistedReason = "no longer listed"
 
-  /// "hidden by the org filter", "hidden by the group filter", or "hidden by the filters".
+  /// "hidden by the org filter", "hidden by the project filter", or "hidden by the filters".
   nonisolated static func hiddenReason(_ scope: SessionFilter.Scope) -> String { "hidden by \(scope.filterName)" }
 
   /// Why `filter` shows `s` but Delete All may not remove it: sbd hasn't read its org, or hasn't listed the groups.

@@ -418,7 +418,7 @@ extension RGB {
 
 // MARK: - Self-driving
 
-/// A PostHog team UUID that the Self-driving settings name.
+/// A PostHog user UUID that the Self-driving settings name as a reviewer.
 let reviewerTeam = "0d6f1c3e-8a2b-4c5d-9e7f-1a2b3c4d5e6f"
 
 /// The tag that `selfDrivingListFixture` configures. It is not a default tag, so a filter that reads

@@ -276,7 +276,7 @@ extension ScheduleGateTests {
         try ScheduleRequest(every: nil, prompt: nil, by: nil, gate: gateRequest()).makeSchedule(id: "rk3x9p", now: now)
       }
 
-      #expect(refusal.contains("a top-up needs a group"))
+      #expect(refusal.contains("a top-up needs a project"))
     }
 
     @Test func aGatedScheduleStoresTheResolvedGroupId() throws {

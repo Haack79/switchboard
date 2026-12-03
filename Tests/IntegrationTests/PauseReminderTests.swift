@@ -310,7 +310,7 @@ extension Instance {
     let r = try sbd.run(["pause", "--group", "Flags", "--remind-after", "5d", "--json"])
 
     #expect(r.status != 0, "\(r.stdout)")
-    #expect(r.stderr.contains("--remind-after works on one session, not a group"), "\(r.stderr)")
+    #expect(r.stderr.contains("--remind-after works on one session, not a project"), "\(r.stderr)")
     for id in [a.id, b.id] {
       #expect(try sbd.pauseField(id) == nil, "\(id)")
       #expect(try sbd.get(id).live, "\(id)")

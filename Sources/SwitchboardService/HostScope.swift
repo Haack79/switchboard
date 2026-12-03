@@ -126,8 +126,10 @@ enum HostScope {
       "draft-post", "draft-check", "issues",
       "issues-refresh", "issues-start", "issues-clone", "issues-source-add", "issues-source-rm", "issues-settings",
       "issues-dismiss", "link-open",
-      // They read the PostHog key from this Mac's Keychain, and selfdriving-run starts a cloud task.
+      // They read the PostHog key from this Mac's Keychain. selfdriving-key writes it there. selfdriving-run starts a
+      // cloud task.
       "selfdriving", "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-settings",
+      "selfdriving-setup", "selfdriving-key",
     ] {
       refused[op] = actsHere
     }

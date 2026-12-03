@@ -447,6 +447,10 @@ private func transcript(_ messages: [String]) -> SessionSearch.Transcript { Sess
     #expect(SessionSearch.Field.transcript.title == "Transcript")
   }
 
+  @Test func theGroupFieldIsTitledProject() {
+    #expect(SessionSearch.Field.group.title == "Project")
+  }
+
   /// Every transcript match scores substring (40) at weight 1, whether the message is the term or holds it inside a
   /// word.
   @Test(arguments: [("kafka", 40), ("Ask about notkafka lag", 40)])

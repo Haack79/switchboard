@@ -39,7 +39,7 @@ extension Service {
   /// The group message that the card id names: pending while its card is
   /// open, else the decision that closed it.
   func groupMessageStatus(_ args: JSON) throws -> GroupSend {
-    guard let id = args["card"]?.int.map(Int64.init) else { throw APIError("name a group message by its id") }
+    guard let id = args["card"]?.int.map(Int64.init) else { throw APIError("name a project message by its id") }
     switch try decisionCard(id, kind: .send, opened: "send_pending", decided: "send_decided") {
     case .open(let card)?:
       if let m = card.send { return GroupSend(m, pending: id, decision: .pending) }
@@ -54,7 +54,7 @@ extension Service {
       }
     case nil: break
     }
-    throw APIError("no group message \(id)")
+    throw APIError("no project message \(id)")
   }
 
   /// Records `expired` for each group message whose time ran out.

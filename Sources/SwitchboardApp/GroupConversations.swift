@@ -18,7 +18,7 @@ struct GroupConversationsColumnView: View {
     List(selection: selection) {
       ConversationListSection(
         title: "Conversations", sessions: model.chats(of: group), activeAccount: model.activeAccountFolder,
-        newHelp: "Start another conversation in this group's chat", newLabel: "New conversation in this group",
+        newHelp: "Start another conversation in this project's chat", newLabel: "New conversation in this project",
         removableSelection: nil, archive: $model.shownChatArchives.contains(group)
       ) {
         model.newChat(group)
@@ -60,7 +60,7 @@ struct GroupConversationsMenu: View {
       Button("New Conversation") { model.newChat(group) }
     }
     .fixedSize()
-    .help("Switch to another conversation of this group's chat, or start one")
+    .help("Switch to another conversation of this project's chat, or start one")
   }
 }
 

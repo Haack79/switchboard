@@ -87,7 +87,7 @@ import Testing
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let store = try Store(path: "\(dir)/sb.db")
     try Self.seed(store)
-    try ResolvedTodoStoreTests.block("INSERT", on: "groups", in: "\(dir)/sb.db")
+    try ResolvedTodoStoreTests.block("INSERT", on: "projects", in: "\(dir)/sb.db")
 
     #expect(throws: APIError.self) {
       if call == "delete" {
@@ -111,7 +111,7 @@ import Testing
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let store = try Store(path: "\(dir)/sb.db")
     try Self.seed(store)
-    try ResolvedTodoStoreTests.block("INSERT", on: "groups", in: "\(dir)/sb.db")
+    try ResolvedTodoStoreTests.block("INSERT", on: "projects", in: "\(dir)/sb.db")
     let plain = SessionRemoval(id: Self.session.id, name: Self.session.name)
 
     try store.checkDeletable(session: plain)

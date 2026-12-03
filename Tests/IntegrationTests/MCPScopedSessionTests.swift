@@ -8,7 +8,7 @@ import Testing
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: name(s.group.id, s.group.name, how))
 
-    let groups = try mcp.call("list_groups").decode(GroupList.self)
+    let groups = try mcp.call("list_projects").decode(GroupList.self)
 
     #expect(groups.groups.map(\.id) == [s.group.id])
   }
@@ -36,7 +36,7 @@ import Testing
     let result = try mcp.call("get_session", ["session": .string(name(s.outside.id, s.outside.name, how))])
 
     #expect(result.isError)
-    #expect(result.text.contains("is not in group"))
+    #expect(result.text.contains("is not in project"))
   }
 
   @Test func aScopedGetSessionRefusesAnUngroupedSession() throws {
@@ -47,7 +47,7 @@ import Testing
     let result = try mcp.call("get_session", ["session": .string(s.loose.id)])
 
     #expect(result.isError)
-    #expect(result.text.contains("is not in group"))
+    #expect(result.text.contains("is not in project"))
   }
 
   @Test func aScopedGetSessionReturnsAMember() throws {
@@ -80,7 +80,7 @@ import Testing
     let result = try mcp.call("send", ["session": .string(s.member.id), "text": "hi"])
 
     #expect(result.isError)
-    #expect(result.text.contains("is not in group"))
+    #expect(result.text.contains("is not in project"))
     #expect(try sent(sbd, s.member.id).isEmpty)
   }
 
@@ -93,7 +93,7 @@ import Testing
     let result = try mcp.call("list_sessions")
 
     #expect(result.isError)
-    #expect(result.text.contains("is gone"))
+    #expect(result.text.contains("project Flags is gone"), "\(result.text)")
   }
 
   /// Each tool that names a session, with arguments that name `session`.
@@ -105,14 +105,14 @@ import Testing
     case setWait = "set_wait"
     case clearWait = "clear_wait"
     case addNote = "add_note"
-    case moveToGroup = "move_to_group"
+    case moveToGroup = "move_to_project"
 
     func args(_ session: String) -> [String: JSON] {
       switch self {
       case .getSession, .readReply, .events, .clearWait: ["session": .string(session)]
       case .send, .addNote: ["session": .string(session), "text": "Rebase on main."]
       case .setWait: ["session": .string(session), "note": "CI on #12"]
-      case .moveToGroup: ["sessions": [.string(session)], "ungrouped": true]
+      case .moveToGroup: ["sessions": [.string(session)], "no_project": true]
       }
     }
   }
@@ -127,7 +127,7 @@ import Testing
     let result = try mcp.call(tool.rawValue, tool.args(s.outside.id))
 
     #expect(result.isError)
-    #expect(result.text.contains("is not in group"))
+    #expect(result.text.contains("is not in project"))
     let after = try sbd.get(s.outside.id)
     #expect(after.group == s.other.id)
     #expect(after.notes.isEmpty)
@@ -141,7 +141,7 @@ import Testing
     let mcp = try MCPClient(sbd, group: s.group.id)
 
     let result = try mcp.call(
-      "move_to_group", ["sessions": [.string(s.member.id), .string(s.outside.id)], "ungrouped": true])
+      "move_to_project", ["sessions": [.string(s.member.id), .string(s.outside.id)], "no_project": true])
 
     #expect(result.isError)
     #expect(try sbd.get(s.member.id).group == s.group.id)
@@ -153,7 +153,7 @@ import Testing
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: s.group.id)
 
-    let moved = try mcp.call("move_to_group", ["sessions": [.string(s.member.id)], "ungrouped": true]).decode(
+    let moved = try mcp.call("move_to_project", ["sessions": [.string(s.member.id)], "no_project": true]).decode(
       [SessionSummary].self)
 
     #expect(moved.map(\.group) == [nil])
@@ -165,9 +165,11 @@ import Testing
     let s = try scope(sbd)
     let mcp = try MCPClient(sbd, group: s.group.id)
 
-    let result = try mcp.call("move_to_group", ["sessions": [.string(s.member.id)], "group": .string(s.other.id)])
+    let result = try mcp.call("move_to_project", ["sessions": [.string(s.member.id)], "project": .string(s.other.id)])
 
     #expect(result.isError)
+    #expect(result.text.contains("moves sessions only to No Project"), "\(result.text)")
+    #expect(!result.text.lowercased().contains("group"), "\(result.text)")
     #expect(try sbd.get(s.member.id).group == s.group.id)
   }
 

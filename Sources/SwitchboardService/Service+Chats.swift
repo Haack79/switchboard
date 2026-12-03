@@ -28,7 +28,7 @@ extension Service {
       // waits off the queue, so the checks run again on it.
       let (id, created, queued) = try queue.sync { () -> (String, SessionSummary?, Bool) in
         if !isNew, let id = mostRecentChat(of: group) { return (id, nil, false) }
-        guard let groupName = groups[group]?.name else { throw APIError("group \(group) was removed") }
+        guard let groupName = groups[group]?.name else { throw APIError("project \(group) was removed") }
         let name = isNew ? args["name"]?.string.flatMap { $0.isEmpty ? nil : $0 } : Chat.name(group: groupName)
         let chat = try createConversation(chat: group, name: name, prompt: text, mcp: nil)
         return (chat.id, chat, entries[chat.id]?.queuedSince != nil)
@@ -131,13 +131,13 @@ extension Service {
     } else {
       let group = try lookupGroup(args)
       guard let chat = try groupChat(args["session"]?.string, of: group) else {
-        throw APIError("group \(groups[group]!.name) has no chat. Start it with: sb chat \(group)")
+        throw APIError("project \(groups[group]!.name) has no chat. Start it with: sb chat \(group)")
       }
       id = chat
     }
     let session = entries[id]!.session
     guard anyKind || session.kind.isConversation else {
-      throw APIError("\(session.name) is not a Manager conversation or a group chat. \(op) reads only those")
+      throw APIError("\(session.name) is not a Manager conversation or a project chat. \(op) reads only those")
     }
     return id
   }
@@ -162,7 +162,7 @@ extension Service {
   /// The chat of the group that `ref` names by id, unique id prefix, or unique name. A session that is not a chat
   /// of the group is an error.
   func groupChat(_ ref: String, of group: String) throws -> String {
-    try resolveSession(ref, noun: "chat of group \(groups[group]?.name ?? group)") { $0.chat == group }
+    try resolveSession(ref, noun: "chat of project \(groups[group]?.name ?? group)") { $0.chat == group }
   }
 
   /// The chat of the group that `ref` names, or the group's most recent chat without a ref. It is nil when the

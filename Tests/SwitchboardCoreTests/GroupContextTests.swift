@@ -45,7 +45,7 @@ import Testing
   }
 
   @Test func theBlockSaysHowToReadTheGroup() {
-    #expect(block(group()).contains("Read them with: sb group show \(Self.id)"))
+    #expect(block(group()).contains("Read them with: sb project show \(Self.id)"))
   }
 
   // MARK: The description
@@ -204,7 +204,7 @@ import Testing
 
     #expect(notice.hasPrefix("Switchboard:"), "\(notice)")
     #expect(notice.contains(Self.name), "\(notice)")
-    #expect(notice.hasSuffix("Read them with: sb group show \(Self.id)"), "\(notice)")
+    #expect(notice.hasSuffix("Read them with: sb project show \(Self.id)"), "\(notice)")
   }
 
   @Test(arguments: ["\n", "\r\n", "\u{2028}"])

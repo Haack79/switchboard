@@ -141,7 +141,7 @@ import Testing
     let text = try sbd.sb("group", "ls")
 
     let flags = try #require(text.range(of: "Flags"))
-    let ungrouped = try #require(text.range(of: "Ungrouped"))
+    let ungrouped = try #require(text.range(of: "No Project"))
     #expect(flags.lowerBound < ungrouped.lowerBound)
     #expect(text.contains("Ship by Friday"))
     #expect(try #require(text.range(of: a.id)).lowerBound < ungrouped.lowerBound)
@@ -178,7 +178,7 @@ import Testing
 
     let message = failure(sbd, "group-note", ["group": "Flags", "text": "tell Alex", "kind": "todo"])
 
-    #expect(message.contains("To-dos belong on sessions, not groups."), Comment(rawValue: message))
+    #expect(message.contains("To-dos belong on sessions, not projects."), Comment(rawValue: message))
     #expect(try list(sbd).groups.first?.notes.isEmpty == true)
   }
 
@@ -189,7 +189,7 @@ import Testing
     let message = failure(
       sbd, "group-add", ["name": "Flags", "sessions": [.string(a.id)], "note": "tell Alex", "kind": "todo"])
 
-    #expect(message.contains("To-dos belong on sessions, not groups."), Comment(rawValue: message))
+    #expect(message.contains("To-dos belong on sessions, not projects."), Comment(rawValue: message))
     #expect(try list(sbd).groups.isEmpty)
     #expect(try sbd.get(a.id).group == nil)
   }
@@ -585,7 +585,7 @@ import Testing
 
       #expect(r.status != 0, Comment(rawValue: id))
       #expect(
-        (r.stdout + r.stderr).contains("no declined suggestion \(id). List them with: sb group suggest --declined"),
+        (r.stdout + r.stderr).contains("no declined suggestion \(id). List them with: sb project suggest --declined"),
         Comment(rawValue: r.stdout + r.stderr))
     }
     #expect(try declinedIds(sbd) == ["prefix:flag-evaluations"])

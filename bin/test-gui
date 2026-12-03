@@ -23,16 +23,16 @@
 # It also presses mouse buttons 4 and 5 and checks that they go back and forward
 # between two selected sessions, and that the activity log records them.
 # Last it drops sets of files on the message field of a session, the Inbox, and
-# a group chat through the app's DropSelfTest, and checks the chips, the
+# a project chat through the app's DropSelfTest, and checks the chips, the
 # errors, and the images that sbd received from the field's send.
 # The keys check types into every field whose text goes to Claude through the
-# app's KeySelfTest: the message field of a session, the Inbox, a group chat,
+# app's KeySelfTest: the message field of a session, the Inbox, a project chat,
 # and the Manager, a reply option, a decision's own answer, a permission
 # card's message, a question card's answer, and the new-session prompt. In each
 # it checks that Return sees an input method's marked text, then presses
 # Shift+Return and Return, and checks that Claude got one message with the new
 # line in it.
-# The slash check types `/` into a group chat's message field through the app's
+# The slash check types `/` into a project chat's message field through the app's
 # SlashSelfTest, and checks sbd's rows for a session and the chat. Each session's folder holds the commands and
 # skills of Tests/SwitchboardCoreTests/Fixtures/SkillListing/probe-repo, and its
 # account folder is empty, so the rows are sbd's folder scan plus the built-ins.
@@ -52,17 +52,17 @@
 # checks that a click selects a card and stays on the Board, that ⌘-click adds a card, that ⇧-click adds the
 # cards between, that a click on empty space clears the selection, that a drag from empty space selects the
 # cards it covers, and that a double click opens the session.
-# The boarddrag check starts on the Board with Group lanes and drags a card through the app's ShellSelfTest
+# The boarddrag check starts on the Board with Project lanes and drags a card through the app's ShellSelfTest
 # commands. It checks that a click on a draggable card selects it and that a drag starts a drag session. A
 # drag that the app posts starts a session only with some SwiftUI versions. The check first drags a draggable
 # view outside the Board, and it skips when that drag starts no session either.
 # The wake check stops a session's claude three times through the app's WakeSelfTest,
 # and checks that three keys in its terminal start it once, that a click starts it,
 # and that a drag does not.
-# The links check gives a session two links and a group one session link, one group link, and one link to a
+# The links check gives a session two links and a project one session link, one project link, and one link to a
 # claude.ai artifact. In a window 1024 pt wide, it checks through the app's ShellSelfTest commands that the
-# session's side panel lists both links inside the panel, that Remove deletes one, and that the group's Links
-# popover on the Board lists the group link and the session link but not the artifact link.
+# session's side panel lists both links inside the panel, that Remove deletes one, and that the project's Links
+# popover on the Board lists the project link and the session link but not the artifact link.
 # The header check selects a session with a long name in a window 1024 pt wide and checks through the app's
 # ShellSelfTest commands that the session's header is at most 80 pt tall, that the window toolbar shows the view
 # picker and the filter outside its overflow menu with their labels, and that the toolbar holds the session's actions
@@ -72,7 +72,7 @@
 # picker's place at both widths, after a session view, and in the Inbox. In the session view with the sidebar at two
 # widths, it checks that the toolbar's background starts at the session header's leading edge and ends at its top, and
 # in the Inbox, whose sidebar hides at 1024 pt, that the app draws no toolbar background of its own.
-# The group check shows the Board in group lanes in a window 1024 pt wide and drives a group's lane header through
+# The group check shows the Board in project lanes in a window 1024 pt wide and drives a project's lane header through
 # the app's ShellSelfTest commands. It clicks Accept on a description that Claude wrote and checks through sb that
 # the description is the user's. It opens the Links popover, removes the seeded link, adds a link through the
 # popover's fields and Return, and checks both through sb. It adds a claude.ai artifact link through the same fields and
@@ -1084,7 +1084,7 @@ check_boarddrag() {
     [[ $result == posted* ]]
   }
 
-  # A launch argument sets the lanes for this run only. A card is draggable only in Group lanes.
+  # A launch argument sets the lanes for this run only. A card is draggable only in Project lanes.
   SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -boardLanes group >>"$shots/app.log" 2>&1 &
   app_pid=$!
   wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
@@ -1209,12 +1209,12 @@ check_links() {
   pinned
   wait_for 10 lane_shows || fail "the lane of $group does not show its Links link inside the window: $(app anchors group-links-)"
   wait_for 10 clicked "group-links-$group" || fail "the app could not click the Links link of $group: $result"
-  wait_for 10 popover_lists || fail "the Links popover does not list the group's link and $b's link, or lists the artifact link: $result"
+  wait_for 10 popover_lists || fail "the Links popover does not list the project's link and $b's link, or lists the artifact link: $result"
   app snapshot "$shots/group-links.png" >/dev/null
   app width restore >/dev/null
   end_app
   save_shots
-  echo "ok: links (side panel rows and Remove, the group's Links popover, 1024 pt)"
+  echo "ok: links (side panel rows and Remove, the project's Links popover, 1024 pt)"
 }
 
 if wants links; then check_links; fi
@@ -1385,7 +1385,7 @@ check_group() {
   check=group
   local shots="$home/shots/group" group rfc notes artifact result
   mkdir "$shots"
-  echo "Checking a group's description author, links, and notes on the Board…"
+  echo "Checking a project's description author, links, and notes on the Board…"
   new_session group-work
   group=$(sb group add group-context "$session" --json | jq -r '.id')
   CLAUDECODE=1 sb group describe "$group" "Ship the flag cache." >/dev/null

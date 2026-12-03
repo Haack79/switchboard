@@ -214,7 +214,7 @@ public enum SessionKind: String, Codable, Sendable {
     switch self {
     case .work: nil
     case .manager: "the Manager"
-    case .chat: "a group chat"
+    case .chat: "a project chat"
     case .operator: "the operator"
     }
   }

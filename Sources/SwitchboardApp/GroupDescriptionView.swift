@@ -57,7 +57,7 @@ struct GroupDescriptionView: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .help(group.description ?? "Describe what this group is for")
+    .help(group.description ?? "Describe what this project is for")
     .accessibilityLabel(group.description ?? "Add a description")
     .accessibilityHint("Edit description")
     .accessibilityIdentifier("group-description-\(group.id)")

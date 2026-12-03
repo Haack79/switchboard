@@ -61,8 +61,8 @@ struct GroupArtifactsLink: View {
   var body: some View {
     if let title = GroupArtifactRows.linkTitle(group) {
       LanePopoverLink(
-        title: title, help: "Show the artifacts that this group's sessions published or its links point to",
-        accessibilityLabel: "\(title) in group \(group.name)", identifier: "group-artifacts-\(group.id)"
+        title: title, help: "Show the artifacts that this project's sessions published or its links point to",
+        accessibilityLabel: "\(title) in project \(group.name)", identifier: "group-artifacts-\(group.id)"
       ) { GroupArtifactList(group: group) }
     }
   }
@@ -98,7 +98,7 @@ struct GroupArtifactList: View {
         if let link = row.artifact.link {
           Button("Remove") { model.removeLink(link, of: .group(group.id)) }
             .buttonStyle(.link).font(.caption)
-            .help("Remove this link from the group")
+            .help("Remove this link from the project")
             .accessibilityLabel("Remove link \(row.artifact.title)")
             .clickAnchor("group-artifact-\(link)-remove")
         }
@@ -112,7 +112,7 @@ struct GroupArtifactList: View {
       Button("Use as plan") { model.useArtifactAsPlan(url: row.artifact.url, group: group.id) }
         .controlSize(.small)
         .disabled(model.isUsingAsPlan(url: row.artifact.url, group: group.id))
-        .help("Attach the artifact as this group's plan. The group's chat reads it, which may start the chat.")
+        .help("Attach the artifact as this project's plan. The project's chat reads it, which may start the chat.")
         .accessibilityLabel("Use \(row.artifact.title) as plan")
     case .plan:
       Text("Plan").secondaryCaption()

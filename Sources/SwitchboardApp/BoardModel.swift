@@ -365,6 +365,12 @@ final class BoardModel: ObservableObject {
   @Published var selfDrivingList: SelfDrivingList? {
     didSet { filterReports() }
   }
+  /// sbd's last `selfdriving-setup` answer for the stored key, or nil before the first one.
+  @Published var selfDrivingSetup: SelfDrivingSetup?
+  /// Whether a `selfdriving-setup` read has started and has not answered yet.
+  @Published var selfDrivingSetupLoading = false
+  /// Counts the requests that replace `selfDrivingSetup`, so the model drops the answer to an older request.
+  var selfDrivingSetupRequests = 0
   /// Whether the Self-driving list keeps only the reports with one of the list's tags. The installed app saves it.
   @Published var selfDrivingFlagsOnly: Bool {
     didSet {

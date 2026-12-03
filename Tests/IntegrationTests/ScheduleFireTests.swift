@@ -870,7 +870,7 @@ extension ScheduleFireTests {
 
     let error = s.refusal("run-schedule", ["schedule": .string(target.schedule.id)])
 
-    #expect(error.contains("not in group"), "\(error)")
+    #expect(error.contains("not in project"), "\(error)")
     #expect(try s.stored(target) == [target.schedule])
   }
 
@@ -886,7 +886,7 @@ extension ScheduleFireTests {
 
     let error = s.refusal("run-schedule", ["schedule": .string(s.a.schedule.id)])
 
-    #expect(error.contains("not in group"), "\(error)")
+    #expect(error.contains("not in project"), "\(error)")
     #expect(try s.stored(s.a) == [s.a.schedule])
   }
 }

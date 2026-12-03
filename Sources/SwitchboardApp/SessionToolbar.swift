@@ -52,7 +52,7 @@ struct SessionToolbarItems: ToolbarContent {
         help(
           .markDone,
           marked
-            ? "Mark the session not done. It returns to its own group on the board, and to the Inbox if it needs you or claude can continue."
+            ? "Mark the session not done. It returns to its own project on the board, and to the Inbox if it needs you or claude can continue."
             : "Mark the session done. It leaves the Inbox and moves to Done on the board."))
     case .sidePanel:
       Toggle(isOn: $showsSidePanel) {
