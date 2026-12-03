@@ -654,6 +654,12 @@ public struct Verdict: Equatable, Sendable {
   public var fromOperator = false
   /// True for the Needs you of a turn that a failed login stopped. An acknowledgment does not move it to Waiting.
   public var loginFailed = false
+  /// The verdicts of the rules that a reply which asks something leads, in the order of `Attention.holds`. Each adds
+  /// a callout and its button to the reply's item.
+  public var also: [Verdict] = []
+  /// The kinds of the holds that the item shows: the lead's, then those in `also`. nil for a verdict that no hold
+  /// gave. An acknowledgment matches them in place of the reason.
+  public var holdKinds: [Hold.Kind]?
 
   public static func == (a: Verdict, b: Verdict) -> Bool { a.state == b.state && a.reason == b.reason }
 }
@@ -669,6 +675,8 @@ public enum ReplyKind: Equatable, Sendable {
     if case .question = self { return true }
     return false
   }
+
+  var holdKind: Hold.Kind { isQuestion ? .question : .offer }
 
   /// The question or the offer, or nil for `other`.
   var ask: String? {

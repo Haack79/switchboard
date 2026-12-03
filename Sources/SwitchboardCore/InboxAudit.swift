@@ -9,7 +9,8 @@ public enum InboxAudit {
     case unansweredQuestion = "unanswered-question"
     /// A rule item's summary is its title again, while the session has a last reply to summarize.
     case summaryRepeatsTitle = "summary-repeats-title"
-    /// A rule item offers the answers to the session's question beside the rule's own message.
+    /// A rule item leads while the last reply asks something that no prompt answered, so the answer to the ask has no
+    /// button of its own.
     case mixedButtons = "mixed-buttons"
     /// The Board says that the user holds a Waiting card whose line names a dependency or a background job.
     case boardLine = "board-line"
@@ -93,13 +94,10 @@ public enum InboxAudit {
     if !(s.lastReply ?? "").isEmpty, normalized(item.summary).hasPrefix(normalized(item.title)) {
       out.append(Finding(.summaryRepeatsTitle, "the summary of \"\(item.title)\" says nothing about its last reply"))
     }
-    let ruleSends = item.options.contains {
-      $0.action == .send && !Triage.offerAnswers.contains($0.message ?? $0.label)
+    if s.replyAnswered != true, let ask = Triage.replyAsk(s.lastReply ?? "") {
+      out.append(Finding(.mixedButtons, "\"\(item.title)\" leads while the session asks \"\(ask)\""))
     }
-    guard ruleSends else { return out }
-    if let ask = Triage.replyAskCallout(item) {
-      out.append(Finding(.mixedButtons, "\"\(item.title)\" also carries \"\(ask.title)\" beside the rule's button"))
-    }
+    guard item.options.contains(where: { $0.action == .send }) else { return out }
     if (s.backgroundJobs ?? 0) > 0 || (s.subagents ?? 0) > 0 {
       out.append(
         Finding(.sendWhileBusy, "\"\(item.title)\" offers to message the session while its background work runs"))

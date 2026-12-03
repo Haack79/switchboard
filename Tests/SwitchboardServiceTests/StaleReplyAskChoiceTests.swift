@@ -47,7 +47,7 @@ extension Service {
           event("pr", 3, ["pr": try JSON(encoding: readyToMergePR()), "comments": []]),
         ], to: "s1")
       let shown = try service.shownItem("s1")
-      try #require(shown.source == .rule)
+      try #require(shown.source == .fallback, "\(shown.source)")
       try #require(
         shown.options.map(\.label) == ["Yes", "No", "Merge #42", "Acknowledge"], "\(shown.options.map(\.label))")
 

@@ -22,20 +22,31 @@ public struct Acknowledgment: Codable, Equatable, Sendable, SeenVerdict {
   public var state: AttentionState
   public var reason: String
   public var head: String?
+  /// The verdict's `holdKinds`. An `ack` that an older sbd recorded has none.
+  public var kinds: [Hold.Kind]?
   /// When the `ack` event was recorded. The event's time sets it, so the
   /// event's data leaves it out.
   public var at: Int64?
 
-  public init(state: AttentionState, reason: String, head: String?, at: Int64? = nil) {
+  public init(state: AttentionState, reason: String, head: String?, kinds: [Hold.Kind]? = nil, at: Int64? = nil) {
     self.state = state
     self.reason = reason
     self.head = head
+    self.kinds = kinds
     self.at = at
   }
 
   /// The acknowledgment of the verdict for a session with these facts.
   public init(_ verdict: Verdict, _ facts: SessionFacts) {
-    self.init(state: verdict.state, reason: verdict.reason, head: facts.pr?.headSha)
+    self.init(state: verdict.state, reason: verdict.reason, head: facts.pr?.headSha, kinds: verdict.holdKinds)
+  }
+
+  /// Whether the user saw this verdict. When both sides have hold kinds, the state and the head must match, and the
+  /// user must have seen every kind that the verdict shows. A changed count or name in a reason then keeps the
+  /// acknowledgment. A hold of a new kind ends it. Without kinds, the reason must match too.
+  public func covers(_ verdict: Verdict, _ facts: SessionFacts) -> Bool {
+    guard let kinds, let now = verdict.holdKinds else { return (self as SeenVerdict).covers(verdict, facts) }
+    return state == verdict.state && head == facts.pr?.headSha && now.allSatisfy(kinds.contains)
   }
 }
 
@@ -53,6 +64,9 @@ struct OpenPrompts {
 }
 
 extension SessionFacts {
+  /// Whether a card, a permission prompt, or a question waits on the user.
+  var promptOpen: Bool { !cards.isEmpty || openPermission != nil || openQuestion != nil }
+
   var openPrompts: OpenPrompts {
     OpenPrompts(cards: Set(cards.map(\.id)), permission: openPermission, question: openQuestion)
   }
