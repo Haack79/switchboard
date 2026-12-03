@@ -73,7 +73,7 @@ public enum QuickAsk: HeadlessPrompt {
       return
         "- \(a.name)\(a.active ? " (active: new sessions use it)" : "")\(agent): \(a.folder), \(a.sessions) sessions"
     }
-    rest.append("Groups:")
+    rest.append("Projects:")
     if groups.isEmpty { rest.append("- none") }
     rest += groups.map { g in
       var parts = [g.name]
@@ -119,7 +119,7 @@ public enum QuickAsk: HeadlessPrompt {
       parts.append(s.branch.map { "\(repo) on \($0)" } ?? repo)
     }
     if let pr = s.pr { parts.append("PR #\(pr.number) \(oneLine(pr.title, max: noteLength))") }
-    if let group = s.groupName { parts.append("group \(group)") }
+    if let group = s.groupName { parts.append("project \(group)") }
     if let account = s.account { parts.append("account \(Account.name(ofFolder: account))") }
     if !s.reason.isEmpty { parts.append("reason: \(oneLine(s.reason, max: reasonLength))") }
     if let reply = s.lastReply.flatMap(firstLine) { parts.append("last reply: \(oneLine(reply, max: replyLength))") }

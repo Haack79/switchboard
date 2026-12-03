@@ -41,7 +41,7 @@ struct GroupAccountMenu: View {
       .menuStyle(.borderlessButton)
       .controlSize(.small)
       .fixedSize(horizontal: false, vertical: true)
-      .help("The Claude account that this group's sessions run under")
+      .help("The Claude account that this project's sessions run under")
       .accessibilityIdentifier("group-account-\(group.id)")
       .confirmationDialog(
         confirming.map { "Run \(group.name)'s sessions under \(Account.name(ofFolder: $0.folder))?" } ?? "",
@@ -80,7 +80,7 @@ struct GroupAccountMenu: View {
   static func moveMessage(_ moves: [SessionSummary]) -> String {
     let names = moves.map(\.name).joined(separator: ", ")
     let count = moves.count == 1 ? "1 session moves" : "\(moves.count) sessions move"
-    return "\(count) to it at the next launch: \(names). Sessions that join the group later move too.\n\n"
+    return "\(count) to it at the next launch: \(names). Sessions that join the project later move too.\n\n"
       + AccountMove.consequences
   }
 }

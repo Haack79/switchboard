@@ -171,7 +171,7 @@ import Testing
       #expect(result.moved.isEmpty, "\(extra)")
       #expect(result.blocked.map(\.session) == [chat.id], "\(extra)")
       let reason = result.blocked.first?.reason ?? ""
-      #expect(reason.contains("its group Flags runs its sessions under the account B"), "\(extra): \(reason)")
+      #expect(reason.contains("its project Flags runs its sessions under the account B"), "\(extra): \(reason)")
     }
 
     let kept = try sbd.get(chat.id)

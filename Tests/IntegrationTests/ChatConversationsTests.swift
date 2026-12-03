@@ -699,7 +699,7 @@ import Testing
 
     let usage = try sbd.sb("help")
 
-    let chatLines = usage.split(separator: "\n").filter { $0.contains("chat <group>") }.joined(separator: "\n")
+    let chatLines = usage.split(separator: "\n").filter { $0.contains("chat <project>") }.joined(separator: "\n")
     for flag in ["--new", "--ls", "--session", "--end"] {
       #expect(chatLines.contains(flag), "\(flag) in \(chatLines)")
     }

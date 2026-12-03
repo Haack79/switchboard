@@ -23,6 +23,8 @@ public struct Home: Sendable {
   /// The folder of the account that `sb account use` chose, or no file.
   public var activeAccount: String { "\(path)/account" }
   public var log: String { "\(path)/sbd.log" }
+  /// The summaries that sbd saved beside the findings of its audit.
+  public var audit: String { "\(path)/audit" }
   /// Where the app saves the message fields' unsent text and images.
   public var drafts: String { "\(path)/drafts" }
   /// Where a terminal receives the files that a drag promises, one folder per drop. Nothing deletes them, because a
@@ -191,6 +193,7 @@ public struct Config: Codable, Equatable, Sendable {
   /// ~/.codex and ~/.codex-* folder. An entry need not be named like ~/.codex-*.
   public var codexHomes: [String]?
   public var github = GitHubSettings()
+  public var gitlab = GitLabSettings()
   public var depot = DepotSettings()
   /// How sbd logs in to ArgoCD.
   public var argocd = ArgoCDSettings()
@@ -225,7 +228,8 @@ public struct Config: Codable, Equatable, Sendable {
     case testClock, machineLog, hostWaitSeconds, pasteSettleSeconds, stopWaitSeconds, reviewTimeoutSeconds, mcpServers,
       ssh, hosts, repos, repoRoots, branchPrefix, followupsFile,
       cleanupDeletes, supacode, removalDelaySeconds, removeDoneAfterDays, conversationHintTokens
-    case claudeConfigDirs, codexHomes, github, depot, argocd, trunk, snapshotEvery, triage, autoContinue, usage, docket,
+    case claudeConfigDirs, codexHomes, github, gitlab, depot, argocd, trunk, snapshotEvery, triage, autoContinue, usage,
+      docket,
       slack, planUpdates,
       quickAsk, managerSkills, sessionNames
     case manager
@@ -333,6 +337,7 @@ public struct Config: Codable, Equatable, Sendable {
     claudeConfigDirs = try c.decodeIfPresent([String].self, forKey: .claudeConfigDirs)
     codexHomes = try c.decodeIfPresent([String].self, forKey: .codexHomes)
     github = try c.decodeIfPresent(GitHubSettings.self, forKey: .github) ?? d.github
+    gitlab = try c.decodeIfPresent(GitLabSettings.self, forKey: .gitlab) ?? d.gitlab
     depot = try c.decodeIfPresent(DepotSettings.self, forKey: .depot) ?? d.depot
     argocd = try c.decodeIfPresent(ArgoCDSettings.self, forKey: .argocd) ?? d.argocd
     trunk = try c.decodeIfPresent(TrunkSettings.self, forKey: .trunk) ?? d.trunk

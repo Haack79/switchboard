@@ -209,7 +209,7 @@ import Testing
     try JSONCoding.convert(sbd.client.call("chat-log", args), to: [ChatMessage].self).map { "\($0.role): \($0.text)" }
   }
 
-  static let refusal = "is not a Manager conversation or a group chat"
+  static let refusal = "is not a Manager conversation or a project chat"
 
   @Test(arguments: SessionRef.allCases) func chatLogRefusesAWorkSessionAndNamesIt(_ how: SessionRef) throws {
     let sbd = try Instance()

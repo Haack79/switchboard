@@ -425,6 +425,8 @@ extension GitHub {
         )
       case .number(let repo, let number):
         (repo, ("k\(i)", "Int!", .number(Double(number))), "pullRequest(number: $k\(i)) { id }")
+      case .gitlabBranch, .gitlabNumber:
+        preconditionFailure("GitLab keys are looked up through GitLab's API")
       }
     }
   }
@@ -448,6 +450,8 @@ extension GitHub {
         found[key] = .some((mine.first { $0["state"]?.string == PRState.open.rawValue } ?? mine.first)?["id"]?.string)
       case .number:
         found[key] = .some(repository?["pullRequest"]?["id"]?.string)
+      case .gitlabBranch, .gitlabNumber:
+        preconditionFailure("GitLab keys are looked up through GitLab's API")
       }
     }
     return found

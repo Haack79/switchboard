@@ -21,6 +21,8 @@ public enum Mergeable: String, Codable, Sendable {
   case conflicting = "CONFLICTING"
   /// GitHub hasn't computed the mergeability yet.
   case unknown = "UNKNOWN"
+  /// GitLab reports a status that blocks the merge, such as an open discussion.
+  case blocked = "BLOCKED"
 }
 
 public enum ReviewDecision: String, Codable, Sendable {
@@ -171,6 +173,13 @@ public struct PullRequest: Codable, Equatable, Sendable {
   /// Whether the base branch merges through GitHub's merge queue. nil when
   /// the poll did not read it.
   public var mergeQueue: Bool?
+  /// Whether the GitLab project merges through a merge train. nil for a GitHub
+  /// pull request, and for a merge request whose project was not read. The
+  /// merge API merges at once on a project that has a train, so the Merge
+  /// button stays hidden.
+  public var mergeTrain: Bool? = nil
+  /// GitLab's `detailed_merge_status`, which says what blocks a merge request. nil for a GitHub pull request.
+  public var mergeStatus: String? = nil
   /// Whether the PR is in GitHub's merge queue. nil when the poll did not
   /// read it.
   public var inMergeQueue: Bool?
@@ -438,6 +447,14 @@ public struct PullRequest: Codable, Equatable, Sendable {
 
   /// Whether the head commit's checks have not finished.
   public var checksRunning: Bool { ChecksRollup(checks) == .running }
+
+  /// The GitLab host of a merge request page, lowercased, or nil for a GitHub pull request.
+  public var gitlabHost: String? { GitLab.ref(id)?.host.lowercased() }
+
+  /// Where the user merges this pull request when sbd can't tell the method.
+  public var mergeElsewhere: String {
+    GitLab.isMR(id) ? "merge !\(number) on GitLab" : "merge it on GitHub"
+  }
 }
 
 /// What a commit's `statusCheckRollup.state` from GitHub says about its checks.
@@ -537,6 +554,11 @@ public struct PRSummary: Codable, Equatable, Sendable {
   public var source: String?
   /// The source as `sb get` and the session header print it after the PR's line, or "" without one.
   public var sourceSuffix: String { source.map { " (\($0))" } ?? "" }
+  /// When sbd last read the PR from GitHub, set only when that read is older than three poll intervals.
+  public var lateRead: Int64?
+
+  /// "read 12m ago" when the PR has a late read, as Details shows it beside the PR's line.
+  public func lateReadText(now: Int64 = nowMs()) -> String? { lateRead.map { "read \(ago($0, now: now)) ago" } }
 
   public init(_ pr: PullRequest) {
     number = pr.number

@@ -90,7 +90,7 @@ extension Service {
   private func artifactReport(_ id: String, _ args: JSON) throws {
     guard let plan = plans[id], let artifact = plan.artifact else { throw APIError("no plan \(id)") }
     if let group = args["group"]?.string, plan.group != group {
-      throw APIError("plan \(id) does not belong to group \(group)")
+      throw APIError("plan \(id) does not belong to project \(group)")
     }
     let kind = args["kind"]?.string ?? ""
     var text = args["text"]?.string
@@ -187,7 +187,7 @@ extension Service {
   /// the chat the task.
   private func sendArtifactTask(_ task: Plans.ArtifactTask, _ id: String) throws {
     let (group, plan) = try queue.sync { () -> (String, PlanDocument) in
-      guard let plan = plans[id], let group = plan.group else { throw APIError("no group plan \(id)") }
+      guard let plan = plans[id], let group = plan.group else { throw APIError("no project plan \(id)") }
       return (group, plan)
     }
     let folder = "\(home.chatFolder(group))/plans"

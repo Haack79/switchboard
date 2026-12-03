@@ -52,6 +52,7 @@ import Testing
     let f = try folders(repos)
 
     let repository = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, f.listed[f.ids[$0]!]?.repository) })
+    let gitlabProject = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, f.listed[f.ids[$0]!]?.gitlabProject) })
     let keys = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, f.listed[f.ids[$0]!].flatMap(OrgFilter.key)) })
     let rows = try #require(JSON.parse(try f.sbd.sb("ls", "--json"))?.array)
     let posthog = try #require(rows.first { $0["id"]?.string == f.ids["posthog"] })
@@ -64,9 +65,11 @@ import Testing
       ])
     #expect(
       keys == [
-        "posthog": "posthog", "fork": "haacked", "gitlab": OrgFilter.localKey, "plain": OrgFilter.localKey,
+        "posthog": "posthog", "fork": "haacked", "gitlab": "acme", "plain": OrgFilter.localKey,
         "upstream-only": OrgFilter.localKey, "ssh-443": "posthog",
       ])
+    #expect(gitlabProject["gitlab"] == "acme/x")
+    #expect(gitlabProject["posthog"] == .some(nil))
     #expect(posthog["repository"] == .string("PostHog/posthog"))
     #expect(posthog["repositoryRead"] == .bool(true))
     #expect(plain["repositoryRead"] == .bool(true))
@@ -80,12 +83,12 @@ import Testing
     let cases: [([String], Set<String>)] = [
       (["--org", "POSTHOG"], ["posthog", "ssh-443"]),
       (["--org", "haacked"], ["fork"]),
-      (["--local"], ["gitlab", "plain", "upstream-only"]),
-      (["--org", "posthog", "--local"], ["posthog", "ssh-443", "gitlab", "plain", "upstream-only"]),
-      (["--org", "posthog,haacked", "--local"], Set(Self.names)),
+      (["--local"], ["plain", "upstream-only"]),
+      (["--org", "posthog", "--local"], ["posthog", "ssh-443", "plain", "upstream-only"]),
+      (["--org", "posthog,haacked", "--local"], Set(Self.names).subtracting(["gitlab"])),
       (["--org", "posthog", "--org", "haacked"], ["posthog", "ssh-443", "fork"]),
-      (["--org", OrgFilter.localKey, "--local"], ["gitlab", "plain", "upstream-only"]),
-      (["--org", "acme"], []),
+      (["--org", OrgFilter.localKey, "--local"], ["plain", "upstream-only"]),
+      (["--org", "acme"], ["gitlab"]),
     ]
 
     for (args, names) in cases {

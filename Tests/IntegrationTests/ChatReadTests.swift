@@ -198,7 +198,7 @@ import Testing
     let error = failure(sbd, ChatActivity.readEvent, ["session": .string(work.id)])
 
     #expect(error.contains("busywork"), Comment(rawValue: error))
-    #expect(error.contains("is not a Manager conversation or a group chat"), Comment(rawValue: error))
+    #expect(error.contains("is not a Manager conversation or a project chat"), Comment(rawValue: error))
     #expect(try reads(sbd, work.id).isEmpty)
   }
 

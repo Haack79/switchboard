@@ -693,6 +693,14 @@ private func mergeDecision(_ question: String, options: [PendingDecision.Option]
     #expect(summary.blockers == ["conflicts with its base"])
   }
 
+  @Test func aMergeRequestThatGitLabBlocksNamesWhy() {
+    var pr = samplePR(mergeable: .blocked, reviewDecision: .approved, checks: "SUCCESS")
+    pr.mergeStatus = "discussions_not_resolved"
+
+    #expect(pr.blockers == ["blocked on unresolved discussions"])
+    #expect(PRSummary(pr).blockers == ["blocked on GitLab"])
+  }
+
   @Test(arguments: ["FAILURE", "ERROR"])
   func failedChecksBlock(checks: String) {
     let summary = PRSummary(samplePR(reviewDecision: .approved, checks: checks))

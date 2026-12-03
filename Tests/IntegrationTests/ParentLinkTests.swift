@@ -409,7 +409,7 @@ import Testing
     let result = try mcp.call("set_parent", ["session": .string(target.id), "clear": true])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("is not in group"), "\(result.text)")
+    #expect(result.text.contains("is not in project"), "\(result.text)")
     let actual25 = try sbd.get(target.id).parent
     #expect(actual25 == s.member.id)
   }
@@ -423,7 +423,7 @@ import Testing
     let result = try mcp.call("set_parent", ["session": .string(s.member.id), "parent": .string(who.session(s).id)])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("is not in group"), "\(result.text)")
+    #expect(result.text.contains("is not in project"), "\(result.text)")
     let actual26 = try sbd.get(s.member.id).parent
     #expect(actual26 == nil)
   }
@@ -458,7 +458,7 @@ import Testing
         "caller": .string(chat),
       ])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
     let actual28 = try sbd.get(s.outside.id).parent
     #expect(actual28 == s.member.id)
   }
@@ -475,7 +475,7 @@ import Testing
         "scope": .string(s.group.id), "caller": .string(chat),
       ])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
     let actual29 = try sbd.get(s.member.id).parent
     #expect(actual29 == nil)
   }

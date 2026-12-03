@@ -205,6 +205,27 @@ private func runBoxShim(_ sbd: Instance, session: String, payload: JSON) throws 
     #expect(sbd.boxStubArgs().count == 1, "the send started another claude: \(sbd.boxStubArgs())")
   }
 
+  /// A Manager conversation on this Mac sends through its MCP `send` tool. The message reaches the box.
+  @Test func aMessageFromAConversationReachesTheRemoteSessionAndNamesTheConversation() throws {
+    let sbd = try Instance.remote()
+    let s = try sbd.startOnHost(prompt: "hello")
+    let c = try idleConversation(sbd)
+    try sbd.waitFor(s.id, "the first reply") { $0.lastReply == "Done: hello" }
+
+    let result = try MCPClient(sbd, env: inside(c.id)).call(
+      "send", ["session": .string(s.id), "text": "rebase on main"])
+    try #require(!result.isError, "\(result.text)")
+    try sbd.waitFor(s.id, "the reply to the conversation's message", timeout: 30) {
+      $0.lastReply == "Done: rebase on main"
+    }
+
+    let sent = try sbd.events(s.id, "sent", text: "rebase on main")
+    #expect(sent.count == 1)
+    #expect(sent.first?.data["from"]?.string == c.id, "\(sent.map(\.data))")
+    #expect(sbd.boxStubInput().contains { $0.contains("rebase on main") })
+    #expect(!sbd.stubInput().contains { $0.contains("rebase on main") }, "the paste reached a pane on this Mac")
+  }
+
   @Test func messagesSentDuringATurnQueueAndReachTheRemoteSessionInOrder() throws {
     let sbd = try Instance.remote()
     let s = try sbd.startOnHost(prompt: "slow 4")

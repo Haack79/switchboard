@@ -137,7 +137,7 @@ private let everySession = [phG1, hkG1, phG2, phNone, loG2, unG1, chatG1, chatG2
     (["posthog", OrgFilter.localKey], [], "PostHog, Local"),
     (["posthog", "zed", OrgFilter.localKey], [], "PostHog +2"),
     ([], ["g1"], "Infra"),
-    ([], ["g1", ungrouped], "Infra, Ungrouped"),
+    ([], ["g1", ungrouped], "Infra, No Project"),
     ([], ["g1", "g2", "g3"], "Infra +2"),
     (["posthog"], ["g1"], "PostHog · Infra"),
     (["posthog"], ["g1", "g2"], "PostHog · Infra +1"),

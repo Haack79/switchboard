@@ -357,6 +357,12 @@ final class BoardModel: ObservableObject {
   @Published var selfDrivingList: SelfDrivingList? {
     didSet { filterReports() }
   }
+  /// sbd's last `selfdriving-setup` answer for the stored key, or nil before the first one.
+  @Published var selfDrivingSetup: SelfDrivingSetup?
+  /// Whether a `selfdriving-setup` read has started and has not answered yet.
+  @Published var selfDrivingSetupLoading = false
+  /// Counts the requests that replace `selfDrivingSetup`, so the model drops the answer to an older request.
+  var selfDrivingSetupRequests = 0
   /// Whether the Self-driving list keeps only the reports with one of the list's tags. The installed app saves it.
   @Published var selfDrivingFlagsOnly: Bool {
     didSet {
@@ -468,6 +474,8 @@ final class BoardModel: ObservableObject {
   var actionUndoManager: () -> UndoManager? = { NSApp.keyWindow?.undoManager ?? NSApp.mainWindow?.undoManager }
   /// Posts the notification that a session needs the user. Tests replace it.
   lazy var notifier: @MainActor (SessionSummary) -> Void = { [weak self] s in self?.notify(s) }
+  /// Removes the delivered notifications of the sessions with these ids. Tests replace it.
+  var unnotifier: @MainActor (Set<String>) -> Void = { ids in BoardModel.removeNotifications(of: ids) }
   /// Sends a quick ask to sbd. Tests replace it.
   lazy var ask: @Sendable (String, CallCancel) throws -> JSON = { [client = self.client] question, cancel in
     try client.call("quick-ask", ["question": .string(question)], timeout: QuickAsk.clientTimeout, cancel: cancel)
@@ -981,7 +989,10 @@ final class BoardModel: ObservableObject {
       clearHiddenSelectionAndUpdateBadge()
       // A follow-up that fires appears in `ls` as Needs you. The last seen sessions
       // include the follow-ups, so that change from Not started notifies.
-      lastSeen = Dictionary(uniqueKeysWithValues: allBoard.map { ($0.id, $0) })
+      let seen = Dictionary(uniqueKeysWithValues: allBoard.map { ($0.id, $0) })
+      let left = sessionsThatLeft(seen)
+      if !left.isEmpty { unnotifier(left) }
+      lastSeen = seen
       loaded = true
       markSelectedChatRead()
     case .failure(let error):
@@ -1019,6 +1030,16 @@ final class BoardModel: ObservableObject {
     }
   }
 
+  /// The sessions that needed the user in the last refresh and don't in `seen`. `seen` holds this refresh's sessions
+  /// by id. Each of the sessions may have a notification that says it needs the user.
+  func sessionsThatLeft(_ seen: [String: SessionSummary]) -> Set<String> {
+    Set(
+      lastSeen.values.filter { last in
+        let stillNeedsYou = seen[last.id].map(Triage.needsYou) ?? false
+        return Triage.needsYou(last) && !stillNeedsYou
+      }.map(\.id))
+  }
+
   /// The session's Inbox line, with names in place of ids. The menu bar and the notification both show it.
   func inboxLine(_ s: SessionSummary) -> String { sessionNames.replacingIDs(in: s.inboxTitle) }
 
@@ -1029,7 +1050,12 @@ final class BoardModel: ObservableObject {
     content.body = inboxLine(s)
     content.userInfo = ["session": s.id]
     UNUserNotificationCenter.current().add(
-      UNNotificationRequest(identifier: "\(s.id)-\(s.since)", content: content, trigger: nil))
+      UNNotificationRequest(identifier: s.id, content: content, trigger: nil))
+  }
+
+  private static func removeNotifications(of ids: Set<String>) {
+    guard Bundle.main.bundleIdentifier != nil else { return }
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Array(ids))
   }
 
   /// The time that a request sends for `date`. The formatter writes whole seconds, the only form that

@@ -573,8 +573,8 @@ import Testing
     let removing = s.refusal("remove-schedule", ["schedule": id])
     let pausing = s.refusal("pause-schedule", ["schedule": id])
 
-    #expect(removing.contains("not in group"), "\(removing)")
-    #expect(pausing.contains("not in group"), "\(pausing)")
+    #expect(removing.contains("not in project"), "\(removing)")
+    #expect(pausing.contains("not in project"), "\(pausing)")
     #expect(try s.stored(target) == [target.schedule])
   }
 
@@ -585,7 +585,7 @@ import Testing
 
     let adding = s.refusal("schedule", ["session": .string(target.session), "every": "1h", "prompt": "more"])
 
-    #expect(adding.contains("not in group"), "\(adding)")
+    #expect(adding.contains("not in project"), "\(adding)")
     #expect(try s.stored(target) == [target.schedule])
   }
 
@@ -607,9 +607,9 @@ import Testing
     let adding = s.refusal("schedule", ["session": .string(s.a.session), "every": "1h", "prompt": "more"])
     let listed = try s.sbd.client.call("schedules", s.args([:]), as: [ScheduleRow].self)
 
-    #expect(removing.contains("not in group"), "\(removing)")
-    #expect(pausing.contains("not in group"), "\(pausing)")
-    #expect(adding.contains("not in group"), "\(adding)")
+    #expect(removing.contains("not in project"), "\(removing)")
+    #expect(pausing.contains("not in project"), "\(pausing)")
+    #expect(adding.contains("not in project"), "\(adding)")
     #expect(!listed.map(\.schedule.id).contains(s.a.schedule.id))
     #expect(try s.stored(s.a) == [s.a.schedule])
   }
@@ -993,7 +993,7 @@ extension ScheduleTests {
 
     let error = s.refusal("edit-schedule", ["schedule": .string(target.schedule.id), "prompt": "new words"])
 
-    #expect(error.contains("not in group"), "\(error)")
+    #expect(error.contains("not in project"), "\(error)")
     #expect(try s.stored(target) == [target.schedule])
   }
 
@@ -1009,7 +1009,7 @@ extension ScheduleTests {
 
     let error = s.refusal("edit-schedule", ["schedule": .string(s.a.schedule.id), "prompt": "new words"])
 
-    #expect(error.contains("not in group"), "\(error)")
+    #expect(error.contains("not in project"), "\(error)")
     #expect(try s.stored(s.a) == [s.a.schedule])
   }
 }

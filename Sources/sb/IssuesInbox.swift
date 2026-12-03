@@ -16,9 +16,9 @@ func issues(_ a: Args) {
     if a.json { return printJSON((try? JSON(encoding: list)) ?? .null) }
     printIssues(list, hiddenBacklog: hiddenBacklog)
   case "start":
-    guard let ref = words.first else { die("usage: sb issues start <owner/name#N> [--preset P] [--group G]") }
+    guard let ref = words.first else { die("usage: sb issues start <owner/name#N> [--preset P] [--project <project>]") }
     var args: [String: JSON] = ["issue": .string(ref)]
-    args.merge(a.strings(["--preset": "preset", "--group": "group"])) { $1 }
+    args.merge(a.strings(["--preset": "preset", "--project": "group"])) { $1 }
     if let path = a.values["--path"] { args["path"] = .string(URL(fileURLWithPath: path.expandingTilde).path) }
     printSessionAnswer(a, call("issues-start", args, timeout: 300))
   case "source", "sources":

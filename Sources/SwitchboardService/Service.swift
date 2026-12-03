@@ -248,11 +248,16 @@ public final class Service {
   /// for a folder in a bare repo. A folder stays in its repo, so sbd keeps the answer. A folder outside git can
   /// become a repo, so sbd doesn't keep it.
   var memoryCheckouts: [String: String?] = [:]
-  /// The owner/name that the origin remote of each checkout names on GitHub,
-  /// or nil when it names none, with the time of the lookup. sbd reads a
-  /// checkout without one again after `checkoutRetryMs`. `failed` marks a
-  /// lookup where git couldn't read the checkout, which also stores nil.
-  var repositories: [SitePath: (repository: String?, readMs: Int64, failed: Bool)] = [:]
+  /// The GitHub owner/name and GitLab project path that a checkout's origin names.
+  struct CheckoutOrigin {
+    var github: String?
+    var gitlab: String?
+    var readMs: Int64
+    var failed: Bool
+  }
+  /// What the origin remote of each checkout names, with the time of the lookup. sbd reads a checkout whose origin
+  /// names neither forge again after `checkoutRetryMs`. `failed` marks a lookup where git couldn't read the checkout.
+  var repositories: [SitePath: CheckoutOrigin] = [:]
   /// The checkouts whose origin a lookup off the queue is reading.
   var repositoryLookups: Set<SitePath> = []
   /// Each session's folded skill listing and the transcript it was read
@@ -348,6 +353,10 @@ public final class Service {
   var activityOn = false
   /// When sbd last deleted activity rows past their retention.
   var activityPruned: Int64 = 0
+  /// When the last audit ran, or nil before the first tick.
+  var audited: Int64?
+  /// The session id and check of each finding that the last audit found.
+  var auditLogged: Set<String> = []
   /// True once a SessionStart showed that claude names its project folders in a way `ClaudeFolder.name` doesn't
   /// reproduce. Launches then leave out `autoMemoryDirectory` until sbd restarts.
   var memoryPinOff = false
@@ -487,7 +496,8 @@ public final class Service {
     try? refreshManagerGuide()
     try? refreshChatGuides()
     try startMCPServers()
-    github = GitHubPoller(service: self, settings: config.github, depot: config.depot, trunk: config.trunk)
+    github = GitHubPoller(
+      service: self, settings: config.github, depot: config.depot, trunk: config.trunk, gitlab: config.gitlab)
     let reader = UsageReader(service: self, settings: config.usage)
     usageReader = reader
     quota = reader
@@ -708,7 +718,7 @@ public final class Service {
       return .success(try JSON(encoding: planFollowup(request.args)))
     case "issues-refresh", "issues-start", "issues-clone":
       return .success(try issueWorkRequest(request.op, request.args))
-    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run":
+    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-setup", "selfdriving-key":
       // They wait on PostHog, so they run off the state queue.
       return .success(try selfDrivingWorkRequest(request.op, request.args))
     case "argocd-login-start", "argocd-login-wait", "argocd-status":
@@ -1353,25 +1363,39 @@ public final class Service {
     try worktreeEntries(repo, at: site).first { try site.samePath($0.path, path) }
   }
 
-  /// The owner/name that the origin remote of `checkout` names on GitHub.
-  /// This returns nil until a lookup off the queue has read it.
+  /// The GitHub owner/name that the origin remote of `checkout` names. This
+  /// returns nil until a lookup off the queue has read it, and nil when
+  /// origin is not on GitHub.
   func repository(_ checkout: String, of s: Session) -> String? {
+    cachedOrigin(checkout, of: s)?.github
+  }
+
+  /// The GitLab project path that the origin remote of `checkout` names.
+  func gitlabProject(_ checkout: String, of s: Session) -> String? {
+    cachedOrigin(checkout, of: s)?.gitlab
+  }
+
+  /// Starts a lookup of the origin remote when the last one is missing or old, and returns what it stored.
+  private func cachedOrigin(_ checkout: String, of s: Session) -> CheckoutOrigin? {
     let site = self.site(for: s)
     let key = SitePath(checkout, at: site)
     if let known = repositories[key],
-      known.repository != nil || !GitHub.elapsed(since: known.readMs, Self.checkoutRetryMs, now: nowMs())
+      known.github != nil || known.gitlab != nil
+        || !GitHub.elapsed(since: known.readMs, Self.checkoutRetryMs, now: nowMs())
     {
-      return known.repository
+      return known
     }
     if repositoryLookups.insert(key).inserted {
       DispatchQueue.global().async { [self] in
         let result = try? site.machine.run(site.git(), ["-C", checkout, "remote", "get-url", "origin"])
         let url = result?.status == 0 ? result?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        let repository = url.flatMap(GitHub.repo(remoteURL:))
+        let hosts = config.gitlab.hostSet
+        let github = url.flatMap { GitHub.repo(remoteURL: $0) }
+        let gitlab = url.flatMap { GitLab.project(remoteURL: $0, extraHosts: hosts) }
         // git exits 2 when the checkout has no origin remote, and 128 when it can't read the checkout.
         let failed = result.map { $0.status != 0 && $0.status != 2 } ?? true
         queue.async { [self] in
-          repositories[key] = (repository, nowMs(), failed)
+          repositories[key] = CheckoutOrigin(github: github, gitlab: gitlab, readMs: nowMs(), failed: failed)
           repositoryLookups.remove(key)
         }
       }
@@ -3083,6 +3107,7 @@ public final class Service {
       compactSnapshots()
       pruneHostEvents(now: now)
       sweepDoneIfDue(now: now)
+      auditIfDue(now: now)
     }
     endIdleTurns()
     closeGoneDialogs()
@@ -3136,7 +3161,14 @@ public final class Service {
       openPrompt: facts.openPermission != nil || facts.openQuestion != nil, pr: facts.pr.map(PRSummary.init),
       markedDone: s.done)
     out.url = SessionLink.url(for: id).absoluteString
-    if let pr = facts.pr { out.pr?.source = github?.hub.source(of: PRRef(repo: pr.repo, number: pr.number)) }
+    if let pr = facts.pr, let github {
+      out.pr?.source = github.hub.source(of: PRRef(repo: pr.repo, number: pr.number))
+      // The poller has no read of a PR until its first poll after a restart, so the PR's last `pr` event stands in.
+      // A `pr` event is not always a GitHub read, because a Depot change records one too.
+      let read = github.polledAt.withLock { $0[pr.id] }
+      out.pr?.lateRead = config.github.lateRead(
+        of: pr, readAt: read?.at ?? facts.prRead ?? 0, needed: read?.needed ?? false, now: now)
+    }
     out.divergence = github?.divergence(of: id, pr: facts.pr)
     // `prNumbers` keeps no repo, so a host could read the number of an earlier PR in a repo that it may not read.
     // `shownFacts` keeps every number, because `seedParentMarks` reads them to skip PRs that a parent already heard about.
@@ -3150,6 +3182,7 @@ public final class Service {
     if s.kind == .work {
       out.checkout = checkout(s)
       out.repository = out.checkout.flatMap { repository($0, of: s) }
+      out.gitlabProject = out.checkout.flatMap { gitlabProject($0, of: s) }
       if repositoryRead(s, checkout: out.checkout) { out.repositoryRead = true }
     }
     out.parent = s.parent

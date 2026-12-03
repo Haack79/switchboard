@@ -100,7 +100,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .showIssues: "Show Issues"
     case .showLoops: "Show Loops"
     case .showSelfDriving: "Show Self-driving"
-    case .filterSessions: "Filter sessions by org or group"
+    case .filterSessions: "Filter sessions by org or project"
     case .back: "Back"
     case .forward: "Forward"
     case .showRecentPlaces: "Show recent places"
@@ -118,7 +118,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .searchResultOpen: "Open the search result"
     case .searchClose: "Close search"
     case .newSession: "New session"
-    case .newSessionInGroup: "New session in the selected group"
+    case .newSessionInGroup: "New session in the selected project"
     case .newConversation: "New Manager conversation"
     case .importSessions: "Import sessions"
     case .openManager: "Open the Manager"
@@ -139,7 +139,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .decisionSkip: "Skip the decision"
     case .decisionAsk: "Ask about the decision"
     case .decisionPick: "Pick an option"
-    case .newGroup: "New group"
+    case .newGroup: "New project"
     case .boardMove: "Move between cards"
     case .boardOpen: "Open the card"
     case .boardExtend: "Extend the selection"
@@ -187,7 +187,7 @@ enum AppShortcut: CaseIterable, Identifiable {
     case .resumeClaude: ["Resume Claude"]
     case .markDone: ["Mark Done", "Mark Not Done"]
     case .acknowledge: ["Acknowledge", "Undo Acknowledge"]
-    case .newGroup: ["New Group"]
+    case .newGroup: ["New Project"]
     case .focusTerminal: ["Move Focus to Terminal"]
     default: []
     }
@@ -337,7 +337,8 @@ enum AppShortcut: CaseIterable, Identifiable {
   ]
 
   /// The entry that names a menu item titled `title`: an exact title first, then the longest title that ends in "…"
-  /// and starts the item's title, so "New Session in Work…" finds the group item and "New Session…" finds New Session.
+  /// and starts the item's title, so "New Session in Work…" finds the project item and "New Session…" finds New
+  /// Session.
   static func entry(menuTitle title: String) -> AppShortcut? {
     if let exact = allCases.first(where: { $0.menuTitles.contains(title) }) { return exact }
     return allCases.flatMap { entry in entry.menuTitles.map { (entry, $0) } }

@@ -946,7 +946,7 @@ final class TopupBench {
     release()
 
     let gate = try waitForCheck(sbd, armed, .started)
-    let skip = Schedule.Gate.Skip(ref: "#15", reason: "the group has its target of 2 active sessions")
+    let skip = Schedule.Gate.Skip(ref: "#15", reason: "the project has its target of 2 active sessions")
     #expect(gate.last?.skipped.contains(skip) == true, "\(String(describing: gate.last))")
     #expect(try sessions(sbd, onIssue: 12).count == 1)
     #expect(try sessions(sbd, onIssue: 15).isEmpty)

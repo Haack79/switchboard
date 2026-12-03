@@ -126,8 +126,10 @@ enum HostScope {
       "draft-post", "draft-check", "issues",
       "issues-refresh", "issues-start", "issues-clone", "issues-source-add", "issues-source-rm", "issues-settings",
       "issues-dismiss", "link-open",
-      // They read the PostHog key from this Mac's Keychain, and selfdriving-run starts a cloud task.
+      // They read the PostHog key from this Mac's Keychain. selfdriving-key writes it there. selfdriving-run starts a
+      // cloud task.
       "selfdriving", "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-settings",
+      "selfdriving-setup", "selfdriving-key",
     ] {
       refused[op] = actsHere
     }
@@ -273,6 +275,11 @@ extension Service {
       || (event.kind == "wait-resolved"
         && event.data["wait"].flatMap { try? JSONCoding.convert($0, to: Wait.self) }
           .map { GitHubPoller.waitKinds.contains($0.kind) } == true)
+    if event.kind == Triage.sessionEvent, !showsGitHub(event.session, to: .remote(host)) {
+      var shown = event
+      shown.data = .object((event.data.object ?? [:]).filter { $0.key != "seen" })
+      return shown
+    }
     guard fromGitHub else { return event }
     let named = event.data["pr"]?["repo"]
     if showsGitHub(event.session, to: .remote(host)), named == nil || hostMayRead(named?.string, on: host) {
@@ -327,6 +334,10 @@ extension SessionFacts {
     f.boardBack = nil
     f.triage = nil
     f.heldAsk = nil
+    if var card = f.sessionSummary?.value, card.seen != nil {
+      card.seen = nil
+      f.sessionSummary = Box(card)
+    }
     if f.waitOutcomeKind.map(GitHubPoller.waitKinds.contains) == true {
       f.waitOutcome = nil
       f.waitOutcomeKind = nil

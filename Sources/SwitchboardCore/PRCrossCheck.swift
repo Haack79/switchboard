@@ -136,9 +136,11 @@ public enum PRCrossCheck {
   }
 
   /// What keeps a PR from merging, in plain words. `status` already counts a change request that GitHub's review
-  /// decision leaves out.
+  /// decision leaves out. `mergeStatus` is a merge request's `detailed_merge_status`, which names what GitLab blocks
+  /// it on.
   static func blockers(
-    status: PRStatus, mergeable: Mergeable?, base: String?, checks: String?, failedChecks: FailedChecks?
+    status: PRStatus, mergeable: Mergeable?, base: String?, checks: String?, failedChecks: FailedChecks?,
+    mergeStatus: String? = nil
   ) -> [String] {
     var out: [String]
     switch status {
@@ -150,6 +152,7 @@ public enum PRCrossCheck {
     case .approved, .notApproved: out = []
     }
     if mergeable == .conflicting { out.append("conflicts with \(base ?? "its base")") }
+    if mergeable == .blocked { out.append("blocked on \(GitLab.blockReason(mergeStatus) ?? "GitLab")") }
     if ChecksRollup.failed(checks, failedChecks) { out.append("checks failed") }
     return out
   }
@@ -166,7 +169,8 @@ extension PullRequest {
   /// when sbd knows of nothing.
   public var blockers: [String] {
     PRCrossCheck.blockers(
-      status: status, mergeable: mergeable, base: base, checks: checks, failedChecks: failedChecks?.value)
+      status: status, mergeable: mergeable, base: base, checks: checks, failedChecks: failedChecks?.value,
+      mergeStatus: mergeStatus)
   }
 }
 

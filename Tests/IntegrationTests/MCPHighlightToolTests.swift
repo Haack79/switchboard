@@ -123,7 +123,7 @@ import Testing
       let result = try mcp.call("highlight", ["session": .string(name(target.id, target.name, how))])
 
       #expect(result.isError, "\(how): \(result.text)")
-      #expect(result.text.contains("is not in group"), "\(how): \(result.text)")
+      #expect(result.text.contains("is not in project"), "\(how): \(result.text)")
     }
     #expect(try sbd.highlightField(target.id) == nil)
     #expect(try sbd.count("highlighted", of: target.id) == 0)
@@ -137,7 +137,7 @@ import Testing
     let result = try mcp.call("highlight", ["session": .string(s.outside.id), "clear": true])
 
     #expect(result.isError, "\(result.text)")
-    #expect(result.text.contains("is not in group"), "\(result.text)")
+    #expect(result.text.contains("is not in project"), "\(result.text)")
     #expect(try sbd.highlightField(s.outside.id) == .bool(true))
   }
 
@@ -159,7 +159,7 @@ import Testing
         "scope": .string(s.group.id), "caller": .string(chat),
       ])
 
-    #expect(error.contains("is not in group"), "\(error)")
+    #expect(error.contains("is not in project"), "\(error)")
     #expect(try sbd.highlightField(s.member.id) == (clear ? .bool(true) : nil))
   }
 

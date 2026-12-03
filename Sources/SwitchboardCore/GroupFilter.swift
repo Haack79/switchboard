@@ -6,7 +6,7 @@ public struct GroupFilter: KeyFilter {
   /// The key of work sessions in no group. Group ids hold no parentheses, so
   /// it never matches a group.
   public static let ungroupedKey = "(ungrouped)"
-  public static let allTitle = "All Groups"
+  public static let allTitle = "All Projects"
 
   /// Group ids, plus `ungroupedKey`. An empty set shows every group. Group ids are lowercase, so the
   /// protocol's lowercasing leaves them alone.

@@ -23,6 +23,9 @@ import Testing
   static let template = "Fix {url}: {title}"
   static let flags = ["--group", "--repo", "--target", "--template-file", "--rubric-file"]
 
+  /// The name that sb's errors give the flag. sb reads `--group` as an alias of `--project`.
+  static func shownName(_ flag: String) -> String { flag == "--group" ? "--project" : flag }
+
   struct GateFiles {
     let template: String
     let rubric: String
@@ -465,7 +468,7 @@ import Testing
     let r = try sbd.run(topupArgs(op.id, try gateFiles(sbd), every: "30m", dropping: missing))
 
     #expect(r.status != 0, Comment(rawValue: r.stdout))
-    #expect(r.stderr.contains(missing), Comment(rawValue: r.stderr))
+    #expect(r.stderr.contains(Self.shownName(missing)), Comment(rawValue: r.stderr))
     #expect(try sbd.get(op.id).schedules == nil)
   }
 
@@ -483,7 +486,7 @@ import Testing
     let r = try sbd.run(["schedule", op.id, "--every", "30m", flag, value, Self.prompt, "--json"])
 
     #expect(r.status != 0, Comment(rawValue: r.stdout))
-    #expect(r.stderr.contains(flag), Comment(rawValue: r.stderr))
+    #expect(r.stderr.contains(Self.shownName(flag)), Comment(rawValue: r.stderr))
     #expect(try sbd.get(op.id).schedules == nil)
   }
 
@@ -530,7 +533,7 @@ import Testing
 
     let usage = try sbd.sb("help")
 
-    for flag in ["--topup"] + Self.flags { #expect(usage.contains(flag), "sb help has no \(flag)") }
+    for flag in ["--topup"] + Self.flags.map(Self.shownName) { #expect(usage.contains(flag), "sb help has no \(flag)") }
   }
 
   // MARK: Duplicates (Decision 44)
@@ -705,7 +708,7 @@ import Testing
         "group": .string(group.id),
       ])
 
-    #expect(error.contains("a group chat can't add or edit a top-up"), Comment(rawValue: error))
+    #expect(error.contains("a project chat can't add or edit a top-up"), Comment(rawValue: error))
     #expect(try sbd.get(member.id).schedules == nil)
   }
 
@@ -719,7 +722,7 @@ import Testing
     let error = failure(
       sbd, "edit-schedule", ["schedule": .string(made.id), "every": "1h", "group": .string(group.id)])
 
-    #expect(error.contains("a group chat can't add or edit a top-up"), Comment(rawValue: error))
+    #expect(error.contains("a project chat can't add or edit a top-up"), Comment(rawValue: error))
     #expect(try fire.current(sbd, member.id, made.id)?.every == made.every)
   }
 }

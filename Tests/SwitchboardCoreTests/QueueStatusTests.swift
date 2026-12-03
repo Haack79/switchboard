@@ -451,7 +451,7 @@ extension QueueStatusTests {
     @Test func theSessionsThatTheTopupStartedCountTowardTheTarget() {
       let refusal = QueueStatus.startRefusal([row("a")], gate: gate(target: 2), started: ["new"])
 
-      #expect(refusal == "the group has its target of 2 active sessions")
+      #expect(refusal == "the project has its target of 2 active sessions")
     }
 
     @Test func aStartedSessionCountsOnceWhenItsRowCountsToo() {

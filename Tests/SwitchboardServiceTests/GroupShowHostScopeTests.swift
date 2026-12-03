@@ -328,7 +328,7 @@ private let otherSecrets = ["billing-secret", "docs-secret", "ops-secret"]
         return service.groupContextNotice("l1")
       }
 
-      #expect(joined?.contains("sb group show gflag2") == true, "\(joined ?? "nil")")
+      #expect(joined?.contains("sb project show gflag2") == true, "\(joined ?? "nil")")
     }
   }
 }

@@ -142,14 +142,14 @@ struct NewSessionView: View {
         }
         TextField("Name", text: $form.name, prompt: Text("optional: the branch or folder name"))
         if !model.groups.isEmpty || form.group != nil {
-          Picker("Group", selection: Binding(get: { form.group }, set: { form.choose(group: $0) })) {
-            Text("None").tag(String?.none)
+          Picker("Project", selection: Binding(get: { form.group }, set: { form.choose(group: $0) })) {
+            Text(BoardRows.ungroupedTitle).tag(String?.none)
             ForEach(model.groups) { Text($0.name).tag(Optional($0.id)) }
           }
         }
         if let account = form.groupAccount(model.groups) {
           Text(GroupAccountMenu.label(account, accounts: model.accounts, usage: model.usage))
-            .help("This group runs its sessions under this account")
+            .help("This project runs its sessions under this account")
         } else if model.sessionAccounts.count > 1 {
           Picker("Account", selection: $form.account) {
             Text(Self.defaultAccountLabel(parent: parentSession, active: model.activeAccount)).tag("")
