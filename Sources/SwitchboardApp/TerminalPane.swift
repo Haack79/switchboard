@@ -113,13 +113,14 @@ final class PaddedTerminalView: NSView {
     acceptsDrops ? TerminalDrop.operation(for: sender.draggingPasteboard) : []
   }
 
-  /// Pastes the dropped files' escaped paths, or the promised images' paths once they arrive, or else the text, or
-  /// else the web URLs. It beeps when a promise fails.
+  /// Pastes the dropped files' escaped paths, or the promised images' paths once they arrive, or else the web URLs,
+  /// or else the text. It beeps when a promise fails.
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard acceptsDrops else { return false }
     let pasteboard = sender.draggingPasteboard
-    let urls = pasteboard.fileURLs
-    if !urls.isEmpty { return pasteFiles(urls) }
+    let urls = pasteboard.urls
+    let files = urls.filter(\.isFileURL)
+    if !files.isEmpty { return pasteFiles(files) }
     let promises = FilePromises.imagePromises(pasteboard)
     if !promises.isEmpty {
       // The folder stays after the paste. A promise can move its file there. Claude reads the file later.
@@ -128,10 +129,10 @@ final class PaddedTerminalView: NSView {
         receiveFiles: receiveFiles
       ) { [weak self] _, urls, failed in
         guard let self else { return }
-        if pasteFiles(urls) && failed { beep() }
+        if pasteFiles(urls) && !failed.isEmpty { beep() }
       }
     }
-    let text = pasteboard.string(forType: .string) ?? TerminalDrop.text(webURLs: pasteboard.webURLs)
+    let text = TerminalDrop.text(webURLs: urls) ?? pasteboard.string(forType: .string)
     guard let text, !text.isEmpty else { return false }
     return pasteAndFocus(text)
   }

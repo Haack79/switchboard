@@ -40,7 +40,7 @@ struct MessageField: View {
     .overlay {
       // A closure, unlike a method reference, differs on each render. SwiftUI then calls `updateNSView`, which
       // limits the field editor's drag types again after a focus change.
-      FileDropTarget(isTargeted: $dropTargeted) { urls in draft.add(dropped: urls) }
+      FileDropTarget(isTargeted: $dropTargeted) { urls, missing in draft.add(dropped: urls, missing: missing) }
     }
     // A refused paste or drop changes neither the text nor the chips, so VoiceOver would say nothing.
     .onChange(of: draft.error) {

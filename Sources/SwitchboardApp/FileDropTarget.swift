@@ -9,8 +9,9 @@ import SwiftUI
 /// on each edit, so the view removes them again after each SwiftUI update. Clicks pass through this view.
 struct FileDropTarget: NSViewRepresentable {
   @Binding var isTargeted: Bool
-  /// Attaches the files and returns the ones it left out.
-  let drop: ([URL]) -> [URL]
+  /// Attaches the files and returns the ones it left out. It also gets an entry for each promised image that didn't
+  /// arrive: the image's name, or nil when its name is unknown.
+  let drop: (_ files: [URL], _ missing: [String?]) -> [URL]
 
   func makeNSView(context: Context) -> DropView { DropView() }
 
@@ -23,13 +24,12 @@ struct FileDropTarget: NSViewRepresentable {
   static func dismantleNSView(_ view: DropView, coordinator: ()) { view.releaseFieldEditor() }
 
   final class DropView: NSView {
-    var drop: ([URL]) -> [URL] = { _ in [] }
+    var drop: (_ files: [URL], _ missing: [String?]) -> [URL] = { _, _ in [] }
     var targeted: (Bool) -> Void = { _ in }
     var receiveFiles: FilePromises.ReceiveFiles = FilePromises.receivePromisedFiles
     /// Keeps a promised file that the draft left out. A promise can move its file, as the screenshot thumbnail
     /// does when it is dropped, so deleting it would lose the only copy.
     var keep: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
-    var beep: () -> Void = { NSSound.beep() }
 
     /// Which drop view limited each field editor. Every text field in a window shares one field editor, so
     /// focus that moves between two message fields can reach the new field's view before the old one's.
@@ -100,17 +100,16 @@ struct FileDropTarget: NSViewRepresentable {
       let pasteboard = sender.draggingPasteboard
       let urls = pasteboard.fileURLs
       if !urls.isEmpty {
-        _ = drop(urls)
+        _ = drop(urls, [])
         return true
       }
       let promises = FilePromises.imagePromises(pasteboard)
       if !promises.isEmpty {
         return FilePromises.receive(
           promises, intoNewFolderIn: FileManager.default.temporaryDirectory, receiveFiles: receiveFiles
-        ) { [drop, keep, beep] folder, urls, failed in
-          for url in drop(urls) where FileManager.default.fileExists(atPath: url.path) { keep(url) }
+        ) { [drop, keep] folder, urls, missing in
+          for url in drop(urls, missing) where FileManager.default.fileExists(atPath: url.path) { keep(url) }
           try? FileManager.default.removeItem(at: folder)
-          if failed { beep() }
         }
       }
       guard let editor = fieldEditor, let text = pasteboard.string(forType: .string) else { return false }
@@ -135,13 +134,10 @@ struct FileDropTarget: NSViewRepresentable {
 }
 
 extension NSPasteboard {
-  /// The file URLs on the pasteboard, in the order of its items.
-  var fileURLs: [URL] {
-    readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-  }
+  /// The file and web URLs on the pasteboard, in the order of its items. An app can publish a file URL only as a
+  /// URL. A read for file URLs alone misses that URL.
+  var urls: [URL] { readObjects(forClasses: [NSURL.self]) as? [URL] ?? [] }
 
-  /// The URLs on the pasteboard that are not file URLs, in the order of its items.
-  var webURLs: [URL] {
-    (readObjects(forClasses: [NSURL.self]) as? [URL] ?? []).filter { !$0.isFileURL }
-  }
+  /// The file URLs on the pasteboard, in the order of its items.
+  var fileURLs: [URL] { urls.filter(\.isFileURL) }
 }

@@ -48,6 +48,25 @@ import os
     #expect(draft.error == nil)
   }
 
+  @Test func addDroppedNamesTheImagesThatDidNotArriveAfterTheOtherErrors() throws {
+    let draft = MessageField.Draft()
+    let notes = try file("notes.png", Data("just some text".utf8))
+
+    _ = draft.add(dropped: [URL(fileURLWithPath: notes)], missing: ["a.png", "b.png"])
+
+    #expect(
+      draft.error
+        == "notes.png isn't an image. can't read a.png: it didn't arrive. can't read b.png: it didn't arrive.")
+  }
+
+  @Test func addDroppedSaysAnImageDidNotArriveWhenItsNameIsUnknown() {
+    let draft = MessageField.Draft()
+
+    _ = draft.add(dropped: [], missing: ["a.png", nil])
+
+    #expect(draft.error == "can't read a.png: it didn't arrive. can't read an image: it didn't arrive.")
+  }
+
   @Test func addRefusesATextFileNamedPNG() throws {
     let draft = MessageField.Draft()
     let path = try file("notes.png", Data("just some text".utf8))
@@ -217,17 +236,15 @@ import os
     let view = FileDropTarget.DropView()
     var kept: [String] = []
     var dropped = false
-    var beeps = 0
 
     init() {
-      view.drop = { [unowned self] urls in
+      view.drop = { [unowned self] urls, missing in
         dropped = true
-        return draft.add(paths: urls.map(\.path)).map { URL(fileURLWithPath: $0) }
+        return draft.add(dropped: urls, missing: missing)
       }
       view.keep = { [unowned self] url in
         if FileManager.default.fileExists(atPath: url.path) { kept.append(url.lastPathComponent) }
       }
-      view.beep = { [unowned self] in beeps += 1 }
     }
 
     func waitForDrop() async {
@@ -279,7 +296,7 @@ import os
   }
 
   /// A source can write part of a file before it fails. The part never attaches.
-  @Test func dropViewBeepsForAFailedPromiseAndAttachesTheRest() async throws {
+  @Test func dropViewNamesAFailedPromiseAndAttachesTheRest() async throws {
     let target = Target()
     let source = Source(target.view)
     let (info, promises) = promiseDrag(["broken.png", "shot.png"])
@@ -291,8 +308,7 @@ import os
     await target.waitForDrop()
 
     #expect(target.draft.images.map(\.name) == ["shot.png"])
-    #expect(target.draft.error == nil)
-    #expect(target.beeps == 1)
+    #expect(target.draft.error?.hasPrefix("can't read broken.png") == true)
     #expect(target.kept.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: source.calls[0].folder.path))
     withExtendedLifetime(promises) {}
@@ -312,8 +328,7 @@ import os
     await target.waitForDrop()
 
     #expect(target.draft.images.map(\.name) == ["shot.png"])
-    #expect(target.draft.error == nil)
-    #expect(target.beeps == 1)
+    #expect(target.draft.error == "can't read an image: it didn't arrive.")
     withExtendedLifetime(promises) {}
   }
 
@@ -349,8 +364,8 @@ import os
   @Test func dropViewTakesFileURLsOverPromises() throws {
     let view = FileDropTarget.DropView()
     var dropped: [URL] = []
-    view.drop = {
-      dropped = $0
+    view.drop = { files, _ in
+      dropped = files
       return []
     }
     let source = Source(view)
@@ -374,8 +389,8 @@ import os
   @Test func dropViewHandsOverEveryFileInTheOrderOfTheDrag() throws {
     let view = FileDropTarget.DropView()
     var dropped: [URL] = []
-    view.drop = {
-      dropped = $0
+    view.drop = { files, _ in
+      dropped = files
       return []
     }
     let urls = try ["c.png", "a.png", "b.jpg"].map { URL(fileURLWithPath: try file($0)) }
@@ -390,8 +405,8 @@ import os
   @Test func dropViewLeavesOutAWebURL() throws {
     let view = FileDropTarget.DropView()
     var dropped: [URL] = []
-    view.drop = {
-      dropped = $0
+    view.drop = { files, _ in
+      dropped = files
       return []
     }
     let info = drag([
@@ -406,8 +421,8 @@ import os
   @Test func dropViewTakesTheFileOfAnItemThatAlsoHasText() throws {
     let view = FileDropTarget.DropView()
     var dropped: [URL] = []
-    view.drop = {
-      dropped = $0
+    view.drop = { files, _ in
+      dropped = files
       return []
     }
     let path = try file("a.png")
@@ -423,7 +438,7 @@ import os
   @Test func dropViewRefusesADragWithoutFiles() {
     let view = FileDropTarget.DropView()
     var dropped = false
-    view.drop = { _ in
+    view.drop = { _, _ in
       dropped = true
       return []
     }

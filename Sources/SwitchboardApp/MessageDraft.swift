@@ -70,8 +70,15 @@ extension MessageField {
       error = nil
     }
 
-    /// Adds dropped files as `add(paths:)` does, and returns the ones it left out.
-    func add(dropped urls: [URL]) -> [URL] { add(paths: urls.map(\.path)).map { URL(fileURLWithPath: $0) } }
+    /// Adds dropped files as `add(paths:)` does, and returns the ones it left out. `missing` holds an entry for each
+    /// promised image that didn't arrive: its name, or nil when its name is unknown. `error` then names each of them
+    /// after the errors of the files.
+    func add(dropped urls: [URL], missing: [String?] = []) -> [URL] {
+      let leftOut = add(paths: urls.map(\.path)).map { URL(fileURLWithPath: $0) }
+      let notArrived = missing.map { "can't read \($0 ?? "an image"): it didn't arrive." }
+      if !notArrived.isEmpty { error = ([error].compactMap { $0 } + notArrived).joined(separator: " ") }
+      return leftOut
+    }
 
     /// Adds each image file in order, and sets `error` for each file that is not one.
     /// Returns the paths it left out.

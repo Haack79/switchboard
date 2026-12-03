@@ -79,6 +79,18 @@ enum TerminalDropTests {
       return pasteboard
     }
 
+    /// A pasteboard with an item for each URL and the URL's text when it has one. An app can drag several links as
+    /// several items.
+    func urls(_ items: [(url: String, text: String?)]) -> NSPasteboard {
+      board(
+        items.map { url, text in
+          let item = NSPasteboardItem()
+          item.setString(url, forType: .URL)
+          if let text { item.setString(text, forType: .string) }
+          return item
+        })
+    }
+
     func board(for drag: Drag) -> NSPasteboard {
       switch drag {
       case .fileURL: board([NSURL(fileURLWithPath: "/tmp/a b.png")])
@@ -319,6 +331,12 @@ enum TerminalDropTests {
       #expect(pasted == ["/tmp/a\\ b.png "])
     }
 
+    /// An app can publish a file URL only as a URL.
+    @Test func aFileURLPublishedOnlyAsAURLPastesItsEscapedPath() {
+      #expect(drop(boards.urls([("file:///tmp/a%20b.png", nil)])))
+      #expect(pasted == ["/tmp/a\\ b.png "])
+    }
+
     /// A file URL takes precedence over a web URL in the same drag.
     @Test func aDropOfAFileAndAWebURLPastesThePath() throws {
       let board = boards.board([try file("shot.png"), NSURL(string: "https://example.org/page")!])
@@ -361,6 +379,12 @@ enum TerminalDropTests {
       #expect(pasted.isEmpty)
     }
 
+    @Test(arguments: ["%0A", "%0D", "%1B%5B201~", "%7F", "%C2%9B"])
+    func aFileURLPublishedOnlyAsAURLWithAnEncodedControlCharacterPastesNothing(_ encoded: String) {
+      #expect(!view.performDragOperation(dragging(boards.urls([("file:///tmp/a\(encoded)b.png", nil)]))))
+      #expect(pasted.isEmpty)
+    }
+
     // MARK: Text
 
     /// A dragged string pastes as ⌘V of the same text would, new lines included.
@@ -370,8 +394,8 @@ enum TerminalDropTests {
     }
 
     @Test func aDropOfALinkPastesItsURL() {
-      #expect(drop(boards.link("https://example.com/a b?q=1&r=2")))
-      #expect(pasted == ["https://example.com/a b?q=1&r=2"])
+      #expect(drop(boards.link("https://example.com/a%20b?q=1&r=2")))
+      #expect(pasted == ["https://example.com/a%20b?q=1&r=2"])
     }
 
     /// An app can drag a web URL with no text.
@@ -381,6 +405,22 @@ enum TerminalDropTests {
 
       #expect(drop(board))
       #expect(pasted == ["https://example.org/page"])
+    }
+
+    /// A drag of several links can carry text for only the first.
+    @Test func aDropOfLinksWhereOnlyTheFirstHasTextPastesEveryURL() {
+      let board = boards.urls([("https://example.com/a", "https://example.com/a"), ("https://example.org/b", nil)])
+
+      #expect(drop(board))
+      #expect(pasted == ["https://example.com/a https://example.org/b"])
+    }
+
+    @Test func aDropOfAURLWithEmptyTextPastesTheURL() throws {
+      let board = boards.urls([("https://example.com/a", "")])
+      try #require(board.string(forType: .string) == "")
+
+      #expect(drop(board))
+      #expect(pasted == ["https://example.com/a"])
     }
 
     // MARK: Promises
@@ -433,6 +473,38 @@ enum TerminalDropTests {
       #expect(beeps == 1)
     }
 
+    /// A source can write part of a file before it fails.
+    @Test func aFailedPromiseLeavesNoPartialFile() async throws {
+      #expect(drop(boards.board([boards.promise("partial.png"), boards.promise("shot.png")])))
+      try #require(source.calls.count == 2)
+      source.fulfill(0, "partial.png", DropSelfTest.png.prefix(16), error: MessageAttachmentTests.PromiseFailed())
+      source.fulfill(1, "shot.png", DropSelfTest.png)
+      await waitForPaste()
+      await TerminalDropTests.drainMainQueue()
+
+      let received = source.calls[0].folder
+      #expect(!FileManager.default.fileExists(atPath: received.appendingPathComponent("partial.png").path))
+      #expect(FileManager.default.fileExists(atPath: received.appendingPathComponent("shot.png").path))
+    }
+
+    /// AppKit says to ignore the URL that a failed reader gets. That URL can name the drop's folder or a file outside
+    /// it.
+    @Test(arguments: ["", "../outside.png"])
+    func aFailedPromiseDeletesNothingOutsideItsFolder(_ name: String) async throws {
+      #expect(drop(boards.board([boards.promise("broken.png"), boards.promise("shot.png")])))
+      try #require(source.calls.count == 2)
+      let received = source.calls[0].folder
+      let named = received.appendingPathComponent(name).path
+      source.fulfill(1, "shot.png", DropSelfTest.png)
+      source.fulfill(0, name, DropSelfTest.png.prefix(16), error: MessageAttachmentTests.PromiseFailed())
+      try #require(FileManager.default.fileExists(atPath: named))
+      await waitForPaste()
+      await TerminalDropTests.drainMainQueue()
+
+      #expect(FileManager.default.fileExists(atPath: named))
+      #expect(FileManager.default.fileExists(atPath: received.appendingPathComponent("shot.png").path))
+    }
+
     /// Every promise of a drop writes into one folder. A failed promise's reader can therefore name the file that
     /// another promise received. That file is the only copy of a screenshot.
     @Test func aFailedPromisePastesAndKeepsTheFileThatAnotherPromiseReceivedAndBeeps() async throws {
@@ -447,6 +519,20 @@ enum TerminalDropTests {
       #expect(pasted == ["\(shot) "])
       #expect(FileManager.default.fileExists(atPath: shot))
       #expect(beeps == 1)
+    }
+
+    /// A failed reader can name another promise's file by another path to it.
+    @Test func aFailedPromiseKeepsTheFileThatAnotherPromiseReceivedUnderAnotherPath() async throws {
+      #expect(drop(boards.board([boards.promise("broken.png"), boards.promise("shot.png")])))
+      try #require(source.calls.count == 2)
+      source.fulfill(1, "shot.png", DropSelfTest.png)
+      source.fulfill(0, "./shot.png", nil, error: MessageAttachmentTests.PromiseFailed())
+      await waitForPaste()
+      await TerminalDropTests.drainMainQueue()
+
+      let shot = source.calls[1].folder.appendingPathComponent("shot.png").path
+      #expect(pasted == ["\(shot) "])
+      #expect(FileManager.default.fileExists(atPath: shot))
     }
 
     @Test func aDropWhosePromisesAllFailPastesNothingAndBeepsOnce() async throws {

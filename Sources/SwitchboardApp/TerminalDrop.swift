@@ -2,7 +2,7 @@ import AppKit
 import SwitchboardCore
 
 /// What a drop on a terminal pastes, as Terminal.app and iTerm2 paste a drop: the escaped paths of the dropped
-/// files, or the dragged text or web URLs.
+/// files, or the dragged web URLs or text.
 @MainActor
 enum TerminalDrop {
   /// The message field's drag types and web URLs. Only the terminal pastes web URLs.
