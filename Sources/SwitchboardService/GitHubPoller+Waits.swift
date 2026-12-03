@@ -75,9 +75,10 @@ extension GitHubPoller {
   struct Waited {
     var created: [String: Int64] = [:]
     var needs: [String: ChangeSignals] = [:]
-    /// The PRs that an open `review` or `bot-review` wait is about. A merge request among them reads its notes,
-    /// which give the reviews' times.
-    var reviewed: Set<String> = []
+    /// For each PR that an open `review` or `bot-review` wait is about, the earliest time after which one of
+    /// those waits counts a review. A merge request among them reads its notes back to that time, because the
+    /// notes give the reviews' times.
+    var reviewed: [String: Int64] = [:]
 
     /// What the PR's open waits need, and what Trunk's queue needs when `queued` holds the PR.
     func needs(of id: String, queued: Set<String>) -> ChangeSignals {
@@ -91,7 +92,9 @@ extension GitHubPoller {
       guard let id = prId(of: wait, session: session) else { continue }
       waited.created[id] = max(waited.created[id] ?? 0, wait.created)
       waited.needs[id, default: []].formUnion(wait.needs(for: prs[id]?.pr))
-      if wait.kind == .review || wait.kind == .botReview { waited.reviewed.insert(id) }
+      if wait.kind == .review || wait.kind == .botReview {
+        waited.reviewed[id] = min(waited.reviewed[id] ?? .max, wait.countsAfter)
+      }
     }
     return waited
   }

@@ -161,6 +161,10 @@ public enum GitLab {
       reviewDecisionRead: review.read, author: mr["author"]?["username"]?.string)
     if mergeTrain { pr.mergeTrain = true }
     pr.mergeStatus = mr["detailed_merge_status"]?.string
+    // A reply on the diff after the merge or close is not a review that the merge request got while open.
+    if let ended = pr.endedAt {
+      pr.reviews.removeAll { review in review.submittedAt.flatMap(Transcript.milliseconds).map { $0 > ended } ?? true }
+    }
     return pr
   }
 
@@ -302,6 +306,18 @@ public enum GitLab {
       else { return nil }
       return (at, Review(author: author, state: state, submittedAt: created))
     }
-    return found.sorted { $0.at < $1.at }.map(\.review)
+    let sorted = found.sorted { $0.at < $1.at }
+    // GitLab writes a submitted review's verdict and its diff comments as separate notes. The verdict names the
+    // review, so a comment near a verdict by the same author is part of that review.
+    return sorted.filter { comment in
+      comment.review.state != "COMMENTED"
+        || !sorted.contains { other in
+          other.review.state != "COMMENTED" && other.review.author == comment.review.author
+            && abs(other.at - comment.at) <= submissionWindowMs
+        }
+    }.map(\.review)
   }
+
+  /// How far apart in time the notes of one submitted review can be.
+  static let submissionWindowMs: Int64 = 60_000
 }

@@ -524,8 +524,9 @@ extension GitLabMergeRequest {
     #expect(reviewWait(.botReview, who: bot).resolution(of: pr) == "\(bot) reviewed")
   }
 
-  /// GitLab's note author has no bot flag, which is why `sb wait` refuses this wait on a merge request.
-  @Test func aBotReviewWaitWithoutWhoNeverResolvesOnAMergeRequest() throws {
+  /// GitLab's note author has no bot flag, so the wait ends unmet and asks for the bot's name. `sb wait` refuses
+  /// this wait when it can see that the target is a merge request.
+  @Test func aBotReviewWaitWithoutWhoEndsUnmetOnAMergeRequest() throws {
     let bot = "project_7_bot_3f2a9c"
     let pr = try #require(
       gitlabPR(notes: [
@@ -533,7 +534,61 @@ extension GitLabMergeRequest {
         gitlabNote("nit", by: bot, at: later, system: false, type: "DiffNote"),
       ]))
 
-    #expect(reviewWait(.botReview, who: nil).resolution(of: pr) == nil)
+    let settlement = try #require(reviewWait(.botReview, who: nil).settlement(of: pr))
+    #expect(settlement.met == false)
+    #expect(settlement.outcome.contains("needs who"), "\(settlement.outcome)")
+  }
+
+  /// GitLab writes a submitted review's verdict and its diff comments as separate notes, in either order.
+  @Test(arguments: [
+    (
+      [
+        gitlabNote("nit", at: "2030-06-15T12:05:00.500Z", system: false, type: "DiffNote"),
+        gitlabNote("requested changes", at: "2030-06-15T12:05:00.000Z"),
+      ], "ada requested changes"
+    ),
+    (
+      [
+        gitlabNote("approved this merge request", at: later),
+        gitlabNote("nit", at: later, system: false, type: "DiffNote"),
+      ], "ada approved"
+    ),
+    (
+      [
+        gitlabNote("requested changes", at: "2030-06-15T12:05:30.000Z"),
+        gitlabNote("nit", at: later, system: false, type: "DiffNote"),
+      ], "ada requested changes"
+    ),
+  ])
+  func aDiffCommentInTheSameSubmissionDoesNotHideItsVerdict(_ notes: [JSON], _ outcome: String) throws {
+    let pr = try #require(gitlabPR(notes: .array(notes)))
+
+    #expect(reviewWait().resolution(of: pr) == outcome)
+  }
+
+  @Test func anotherReviewersCommentNearAVerdictStillCounts() {
+    let reviews = GitLab.reviews(of: [
+      gitlabNote("nit", by: "bo", at: later, system: false, type: "DiffNote"),
+      gitlabNote("approved this merge request", at: later),
+    ])
+
+    #expect(reviews.map(\.author).sorted() == ["ada", "bo"])
+  }
+
+  @Test func aNoteAfterTheMergeIsNotAReview() throws {
+    var json = mr(iid: 4, state: "merged", source: 1, pipeline: "success")
+    if case .object(var object) = json {
+      object["merged_at"] = .string("2030-06-15T12:01:00Z")
+      json = .object(object)
+    }
+    let pr = try #require(
+      GitLab.pullRequest(
+        mr: json, approvals: nil,
+        notes: [gitlabNote("thanks", at: later, system: false, type: "DiffNote")],
+        host: "gitlab.com", project: "acme/widgets"))
+
+    #expect(pr.reviews.isEmpty)
+    #expect(reviewWait().resolution(of: pr) == "the PR merged first")
   }
 
   private func gitlabPR(notes: JSON?) -> PullRequest? {

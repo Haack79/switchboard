@@ -44,11 +44,13 @@ extension GitHubPoller {
 
   /// Reads each merge request and stores it. Returns the ids GitLab reports
   /// gone. A merge request whose read fails in another way keeps its last read.
-  /// A merge request in `reviewed` also reads its notes, which give the times
-  /// of its reviews. More than one read runs at once, up to `gitlabReadCap`.
-  /// The caller stores the results.
-  func readGitLab(_ ids: [String], now: Int64, reviewed: Set<String> = []) -> Set<String> {
-    let reads = together(ids) { [self] in readOne($0, readsNotes: reviewed.contains($0)) }
+  /// A merge request in `reviewed` also reads its notes back to the time it
+  /// maps to. A merge request whose notes read fails keeps its last read, so a
+  /// merge or close can't settle a review wait before its reviews are read.
+  /// More than one read runs at once, up to `gitlabReadCap`. The caller
+  /// stores the results.
+  func readGitLab(_ ids: [String], now: Int64, reviewed: [String: Int64] = [:]) -> Set<String> {
+    let reads = together(ids) { [self] in readOne($0, notesSince: reviewed[$0]) }
     var gone: Set<String> = []
     for read in reads {
       switch read {
@@ -92,7 +94,7 @@ extension GitHubPoller {
     return found.withLock { $0.compactMap { $0 } }
   }
 
-  private func readOne(_ id: String, readsNotes: Bool) -> GitLabRead {
+  private func readOne(_ id: String, notesSince: Int64?) -> GitLabRead {
     guard let ref = GitLab.ref(id) else { return .skipped }
     let logKey = "read \(id)"
     do {
@@ -106,7 +108,11 @@ extension GitHubPoller {
         return .skipped
       }
       let approvals = gitlabApprovals(ref, id: id)
-      let notes = readsNotes ? gitlabNotes(ref, id: id) : nil
+      var notes: JSON?
+      if let notesSince {
+        notes = gitlabNotes(ref, id: id, since: notesSince)
+        if notes == nil { return .skipped }
+      }
       let project = try gitlabProject(ref.host, ref.project)
       guard
         let pr = GitLab.pullRequest(
@@ -201,13 +207,21 @@ extension GitHubPoller {
     return info
   }
 
-  /// The newest notes of the merge request, or nil when the read failed.
-  /// One page is enough, because a review wait counts only a review after the
-  /// wait was set, and a poll at the pending rate reads the notes again before
-  /// a full page of newer notes can hide one.
-  private func gitlabNotes(_ ref: GitLab.Ref, id: String) -> JSON? {
-    gitlabRead(
-      ref, id: id, "notes", ["sort": "desc", "order_by": "created_at", "per_page": "\(Self.gitlabPageSize)"])
+  /// The merge request's notes from the newest back to the first one at or
+  /// before `since`, or nil when a read failed. The read stops after
+  /// `gitlabBranchPages` pages.
+  private func gitlabNotes(_ ref: GitLab.Ref, id: String, since: Int64) -> JSON? {
+    var notes: [JSON] = []
+    for page in 1...Self.gitlabBranchPages {
+      let query = [
+        "sort": "desc", "order_by": "created_at", "per_page": "\(Self.gitlabPageSize)", "page": "\(page)",
+      ]
+      guard let list = gitlabRead(ref, id: id, "notes", query, valid: { $0.array != nil })?.array else { return nil }
+      notes += list
+      let oldest = list.last?["created_at"]?.string.flatMap(SwitchboardCore.Transcript.milliseconds)
+      if list.count < Self.gitlabPageSize || oldest.map({ $0 <= since }) != false { break }
+    }
+    return .array(notes)
   }
 
   /// The approvals object, or nil when the read failed. A 404 means the
@@ -217,10 +231,12 @@ extension GitHubPoller {
       ref, id: id, "approvals", missing: .object(["approvals_required": .number(0), "approved": .bool(false)]))
   }
 
-  /// The merge request's `what` endpoint, `missing` when it answers 404, or nil when the read failed. A failure
-  /// logs once, until a read of the same endpoint of the same merge request succeeds.
+  /// The merge request's `what` endpoint, `missing` when it answers 404, or nil when the read failed or the
+  /// answer isn't `valid`. A failure logs once, until a read of the same endpoint of the same merge request
+  /// succeeds.
   private func gitlabRead(
-    _ ref: GitLab.Ref, id: String, _ what: String, _ query: [String: String] = [:], missing: JSON? = nil
+    _ ref: GitLab.Ref, id: String, _ what: String, _ query: [String: String] = [:], missing: JSON? = nil,
+    valid: (JSON) -> Bool = { _ in true }
   ) -> JSON? {
     let logKey = "\(what) \(id)"
     do {
@@ -230,7 +246,7 @@ extension GitHubPoller {
         gitlabClient.forget(logKey)
         return missing
       }
-      guard status == 200 else {
+      guard status == 200, let json, valid(json) else {
         gitlabClient.logOnce(logKey, "gitlab: \(what) for \(ref.project)!\(ref.number) answered \(status)")
         return nil
       }
