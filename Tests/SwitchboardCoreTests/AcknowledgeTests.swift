@@ -1100,5 +1100,33 @@ extension AcknowledgeTests {
       #expect(kinds.contains(.question), "\(kinds)")
       #expect(kinds.count == 2, "\(kinds)")
     }
+
+    /// A reconciled transcript can give the reply a question at the same head without a new Stop.
+    @Test func aQuestionThatTheUserDidNotSeeEndsTheAcknowledgment() throws {
+      let done = facts(turn("Done.") + [try prEvent(2, mergeablePR())])
+      let before = Attention.evaluate(session(), done, now: now)
+      try #require(before.source == .rule, "\(before.state): \(before.reason)")
+      let ack = Acknowledgment(before, done)
+      let asked = facts(turn("I compared both.\n\nWhich database should I use?") + [try prEvent(2, mergeablePR())])
+      let after = Attention.evaluate(session(), asked, now: now)
+      try #require(after.state == before.state && after.reason == before.reason)
+
+      #expect(!ack.covers(after, asked))
+    }
+
+    /// The session's own card leads its item, so the user never saw the reply's question.
+    @Test func itLeavesOutTheAskWhenTheSessionsCardLeads() throws {
+      let f = facts(
+        [
+          event("UserPromptSubmit", 0, ["prompt": "go"]), try summaryEvent(5, 1, sessionCard),
+          event("Stop", 2, ["last_assistant_message": "I compared both.\n\nWhich database should I use?"]),
+          try prEvent(3, mergeablePR()),
+        ])
+      try #require(f.sessionSummary != nil)
+      let v = Attention.evaluate(session(), f, now: now)
+      try #require(v.source == .rule, "\(v.state): \(v.reason)")
+
+      #expect(Acknowledgment(v, f).kinds?.contains(.question) == false)
+    }
   }
 }

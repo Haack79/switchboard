@@ -91,7 +91,10 @@ public enum InboxAudit {
       out.append(Finding(.itemState, "has the item \"\(item.title)\" while its state is \(s.state.title)"))
     }
     if item.source == .rule {
-      if !(s.lastReply ?? "").isEmpty, normalized(item.summary).hasPrefix(normalized(item.title)) {
+      // A prompt answered the reply, so the rule's item leaves it out.
+      if !(s.lastReply ?? "").isEmpty, s.replyAnswered != true,
+        normalized(item.summary).hasPrefix(normalized(item.title))
+      {
         out.append(Finding(.summaryRepeatsTitle, "the summary of \"\(item.title)\" says nothing about its last reply"))
       }
       // Only a kind whose Inbox shows every item gets the reply's item.
@@ -101,10 +104,7 @@ public enum InboxAudit {
         out.append(Finding(.mixedButtons, "\"\(item.title)\" leads while the session asks \"\(ask)\""))
       }
     }
-    // A rule's button sends a message on its own item and on the item of a reply that asks.
-    guard item.source == .rule || item.besideAsk, item.options.contains(where: { $0.action == .send }) else {
-      return out
-    }
+    guard item.source == .rule, item.options.contains(where: { $0.action == .send }) else { return out }
     if (s.backgroundJobs ?? 0) > 0 || (s.subagents ?? 0) > 0 {
       out.append(
         Finding(.sendWhileBusy, "\"\(item.title)\" offers to message the session while its background work runs"))

@@ -100,6 +100,11 @@ func choose(_ a: Args) {
     args["options"] = commaKeys(key)
   } else {
     args["option"] = .string(key)
+    // sbd refuses the choice when a poll put another option under the number since the `get` above.
+    if let option = try? item.option(key) {
+      args["action"] = .string(option.action.rawValue)
+      args["label"] = .string(option.label)
+    }
   }
   if let text { args["text"] = .string(text) }
   // A choice can allow, answer, merge, or request a review. `allow`, `answer`, `merge`, and `review` refuse those

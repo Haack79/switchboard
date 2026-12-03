@@ -41,17 +41,24 @@ public struct Acknowledgment: Codable, Equatable, Sendable, SeenVerdict {
 
   /// The acknowledgment of the verdict for a session with these facts.
   public init(_ verdict: Verdict, _ facts: SessionFacts) {
-    // A rule that leads the verdict can show beside the reply's ask, and the item then shows the ask too.
-    let ask = verdict.source != .reply && Triage.replyAsks(facts, verdict)
-    let kinds = verdict.holdKinds.map { ask ? $0 + [Attention.classify(facts.lastReply ?? "").holdKind] : $0 }
-    self.init(state: verdict.state, reason: verdict.reason, head: facts.pr?.headSha, kinds: kinds)
+    self.init(
+      state: verdict.state, reason: verdict.reason, head: facts.pr?.headSha, kinds: Self.shownKinds(verdict, facts))
+  }
+
+  /// The kinds of the holds that the verdict's item shows. A rule that leads the verdict can show beside the reply's
+  /// ask, and the item then shows the ask too.
+  static func shownKinds(_ verdict: Verdict, _ facts: SessionFacts) -> [Hold.Kind]? {
+    guard let kinds = verdict.holdKinds, verdict.source != .reply, Triage.replyAsks(facts, verdict) else {
+      return verdict.holdKinds
+    }
+    return kinds + [Attention.classify(facts.lastReply ?? "").holdKind]
   }
 
   /// Whether the user saw this verdict. When both sides have hold kinds, the state and the head must match, and the
   /// user must have seen every kind that the verdict shows. A changed count or name in a reason then keeps the
   /// acknowledgment. A hold of a new kind ends it. Without kinds, the reason must match too.
   public func covers(_ verdict: Verdict, _ facts: SessionFacts) -> Bool {
-    guard let kinds, let now = verdict.holdKinds else { return coversReason(verdict, facts) }
+    guard let kinds, let now = Self.shownKinds(verdict, facts) else { return coversReason(verdict, facts) }
     return state == verdict.state && head == facts.pr?.headSha && now.allSatisfy(kinds.contains)
   }
 }

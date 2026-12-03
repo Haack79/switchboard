@@ -1679,8 +1679,8 @@ final class BoardModel: ObservableObject {
   /// option, or the reviewers, separated by commas, for a review request.
   /// `sent` runs once sbd accepts the choice.
   func choose(
-    _ session: String, ref: String, option number: Int, action: TriageAction, text: String? = nil,
-    sent: (() -> Void)? = nil
+    _ session: String, ref: String, option number: Int, action: TriageAction, label: String? = nil,
+    text: String? = nil, sent: (() -> Void)? = nil
   ) {
     let key = "\(session)/\(number)"
     // The Board's merge buttons read `merging`, so a merge from the card shows there too.
@@ -1691,6 +1691,7 @@ final class BoardModel: ObservableObject {
       "session": .string(session), "option": .string(String(number)), "ref": .string(ref),
       "action": .string(action.rawValue),
     ]
+    if let label { args["label"] = .string(label) }
     if let text { args["text"] = .string(text) }
     if merge { merging.insert(session) }
     perform(

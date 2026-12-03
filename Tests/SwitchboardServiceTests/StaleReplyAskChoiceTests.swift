@@ -128,6 +128,15 @@ extension StaleReplyAskChoiceTests {
 
       #expect(!response.ok)
       #expect(response.error?.contains("new item since you looked") == true, "\(response.error ?? "answered")")
+      // Two options can share an action, so the label names the one that the user clicked.
+      let label = try #require(shown.options.first?.label)
+      let sameAction = service.handle(
+        Request(
+          op: "choose",
+          args: ["session": "s1", "ref": .string(shown.ref), "option": "1", "action": "merge", "label": .string(label)])
+      )
+      #expect(!sameAction.ok)
+      #expect(sameAction.error?.contains("new item since you looked") == true, "\(sameAction.error ?? "answered")")
     }
   }
 }

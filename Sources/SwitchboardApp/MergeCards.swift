@@ -128,8 +128,11 @@ struct MergeBaseButton: View {
   /// The item's own message when it offers the merge, which asks the session to pull first when its branch is behind.
   /// sbd matches that message to the conflict's rule on the item of a reply that asks.
   static func message(_ item: TriageItem?, base: String) -> String {
-    let offered = item?.options.first { $0.action == .send && $0.label == "Merge \(base)" }?.message
-    return offered ?? Attention.mergeBaseMessage(base: base)
+    let plain = Attention.mergeBaseMessage(base: base)
+    // The rule's message ends as the plain one does. A turn's own option can share the label and ask for less.
+    let tail = plain.dropFirst("Merge ".count)
+    let offered = item?.options.first { $0.action == .send && $0.message?.hasSuffix(tail) == true }?.message
+    return offered ?? plain
   }
 
   var body: some View {

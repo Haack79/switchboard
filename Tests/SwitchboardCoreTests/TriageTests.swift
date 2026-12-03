@@ -1259,6 +1259,8 @@ private func replyOnlyItem(_ reply: String) throws -> TriageItem {
     try #require(built.source == .rule)
     #expect(built.summary.contains("It asks which one."), "\(built.summary)")
     #expect(built.callouts.contains { $0.title.hasPrefix(Triage.prChangedPrefix) }, "\(built.callouts)")
+    // A held ask recomputes the callout from what the summary's writer saw.
+    #expect(built.seen == seen)
   }
 
   @Test func anEmptyReplyKeepsTheRulesSummary() throws {
@@ -1391,21 +1393,14 @@ private func replyOnlyItem(_ reply: String) throws -> TriageItem {
     return v
   }
 
-  @Test func theTurnsLoneOptionStaysTheMainOneBesideARuleWithoutButtons() {
-    var item = Self.question([Self.usePostgres])
-
-    Triage.addHolds([Verdict(state: .needsYou, reason: "2 waits are overdue")], to: &item)
-
-    #expect(item.primary?.label == "Use Postgres")
-  }
-
-  @Test func theTurnsLoneOptionStaysTheMainOneBesideARulesButton() {
+  /// The turn's option keeps its own `recommended`, which `sb triage` shows.
+  @Test func theRulesButtonFollowsTheTurnsOptionAndNeitherIsRecommended() {
     var item = Self.question([Self.usePostgres])
 
     Triage.addHolds([Self.conflict], to: &item)
 
     #expect(item.options.map(\.label) == ["Use Postgres", "Merge main"])
-    #expect(item.primary?.label == "Use Postgres")
+    #expect(!item.options.contains { $0.recommended })
   }
 
   /// A multi-select item ticks every send option, so the rule's message would go out with the answers.

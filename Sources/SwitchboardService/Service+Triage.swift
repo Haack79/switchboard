@@ -96,6 +96,9 @@ extension Service {
       if let action = args["action"]?.string, action != option.action.rawValue {
         throw APIError("\(name) has a new item since you looked. Look again")
       }
+      if let label = args["label"]?.string, label != option.label {
+        throw APIError("\(name) has a new item since you looked. Look again")
+      }
     }
     // Claude Code may not approve its own prompt, act on its own PR, or answer the operator's report for the user.
     if item.source == .card || item.source == .report || option.action.needsClick {

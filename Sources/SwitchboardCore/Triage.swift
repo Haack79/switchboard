@@ -255,7 +255,8 @@ public struct TriageItem: Codable, Equatable, Sendable {
   /// ended. `choose` refuses a ref that is no longer the session's, so a
   /// click never lands on an item the user did not see.
   public var ref: String
-  /// What the writer of a `session` or `summary` item saw. Other items have none.
+  /// What the writer of a `session` or `summary` item saw, or of the turn's summary under a rule item's
+  /// `lastReplyLabel`. Other items have none.
   public var seen: TriageSeen?
   /// Whether the item shows rules beside the reply's ask. Acknowledging the item hides them with the ask.
   public var besideAsk = false
@@ -623,7 +624,7 @@ public enum Triage {
   /// item then leads, and the rule adds a callout. A failed removal's item offers Retry and Keep, so it leads.
   static func replyAsks(_ facts: SessionFacts, _ verdict: Verdict) -> Bool {
     !verdict.removalFailed && !verdict.savedAtAsk && !facts.turnRunning && !facts.promptSinceReply
-      && !facts.promptOpen && replyAsk(facts.lastReply ?? "") != nil
+      && !facts.promptOpen && facts.sessionSummary == nil && replyAsk(facts.lastReply ?? "") != nil
   }
 
   /// The rules that the turn's item shows beside the reply's ask, or none when a rule's own item leads.
@@ -639,10 +640,6 @@ public enum Triage {
     guard !rules.isEmpty else { return }
     item.callouts.insert(contentsOf: rules.map(holdCallout), at: 0)
     item.besideAsk = true
-    // `primary` no longer picks a lone option beside a rule, so the turn's lone option says that it is the main one.
-    if item.options.count == 1, !item.options[0].recommended, item.options[0].caution == nil {
-      item.options[0].recommended = true
-    }
     for rule in rules {
       if let review = rule.review { item.review = review }
       if !rule.overdueWaits.isEmpty { item.details.overdueWaits = rule.overdueWaits }
@@ -678,11 +675,10 @@ public enum Triage {
     let turn = facts.triage?.value.summary ?? closingSection(reply)
     guard !turn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     item.summary = (verdict.summary.map { $0 + "\n" } ?? "") + lastReplyLabel + "\n" + turn
-    if let summary = facts.triage, let pr = facts.pr,
-      let callout = prChangedCallout(TriageItem(summary.value, source: .summary), pr: PRSummary(pr))
-    {
-      item.callouts.append(callout)
-    }
+    guard let summary = facts.triage?.value else { return }
+    // A held ask recomputes the callout from `seen`.
+    item.seen = summary.seen
+    if let pr = facts.pr, let callout = prChangedCallout(item, pr: PRSummary(pr)) { item.callouts.append(callout) }
   }
 
   /// Puts the callout that says that the PR changed ahead of the item's own callouts. A rule's callouts go ahead of it.
