@@ -75,7 +75,6 @@ struct SessionView: View {
       // A GeometryReader accepts any width. Without this, the layout above gives the terminals less than
       // their minimum widths, and the shell pane is laid out past the trailing edge.
       .frame(minWidth: SessionView.terminalsMinWidth(session))
-      WorkSkillOfferBar(session: session)
       SessionMessageField(session: session.id, draft: model.messageDraft(for: session))
     }
     // Every view that observes the model draws again on each assignment, even of the same value.
@@ -291,8 +290,7 @@ struct SessionView: View {
 }
 
 /// The Message Claude field under a session's terminals. It observes the draft, so typing into a hidden draft
-/// elsewhere shows it here. A Manager conversation's or the operator's field checks a draft for a work skill
-/// before it sends it.
+/// elsewhere shows it here.
 private struct SessionMessageField: View {
   @EnvironmentObject var model: BoardModel
   let session: String
@@ -306,8 +304,7 @@ private struct SessionMessageField: View {
         takesFocus: model.messageFieldFocus == session,
         onFocus: { [model, session] in model.releaseMessageFieldFocus(session) },
         onEmptyEscape: { [model, session] in model.hideMessageField(session) },
-        onSent: { [model, session, draft] in model.hideMessageFieldIfEmpty(session, draft: draft) },
-        intercept: { [model, session] in model.submitChecked(session: session, draft: $0, then: $1) }
+        onSent: { [model, session, draft] in model.hideMessageFieldIfEmpty(session, draft: draft) }
       )
       .padding(8)
       // A field that shows only for its draft would vanish under the cursor when the user empties the draft. A

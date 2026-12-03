@@ -29,9 +29,7 @@ extension MessageField {
     /// changed it meanwhile. `then` runs after that. On an Operator question's ref, it answers through the item's
     /// Reply, so sbd sends the text to the Operator and not to the session's claude (Decision 49 in the notes repo's
     /// `plans/410-invisible-operator.md`).
-    @MainActor func submit(
-      _ session: String, ref: String? = nil, to model: BoardModel, runHere: Bool = false, then: (() -> Void)? = nil
-    ) {
+    @MainActor func submit(_ session: String, ref: String? = nil, to model: BoardModel, then: (() -> Void)? = nil) {
       guard !isEmpty else { return }
       if let ref, Self.answersOperator(ref: ref) {
         answerOperator(session, ref: ref, to: model, then: then)
@@ -39,8 +37,7 @@ extension MessageField {
       }
       let sent = trimmed
       let ids = images.map(\.id)
-      model.send(session, sent, images: images.map { ($0.name, $0.data) }, ref: ref, runHere: runHere) {
-        [weak self] in
+      model.send(session, sent, images: images.map { ($0.name, $0.data) }, ref: ref) { [weak self] in
         self?.clear(ifStill: sent, images: ids)
         then?()
       }
