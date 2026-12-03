@@ -51,6 +51,8 @@ final class SelfDrivingPoller: @unchecked Sendable {
     }
   }
 
+  var currentSettings: SelfDrivingSettings { lock.withLock { settings } }
+
   func list() -> SelfDrivingList {
     lock.withLock {
       SelfDrivingList(settings: settings, reports: reports, polledAt: polledAt, reading: reading, error: error)
@@ -109,7 +111,7 @@ final class SelfDrivingPoller: @unchecked Sendable {
   }
 
   private func shownSettings() throws -> SelfDrivingSettings {
-    let s = lock.withLock { settings }
+    let s = currentSettings
     guard s.shown else {
       throw APIError(SelfDriving.offHint)
     }
@@ -155,9 +157,15 @@ final class SelfDrivingPoller: @unchecked Sendable {
   /// A client for the settings' endpoint, with the key that it reads from the login Keychain now.
   private static func client(_ s: SelfDrivingSettings) throws -> PostHogClient {
     let key = try PostHogKey.read(security: s.security)
-    guard let url = URL(string: s.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-      throw SelfDrivingError(code: .other, message: "selfDriving.url \(s.url) is not an http or https URL")
+    return PostHogClient(url: try httpURL(s.url, setting: "url"), projectId: s.projectId, key: key)
+  }
+
+  /// The setting's URL, which must be http or https with a host, because sbd sends the key there.
+  static func httpURL(_ text: String, setting: String) throws -> URL {
+    guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil
+    else {
+      throw SelfDrivingError(code: .other, message: "selfDriving.\(setting) \(text) is not an http or https URL")
     }
-    return PostHogClient(url: url, projectId: s.projectId, key: key)
+    return url
   }
 }

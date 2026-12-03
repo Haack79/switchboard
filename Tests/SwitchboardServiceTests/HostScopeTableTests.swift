@@ -73,7 +73,8 @@ enum PlannedScope {
   /// Every op of `handle` and `dispatch` that the plan refuses from a host. `accounts` is here although the plan
   /// names only `account-*`, because it lists this Mac's accounts. The `activity`, `draft`, `issues`, and
   /// `live-next`, and `slash-commands` ops came from main after the plan, and the table denies every op it doesn't name.
-  /// The `selfdriving` ops read a PostHog key from this Mac's Keychain. `selfdriving-run` also starts a cloud task.
+  /// The `selfdriving` ops read a PostHog key from this Mac's Keychain, and `selfdriving-key` writes one.
+  /// `selfdriving-run` also starts a cloud task.
   /// The `argocd` ops log in through this Mac's browser and keep the login in this Mac's Keychain.
   static let refused: [String] = [
     "rm", "cleanup", "rm-done", "send-group", "send-pending", "group-ls", "group-add", "group-rm", "group-move",
@@ -112,6 +113,7 @@ enum PlannedScope {
     "issues", "issues-refresh", "issues-start", "issues-clone", "issues-source-add", "issues-source-rm",
     "issues-settings", "issues-dismiss", "link-open", "wait-check",
     "selfdriving", "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-settings",
+    "selfdriving-setup", "selfdriving-key",
     "argocd-login-start", "argocd-login-wait", "argocd-status",
   ]
 

@@ -58,11 +58,11 @@ See [Live cap and auto-continue](docs/live-cap.md).
 
 ### PostHog self-driving reports
 
-`sbd` can list the self-driving inbox reports that PostHog suggests for your teams, and start PostHog's own cloud agent run on one. It reads a PostHog personal API key from the login Keychain and never stores the key anywhere else. To set it up:
+`sbd` can list the self-driving inbox reports that PostHog suggests for the reviewers you pick, and start PostHog's own cloud agent run on one. It reads a PostHog personal API key from the login Keychain and never stores the key anywhere else. To set it up:
 
-1. Make a personal API key at https://us.posthog.com/settings/user-api-keys with the scopes Inbox: Read and Write and Task: Write, from "AI & context management tools". A new scope can take about 2 minutes to work.
-2. Add the key to the login Keychain. `security` prompts for it, so it stays out of your shell history: `security add-generic-password -U -s switchboard-posthog -a "$USER" -w`
-3. Turn the feature on with your project and team UUIDs, in Settings ▸ Self-driving, with `sb self-driving settings --enable --project 2 --reviewer <UUID> [--reviewer <UUID>]…`, or in `config.json`. This example lists the Feature Flags team's reports:
+1. Open Settings ▸ Self-driving. Create Key… opens PostHog's personal API key page with the Agent CLI preset applied. The key needs Inbox: Write, Task: Write, Project: Read, and Organization member: Read, and you can turn off the preset's other scopes. A new scope can take about 2 minutes to work.
+2. Paste the key into the pane's masked field. `sbd` checks it with PostHog, names any missing scope, and saves it to the login Keychain as `switchboard-posthog`. When a working key is already saved, a paste only checks the new key, and Save Key or Return replaces the saved one. From a terminal, `sb self-driving key` checks and saves the key and prompts for it without echo.
+3. Pick the project and the reviewers from the lists that the key can read, turn on Show the Self-driving view, and press Save. PostHog suggests reports to people, not teams, so the reviewers are members of your organization. `sb self-driving setup` prints the same projects and reviewers, and `sb self-driving settings --enable --project 2 --reviewer <UUID> [--reviewer <UUID>]…` saves them, as does `config.json`. This example lists the reports of the people on PostHog's Feature Flags team:
 
 ```json
 {
@@ -81,7 +81,7 @@ See [Live cap and auto-continue](docs/live-cap.md).
 }
 ```
 
-Once the feature is on, the toolbar's Self-driving view (⌘5) lists the reports, highest priority first. Its flags button keeps only the reports with one of the configured tags. Select a report to read its summary, and Run in PostHog starts PostHog's cloud agent on a report that no one has claimed. Each Run makes a new cloud task, so the button turns into Open Run once the task exists. `sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` (the app that links open) in the section.
+Once the feature is on, the toolbar's Self-driving view (⌘5) lists the reports, highest priority first. Its flags button keeps only the reports with one of the configured tags. Select a report to read its summary, and Run in PostHog starts PostHog's cloud agent on a report that no one has claimed. Each Run makes a new cloud task, so the button turns into Open Run once the task exists. `sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` in the section. `appURL` is the app that links open and the REST API that setup sends the key to, so it must be a PostHog host you trust.
 
 ## Quick start
 
