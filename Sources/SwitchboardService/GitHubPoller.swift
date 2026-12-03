@@ -1044,6 +1044,7 @@ final class GitHubPoller {
   ///
   /// A debug build gives each local and temporary of a function its own stack slot. Each part is its own function, so
   /// the deep fold of the `pr` event sits under only `recordPR`'s locals on the 512 KB GCD thread that runs `cycle`.
+  /// `PollStackDepthTests` measures this path.
   private func record(_ s: Watched, all: Bool, now: Int64) -> Bool {
     guard var t = tracked[s.id] else { return false }
     defer { tracked[s.id] = t }
