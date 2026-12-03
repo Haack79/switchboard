@@ -25,9 +25,7 @@ struct SelfDrivingSetupView: View {
   }
 
   @EnvironmentObject var model: BoardModel
-  @State private var fields = Fields()
-  /// The values that the fields loaded, or nil before sbd's first answer. The pane can open before it.
-  @State private var loaded: Fields?
+  @State private var draft = SelfDrivingSetupDraft()
   /// sbd's refusal of the last save.
   @State private var saveError: String?
 
@@ -43,18 +41,18 @@ struct SelfDrivingSetupView: View {
           Text("Reviewers").font(.subheadline)
           SelfDrivingReviewerPicker(
             rows: Self.reviewerRows(
-              loaded: loaded?.reviewers ?? [], selected: fields.reviewers, members: setup?.members ?? []),
-            selected: $fields.reviewers)
+              loaded: draft.loaded?.reviewers ?? [], selected: draft.fields.reviewers, members: setup?.members ?? []),
+            selected: $draft.fields.reviewers)
           if let error = setup?.membersError { caption(error) }
           if setup?.membersLimited == true { caption(SelfDriving.membersLimitedHint) }
-          TextField("Tags", text: $fields.tags, prompt: Text("Tags, separated by commas"))
+          TextField("Tags", text: $draft.fields.tags, prompt: Text("Tags, separated by commas"))
           caption(
             "The view lists the reports that PostHog suggests to these reviewers. Its flags filter keeps the reports with one of these tags."
           )
         }
         .padding(Spacing.xSmall)
       }
-      Toggle("Show the Self-driving view", isOn: $fields.enabled)
+      Toggle("Show the Self-driving view", isOn: $draft.fields.enabled)
       ForEach(problems, id: \.self) { line in
         Label(line, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
       }
@@ -62,7 +60,7 @@ struct SelfDrivingSetupView: View {
         if let saveError { Text(saveError).font(.caption).foregroundStyle(.red) }
         Spacer()
         Button("Save") { save() }
-          .disabled(fields == loaded || fields.projectId <= 0)
+          .disabled(!draft.canSave)
           .keyboardShortcut(.defaultAction)
       }
       .announcesRefusal(saveError)
@@ -81,15 +79,13 @@ struct SelfDrivingSetupView: View {
   /// The key's projects, plus the saved project when the list lacks it, so the picker never changes it on its own.
   private func projectPicker(_ setup: SelfDrivingSetup?) -> some View {
     let projects = setup?.projects ?? []
-    return Picker("Project", selection: $fields.projectId) {
-      if fields.projectId <= 0 { Text("Pick a project").tag(fields.projectId) }
+    let id = draft.fields.projectId
+    return Picker("Project", selection: $draft.fields.projectId) {
+      if id <= 0 { Text("Pick a project").tag(id) }
       ForEach(projects) { Text($0.name).tag($0.id) }
-      if fields.projectId > 0, !projects.contains(where: { $0.id == fields.projectId }) {
-        Text(
-          Self.unlisted(fields.projectId, setup)
-            ? "Project \(fields.projectId) (not one of this key's projects)" : "Project \(fields.projectId)"
-        )
-        .tag(fields.projectId)
+      if id > 0, !projects.contains(where: { $0.id == id }) {
+        Text(Self.unlisted(id, setup) ? "Project \(id) (not one of this key's projects)" : "Project \(id)")
+          .tag(id)
       }
     }
   }
@@ -134,16 +130,13 @@ struct SelfDrivingSetupView: View {
       && !setup.missingScopes.contains("project:read") && !setup.projects.contains(where: { $0.id == id })
   }
 
-  /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save.
   private func reload() {
-    guard let list = model.selfDrivingList, loaded == nil || fields == loaded else { return }
-    loaded = Fields(list)
-    fields = Fields(list)
+    guard let list = model.selfDrivingList else { return }
+    draft.load(list)
   }
 
   private func save() {
-    guard fields.projectId > 0 else { return }
-    let saved = fields
+    guard let saved = draft.save() else { return }
     saveError = nil
     model.saveSelfDrivingSettings(
       enabled: saved.enabled, projectId: saved.projectId, reviewers: saved.reviewers,
@@ -151,10 +144,39 @@ struct SelfDrivingSetupView: View {
     ) { error in
       guard let error else { return }
       saveError = error
-      // A refusal leaves config.json as it was, so the loaded values go back to sbd's, and Save works again.
-      loaded = model.selfDrivingList.map(Fields.init)
+      draft.refused(model.selfDrivingList)
     }
-    loaded = saved
+  }
+}
+
+/// The pane's fields and the stored values that they loaded. Save sends the fields.
+struct SelfDrivingSetupDraft {
+  typealias Fields = SelfDrivingSetupView.Fields
+
+  var fields = Fields()
+  /// The values that the fields loaded, or nil before sbd's first answer. The pane can open before it.
+  private(set) var loaded: Fields?
+
+  /// Whether Save sends anything: the user changed a field, and a project is picked.
+  var canSave: Bool { fields != loaded && fields.projectId > 0 }
+
+  /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save.
+  mutating func load(_ list: SelfDrivingList) {
+    guard loaded == nil || fields == loaded else { return }
+    loaded = Fields(list)
+    fields = Fields(list)
+  }
+
+  /// The fields to send, which become the loaded values, or nil when no project is picked.
+  mutating func save() -> Fields? {
+    guard fields.projectId > 0 else { return nil }
+    loaded = fields
+    return fields
+  }
+
+  /// A refusal leaves config.json as it was, so the loaded values go back to sbd's, and Save works again.
+  mutating func refused(_ list: SelfDrivingList?) {
+    loaded = list.map(Fields.init)
   }
 }
 
