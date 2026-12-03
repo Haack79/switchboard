@@ -106,10 +106,19 @@ import Testing
   }
 
   /// A model can forge a hook's session_id, so `sb get` shows its control characters as escapes.
-  @Test(arguments: [true, false]) func sbGetEscapesAForgedSessionId(_ codex: Bool) throws {
+  @Test func sbGetEscapesAForgedCodexThreadId() throws {
     let sbd = try Instance.codexInstance()
-    let s = codex ? try sbd.newCodex(try sbd.makeRepo()) : try sbd.new()
-    if !codex { try sbd.waitFor(s.id, "SessionStart") { $0.live } }
+    try expectForgedSessionIdEscaped(sbd, try sbd.newCodex(try sbd.makeRepo()))
+  }
+
+  @Test func sbGetEscapesAForgedClaudeSessionId() throws {
+    let sbd = try Instance.codexInstance()
+    let s = try sbd.new()
+    try sbd.waitFor(s.id, "SessionStart") { $0.live }
+    try expectForgedSessionIdEscaped(sbd, s)
+  }
+
+  private func expectForgedSessionIdEscaped(_ sbd: Instance, _ s: SessionSummary) throws {
     let forged = "forged\u{1B}[2Kid"
     let payload: JSON = ["hook_event_name": "SessionStart", "session_id": .string(forged), "cwd": .string(s.cwd)]
     let answer = try sbd.sendLine(

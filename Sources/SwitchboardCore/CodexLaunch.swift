@@ -46,7 +46,7 @@ public struct CodexLaunch: Equatable, Sendable {
 
   public var words: [String] {
     // A thread id that is not a UUID could be read as a codex option, so it never reaches the command line.
-    var words = (thread.flatMap { UUID(uuidString: $0) == nil ? nil : ["resume", $0] } ?? []) + ["--no-daemon"]
+    var words = (thread.flatMap { CodexRollout.isThreadId($0) ? ["resume", $0] : nil } ?? []) + ["--no-daemon"]
     let hooks = CodexHook.switchboard(command: hookCommand)
     for hook in hooks { words += ["-c", "hooks.\(hook.event)=\(hook.table)"] }
     let state = hooks.map { "\(Self.toml($0.key))={trusted_hash=\(Self.toml($0.trustedHash))}" }

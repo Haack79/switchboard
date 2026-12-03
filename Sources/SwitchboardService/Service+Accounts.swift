@@ -71,10 +71,8 @@ extension Service {
   /// Why a headless run that names no account can't run for `id`. A Codex session's own account is a Codex account.
   /// A headless run starts claude.
   func headlessSessionRefusal(_ id: String) -> String? {
-    if let session = entries[id]?.session, session.runningAgent == .codex {
-      return "\(mention(id)) runs Codex, and a headless run starts claude. Pass --account with a Claude account"
-    }
-    return codexLaunchRefusal(id)
+    guard entries[id]?.session.runningAgent == .codex else { return codexLaunchRefusal(id) }
+    return "\(mention(id)) runs Codex, and a headless run starts claude. Pass --account with a Claude account"
   }
 
   /// `codexLaunchRefusal`, and for a local Codex session the `codexProject` that the check read, so a launch reads

@@ -131,8 +131,10 @@ extension CodexRollout {
   }
 
   public static func isFile(_ path: String, of id: String) -> Bool {
-    UUID(uuidString: id) != nil && isRollout((path as NSString).lastPathComponent, thread: id)
+    isThreadId(id) && isRollout((path as NSString).lastPathComponent, thread: id)
   }
+
+  public static func isThreadId(_ id: String) -> Bool { UUID(uuidString: id) != nil }
 
   /// Whether `name` names a rollout file, and with a `thread`, the rollout of that thread.
   static func isRollout(_ name: String, thread: String? = nil) -> Bool {

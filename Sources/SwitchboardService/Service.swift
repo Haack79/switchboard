@@ -1853,7 +1853,7 @@ public final class Service {
     else {
       return false
     }
-    guard let start = Self.awaitsFirstThread(e) ? e.facts.lastLaunch : e.facts.lastStart else { return false }
+    guard let start = Self.settleStart(e) else { return false }
     if let launch = e.facts.lastLaunch, start < launch { return false }
     if let sent = e.inFlight?.since, now - sent < Service.inFlightMs { return false }
     return now - start >= pasteSettleMs
@@ -1865,6 +1865,11 @@ public final class Service {
   /// thread's first prompt, so such a session has sent none.
   static func awaitsFirstThread(_ e: Entry) -> Bool {
     e.session.agent == .codex && !e.facts.startedSinceLaunch && e.facts.promptOnItsWaySince == nil
+  }
+
+  /// The time the paste settle wait counts from.
+  static func settleStart(_ e: Entry) -> Int64? {
+    awaitsFirstThread(e) ? e.facts.lastLaunch : e.facts.lastStart
   }
 
   /// Handles the `send` request with `author` as the writer of the text. `Service.author` derives the author of a
@@ -2011,8 +2016,7 @@ public final class Service {
       guard claudeState(id) != .unknown else { return }
       let now = nowMs()
       guard readyForPaste(id, now: now) else {
-        let settledFrom = Self.awaitsFirstThread(e) ? e.facts.lastLaunch : e.facts.lastStart
-        if e.facts.live, !e.facts.turnRunning, let start = settledFrom, start >= (e.facts.lastLaunch ?? 0) {
+        if e.facts.live, !e.facts.turnRunning, let start = Self.settleStart(e), start >= (e.facts.lastLaunch ?? 0) {
           let startWait = max(0, pasteSettleMs - (now - start))
           let flightWait = e.inFlight.map { max(0, Service.inFlightMs - (now - $0.since)) } ?? 0
           let wait = max(startWait, flightWait)
