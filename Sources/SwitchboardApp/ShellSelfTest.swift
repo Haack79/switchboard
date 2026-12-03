@@ -60,8 +60,8 @@ import SwitchboardCore
 @MainActor
 enum ShellSelfTest {
   /// The shortcuts that `nav-keys` sends, in order. Search Sessions is last, because it opens a sheet. New
-  /// Conversation, Message Claude, and Ask Switchboard stay out, because each one starts a conversation, moves
-  /// focus into a field, or opens a sheet that `bin/test-gui shell` does not expect.
+  /// Conversation and Ask Switchboard stay out, because each one starts a conversation or opens a sheet that
+  /// `bin/test-gui shell` does not expect.
   nonisolated static let navKeys: [AppShortcut] = [
     .nextSession, .previousSession, .focusList, .focusTerminal, .back, .forward, .showRecentPlaces, .searchSessions,
   ]

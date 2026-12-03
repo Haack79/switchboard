@@ -6,19 +6,12 @@ import SwitchboardCore
 struct MessageField: View {
   @EnvironmentObject var model: BoardModel
   let session: String
-  /// From `BoardModel.messageDraft(for:)` or `inboxDraft(for:)`, so that the text survives a switch to another view.
+  /// From `BoardModel.inboxDraft(for:)`, so that the text survives a switch to another view.
   @ObservedObject var draft: Draft
   var shortcut: AppShortcut?
   /// The ref of the Inbox item that the field answers, so sbd can hold the session while it works on the
   /// message.
   var ref: String?
-  /// The field takes keyboard focus, then calls `onFocus`.
-  var takesFocus = false
-  var onFocus: (() -> Void)?
-  /// Runs on an Esc while the draft holds nothing. Without it, the Esc goes on to the views behind the field.
-  var onEmptyEscape: (() -> Void)?
-  /// Runs after sbd accepts a message from this field.
-  var onSent: (() -> Void)?
   @FocusState private var focused: Bool
   /// The paste monitor reads this view's focus here. The draft can't hold it, because several views share one draft.
   @State private var focus = Focus()
@@ -71,14 +64,6 @@ struct MessageField: View {
       .textFieldStyle(.roundedBorder)
       .focused($focused)
       .onChange(of: focused) { focus.held = focused }
-      .onChange(of: takesFocus, initial: true) {
-        guard takesFocus else { return }
-        // SwiftUI drops a focus change made in the update that inserts the field.
-        DispatchQueue.main.async { [onFocus] in
-          focused = true
-          onFocus?()
-        }
-      }
       // An input method that composes takes Esc to cancel the composition.
       .onKeyPress(phases: .down) { press in
         guard press.key == .escape else {
@@ -90,10 +75,6 @@ struct MessageField: View {
           return .handled
         }
         guard !TextInput.isComposing else { return .ignored }
-        if let onEmptyEscape, draft.isEmpty {
-          onEmptyEscape()
-          return .handled
-        }
         return draft.escape(at: Date()) ? .handled : .ignored
       }
       .onKeyPress(keys: [.upArrow, .downArrow, .tab], phases: [.down, .repeat]) { press in
@@ -126,7 +107,7 @@ struct MessageField: View {
           RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2)
         }
       }
-      // The hint sits inside the field, because a row below it would resize the terminals above.
+      // The hint sits inside the field, because a row below it would resize the Inbox detail pane above.
       .overlay(alignment: .trailing) {
         if draft.escapeHint {
           Text("Press Esc again to clear").font(.caption).foregroundStyle(.secondary)
@@ -203,7 +184,7 @@ struct MessageField: View {
   }
 
   private func send() {
-    draft.submit(session, ref: ref, to: model, then: onSent)
+    draft.submit(session, ref: ref, to: model)
   }
 
   /// The chip's VoiceOver label. Activating the chip removes the image.

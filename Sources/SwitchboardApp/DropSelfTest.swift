@@ -2,8 +2,8 @@ import AppKit
 import SwitchboardCore
 
 /// A scripted check of drops and pastes on the message field, run by `bin/test-gui`. SB_DROP_TEST=<folder>
-/// writes image files, a text file, and a folder there. It then drops sets of them on the message field of
-/// the session that SB_SELECT selected (or SB_INBOX focused), first without focus and then with it. Each drop
+/// writes image files, a text file, and a folder there. It then drops sets of them on the Inbox message field of
+/// the session that SB_INBOX focused, first without focus and then with it. Each drop
 /// goes through `DragSimulator` at the field's center. Each step logs the draft's chips, error, and text to
 /// standard error. The last step clicks Send, and the app quits at the end.
 ///
@@ -15,9 +15,9 @@ import SwitchboardCore
 enum DropSelfTest {
   static func start(_ model: BoardModel) {
     let env = ProcessInfo.processInfo.environment
-    guard let folder = env["SB_DROP_TEST"], let session = env["SB_SELECT"] ?? env["SB_INBOX"] else { return }
+    guard let folder = env["SB_DROP_TEST"], let session = env["SB_INBOX"] else { return }
     Task { @MainActor in
-      if let field = await DraftSelfTest.waitForField(model, session, select: env["SB_INBOX"] == nil, reveal: true),
+      if let field = await DraftSelfTest.waitForField(model, session),
         let draft = DraftSelfTest.draft(model, session)
       {
         do {
