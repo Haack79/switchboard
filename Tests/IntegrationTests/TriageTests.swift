@@ -369,7 +369,7 @@ let offerDeleteBranchReply = Instance.root.appendingPathComponent(
     let conflict = "merge main in; #18303 conflicts with main"
     #expect(try sbd.get(s.id).reason == conflict)
     let text = try #require(try sbd.mergeSummary(s.id)["text"]?.string)
-    #expect(text.contains("Last reply:"), "\(text)")
+    #expect(MergeSummaryTests().plain(text).contains("Last reply:\nIt finished."), "\(text)")
 
     github.change(MergeTests.number) { $0["mergeable"] = "MERGEABLE" }
     try sbd.poll(all: true)
