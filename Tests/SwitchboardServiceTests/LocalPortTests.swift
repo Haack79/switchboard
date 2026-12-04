@@ -37,8 +37,8 @@ import Testing
   }
 
   /// SO_REUSEADDR lets a new listener take the port while a closed connection on it is in TIME_WAIT. The server side
-  /// closes first, so the TIME_WAIT is on the listener's port. That connection holds the port until the rebind. No other
-  /// socket can take the port in that time.
+  /// closes first, so the TIME_WAIT is on the listener's port. That connection holds the port until the rebind. No port-0
+  /// bind can take the port in that time.
   @Test func aClosedListenersPortBindsAgainAtOnce() throws {
     let first = try LocalPort.listen(0)
     let port = try #require(boundPort(first))
