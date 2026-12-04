@@ -6,10 +6,12 @@ import Testing
   /// A launchctl stand-in that records its calls and prints `stderr`. Bootstrap exits with `status`, and
   /// commands other than print and bootstrap exit 0. With `startingSbdAfter`, bootstrap also starts sbd on
   /// the home in `dir` after that many seconds, as launchd starts an sbd that loads its sessions before it answers.
-  /// Its first `loadedFor` prints report the old service as loaded. Like launchd, bootstrap fails with error 5
-  /// until a print has reported the service gone.
+  /// Its first `loadedFor` prints of sbd's label exit with `loadedExit`, and later ones report the service gone.
+  /// A print of another label always reports it gone. Like launchd, bootstrap fails with error 5 until a print of
+  /// sbd's label has reported the service gone.
   private func fakeLaunchctl(
-    in dir: String, status: Int = 0, stderr: String = "", startingSbdAfter delay: Int? = nil, loadedFor: Int = 0
+    in dir: String, status: Int = 0, stderr: String = "", startingSbdAfter delay: Int? = nil, loadedFor: Int = 0,
+    loadedExit: Int = 0
   ) throws -> String {
     let path = "\(dir)/launchctl"
     let start = delay.map {
@@ -22,7 +24,8 @@ import Testing
       + (stderr.isEmpty ? "" : "echo \(shellQuote(stderr)) >&2\n")
       + "n=$(cat \(prints) 2>/dev/null || echo 0)\n"
       + "case \"$1\" in\n"
-      + "print) echo $((n + 1)) >\(prints); [ \"$n\" -lt \(loadedFor) ] && exit 0; touch \(gone); exit 113;;\n"
+      + "print) [ \"$2\" = gui/\(getuid())/com.haacked.switchboard.sbd ] || exit 113\n"
+      + "  echo $((n + 1)) >\(prints); [ \"$n\" -lt \(loadedFor) ] && exit \(loadedExit); touch \(gone); exit 113;;\n"
       + "bootstrap) [ -e \(gone) ] || { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }\n"
       + "  \(start ?? "")exit \(status);;\n"
       + "*) exit 0;;\nesac\n"
@@ -88,6 +91,17 @@ import Testing
     #expect(commands == ["bootout", "print", "print", "print", "print", "bootstrap"], "\(log)")
   }
 
+  @Test func serviceInstallKeepsWaitingWhenPrintFailsForAnotherReason() throws {
+    let sbd = try Instance()
+    let fakeHome = sbd.home.path
+    let launchctl = try fakeLaunchctl(in: fakeHome, loadedFor: 3, loadedExit: 1)
+    let r = try sbd.run(
+      ["service", "install"], env: ["SB_LAUNCH_AGENTS": "\(fakeHome)/Library/LaunchAgents", "SB_LAUNCHCTL": launchctl])
+    #expect(r.status == 0, "\(r.stderr)")
+    let log = try String(contentsOfFile: "\(fakeHome)/launchctl.log", encoding: .utf8)
+    #expect(log.split(separator: "\n").filter { $0.hasPrefix("print ") }.count == 4, "\(log)")
+  }
+
   @Test func serviceInstallStopsWaitingForAnOldSbdThatStaysLoaded() throws {
     let sbd = try Instance()
     let fakeHome = sbd.home.path
@@ -100,7 +114,8 @@ import Testing
       ])
     #expect(r.status == 1, "\(r.stdout)")
     #expect(r.stderr.contains("launchctl bootstrap failed: Bootstrap failed: 5: Input/output error"), "\(r.stderr)")
-    #expect(Date().timeIntervalSince(started) < 20)
+    let elapsed = Date().timeIntervalSince(started)
+    #expect(elapsed >= 1 && elapsed < 20, "\(elapsed)")
     let log = try String(contentsOfFile: "\(fakeHome)/launchctl.log", encoding: .utf8)
     #expect(log.split(separator: "\n").filter { $0.hasPrefix("print ") }.count > 1, "\(log)")
   }

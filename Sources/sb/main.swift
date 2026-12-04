@@ -1146,9 +1146,14 @@ func service(_ a: Args) {
     // after the job's exit timeout. The plist sets no ExitTimeOut, so the system default applies. The 30 s
     // wait is meant to outlast that default. SB_SERVICE_STOP_WAIT lets a test shorten the wait.
     let stopWait = ProcessInfo.processInfo.environment["SB_SERVICE_STOP_WAIT"].flatMap(TimeInterval.init) ?? 30
-    func loaded() -> Bool { (try? runCommand(launchctl, ["print", "gui/\(uid)/\(label)"], timeout: 5))?.status == 0 }
-    let stopping = Date()
-    while Date().timeIntervalSince(stopping) < stopWait, loaded() { usleep(100_000) }
+    let stopping = ProcessInfo.processInfo.systemUptime
+    while case let left = stopWait - (ProcessInfo.processInfo.systemUptime - stopping), left > 0 {
+      // print exits 113 when launchd has no service with the label. A failed or slow print proves nothing.
+      guard let probe = try? runCommand(launchctl, ["print", "gui/\(uid)/\(label)"], timeout: min(5, left)),
+        probe.status != 113
+      else { break }
+      usleep(100_000)
+    }
     let bootstrap: CommandResult
     do { bootstrap = try runCommand(launchctl, ["bootstrap", "gui/\(uid)", plistPath]) } catch {
       die("can't run \(launchctl): \(error)")
