@@ -12,8 +12,8 @@ import SwiftUI
 /// At launch, SwiftUI passes the sidebar state that AppKit restored to the setter before the first measurement. That state
 /// can be older than the last run's last change, for example when the app was killed. The caller keeps `userHidden`
 /// across launches and writes it at each change. A restored hidden sidebar stays hidden only when the user hid it as the
-/// last run ended. Any other restored hide is the rule's, so the sidebar shows again when the narrow list case does not
-/// hold.
+/// last run ended. Any other restored hide is the rule's. The sidebar then shows again when the narrow list case does
+/// not hold.
 struct SidebarFit: Equatable {
   /// The defaults key under which the caller keeps `userHidden` across launches.
   static let userHiddenKey = "sidebarUserHidden"
