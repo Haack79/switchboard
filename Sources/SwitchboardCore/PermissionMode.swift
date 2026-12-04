@@ -50,7 +50,7 @@ public enum PermissionMode {
   /// Whether `/plan <prompt>` sends `prompt` to the model as a message.
   private static func carriesAsPlanArgument(_ prompt: String) -> Bool {
     let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    return !text.isEmpty && !text.hasPrefix("/") && !["open", "share"].contains(text.lowercased())
+    return !text.isEmpty && !text.hasPrefix("/") && !["open", "share"].contains(text)
   }
 
   /// The command that `launch` puts before a prompt to enter plan mode from auto mode.

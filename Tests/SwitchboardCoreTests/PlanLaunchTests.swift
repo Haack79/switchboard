@@ -114,14 +114,14 @@ import Testing
   }
 
   /// Claude Code runs `/plan open` and `/plan share` as its own actions, which start no turn.
-  @Test(arguments: ["open", "share", " open ", "share\n", "Open"])
+  @Test(arguments: ["open", "share", " open ", "share\n"])
   func aPromptThatIsAPlanActionPassesPlan(prompt: String) {
     let launch = PermissionMode.launch(session(), resume: false, lastReported: nil, prompt: prompt)
 
     #expect(launch.fields == expectedPlan(prompt))
   }
 
-  @Test(arguments: ["open the file", "share it"])
+  @Test(arguments: ["open the file", "share it", "Open"])
   func aPromptThatOnlyStartsWithAPlanActionEntersPlanFromAuto(prompt: String) {
     let launch = PermissionMode.launch(session(), resume: false, lastReported: nil, prompt: prompt)
 
