@@ -29,9 +29,28 @@ public enum PermissionMode {
 
   /// The mode and the first prompt of a launch of `session`'s claude. Its arguments are those of `forLaunch` and the
   /// prompt that the caller wants claude to start with.
+  ///
+  /// A Claude session in auto mode that starts in plan mode launches in auto mode and enters plan mode with `/plan`.
+  /// In Code Mode, Claude Code runs its auto mode classifier in plan mode only when plan mode starts from auto mode.
+  /// From `--permission-mode plan`, every call that no allow rule covers asks the user. The launch keeps passing plan
+  /// without a prompt, because a bare `/plan` starts no turn. It also keeps passing plan for a prompt that starts with
+  /// `/`, because claude reads the text after `/plan` as a message and would not run that command.
   public static func launch(_ session: Session, resume: Bool, lastReported: String?, prompt: String?) -> LaunchMode {
     let mode = forLaunch(session, resume: resume, lastReported: lastReported)
-    return LaunchMode(flag: mode, mode: mode, prompt: prompt)
+    guard mode == plan, session.runningAgent == .claude, session.autoMode == true, session.manualMode != true,
+      let prompt,
+      let first = prompt.first(where: { !$0.isWhitespace }), first != "/"
+    else { return LaunchMode(flag: mode, mode: mode, prompt: prompt) }
+    return LaunchMode(flag: auto, mode: plan, prompt: planCommand + prompt)
+  }
+
+  /// The command that `launch` puts before a prompt to enter plan mode from auto mode.
+  static let planCommand = "/plan "
+
+  /// `text` without the `/plan ` that `launch` puts before a prompt. Claude Code's UserPromptSubmit carries the whole
+  /// line that it read, command included.
+  public static func withoutPlanCommand(_ text: String) -> String {
+    text.hasPrefix(planCommand) ? String(text.dropFirst(planCommand.count)) : text
   }
 
   /// The mode as Claude Code's status line names it. Its payloads call manual mode `default`.

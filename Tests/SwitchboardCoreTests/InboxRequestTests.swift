@@ -200,6 +200,12 @@ extension InboxRequestTests {
       #expect(f.request == nil)
     }
 
+    @Test func aLaunchPromptThatEntersPlanModeIsTheMessage() {
+      #expect(InboxRequest.isPrompt("/plan Fix the cache", of: "Fix the cache"))
+      #expect(InboxRequest.isPrompt("/plan Fix the cache [Image #1]", of: "Fix the cache"))
+      #expect(!InboxRequest.isPrompt("/plan Fix the cache", of: "Fix it"))
+    }
+
     @Test func imageOnlyPromptKeepsAnImageOnlyRequest() {
       #expect(InboxRequest.isPrompt("[Image #1] [Image #2]", of: ""))
       #expect(!InboxRequest.isPrompt("go ahead", of: ""))

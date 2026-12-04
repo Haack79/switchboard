@@ -190,6 +190,26 @@ private func chatSummary(
     #expect(f.prompts == 0)
   }
 
+  /// A launch that enters plan mode from auto mode puts `/plan ` before sbd's message, and Claude Code's
+  /// UserPromptSubmit carries the whole line.
+  @Test func anSbdMessageThatALaunchSentWithPlanStillCountsAsSbds() {
+    let message = "Switchboard: the wait on CI ended. CI passed."
+    let f = facts([
+      stopReply(1),
+      event("sent", 2, ["text": .string(message), "delivery": "resumed", "by": "sbd"]),
+      event("UserPromptSubmit", 3, ["prompt": .string("/plan " + message)]),
+    ])
+
+    #expect(f.lastMessageAt == 1)
+    #expect(f.prompts == 0)
+  }
+
+  @Test func aUsersPlanPromptThatMatchesNoSbdMessageCountsAsTheUsers() {
+    let f = facts([stopReply(1), event("UserPromptSubmit", 3, ["prompt": "/plan Fix the cache"])])
+
+    #expect(f.lastMessageAt == 3)
+  }
+
   // MARK: chat-read
 
   @Test func noReadEventLeavesTheReadCountUnknown() {

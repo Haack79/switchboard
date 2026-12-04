@@ -34,6 +34,7 @@ public struct InboxRequest: Codable, Equatable, Sendable, SeenVerdict {
   /// attached image as `[Image #n]` after the text, so only those may follow
   /// the message. Any other text after it makes another prompt.
   static func isPrompt(_ prompt: String, of message: String) -> Bool {
+    let prompt = PermissionMode.withoutPlanCommand(prompt)
     guard prompt != message else { return true }
     guard prompt.hasPrefix(message) else { return false }
     let rest = prompt.dropFirst(message.count).trimmingCharacters(in: .whitespacesAndNewlines)
