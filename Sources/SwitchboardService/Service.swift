@@ -1808,7 +1808,10 @@ public final class Service {
       }
       session = entries[id]!.session
     }
-    let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
+    let claudeArgs = local ? session.launchSettings.args(current: config.claudeArgs) : []
+    let start = PermissionMode.launch(
+      session, resume: resume, lastReported: entries[id]?.facts.permissionMode, prompt: prompt,
+      slashCommands: !claudeArgs.contains("--disable-slash-commands"))
     let model = SessionModel.launch(
       kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model,
       operatorChatModel: operatorChatSettings.model)
@@ -1817,8 +1820,8 @@ public final class Service {
     let spec = try adapter.launch(
       id, session,
       AgentLaunch(
-        resume: resume, permissionMode: mode, model: model,
-        appendedPrompt: appendedSystemPrompt(for: session), prompt: prompt, env: try newPaneEnv(id),
+        resume: resume, permissionMode: start.flag, model: model,
+        appendedPrompt: appendedSystemPrompt(for: session), prompt: start.prompt, env: try newPaneEnv(id),
         codexProject: codexProject),
       in: self)
     try writeLauncher(
@@ -1851,7 +1854,7 @@ public final class Service {
       id, resume ? "resumed" : "started",
       [
         "prompt": prompt.map(JSON.string) ?? .null, "mcp": local ? mcpListening : [],
-        "permission_mode": mode.map(JSON.string) ?? .null,
+        "permission_mode": start.mode.map(JSON.string) ?? .null,
         "trigger": .string(trigger.rawValue),
       ])
     // The block carries only the number of notes. A resumed conversation therefore hears a change it missed as a
