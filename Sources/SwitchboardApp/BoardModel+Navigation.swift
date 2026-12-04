@@ -57,6 +57,12 @@ extension BoardModel {
   /// its first item.
   var currentBoardCard: String? { boardFocus.flatMap { boardGrid.contains($0) ? $0 : nil } ?? boardGrid.first }
 
+  /// Focuses the Board card `id` and scrolls the Board to it.
+  func jumpToBoardCard(_ id: String) {
+    boardFocus = id
+    boardJumps += 1
+  }
+
   func moveBoardFocus(_ direction: BoardDirection) {
     boardFocus = boardGrid.move(from: currentBoardCard, direction) ?? boardFocus
     boardJumps += 1
@@ -72,8 +78,7 @@ extension BoardModel {
       moveInbox(by: step)
     case .board:
       if let next = ListStep.step(boardGrid.readingOrder, from: currentBoardCard, by: step, wrap: true) {
-        boardFocus = next
-        boardJumps += 1
+        jumpToBoardCard(next)
       }
     case .issues:
       moveIssue(by: step)
