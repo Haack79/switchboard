@@ -15,6 +15,8 @@ struct GroupArtifactRows {
     var sessionLabel: String
     var caption: String
     var action: Action
+    /// The group link that gives the row, when it waits for the user's approval. The row then offers Approve.
+    var pendingLink: ExternalLink? = nil
 
     var id: String { artifact.url }
   }
@@ -32,9 +34,12 @@ struct GroupArtifactRows {
       // A plan stays attached after a delete removes its artifact, so "Plan" wins over "Removed".
       let action: Action =
         planLinks.contains(where: artifact.names) ? .plan : artifact.removed == nil ? .useAsPlan : .removed
+      let link = artifact.link.flatMap { id in group.links?.first { $0.id == id } }
+      let pending = link?.waitsForApproval == true ? link : nil
+      let caption = artifact.caption(now: now)
       return Row(
         artifact: artifact, sessionLabel: Self.sessionLabel(artifact, group: group, liveNames: liveNames),
-        caption: artifact.caption(now: now), action: action)
+        caption: pending == nil ? caption : "\(caption) · \(LinkRows.waitsNote)", action: action, pendingLink: pending)
     }
     linkTitle = Self.linkTitle(group)
   }
@@ -69,7 +74,7 @@ struct GroupArtifactsLink: View {
 }
 
 /// The rows of a group's artifact popover, each with Use as plan, Plan, or Removed. A row that a group link gives
-/// also has Remove.
+/// also has Remove, and Approve while the link waits for the user's approval.
 struct GroupArtifactList: View {
   @EnvironmentObject var model: BoardModel
   let group: GroupSummary
@@ -94,7 +99,14 @@ struct GroupArtifactList: View {
         }
         Spacer(minLength: 0)
         action(row)
-        // A row that a group link gives lists only here, not under Links, so its Remove is here too.
+        // A row that a group link gives lists only here, not under Links, so its Approve and Remove are here too.
+        if let pending = row.pendingLink {
+          Button("Approve") { model.approveLink(pending, of: group.id) }
+            .buttonStyle(.link).font(.caption)
+            .help("Let this project's sessions see this link")
+            .accessibilityLabel("Approve link \(row.artifact.title)")
+            .clickAnchor("group-artifact-\(pending.id)-approve")
+        }
         if let link = row.artifact.link {
           Button("Remove") { model.removeLink(link, of: .group(group.id)) }
             .buttonStyle(.link).font(.caption)

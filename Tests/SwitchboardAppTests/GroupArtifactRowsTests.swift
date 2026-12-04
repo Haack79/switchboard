@@ -38,8 +38,8 @@ private func rows(
 }
 
 /// A group link to an artifact, added five minutes before `now`.
-private func groupLink(url: String = shortLink, by author: LinkAuthor = .you) -> ExternalLink {
-  ExternalLink(id: "l1", title: "Flag evaluations plan", url: url, by: author, t: now - 5 * minute)
+private func groupLink(url: String = shortLink, by author: LinkAuthor = .you, approved: Bool? = nil) -> ExternalLink {
+  ExternalLink(id: "l1", title: "Flag evaluations plan", url: url, by: author, t: now - 5 * minute, approved: approved)
 }
 
 /// The row of the group link.
@@ -179,6 +179,29 @@ private func linkRow(_ link: ExternalLink = groupLink()) throws -> GroupArtifact
 
     #expect(labeled.sessionLabel == "by fix-cache")
     #expect(labeled.caption == "updated 5m ago")
+  }
+
+  // MARK: A row from a group link that waits for approval
+
+  /// `sb project link add` from a terminal can add a link to an artifact. Its row lists here and not under Links, so
+  /// Approve is here too.
+  @Test func aRowFromALinkThatWaitsOffersApprovalOfThatLink() throws {
+    let link = groupLink(approved: false)
+
+    let row = try #require(rows([try linkRow(link)], links: [link]).first)
+
+    #expect(row.pendingLink == link)
+    #expect(row.caption == "added 5m ago · waits for your approval")
+  }
+
+  @Test(arguments: [(LinkAuthor.you, true), (.you, nil), (.claude, false)] as [(LinkAuthor, Bool?)])
+  func aRowFromALinkThatDoesNotWaitOffersNoApproval(_ author: LinkAuthor, _ approved: Bool?) throws {
+    let link = groupLink(by: author, approved: approved)
+
+    let row = try #require(rows([try linkRow(link)], links: [link]).first)
+
+    #expect(row.pendingLink == nil)
+    #expect(row.caption == "added 5m ago")
   }
 
   @Test func linkTitleCountsLinkRows() throws {

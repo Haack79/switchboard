@@ -53,13 +53,16 @@ extension BoardModel {
     perform("group-rm", ["group": .string(id)])
   }
 
-  /// Makes a description that Claude wrote the user's: sbd saves the same text with `by: you`. The Board shows the
-  /// new author before sbd answers.
-  func acceptGroupDescription(_ id: String) {
-    guard let index = groups.firstIndex(where: { $0.id == id }), groups[index].descriptionBy == .claude,
-      let text = groups[index].description
+  /// Approves a description that Claude wrote or that waits for the user's approval: sbd saves the text with
+  /// `by: you`, and stores it as approved because the app sent it. `shown` is the text that the Approve button
+  /// showed. It sends nothing when sbd changed the text since then, because the user did not see the new text. The
+  /// Board shows the new author and approval before sbd answers. Only a click on Approve may call it.
+  func approveGroupDescription(_ id: String, shown: String) {
+    guard let index = groups.firstIndex(where: { $0.id == id }), let text = groups[index].description, text == shown,
+      groups[index].descriptionBy == .claude || groups[index].descriptionWaitsForApproval
     else { return }
     groups[index].descriptionBy = .you
+    groups[index].descriptionApproved = true
     perform("group-describe", ["group": .string(id), "text": .string(text), "by": .string(Author.you.rawValue)])
   }
 

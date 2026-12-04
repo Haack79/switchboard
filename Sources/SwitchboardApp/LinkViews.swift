@@ -1,11 +1,11 @@
 import SwiftUI
 import SwitchboardCore
 
-/// One link with its kind's icon, Open, and Remove.
+/// One link with its kind's icon, Open, Remove, and Approve on a row that waits for the user's approval.
 struct LinkRowView: View {
   @EnvironmentObject var model: BoardModel
   let row: LinkRows.Row
-  /// The row's click anchor. The Remove button's anchor adds `-remove`.
+  /// The row's click anchor. The Remove button's anchor adds `-remove`, and the Approve button's adds `-approve`.
   let anchor: String
 
   var body: some View {
@@ -20,6 +20,13 @@ struct LinkRowView: View {
       titleLines: 2,
       titleHelp: row.link.url
     ) {
+      if row.pending {
+        Button("Approve") { model.approveLink(row) }
+          .buttonStyle(.link).font(.caption)
+          .help("Let this project's sessions see this link")
+          .accessibilityLabel("Approve link \(row.spokenTitle)")
+          .clickAnchor("\(anchor)-approve")
+      }
       Button("Remove") { model.removeLink(row) }
         .buttonStyle(.link).font(.caption)
         .help(row.removeHelp)

@@ -3,7 +3,7 @@ import Testing
 
 @testable import SwitchboardApp
 
-/// Accepting a description that Claude wrote, and adding a link to a group.
+/// Approving a description that Claude wrote, and adding a link to a group.
 @MainActor
 @Suite struct BoardModelGroupContext {
   func model(description: String? = nil, by: Author? = nil) -> (BoardModel, SentRequests) {
@@ -24,12 +24,12 @@ import Testing
     return sent.value.filter { $0.op != "probe" }
   }
 
-  // MARK: Accept
+  // MARK: Approve
 
-  @Test func acceptSavesTheSameTextAsYoursAndShowsItBeforeSbdAnswers() async {
+  @Test func approveSavesTheSameTextAsYoursAndShowsItBeforeSbdAnswers() async {
     let (model, sent) = model(description: "Ship the cache.", by: .claude)
 
-    model.acceptGroupDescription("g1")
+    model.approveGroupDescription("g1", shown: "Ship the cache.")
 
     #expect(model.groups[0].description == "Ship the cache.")
     #expect(model.groups[0].descriptionBy == .you)
@@ -38,23 +38,23 @@ import Testing
     #expect(got.first?.args == ["group": "g1", "text": "Ship the cache.", "by": "you"])
   }
 
-  @Test(arguments: [nil, Author.you]) func acceptSendsNothingForADescriptionYouWrote(_ by: Author?) async {
+  @Test(arguments: [nil, Author.you]) func approveSendsNothingForADescriptionYouWrote(_ by: Author?) async {
     let (model, sent) = model(description: "Ship the cache.", by: by)
 
-    model.acceptGroupDescription("g1")
+    model.approveGroupDescription("g1", shown: "Ship the cache.")
 
     #expect(await requests(model, sent).isEmpty)
   }
 
-  @Test func acceptSendsNothingWithoutADescription() async {
+  @Test func approveSendsNothingWithoutADescription() async {
     let (model, sent) = model()
 
-    model.acceptGroupDescription("g1")
+    model.approveGroupDescription("g1", shown: "Ship the cache.")
 
     #expect(await requests(model, sent).isEmpty)
   }
 
-  /// The description field saves when it loses focus. Opening it and leaving the text as it was must not accept
+  /// The description field saves when it loses focus. Opening it and leaving the text as it was must not approve
   /// Claude's text.
   @Test func anUnchangedEditKeepsClaudeAsTheAuthor() async {
     let (model, sent) = model(description: "Ship the cache.", by: .claude)

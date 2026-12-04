@@ -30,6 +30,10 @@ public struct ExternalLink: Codable, Equatable, Sendable, Identifiable {
     self.approved = approved
   }
 
+  /// Whether the user added the link outside the app and has not approved it there yet. Claude's link never waits,
+  /// because sbd never approves it.
+  public var waitsForApproval: Bool { by == .you && approved == false }
+
   /// The page that the URL names, or nil for a link of no known kind.
   public var linkTarget: LinkTarget? { LinkTarget.parse(url) }
   /// The kind of page that the URL names: the kind that `LinkTarget.parse(_:)` finds, else `web`.

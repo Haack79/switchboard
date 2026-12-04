@@ -4,7 +4,8 @@ import SwitchboardCore
 /// A group's description under its name on the Board. Clicking the text turns
 /// it into a field. Return or a click elsewhere saves, and Escape cancels. A
 /// group without a description shows a quiet prompt to add one. A description
-/// that Claude wrote says so and offers Accept.
+/// that Claude wrote, or one that waits for the user's approval, says so and
+/// offers Approve.
 struct GroupDescriptionView: View {
   @EnvironmentObject var model: BoardModel
   let group: GroupSummary
@@ -37,7 +38,7 @@ struct GroupDescriptionView: View {
     } else {
       VStack(alignment: .leading, spacing: 2) {
         descriptionButton
-        if group.descriptionBy == .claude, group.description != nil { claudeWrote }
+        if let note = Self.note(for: group), let shown = group.description { approval(note, shown: shown) }
       }
     }
   }
@@ -63,17 +64,24 @@ struct GroupDescriptionView: View {
     .accessibilityIdentifier("group-description-\(group.id)")
   }
 
-  /// Marks a description that Claude wrote. Accept makes it the user's. An edit that changes the text makes it the
-  /// user's too, but a click that leaves the text as it was does not.
-  private var claudeWrote: some View {
+  /// Why the description needs Approve, or nil when it reaches session prompts as it is.
+  static func note(for group: GroupSummary) -> String? {
+    guard group.description != nil else { return nil }
+    if group.descriptionBy == .claude { return "Written by Claude" }
+    return group.descriptionWaitsForApproval ? "Waits for your approval" : nil
+  }
+
+  /// Approve makes the description the user's and approved. An edit that changes the text does so too, but a click
+  /// that leaves the text as it was does not.
+  private func approval(_ note: String, shown: String) -> some View {
     HStack(spacing: 4) {
-      Text("Written by Claude").foregroundStyle(.secondary)
-      Button("Accept") { model.acceptGroupDescription(group.id) }
+      Text(note).foregroundStyle(.secondary)
+      Button("Approve") { model.approveGroupDescription(group.id, shown: shown) }
         .buttonStyle(.link)
-        .help("Mark this description as yours")
-        .accessibilityLabel("Accept the description of \(group.name)")
-        .accessibilityIdentifier("group-description-accept-\(group.id)")
-        .clickAnchor("group-description-accept-\(group.id)")
+        .help("Let this project's sessions see this description as yours")
+        .accessibilityLabel("Approve the description of \(group.name)")
+        .accessibilityIdentifier("group-description-approve-\(group.id)")
+        .clickAnchor("group-description-approve-\(group.id)")
     }
     .font(.caption2)
     .lineLimit(1)

@@ -172,6 +172,17 @@ public struct GroupSummary: Codable, Equatable, Sendable, Identifiable {
     account = group.account
     self.sessions = sessions
   }
+
+  /// Whether the description is the user's text from outside the app and waits for the user's approval there. A
+  /// description that Claude wrote never reaches prompts, so it does not count as waiting.
+  public var descriptionWaitsForApproval: Bool {
+    description != nil && descriptionBy != .claude && descriptionApproved == false
+  }
+
+  /// How many of the group's changes wait for the user's approval: the description and each link.
+  public var pendingApprovals: Int {
+    (descriptionWaitsForApproval ? 1 : 0) + (links ?? []).count(where: \.waitsForApproval)
+  }
 }
 
 /// The answer to `group-ls`: the groups sorted by name, and the sessions in no group.
