@@ -409,7 +409,7 @@ import Testing
   @Test func theOperatorLoadsTheSwitchboardServerWithoutChromeAndWithItsPrompt() throws {
     let sbd = try Instance()
 
-    let op = try decode(SessionSummary.self, sbd.sb("operator", "--json"))
+    let op = try decode(SessionSummary.self, sbd.sb("operator", "background", "--json"))
     try sbd.waitFor(op.id, "the stub to start") { $0.live }
 
     let configs = try mcpConfigs(sbd, op.id)

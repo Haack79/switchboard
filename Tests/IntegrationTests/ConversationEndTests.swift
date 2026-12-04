@@ -200,7 +200,7 @@ import Testing
     let sbd = try Instance()
     let c = try conversation(sbd)
     _ = try operatorHelpers.openOperator(sbd)
-    let wait = try stayingWait(sbd, c, ["--kind", "session", "--target", "Operator", "--state", "done"])
+    let wait = try stayingWait(sbd, c, ["--kind", "session", "--target", Manager.operatorName, "--state", "done"])
     let before = try sbd.get(c.id)
 
     let refused = try refusedEnd(sbd, c)

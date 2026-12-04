@@ -4,6 +4,7 @@ import Foundation
 /// text needs no recompile. A file marks each value that code supplies with `{{key}}`.
 public enum Prompt: String, CaseIterable, Sendable {
   case operatorRole = "operator"
+  case operatorChat = "operator-chat"
   case managerGuide = "manager-guide"
   case chatGuide = "chat-guide"
   case skillClassifier = "skill-classifier"
@@ -35,6 +36,8 @@ public enum Prompt: String, CaseIterable, Sendable {
       ]
     case .chatGuide:
       return ["childQuestionsGuidance": ChildQuestions.guidance, "sessionLinkGuidance": SessionLink.guidance]
+    case .operatorChat:
+      return ["managerOperatorName": Manager.operatorName]
     case .skillClassifier, .mergeBrief, .quickAsk, .topupPick, .operatorReplyGate, .sessionNamer:
       return [:]
     case .triageSummarizer:

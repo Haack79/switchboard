@@ -34,6 +34,7 @@ extension Service {
     }
     switch target {
     case .session(let id):
+      try refuseOnOperatorChat(id, Self.operatorChatPauseRefusal)
       try pauseOne(id)
       return try JSON(encoding: summary(id))
     case .group(let group):

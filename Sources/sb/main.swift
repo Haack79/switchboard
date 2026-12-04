@@ -121,15 +121,20 @@ let usage = """
                                   snapshot of its state. The answer comes from
                                   claude with no tools, so it changes nothing.
                                   Ctrl-C ends it
-    operator [<text>]             open the operator, the one background Manager
-                                  session that follows through on the waits that
+    operator [<text>]             open the Operator chat, which starts and
+                                  manages sessions for you, creating it the first
+                                  time. With text, send it a message. Only you
+                                  write to it: a session's message is refused
+    operator --log                the last messages of the Operator chat
+    operator background [<text>]  open Follow-through, the one background session
+                                  that follows through on the waits that
                                   conversations hand it, creating it the first
                                   time. With text, send it a message. The app
                                   doesn't show a sidebar row for it. Its work
                                   shows in the Loops tab's Background Activity
                                   list, whose Transcript button opens its
                                   transcript
-    operator --log                the last messages of the operator's current
+    operator background --log     the last messages of Follow-through's current
                                   conversation. sbd starts a fresh one after
                                   operator.maxTurns turns (20) or
                                   operator.resetEverySeconds (1 day)

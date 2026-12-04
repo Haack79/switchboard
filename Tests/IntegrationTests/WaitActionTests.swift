@@ -90,7 +90,7 @@ import Testing
     try sbd.waitFor(owner.id, "claude's pid") { $0.claudePid != nil }
     try sbd.advanceClock(1)
     if owner.kind == .operator {
-      try sbd.sb("operator", "run \(name)")
+      try sbd.sb("operator", "background", "run \(name)")
     } else {
       try sbd.sb("send", owner.id, "run \(name)")
     }

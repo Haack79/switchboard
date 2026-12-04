@@ -171,7 +171,7 @@ private func canonicalJSON(_ value: Any) throws -> String {
   @Test func theOperatorStartsWithoutTheTrustDialog() throws {
     let sbd = try instance()
 
-    let op = try decode(SessionSummary.self, sbd.sb("operator", "--json"))
+    let op = try decode(SessionSummary.self, sbd.sb("operator", "background", "--json"))
 
     let live = try sbd.waitFor(op.id, "the operator's claude") { $0.live }
     #expect(!live.cards.contains { $0.kind == .trust })

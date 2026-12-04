@@ -39,7 +39,7 @@ public struct GroupFilter: KeyFilter {
   /// The group id that a work session or a group chat names.
   private static func group(of s: SessionSummary) -> String? {
     switch s.kind {
-    case .manager, .operator: nil
+    case .manager, .operator, .operatorChat: nil
     case .chat: s.chat
     case .work: s.group
     }

@@ -84,7 +84,7 @@ public struct Pause: Codable, Equatable, Sendable {
     self.remindAfter = remindAfter
   }
 
-  /// "you", "Manager", "Operator", "the <group> chat" with the chat's own name after it, a work session's name, or
+  /// "you", "Manager", "Follow-through", "Operator", "the <group> chat" with the chat's own name after it, a work session's name, or
   /// "Claude" when no session is known.
   public var byText: String {
     guard by == .claude else { return "you" }
@@ -92,6 +92,7 @@ public struct Pause: Codable, Equatable, Sendable {
     switch from.kind {
     case .manager: return "Manager"
     case .operator: return Manager.operatorName
+    case .operatorChat: return Manager.operatorChatName
     case .chat: return "the \(Chat.title(group: from.name, name: from.conversation))"
     case .work: return from.name
     }

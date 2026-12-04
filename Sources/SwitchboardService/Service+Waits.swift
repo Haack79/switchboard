@@ -74,6 +74,7 @@ extension Service {
     var waiter = named
     let op = operatorID()
     let hands = handsOff(wait, namedSession: session, here: args["here"]?.bool == true, operatorID: op)
+    if !hands { try refuseOnOperatorChat(named, Self.operatorChatWaitRefusal) }
     if wait.action?.kind == .merge, !hands, session.kind != .operator {
       throw APIError(
         "then merge goes only on a wait that the operator holds, because only the operator approves the merge. Set it "

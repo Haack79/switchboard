@@ -153,7 +153,11 @@ extension Service {
               + "Only the user ends a conversation. Run it from a terminal outside the sessions.")
         }
       }
-      let id = try args["group"] == nil ? userConversation(ref) : groupChat(ref, of: lookupGroup(args))
+      let id =
+        try args["group"] == nil
+        ? resolveSession(ref, noun: "Manager conversation") { $0.kind.isUserConversation || $0.kind == .operatorChat }
+        : groupChat(ref, of: lookupGroup(args))
+      try refuseOnOperatorChat(id, Self.operatorChatRemovalRefusal)
       let e = entries[id]!
       if e.facts.inTurnOrJob {
         throw APIError(

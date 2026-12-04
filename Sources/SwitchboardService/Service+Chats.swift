@@ -122,7 +122,14 @@ extension Service {
   func chatTarget(_ args: JSON, op: String, anyKind: Bool = false) throws -> String {
     let id: String
     if args["operator"]?.bool == true {
-      guard let found = operatorID() else { throw APIError("there is no operator. Start it with: sb operator") }
+      guard let found = operatorID() else {
+        throw APIError("there is no \(Manager.operatorName) session. Start it with: sb operator background")
+      }
+      id = found
+    } else if args["operatorChat"]?.bool == true {
+      guard let found = operatorChatID() else {
+        throw APIError("there is no Operator chat. Start it with: sb operator")
+      }
       id = found
     } else if args["manager"]?.bool == true {
       id = try managerConversation(args["session"]?.string)

@@ -203,7 +203,7 @@ public final class Service {
   let cancelledRuns = OSAllocatedUnfairLock(initialState: Set<String>())
   /// The operator settings that `operatorSettings` last read, with config.json's modification date at that read.
   /// The lock guards it, because the follow-through and top-up queues read the settings too.
-  let operatorSettingsRead = OSAllocatedUnfairLock<(stamp: Date?, settings: OperatorSettings)?>(initialState: nil)
+  let configRead = OSAllocatedUnfairLock<(stamp: Date?, config: Config?)?>(initialState: nil)
   /// Runs the CI reader, one read at a time, off the state queue. A judge call there never delays a due merge on
   /// `followThroughQueue`.
   let ciReaderQueue = DispatchQueue(label: "sbd.ci-reader")
@@ -496,6 +496,7 @@ public final class Service {
     // parent again about an ask that it already heard about.
     syncOperatorItems()
     seedParentMarks(now: nowMs())
+    migrateOperatorName()
     migrateReadState()
     try? refreshManagerGuide()
     try? refreshChatGuides()
@@ -601,7 +602,9 @@ public final class Service {
     case "manager":
       return managerRequest(request.args)
     case "operator":
-      return operatorRequest(request.args)
+      return keptSessionRequest(request.args, .operator)
+    case "operator-chat":
+      return keptSessionRequest(request.args, .operatorChat)
     case "chat":
       return chatRequest(request.args)
     case "chat-log":
@@ -897,6 +900,7 @@ public final class Service {
       let id = try lookup(args)
       let done = args["done"]?.bool ?? true
       // sbd skips a done session's waits, so the operator's waits would stop without a message.
+      if done { try refuseOnOperatorChat(id, Self.operatorChatDoneRefusal) }
       if done, entries[id]?.session.kind == .operator {
         throw APIError(
           "the operator can't be marked done, because its waits would stop without a message. "
@@ -1488,7 +1492,7 @@ public final class Service {
     // An unknown group, an unknown account, an account that differs from the group's, the operator's name, or a
     // Codex account or a Codex config outside the project that refuses the repo fails here, before prepareFolder makes
     // a worktree.
-    try refuseOperatorName(args.name ?? args.branch)
+    try refuseReservedName(args.name ?? args.branch)
     let path = (args.path as NSString).standardizingPath
     let codexFolder: String? = try queue.sync {
       var probe = try probeSession(parent: args.parent, group: args.group)
@@ -1540,7 +1544,7 @@ public final class Service {
       throw APIError("a folder on \(host) is an absolute path or starts with ~, and \(args.path) is neither")
     }
     args.branch = branch(of: args, repo: args.path, at: site)
-    try refuseOperatorName(args.name ?? args.branch)
+    try refuseReservedName(args.name ?? args.branch)
     let folder: (cwd: String, branch: String?, repo: String?)
     do {
       folder = try prepareFolder(args, at: site)
@@ -1631,7 +1635,7 @@ public final class Service {
     if session.kind.isConversation { session.shellClosed = true }
     applyOpenShellSetting(to: &session)
     session.model = startModel(of: session, requested: session.model)
-    if session.kind != .operator { try refuseOperatorName(session.name) }
+    try refuseReservedName(session.name, for: session.kind)
     if let host = session.host {
       guard session.kind == .work else { throw APIError("the Manager and a chat run on this Mac, not on \(host)") }
       try refuseGroup(of: session, onHost: host)
@@ -1738,12 +1742,7 @@ public final class Service {
   /// sessions, so a Manager conversation and the operator get their own prompt instead. A work session in a group
   /// also gets the group's block.
   func appendedSystemPrompt(for session: Session) -> String? {
-    let text =
-      switch session.kind {
-      case .manager: Manager.conversationPrompt
-      case .operator: Manager.operatorPrompt
-      case .work, .chat: config.triage.systemPrompt(for: session.runningAgent)
-      }
+    let text = Manager.systemPrompt(for: session.kind) ?? config.triage.systemPrompt(for: session.runningAgent)
     let parts = [text.isEmpty ? nil : text, groupPromptBlock(for: session)].compactMap { $0 }
     return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
   }
@@ -1783,7 +1782,8 @@ public final class Service {
     }
     let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
     let model = SessionModel.launch(
-      kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model)
+      kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model,
+      operatorChatModel: operatorChatSettings.model)
     let site = self.site(for: session)
     let terminals = try site.terminals()
     let spec = try adapter.launch(
@@ -1918,6 +1918,11 @@ public final class Service {
   func sendRequest(_ args: JSON, by author: MessageAuthor) throws -> JSON {
     let id = try lookup(args)
     guard let text = args["text"]?.string, !text.isEmpty else { throw APIError("send needs text") }
+    if args["from"]?.string.map({ !$0.isEmpty }) == true { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
+    // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
+    if author == .you, entries[id]?.session.kind == .operatorChat, claudeState(id) == .stopped {
+      entries[id]?.jumpedAt = nowMs()
+    }
     let runHere = args["runHere"]?.bool == true
     if runHere { try refuseRunHere(id, args) }
     // The `sent` event names a session that messages itself as the sender. Its launch trigger stays `send`.

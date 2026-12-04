@@ -108,6 +108,7 @@ struct ClaudeAdapter: AgentAdapter {
       switch session.kind {
       case .manager: service.config.manager.autoCompactWindow
       case .operator: service.operatorSettings.autoCompactWindow
+      case .operatorChat: service.operatorChatSettings.autoCompactWindow
       case .work, .chat: 0
       }
     return LaunchSpec(

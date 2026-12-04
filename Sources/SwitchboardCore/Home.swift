@@ -216,6 +216,8 @@ public struct Config: Codable, Equatable, Sendable {
   public var managerSkills = ManagerSkillSettings()
   public var sessionNames = SessionNameSettings()
   public var manager = ManagerSettings()
+  /// The Operator chat's model and auto-compact window.
+  public var operatorChat = OperatorChatSettings()
   public var recheck = RecheckSettings()
   /// Where the Issues view reads issues from, the team, and the Start presets.
   public var issues = IssueSettings()
@@ -236,7 +238,7 @@ public struct Config: Codable, Equatable, Sendable {
       docket,
       slack, planUpdates,
       quickAsk, managerSkills, sessionNames
-    case manager
+    case manager, operatorChat
     case issues, `operator`, selfDriving
     case recheck = "recheckSeconds"
     case testTrashOtherVolume
@@ -357,6 +359,7 @@ public struct Config: Codable, Equatable, Sendable {
     managerSkills = try c.decodeIfPresent(ManagerSkillSettings.self, forKey: .managerSkills) ?? d.managerSkills
     sessionNames = try c.decodeIfPresent(SessionNameSettings.self, forKey: .sessionNames) ?? d.sessionNames
     manager = try c.decodeIfPresent(ManagerSettings.self, forKey: .manager) ?? d.manager
+    operatorChat = (try? c.decodeIfPresent(OperatorChatSettings.self, forKey: .operatorChat)) ?? d.operatorChat
     recheck = try c.decodeIfPresent(RecheckSettings.self, forKey: .recheck) ?? d.recheck
     `operator` = try c.decodeIfPresent(OperatorSettings.self, forKey: .operator) ?? d.operator
     // sbd logs a bad `issues` section and keeps the defaults. Throwing would make sbd ignore all of config.json.

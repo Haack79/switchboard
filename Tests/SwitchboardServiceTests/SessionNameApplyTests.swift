@@ -624,6 +624,7 @@ extension SessionNameApplyTests {
           case .manager: service.entries["s1"]?.session.manager = true
           case .chat: service.entries["s1"]?.session.chat = "g1"
           case .operator: service.entries["s1"]?.session.isOperator = true
+          case .operatorChat: service.entries["s1"]?.session.operatorChat = true
           case .work: break
           }
         }

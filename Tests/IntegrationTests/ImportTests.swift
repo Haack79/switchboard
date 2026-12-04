@@ -522,7 +522,7 @@ private func reasons(_ result: ImportResult) -> [String: String] {
     let refused = try sbd.client.importSessions([id], stop: [id])
 
     #expect(refused.imported.isEmpty)
-    #expect(reasons(refused)[id]?.contains("belongs to the background operator") == true)
+    #expect(reasons(refused)[id]?.contains(Manager.operatorName) == true)
     #expect(claude.isRunning)
 
     let imported = try sbd.client.importSessions([id], name: "notes", stop: [id])

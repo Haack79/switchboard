@@ -49,6 +49,7 @@ extension Service {
       id = try ensureOperator()
     }
     try requireInScope(id, args: args)
+    try refuseOnOperatorChat(id, Self.operatorChatScheduleRefusal)
     let session = entries[id]!.session
     try refuseNotStarted(session)
     let open = session.allSchedules
