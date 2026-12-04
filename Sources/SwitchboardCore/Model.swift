@@ -324,7 +324,8 @@ public enum SessionKind: String, Codable, Sendable {
     }
   }
 
-  /// Whether the text forms of `sb ls` list the session. The JSON lists every kind for scripts.
+  /// Whether the text forms of `sb ls` list the session. The operator has no row in the app, so they leave it out.
+  /// The JSON lists every kind for scripts.
   public var listedBySbLs: Bool {
     switch self {
     case .work, .manager, .chat: true

@@ -6,7 +6,7 @@ extension Service {
   /// on the state queue.
   func rotateOperatorIfDue(now: Int64) {
     guard let id = operatorID(quiet: true) else { return }
-    restartConversation(id, now: now, viewBlocks: true) { e in
+    resetConversation(id, now: now, viewBlocks: true) { e in
       let settings = tickOperatorSettings()
       return ConversationReset.due(
         e.facts, created: e.session.created, now: now, maxTurns: settings.maxTurns,
@@ -19,7 +19,7 @@ extension Service {
   /// session keeps claude running. Once claude has exited, sbd gives the session a new Claude session id and launches
   /// nothing. The next message then starts claude with `--session-id` on the new id. A message that arrives first
   /// keeps the old conversation until the next quiet tick. It runs on the state queue.
-  func restartConversation(_ id: String, now: Int64, viewBlocks: Bool, due: (Entry) -> Bool) {
+  func resetConversation(_ id: String, now: Int64, viewBlocks: Bool, due: (Entry) -> Bool) {
     guard let e = entries[id], e.session.host == nil, e.facts.turnsSinceReset > 0,
       ConversationReset.blocker(waits: e.session.waits ?? [], facts: e.facts) == nil,
       canTakeNotice(e, now: now), e.pending.isEmpty, e.mcpRelaunch == nil, e.resumeLaunch == nil

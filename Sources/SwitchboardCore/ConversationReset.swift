@@ -10,7 +10,7 @@ public enum ConversationReset {
 
   /// Whether the conversation has run long enough for a fresh one: it has had a turn since the last reset, and it
   /// has reached `maxTurns` turns or is older than `resetEverySeconds`. Before the first reset, its age counts from
-  /// `created`, the session's creation. A limit of 0 turns that limit off.
+  /// `created`, the session's creation. A limit of 0 or less turns that limit off.
   public static func due(_ facts: SessionFacts, created: Int64, now: Int64, maxTurns: Int, resetEverySeconds: Int)
     -> Bool
   {

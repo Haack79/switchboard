@@ -2,8 +2,8 @@ import Testing
 
 @testable import SwitchboardCore
 
-/// A behavior that a session's kind decides, with the kinds that had it before each call site read a property of
-/// `SessionKind`. The holders are data and not computed from the properties.
+/// A behavior that a session's kind decides, with the kinds that answer true. The holders are written out as data,
+/// so a changed switch in `SessionKind` fails this test.
 enum KindCapability: String, CaseIterable, Sendable {
   case handsWaitsToOperator, mayArmActions, getsChildDigest, tracksContextSize, recordsSpawnedChildren
   case hasConversationFields, addsScriptSchedulesDirectly, receivesOperatorItems, mayRequestMCPServers
