@@ -13,11 +13,17 @@ func selfDriving(_ a: Args) {
   case "show":
     guard words.count == 1 else { die("usage: sb self-driving show <id> [--json]") }
     let result = call("selfdriving-report", ["id": .string(words[0])], timeout: 60)
-    if a.json { return printJSON(result) }
-    printReport(decode(result, as: InboxReportDetail.self))
-    for s in decode(call("ls"), as: [SessionSummary].self) where s.selfDrivingReport?.matches(words[0]) == true {
-      print("session: \(s.name) (\(s.id))".printable)
+    let sessions = decode(call("ls"), as: [SessionSummary].self).filter {
+      $0.selfDrivingReport?.matches(words[0]) == true
     }
+    if a.json {
+      // `InboxReportDetail` has no `localSessions` key.
+      var object = result.object ?? [:]
+      object["localSessions"] = .array(sessions.map { ["id": .string($0.id), "name": .string($0.name)] })
+      return printJSON(.object(object))
+    }
+    printReport(decode(result, as: InboxReportDetail.self))
+    for s in sessions { print("session: \(s.name) (\(s.id))".printable) }
   case "start":
     let usage = "usage: sb self-driving start <id> [--path <folder>] [--project <project>] [--json]"
     guard words.count == 1, a.switches.isSubset(of: ["--json"]),
@@ -94,13 +100,14 @@ func selfDriving(_ a: Args) {
 private func printSelfDrivingList(_ result: JSON, _ a: Args) {
   if a.json { return printJSON(result) }
   let list = decode(result, as: SelfDrivingList.self)
+  // sbd releases claims while the view is hidden too.
+  if let waiting = list.claimsToRelease, waiting > 0 {
+    warn("\(waiting) \(waiting == 1 ? "claim waits" : "claims wait") to be released in PostHog")
+  }
   guard list.shown else {
     return print(SelfDriving.offHint)
   }
   if let error = list.error { printSelfDrivingError(error, appURL: list.appURL) }
-  if let waiting = list.claimsToRelease, waiting > 0 {
-    warn("\(waiting) \(waiting == 1 ? "claim waits" : "claims wait") to be released in PostHog")
-  }
   for r in list.reports {
     let age = r.createdMs.map { ago($0) } ?? "?"
     let repo = r.repoSlug.map { "  \($0)" } ?? ""

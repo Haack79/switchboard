@@ -38,6 +38,9 @@ final class SelfDrivingClaims: @unchecked Sendable {
 
   static let firstWaitMs: Int64 = 30_000
   static let longestWaitMs: Int64 = 30 * 60_000
+  /// How long a claim that sbd sent can take to land in PostHog. The client stops waiting after 30 s, but PostHog
+  /// can still apply the claim after that, for example once a lock that it waits for frees.
+  static let claimLandsMs: Int64 = 10 * 60_000
 
   init(service: Service, poller: SelfDrivingPoller) {
     self.service = service
@@ -93,27 +96,39 @@ final class SelfDrivingClaims: @unchecked Sendable {
     }
     let client = try SelfDrivingPoller.client(s)
     func held(_ holder: ReportClaim) -> SelfDrivingStart {
-      SelfDrivingStart(heldBy: Self.holder(holder, isYou: isKeyOwner(holder, client, s)))
+      SelfDrivingStart(heldBy: Self.holder(holder, isYou: isKeyOwner(holder, client, s) == true))
     }
     var detail = try SelfDrivingPoller.detail(client, id: id, s)
     guard detail.report.id.lowercased() == id else {
       throw APIError("PostHog answered report \(detail.report.id) for \(id), so sbd started nothing")
     }
     detail.report.posthogURL = SelfDriving.reportPage(detail.report, appURL: s.appURL, projectId: s.projectId)
-    let branch = SelfDriving.branch(for: detail.report, prefix: service.config.branchPrefix)
-    let repo = try service.worktreeCheckout(of: detail.report.validRepoSlug, path: path, branch: branch)
+    // The holder comes before the checkout, so a report that someone holds answers `heldBy` even without a checkout.
     if let takeover {
       guard let holder = detail.holder else {
         throw APIError("no one holds the report any more, so sbd took nothing over. Start it again")
       }
       guard holder.claimId == takeover else { return held(holder) }
+      switch isKeyOwner(holder, client, s) {
+      case true?:
+        return SelfDrivingStart(heldBy: Self.holder(holder, isYou: true))
+      case nil:
+        throw APIError(
+          "sbd can't tell whether you hold this report, because PostHog doesn't name the key's owner among the organization's members, so it took nothing over"
+        )
+      case false?:
+        break
+      }
     } else if detail.workState != "unclaimed" {
       if let holder = detail.holder { return held(holder) }
       throw SelfDrivingError(
         code: .other,
         message: "PostHog says the report is \(detail.workState ?? "in no known state"), so sbd didn't start a session")
     }
-    var record = SelfDrivingClaim(reportId: id, projectId: s.projectId, url: s.url, state: .claiming)
+    let branch = SelfDriving.branch(for: detail.report, prefix: service.config.branchPrefix)
+    let repo = try service.worktreeCheckout(of: detail.report.validRepoSlug, path: path, branch: branch)
+    var record = SelfDrivingClaim(
+      reportId: id, projectId: s.projectId, url: s.url, state: .claiming, createdMs: nowMs())
     try service.queue.sync {
       guard try service.store.selfDrivingClaim(report: id) == nil else {
         throw APIError("sbd still has to release its last claim of this report, so it didn't claim it again")
@@ -138,6 +153,11 @@ final class SelfDrivingClaims: @unchecked Sendable {
       kick()
       throw APIError("PostHog's answer to the claim names no holder, so sbd started no session")
     }
+    // A claim under sbd's client name without its id may be sbd's claim. The record stays for the next settle to read.
+    guard claimed.claimId != nil || !claimed.isSwitchboardAgent else {
+      kick()
+      throw APIError("PostHog's answer to the claim names sbd's claim without its id, so sbd started no session")
+    }
     guard claimed.isSwitchboards else {
       // PostHog resumed a claim that another actor of the key's owner made, which isn't sbd's to release.
       try delete(record)
@@ -147,39 +167,45 @@ final class SelfDrivingClaims: @unchecked Sendable {
     try service.queue.sync { try service.store.save(claim: record) }
     logLine("self-driving: claimed report \(id) as \(claimed.claimId ?? "")")
     service.waitAtGate("hold-selfdriving-session")
+    // The session's first saved record names the report, so a crash before the claim's record names the session
+    // leaves a session that the next settle finds.
+    let ref = SelfDrivingReportRef(reportId: id, url: detail.report.posthogURL)
     let session: SessionSummary
     do {
       session = try service.newSession(
         NewSession(
           path: repo, branch: branch, name: SelfDriving.sessionName(for: detail.report), worktree: true,
-          prompt: SelfDriving.sessionPrompt(detail, preset: preset), group: groupId, manualMode: true))
+          prompt: SelfDriving.sessionPrompt(detail, preset: preset), group: groupId, manualMode: true)
+      ) {
+        $0.selfDrivingReport = ref
+        _ = try? $0.addLink(url: ref.url, title: "PostHog report", by: .you, found: [], now: nowMs())
+      }
     } catch {
       record.state = .releasing
       try? service.queue.sync { try service.store.save(claim: record) }
       queue.sync { settle(id) }
+      // A failure after sbd saved the session's record, such as a pane that tmux didn't make, leaves the session.
+      if let left = service.queue.sync(execute: { service.sessionWorking(onReport: id).map(service.mention) }) {
+        throw APIError(
+          "sbd made \(left) for the report, but couldn't start it: \(error). sbd released the PostHog claim. Remove the session to start the report again"
+        )
+      }
       throw error
     }
-    let started: SessionSummary
+    service.waitAtGate("hold-selfdriving-record")
     do {
-      started = try service.queue.sync {
+      try service.queue.sync {
         record.session = session.id
         record.state = .held
         try service.store.save(claim: record)
-        let found = service.entries[session.id]?.facts.links ?? []
-        try service.update(session.id) {
-          $0.selfDrivingReport = SelfDrivingReportRef(reportId: id, url: detail.report.posthogURL)
-          _ = try? $0.addLink(
-            url: detail.report.posthogURL, title: "PostHog report", by: .you, found: found, now: nowMs())
-        }
-        return service.summary(session.id)
       }
     } catch {
-      // The next settle releases a record that names no live session.
+      // The next settle finds the session that names the report and records it.
       kick()
       throw error
     }
     poller.refreshLater()
-    return SelfDrivingStart(started: started)
+    return SelfDrivingStart(started: session)
   }
 
   /// The holder as `heldBy` answers it.
@@ -187,11 +213,12 @@ final class SelfDrivingClaims: @unchecked Sendable {
     ReportHolder(name: holder.person ?? "Someone", since: holder.claimedAt, claimId: holder.claimId, isYou: isYou)
   }
 
-  /// Whether the holder's uuid is the uuid of the key's owner among the organization's members. PostHog's claim names
-  /// a person by uuid and not by distinct id. A failed read of the owner answers false.
-  private func isKeyOwner(_ holder: ReportClaim, _ client: PostHogClient, _ s: SelfDrivingSettings) -> Bool {
+  /// Whether the holder's uuid is the uuid of the key's owner among the organization's members, or nil when sbd
+  /// can't tell. PostHog's claim names a person by uuid and not by distinct id. A holder without a uuid, a failed read
+  /// of the owner, and a key that PostHog lists no owner for, such as a key limited to projects, answer nil.
+  private func isKeyOwner(_ holder: ReportClaim, _ client: PostHogClient, _ s: SelfDrivingSettings) -> Bool? {
     guard let person = holder.personUUID, let owner = try? keyOwnerUUID(key: client.key, appURL: s.appURL) else {
-      return false
+      return nil
     }
     return owner.lowercased() == person.lowercased()
   }
@@ -232,16 +259,27 @@ final class SelfDrivingClaims: @unchecked Sendable {
     return ["released": .string(report), "session": .string(session)]
   }
 
-  /// Marks the claim of a session that is going away for release, with the session's PR to attach first, and queues
-  /// the settle of that report alone on `queue`. It runs on the state queue.
-  func releaseRemoved(_ session: String, pr: String?) {
+  /// Saves the PR of a session that is about to be deleted on its claim's record, for the release to attach first.
+  /// It runs on the state queue before the session's deletion commits, so a crash after the deletion keeps the PR.
+  func keepFinalPR(_ session: String, pr: String?) {
+    logFailure("can't save the PR of \(session) on its PostHog claim") {
+      guard var record = try service.store.selfDrivingClaim(session: session), record.state != .releasing,
+        record.finalPR != pr
+      else { return }
+      record.finalPR = pr
+      try service.store.save(claim: record)
+    }
+  }
+
+  /// Marks the claim of a session that is gone for release, and queues the settle of that report alone on `queue`.
+  /// The release attaches the PR that `keepFinalPR` saved first. It runs on the state queue.
+  func releaseRemoved(_ session: String) {
     var marked: String?
     logFailure("can't mark the PostHog claim of \(session) for release") {
       guard var record = try service.store.selfDrivingClaim(session: session), record.state != .releasing else {
         return
       }
       record.state = .releasing
-      record.finalPR = pr
       try service.store.save(claim: record)
       marked = record.reportId
     }
@@ -306,6 +344,13 @@ final class SelfDrivingClaims: @unchecked Sendable {
       switch record.state {
       case .claiming:
         guard !poller.holdsActionSlot(report) else { return .none }
+        // A start that made the session and stopped before it recorded the session leaves a session on the report.
+        if let session = service.sessionWorking(onReport: report) {
+          record.session = session
+          record.state = .held
+          logFailure("can't save the claim of report \(report)") { try service.store.save(claim: record) }
+          return .none
+        }
         return due ? .reconcile(record) : .none
       case .held:
         guard let session = record.session, let entry = service.entries[session] else {
@@ -326,7 +371,8 @@ final class SelfDrivingClaims: @unchecked Sendable {
   /// Settles a `claiming` record whose report's action slot is free, so no start is still writing it. sbd may have
   /// sent the claim, so it reads the report and releases only an agent claim under sbd's client name, which must be
   /// the recorded claim when the record has one.
-  /// Any other holder isn't sbd's, so sbd drops the record without a release.
+  /// Any other holder isn't sbd's, so sbd drops the record without a release. A report with no holder keeps the
+  /// record until `claimLandsMs` after sbd wrote it, because PostHog can apply a claim after sbd stopped waiting.
   private func reconcile(_ record: SelfDrivingClaim, _ key: Key) {
     do {
       let client = try client(for: record, key)
@@ -334,6 +380,14 @@ final class SelfDrivingClaims: @unchecked Sendable {
       let holder = try InboxReportDetail.parse(
         try client.report(id: record.reportId), appURL: s.appURL, projectId: record.projectId
       ).holder
+      if holder == nil, let created = record.createdMs, nowMs() - created < Self.claimLandsMs {
+        return failed(record, APIError("PostHog shows no claim of the report yet, and sbd's claim may still land"))
+      }
+      // A claim under sbd's client name without its id may be the claim that sbd sent.
+      // sbd can release that claim only by its id.
+      if let holder, holder.isSwitchboardAgent, holder.claimId == nil {
+        return failed(record, APIError("PostHog names sbd's claim of the report without its id"))
+      }
       guard let holder, holder.isSwitchboards, record.claimId == nil || holder.claimId == record.claimId else {
         logLine("self-driving: report \(record.reportId) holds no claim of sbd's, so sbd dropped its record")
         try drop(record)
@@ -402,9 +456,18 @@ final class SelfDrivingClaims: @unchecked Sendable {
     logLine("self-driving: the claim of report \(record.reportId) waits \(wait / 1000) s to be settled: \(error)")
   }
 
-  /// A client for the record's endpoint and project, with the pass's key.
+  /// A client for the record's endpoint and project, with the pass's key. The key belongs to the configured
+  /// endpoint, so a record made at another endpoint gets no client and waits.
   private func client(for record: SelfDrivingClaim, _ key: Key) throws -> PostHogClient {
-    try SelfDrivingPoller.client(url: record.url, projectId: record.projectId, key: key())
+    let configured = poller.currentSettings.url
+    guard record.url == configured else {
+      throw SelfDrivingError(
+        code: .other,
+        message:
+          "sbd made the claim at \(record.url), and selfDriving.url is now \(configured), so it doesn't send the key there. Set selfDriving.url back to release the claim"
+      )
+    }
+    return try SelfDrivingPoller.client(url: record.url, projectId: record.projectId, key: key())
   }
 
   // MARK: Records

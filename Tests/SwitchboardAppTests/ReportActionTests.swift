@@ -54,10 +54,12 @@ private func args(_ sbd: FakeSelfDrivingSbd, _ op: String) -> [[String: JSON]] {
 /// reads a detail that has loaded again, as the run's failure does.
 @MainActor
 private func load(
-  _ model: BoardModel, _ sbd: FakeSelfDrivingSbd, _ report: InboxReport, workState: String?, again: Bool = false
+  _ model: BoardModel, _ sbd: FakeSelfDrivingSbd, _ report: InboxReport, workState: String?, assignee: JSON = .null,
+  again: Bool = false
 ) async throws {
   let loads = sbd.count("selfdriving-report")
-  sbd.reply("selfdriving-report", try JSON(encoding: reportDetailFixture(report, workState: workState)))
+  sbd.reply(
+    "selfdriving-report", try JSON(encoding: reportDetailFixture(report, workState: workState, assignee: assignee)))
   if again { model.reloadReport(report.id) } else { model.loadReport(report.id) }
   await settle { sbd.count("selfdriving-report") > loads && model.reportDetails[report.id] != nil }
   await grace()
@@ -639,6 +641,91 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(model.currentReport?.id == second.id)
   }
 
+  // MARK: The started session goes away
+
+  /// The user removed the started session. A fresh read decides whether Start shows, because the cached detail
+  /// still says unclaimed from before the start.
+  @Test func aRemovedStartedSessionShowsStartOnceAFreshReadSaysUnclaimed() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
+    let model = try await runnable(sbd)
+    model.startReportSession(first)
+    await settle { model.reportActions[first.id] == .sessionStarted(id: session.id, name: session.name) }
+    model.apply(.success([session]), followups: nil)
+    try #require(model.openSession(for: first.id) == session.id)
+    let loads = sbd.count("selfdriving-report")
+
+    model.apply(.success([]), followups: nil)
+
+    #expect(model.reportActions[first.id] == nil)
+    #expect(model.openSession(for: first.id) == nil)
+    #expect(!model.showsStart(for: first.id))
+    await settle { sbd.count("selfdriving-report") > loads && model.showsStart(for: first.id) }
+    #expect(model.showsStart(for: first.id))
+  }
+
+  /// sbd removed the session before PostHog took the release, so the read after the removal still names the user's
+  /// claim. The next list that holds the report reads it again.
+  @Test func aRemovedSessionWhoseReleaseLandsLaterShowsStartOnTheNextList() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
+    let model = try await runnable(sbd)
+    model.startReportSession(first)
+    await settle { model.reportActions[first.id] == .sessionStarted(id: session.id, name: session.name) }
+    model.apply(.success([session]), followups: nil)
+    sbd.reply("selfdriving-report", try JSON(encoding: reportDetailFixture(first, workState: "working")))
+    model.apply(.success([]), followups: nil)
+    await settle { !model.loadingReports.contains(first.id) }
+    await grace()
+    try #require(!model.showsStart(for: first.id))
+    sbd.reply("selfdriving-report", try JSON(encoding: reportDetailFixture(first, workState: "unclaimed")))
+
+    model.apply(selfDrivingList: selfDrivingListFixture([first]))
+    await settle { model.showsStart(for: first.id) }
+
+    #expect(model.showsStart(for: first.id))
+  }
+
+  /// A list that holds the report says that no one holds it, so the model reads again a loaded detail that names a
+  /// holder. A list that leaves the report out reads nothing.
+  @Test func aListThatHoldsAClaimedReportReadsItsDetailAgain() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    let model = selfDrivingModel([first, second])
+    model.send = sbd.send
+    model.reportFocus = first.id
+    try await load(model, sbd, first, workState: "working")
+    let loads = sbd.count("selfdriving-report")
+    sbd.reply("selfdriving-report", try JSON(encoding: reportDetailFixture(first, workState: "unclaimed")))
+
+    model.apply(selfDrivingList: selfDrivingListFixture([second]))
+    await grace()
+    #expect(sbd.count("selfdriving-report") == loads)
+
+    model.apply(selfDrivingList: selfDrivingListFixture([first, second]))
+    await settle { model.showsStart(for: first.id) }
+
+    #expect(sbd.count("selfdriving-report") == loads + 1)
+    #expect(model.showsStart(for: first.id))
+  }
+
+  /// A session that the app has not listed yet may still appear, so its report keeps Open Session.
+  @Test func aStartedSessionThatTheAppNeverListedKeepsOpenSession() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
+    let model = try await runnable(sbd)
+    model.startReportSession(first)
+    await settle { model.reportActions[first.id] == .sessionStarted(id: session.id, name: session.name) }
+    let loads = sbd.count("selfdriving-report")
+
+    model.apply(.success([needsItem("a")]), followups: nil)
+    model.apply(.success([]), followups: nil)
+    await grace()
+
+    #expect(model.reportActions[first.id] == .sessionStarted(id: session.id, name: session.name))
+    #expect(model.openSession(for: first.id) == session.id)
+    #expect(sbd.count("selfdriving-report") == loads)
+  }
+
   // MARK: A refused start
 
   /// The footer shows sbd's text under the button, so the window's banner stays clear.
@@ -814,31 +901,98 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(!model.showsTakeOver(for: first.id))
   }
 
-  /// Confirming the takeover sends the holder's claim id, which sbd compares with the active claim.
+  /// The confirmation's Take Over sends the holder's claim id, which sbd compares with the active claim. A report
+  /// with a repository needs no folder.
   @Test func confirmingTheTakeoverSendsTheHoldersClaimId() async throws {
     let (model, sbd) = try await held(by: teammate)
     sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
     model.confirmingTakeover = first
+    var asked = false
 
-    model.startReportSession(first, takeoverClaimId: teammate.claimId)
+    model.confirmTakeover(of: first) {
+      asked = true
+      return nil
+    }
     await settle { model.reportActions[first.id] == .sessionStarted(id: session.id, name: session.name) }
 
     let takeover = try #require(args(sbd, "selfdriving-start").last)
     #expect(takeover["id"] == .string(first.id))
     #expect(takeover["takeoverClaimId"] == teammate.claimId.map(JSON.string))
     #expect(args(sbd, "selfdriving-start").first?["takeoverClaimId"] == nil)
+    #expect(model.confirmingTakeover == nil)
+    #expect(!asked)
   }
 
-  /// The Take Over… button only asks. Cancel leaves the holder shown and sends nothing.
+  /// The Take Over… button only asks. The confirmation's Cancel leaves the holder shown and sends nothing.
   @Test func askingAndCancellingTheTakeoverSendsNothing() async throws {
     let (model, sbd) = try await held(by: teammate)
-
     model.confirmingTakeover = first
-    model.confirmingTakeover = nil
+
+    model.cancelTakeover()
     await grace()
 
+    #expect(model.confirmingTakeover == nil)
     #expect(sbd.count("selfdriving-start") == 1)
     #expect(model.reportActions[first.id] == .held(teammate))
+  }
+
+  /// A report with no usable slug and no folder from an earlier start asks for one. A closed chooser sends nothing.
+  @Test(arguments: ["/Users/me/dev/chosen", nil] as [String?])
+  func confirmingATakeoverWithNoFolderSendsTheChosenOne(_ chosen: String?) async throws {
+    let sbd = FakeSelfDrivingSbd()
+    sbd.reply("selfdriving-start", try JSON(encoding: SelfDrivingStart(heldBy: teammate)))
+    let report = slugless(nil)
+    let model = try await runnable(sbd, report)
+    model.startReportSession(report, path: "/Users/me/dev/earlier")
+    await settle { model.reportActions[report.id] == .held(teammate) }
+    model.reportPaths[report.id] = nil
+    sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
+
+    model.confirmTakeover(of: report) { chosen }
+    await grace()
+
+    let starts = args(sbd, "selfdriving-start")
+    if let chosen {
+      #expect(starts.count == 2)
+      #expect(starts.last?["path"] == .string(chosen))
+      #expect(starts.last?["takeoverClaimId"] == teammate.claimId.map(JSON.string))
+    } else {
+      #expect(starts.count == 1)
+      #expect(model.reportActions[report.id] == .held(teammate))
+    }
+  }
+
+  // MARK: A holder that the detail names
+
+  /// The detail's claim names the holder and the time before any start, so the footer shows the holder line.
+  @Test func aDetailThatNamesAHolderShowsTheHolderLine() async throws {
+    let sbd = FakeSelfDrivingSbd()
+    let model = selfDrivingModel([first, second])
+    model.send = sbd.send
+    model.reportFocus = first.id
+    let assignee: JSON = [
+      "kind": "user", "claim_id": .string(teammate.claimId!), "claimed_at": .string(teammate.since!),
+      "user": ["first_name": "Robin", "last_name": "Lee", "uuid": "u-robin"],
+    ]
+
+    try await load(model, sbd, first, workState: "working", assignee: assignee)
+
+    let now = try #require(teammate.sinceMs) + 2 * 3_600_000
+    #expect(model.reportHolderLine(for: first.id, now: now) == SelfDrivingView.holderLine(teammate, now: now))
+  }
+
+  @Test func anUnclaimedDetailShowsNoHolderLine() async throws {
+    let model = try await runnable(FakeSelfDrivingSbd())
+
+    #expect(model.reportHolderLine(for: first.id, now: nowMs()) == nil)
+  }
+
+  /// sbd's `heldBy` answer names the holder that the footer shows, even after the detail read lands.
+  @Test func aHeldByAnswerNamesTheHolderLine() async throws {
+    let (model, _) = try await held(by: teammate)
+    let now = try #require(teammate.sinceMs) + 60_000
+
+    #expect(model.reportHolderLine(for: first.id, now: now) == SelfDrivingView.holderLine(teammate, now: now))
   }
 
   @Test func aSecondConfirmWhileTheTakeoverIsOnItsWaySendsNothing() async throws {

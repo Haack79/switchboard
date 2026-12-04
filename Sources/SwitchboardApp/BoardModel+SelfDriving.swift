@@ -72,7 +72,10 @@ extension BoardModel {
   /// Publishes sbd's answer when it differs from the one shown. An answer that hides the main view moves it to the
   /// Inbox, and a selected session stays selected.
   func apply(selfDrivingList list: SelfDrivingList) {
-    if selfDrivingList != list { selfDrivingList = list }
+    if selfDrivingList != list {
+      selfDrivingList = list
+      rereadClaimedDetails(of: list.reports)
+    }
     guard !shownMainViews.contains(mainView) else { return }
     withNavVia("auto") { navigate(.replace) { mainView = .inbox } }
   }
@@ -101,6 +104,15 @@ extension BoardModel {
   func reloadReport(_ id: String) {
     loadingReports.insert(id)
     readReport(id)
+  }
+
+  /// Reads again each listed report whose loaded detail says that someone holds it. The list holds only the reports
+  /// that PostHog says no one holds, so such a detail is older than the list.
+  private func rereadClaimedDetails(of reports: [InboxReport]) {
+    for report in reports where !loadingReports.contains(report.id) {
+      guard case .success(let detail) = reportDetails[report.id], detail.workState != "unclaimed" else { continue }
+      reloadReport(report.id)
+    }
   }
 
   private func readReport(_ id: String) {
@@ -165,6 +177,26 @@ extension BoardModel {
     reportActions[report.id] = .starting(kind)
   }
 
+  /// The session that Open Session selects: one that the app lists, else the one that this app's start made.
+  func openSession(for id: String) -> String? {
+    if let listed = reportSession(for: id) { return listed.id }
+    if case .sessionStarted(let session, _) = reportActions[id] { return session }
+    return nil
+  }
+
+  /// Drops the action of each report whose started session the app listed and `list` no longer holds, and reads the
+  /// report again, so Start shows only once a fresh read says that no one holds the report. A started session that
+  /// the app never listed keeps its action, because the app can't tell it from one that sbd has not listed yet.
+  func forgetStartsOfRemovedSessions(keeping list: [SessionSummary]) {
+    let gone = Set(allSessions.map(\.id)).subtracting(list.map(\.id))
+    guard !gone.isEmpty else { return }
+    for (id, action) in reportActions {
+      guard case .sessionStarted(let session, _) = action, gone.contains(session) else { continue }
+      reportActions[id] = nil
+      reloadReport(id)
+    }
+  }
+
   /// The session that works on the report, live or stopped, by the report's id in any case, as sbd's
   /// `sessionWorking(onReport:)` finds it.
   func reportSession(for id: String) -> SessionSummary? {
@@ -180,6 +212,33 @@ extension BoardModel {
     reportGroupPicks[report.id]
       ?? report.validRepoSlug.flatMap { KnownRepos.preferredGroup(repository: $0, sessions: allSessions) }
   }
+
+  /// The holder line under the footer's buttons: sbd's `heldBy` answer, else the person whose claim the loaded detail
+  /// names when the detail says that someone works on the report.
+  func reportHolderLine(for id: String, now: Int64) -> String? {
+    if case .held(let holder) = reportActions[id] { return SelfDrivingView.holderLine(holder, now: now) }
+    guard case .success(let detail) = reportDetails[id], detail.workState != "unclaimed",
+      let claim = detail.holder, let name = claim.person
+    else { return nil }
+    return SelfDrivingView.holderLine(name: name, sinceMs: claim.claimedAtMs, now: now)
+  }
+
+  /// The confirmation's Take Over button: takes the report over from the holder that the pane shows. A report that
+  /// names no repository asks `chooseFolder` for the folder when no earlier start of it sent one, because sbd needs
+  /// it for every start.
+  func confirmTakeover(of report: InboxReport, chooseFolder: () -> String?) {
+    confirmingTakeover = nil
+    guard case .held(let holder) = reportActions[report.id], let claim = holder.claimId else { return }
+    var path: String?
+    if reportNeedsFolder(report), reportPaths[report.id] == nil {
+      guard let chosen = chooseFolder() else { return }
+      path = chosen
+    }
+    startReportSession(report, path: path, takeoverClaimId: claim)
+  }
+
+  /// The confirmation's Cancel button, which sends nothing.
+  func cancelTakeover() { confirmingTakeover = nil }
 
   /// Whether the pane offers Take Over: sbd answered that another person holds the report, and PostHog named the
   /// claim, which a takeover must send.

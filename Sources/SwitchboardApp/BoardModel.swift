@@ -386,7 +386,8 @@ final class BoardModel: ObservableObject {
   /// The reports whose detail read is on its way to sbd.
   var loadingReports: Set<String> = []
   /// Each report's action, by report id. A report with no entry has had no action since the app started. An entry
-  /// outlives the focus, so focusing the report again keeps its action.
+  /// outlives the focus, so focusing the report again keeps its action. A started session's entry goes once the app
+  /// has listed the session and the session leaves the list.
   @Published var reportActions: [String: ReportAction] = [:]
   /// The report of each action that is on its way, done, or failed, by report id. The detail pane keeps showing it
   /// after a list refresh drops it, until the user focuses another report.
@@ -986,6 +987,7 @@ final class BoardModel: ObservableObject {
       if decisionSteps.keys.contains(where: { !ids.contains($0) }) {
         decisionSteps = decisionSteps.filter { ids.contains($0.key) }
       }
+      forgetStartsOfRemovedSessions(keeping: list)
       if !sameShown(allSessions, list) { allSessions = list }
       // After the new list, so that the filter change reads each session's group from the same poll as the groups.
       if let groups { applyGroups(groups) }

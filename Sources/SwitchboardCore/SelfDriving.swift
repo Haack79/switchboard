@@ -158,7 +158,13 @@ public struct ReportClaim: Codable, Equatable, Sendable {
 
   /// Whether sbd made the claim. PostHog resumes the claim of any actor of the same person, so only an agent claim
   /// under sbd's exact client name with a claim id counts.
-  public var isSwitchboards: Bool { kind == "agent" && agent == PostHogMCP.clientName && claimId != nil }
+  public var isSwitchboards: Bool { isSwitchboardAgent && claimId != nil }
+
+  /// `claimedAt` in ms, or nil when it is missing or not a time.
+  public var claimedAtMs: Int64? { claimedAt.flatMap(GitHubEventStream.milliseconds) }
+
+  /// Whether the claim is an agent claim under sbd's exact client name, with or without a claim id.
+  public var isSwitchboardAgent: Bool { kind == "agent" && agent == PostHogMCP.clientName }
 
   /// The claim of an `assignee`. The person is `responsible_user`, else `user`, which an agent claim leaves null.
   /// An older answer sends a string, which names the person and no claim.
@@ -252,10 +258,12 @@ public struct SelfDrivingClaim: Codable, Equatable, Sendable {
   public var state: State
   /// The PR of the removed session, which sbd attaches before the release.
   public var finalPR: String?
+  /// When sbd wrote the `claiming` record, by sbd's clock in ms. Nil reads as long ago.
+  public var createdMs: Int64?
 
   public init(
     reportId: String, projectId: Int, url: String, claimId: String? = nil, session: String? = nil,
-    attachedPRs: [String] = [], state: State, finalPR: String? = nil
+    attachedPRs: [String] = [], state: State, finalPR: String? = nil, createdMs: Int64? = nil
   ) {
     self.reportId = reportId
     self.projectId = projectId
@@ -265,6 +273,7 @@ public struct SelfDrivingClaim: Codable, Equatable, Sendable {
     self.attachedPRs = attachedPRs
     self.state = state
     self.finalPR = finalPR
+    self.createdMs = createdMs
   }
 }
 
@@ -480,32 +489,34 @@ public enum SelfDriving {
       + preset.prompt(values: values, title: r.title, body: detail.summary, tags: .report)
   }
 
-  /// The report's page for a session: `posthogURL` when it is an http or https URL of printable ASCII with no quote,
-  /// angle bracket, brace, or backslash, else the page that the settings name.
+  /// The report's page for a session: `posthogURL` when it is an http or https URL with a host, of printable ASCII
+  /// with no quote, angle bracket, brace, or backslash, else the page that the settings name.
   public static func reportPage(_ report: InboxReport, appURL: String, projectId: Int) -> String {
     let url = report.posthogURL
     let safe =
       (url.hasPrefix("https://") || url.hasPrefix("http://"))
       && url.unicodeScalars.allSatisfy { (0x21...0x7E).contains($0.value) && !"\"'<>{}\\`".unicodeScalars.contains($0) }
+      && !(URL(string: url)?.host ?? "").isEmpty
     return safe ? url : reportURL(appURL: appURL, projectId: projectId, id: report.id)
   }
 
-  /// The branch of a session on the report: `<prefix>report-<first 8 hex digits of the id>-<slug of the plain title>`.
-  /// The id makes a second start of the report find its branch taken.
+  /// The branch of a session on the report: `<prefix>report-<last 8 hex digits of the id>-<slug of the plain title>`.
+  /// The id makes a second start of the report find its branch taken. PostHog's report ids are UUIDv7, whose first
+  /// digits are a timestamp that reports made close together share, and whose last digits are random.
   public static func branch(for report: InboxReport, prefix: String) -> String {
     let base = "\(prefix)report-\(shortId(report.id))"
     let slug = Followup.slug(plainTitle(report.title), max: 30)
     return slug.isEmpty ? base : "\(base)-\(slug)"
   }
 
-  /// The slug of the plain title, or `report-<first 8 hex digits of the id>` for a title with no ASCII letters or digits.
+  /// The slug of the plain title, or `report-<last 8 hex digits of the id>` for a title with no ASCII letters or digits.
   public static func sessionName(for report: InboxReport) -> String {
     let slug = Followup.slug(plainTitle(report.title), max: 30)
     return slug.isEmpty ? "report-\(shortId(report.id))" : slug
   }
 
   private static func shortId(_ id: String) -> String {
-    String(id.lowercased().filter { $0.isASCII && $0.isHexDigit }.prefix(8))
+    String(id.lowercased().filter { $0.isASCII && $0.isHexDigit }.suffix(8))
   }
 
   /// Whether sbd attaches the URL to a claim: a github.com PR, exactly `https://github.com/<owner>/<name>/pull/<N>`.

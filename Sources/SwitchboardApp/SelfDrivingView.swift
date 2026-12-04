@@ -35,8 +35,12 @@ struct SelfDrivingView: View {
 
   /// Who holds a report that Start did not claim. The line says how long they have held it when PostHog sent the time.
   static func holderLine(_ holder: ReportHolder, now: Int64) -> String {
-    guard let since = holder.sinceMs else { return "\(holder.name) holds this report" }
-    return "\(holder.name) has worked on this report since \(ago(since, now: now)) ago"
+    holderLine(name: holder.name, sinceMs: holder.sinceMs, now: now)
+  }
+
+  static func holderLine(name: String, sinceMs: Int64?, now: Int64) -> String {
+    guard let sinceMs else { return "\(name) holds this report" }
+    return "\(name) has worked on this report since \(ago(sinceMs, now: now)) ago"
   }
 
   /// The Take Over confirmation's text: the holder, the time, and PostHog's notice to the holder.
@@ -292,7 +296,7 @@ private struct ReportFooter: View {
   var body: some View {
     let action = model.reportActions[report.id]
     let showsStart = model.showsStart(for: report.id)
-    let session = openSession(action)
+    let session = model.openSession(for: report.id)
     VStack(alignment: .leading, spacing: 6) {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: Spacing.small) {
@@ -311,10 +315,10 @@ private struct ReportFooter: View {
       if showsStart {
         Text("Starts in manual mode, because PostHog wrote this report from collected signals.").secondaryCaption()
       }
-      if case .held(let holder) = action {
+      if let line = model.reportHolderLine(for: report.id, now: nowMs()) {
         HStack(spacing: Spacing.small) {
-          Text(SelfDrivingView.holderLine(holder, now: nowMs())).font(.caption).textSelection(.enabled)
-          if model.showsTakeOver(for: report.id) {
+          Text(line).font(.caption).textSelection(.enabled)
+          if model.showsTakeOver(for: report.id), case .held(let holder) = action {
             Button("Take Over…") { model.confirmingTakeover = report }
               .help("Ask before taking the report over. PostHog notifies \(holder.name)")
           }
@@ -347,8 +351,10 @@ private struct ReportFooter: View {
         get: { model.confirmingTakeover?.id == report.id }, set: { if !$0 { model.confirmingTakeover = nil } }),
       titleVisibility: .visible
     ) {
-      Button("Take Over") { takeOver() }
-      Button("Cancel", role: .cancel) {}
+      Button("Take Over") {
+        model.confirmTakeover(of: report) { chooseFolder(message: "Choose the folder to start the session in") }
+      }
+      Button("Cancel", role: .cancel) { model.cancelTakeover() }
     } message: {
       if case .held(let holder) = action { Text(SelfDrivingView.takeOverQuestion(holder, now: nowMs())) }
     }
@@ -400,27 +406,8 @@ private struct ReportFooter: View {
     }
   }
 
-  /// The session that works on the report: one that the app lists, else the one that this start made.
-  private func openSession(_ action: ReportAction?) -> String? {
-    if let listed = model.reportSession(for: report.id) { return listed.id }
-    if case .sessionStarted(let id, _) = action { return id }
-    return nil
-  }
-
   private func startInChosenFolder(_ message: String) {
     if let path = chooseFolder(message: message) { model.startReportSession(report, path: path) }
-  }
-
-  /// Takes the report over from the holder that the pane shows. A report that names no repository asks for the
-  /// folder when no earlier start of it sent one, because sbd needs it for every start.
-  private func takeOver() {
-    guard case .held(let holder) = model.reportActions[report.id], let claim = holder.claimId else { return }
-    var path: String?
-    if model.reportNeedsFolder(report), model.reportPaths[report.id] == nil {
-      guard let chosen = chooseFolder(message: "Choose the folder to start the session in") else { return }
-      path = chosen
-    }
-    model.startReportSession(report, path: path, takeoverClaimId: claim)
   }
 }
 

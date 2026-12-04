@@ -69,11 +69,17 @@ extension Service {
   /// Throws unless the user sent the takeover, as `requireUser` decides: the app, or `sb` in a terminal outside
   /// every session pane. PostHog tells the holder about a takeover, so neither a session nor sbd's own code sends one.
   /// The check leaves out `group`, because here it names the new session's project and not a project chat's scope.
+  /// Without a fresh read of the panes, sbd can't tell a session's pane from a terminal, so it refuses.
   private func requireUserTakeover(_ args: JSON, origin: RequestOrigin, caller: Caller) throws {
     var checked = args.object ?? [:]
     checked["group"] = nil
     let fresh = buildSnapshot()
     try queue.sync {
+      guard let fresh else {
+        throw APIError(
+          "only you can take over a report's claim, and sbd can't read tmux's panes to tell whether the request comes from a session, so it took nothing over. Try again"
+        )
+      }
       install(fresh)
       do {
         try requireUser(.object(checked), origin: origin, caller: caller)

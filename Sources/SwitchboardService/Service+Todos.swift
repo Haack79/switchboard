@@ -116,11 +116,13 @@ extension Service {
     // Only a merged PR leaves marks. Other removals skip the summary.
     let removed = entries[id]?.facts.pr?.state == .merged ? summary(id) : nil
     let record = try removal(id, resolving: resolving)
+    selfDrivingClaims?.keepFinalPR(id, pr: entries[id]?.facts.pr?.url)
     try store.delete(session: record)
+    waitAtGate("hold-selfdriving-removed")
     if let group = record.group { groups[group.id] = group }
     removedNames[id] = session.name
     if let removed { markAddressedIssues(removed) }
-    selfDrivingClaims?.releaseRemoved(id, pr: entries[id]?.facts.pr?.url)
+    selfDrivingClaims?.releaseRemoved(id)
     entries[id] = nil
     forgetChild(id)
     slashListings[id] = nil

@@ -1465,7 +1465,10 @@ public final class Service {
 
   /// Starts the session that a `new` request asks for, on the host that `SessionHost.choose` picks. A request
   /// from this Mac with no host and a parent on a host fails, because `sb new` resolved its folder on this Mac.
-  func newSession(_ args: NewSession, origin: RequestOrigin = .mac) throws -> SessionSummary {
+  /// `configure` changes the session before its record is first saved, as `create` says.
+  func newSession(
+    _ args: NewSession, origin: RequestOrigin = .mac, configure: (inout Session) -> Void = { _ in }
+  ) throws -> SessionSummary {
     let parentHost = queue.sync { host(ofParent: args.parent) }
     if origin == .mac, args.host == nil, let parentHost {
       throw APIError(
@@ -1473,19 +1476,21 @@ public final class Service {
     }
     var args = args
     args.host = try SessionHost.choose(named: args.host, parent: parentHost, origin: origin)
-    return try startSession(args, origin: origin)
+    return try startSession(args, origin: origin, configure: configure)
   }
 
   /// Makes the session's folder and worktree off the state queue, then creates the session and launches claude.
   /// `args.host` is a host of config.json, or nil for this Mac. `origin` is the machine that asked, which `create`
   /// checks the parent against.
-  func startSession(_ args: NewSession, origin: RequestOrigin) throws -> SessionSummary {
+  func startSession(
+    _ args: NewSession, origin: RequestOrigin, configure: (inout Session) -> Void = { _ in }
+  ) throws -> SessionSummary {
     // Before either path sets an auto branch, which would read as a branch that the caller chose.
     let namingPrompt =
       args.name == nil && (args.branch ?? "").isEmpty
         && !(args.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? args.prompt : nil
     if let host = args.host {
-      return try startSession(args, onHost: host, origin: origin, namingPrompt: namingPrompt)
+      return try startSession(args, onHost: host, origin: origin, namingPrompt: namingPrompt, configure: configure)
     }
     var args = args
     args.branch = branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
@@ -1519,7 +1524,7 @@ public final class Service {
     return try queue.sync {
       // The launch reads the cached checkout, so git doesn't run on the state queue.
       if let main { memoryCheckouts[folder.cwd] = main }
-      let summary = try create(args, folder, origin: origin)
+      let summary = try create(args, folder, origin: origin, configure: configure)
       queueSessionName(summary.id, prompt: namingPrompt, worktree: args.worktree == true)
       // The session's creation time keeps the repo in its place in the list after the session is removed.
       if let main { try? store.remember(repo: main, used: summary.created ?? nowMs()) }
@@ -1530,10 +1535,10 @@ public final class Service {
   /// Starts a session on a remote host. The folder is absolute or starts with `~`, and the host resolves it.
   /// It waits for the host, makes the folder and worktree there off the state queue, and reads the host's
   /// panes and processes before it creates the session.
-  private func startSession(_ args: NewSession, onHost host: String, origin: RequestOrigin, namingPrompt: String?)
-    throws
-    -> SessionSummary
-  {
+  private func startSession(
+    _ args: NewSession, onHost host: String, origin: RequestOrigin, namingPrompt: String?,
+    configure: (inout Session) -> Void
+  ) throws -> SessionSummary {
     let site = try remoteSite(host)
     if args.account?.isEmpty == false { throw Self.noAccount(on: host) }
     try queue.sync { try refuseGroup(of: probeSession(parent: args.parent, group: args.group), onHost: host) }
@@ -1556,7 +1561,7 @@ public final class Service {
     let read = try readSnapshot(onHost: host)
     return try queue.sync {
       install(read, onHost: host)
-      let summary = try create(args, folder, origin: origin)
+      let summary = try create(args, folder, origin: origin, configure: configure)
       queueSessionName(summary.id, prompt: namingPrompt, worktree: args.worktree == true)
       return summary
     }
