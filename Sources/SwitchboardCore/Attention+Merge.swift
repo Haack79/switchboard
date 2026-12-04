@@ -86,8 +86,6 @@ extension Attention {
   /// caller checks `mergeBlocker` first. A repository whose merge method sbd
   /// can't tell gets no Merge or Enqueue option. A row of the review that
   /// needs a look demotes the merge option to "anyway", which no key runs.
-  /// Review threads that `MergeReview.covered` holds add the two review
-  /// thread options, which are never the main option.
   static func readyToMerge(_ pr: PullRequest, _ facts: SessionFacts) -> Verdict {
     let method = facts.mergeMethod
     let review = MergeReview(pr)
@@ -102,12 +100,6 @@ extension Attention {
         TriageOption(
           label: "\(method.verb) #\(pr.number) anyway", detail: "#\(pr.number) has open review items", action: .merge),
         at: 0)
-    }
-    if !review.covered.isEmpty {
-      options += [
-        TriageOption(label: "Evaluate review comments", action: .evaluateThreads),
-        TriageOption(label: "Address review comments", action: .addressThreads),
-      ]
     }
     return Verdict(
       state: .readyToMerge, reason: oneLine(reason, max: 200), kind: .approval, options: options,

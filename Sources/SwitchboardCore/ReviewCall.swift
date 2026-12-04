@@ -1,22 +1,23 @@
 import Foundation
 
 /// A session's call on one open review thread of its PR: whether the comment names a real problem that the PR should
-/// fix, and why. `id` is the comment id that `ReplyTarget.parse` reads from `url`, the same parser that gives
+/// fix, and why. `target` is what `ReplyTarget.parse` reads from `url`. The same parser gives
 /// `MergeReview.Thread.rootId`.
 public struct ReviewCall: Codable, Equatable, Sendable {
   /// The call as a thread of the "Before you merge" panel carries it.
   public struct Verdict: Codable, Equatable, Sendable {
     public var legit: Bool
     public var reason: String
+
+    public var label: String { legit ? "Legit" : "Not legit" }
   }
 
-  public var id: Int64
+  public var target: ReplyTarget
   /// The thread's URL, as the session's card wrote it.
   public var url: String
-  public var legit: Bool
-  public var reason: String
+  public var verdict: Verdict
 
-  public var verdict: Verdict { Verdict(legit: legit, reason: reason) }
+  public var id: Int64 { target.id }
 
   /// The calls that a card's `reviewCalls` names, up to `MergeDetails.maxThreadDetails`. A later call on the same
   /// comment replaces an earlier one. Each entry that fails or doesn't fit adds a line to `dropped`.
@@ -25,12 +26,7 @@ public struct ReviewCall: Codable, Equatable, Sendable {
     for call in TriageCard.keep(list, "review call", max: .max, &dropped, parse) {
       if let i = calls.firstIndex(where: { $0.id == call.id }) { calls[i] = call } else { calls.append(call) }
     }
-    let max = MergeDetails.maxThreadDetails
-    if calls.count > max {
-      dropped.append("review calls after the first \(max)")
-      calls = Array(calls.prefix(max))
-    }
-    return calls
+    return TriageCard.cap(calls, "review call", max: MergeDetails.maxThreadDetails, &dropped)
   }
 
   static func parse(_ raw: JSON) throws -> ReviewCall {
@@ -47,6 +43,6 @@ public struct ReviewCall: Codable, Equatable, Sendable {
     guard let reason = TriageCard.nonEmptyLine(raw["reason"], max: TriageCard.lineLength) else {
       throw APIError("it has no reason")
     }
-    return ReviewCall(id: target.id, url: thread, legit: legit, reason: reason)
+    return ReviewCall(target: target, url: thread, verdict: Verdict(legit: legit, reason: reason))
   }
 }

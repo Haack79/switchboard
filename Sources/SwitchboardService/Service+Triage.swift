@@ -44,11 +44,10 @@ extension Service {
     let cleaned = try TriageCard.clean(raw, now: nowMs())
     var card = cleaned.card
     var dropped = cleaned.dropped
-    // `attach(calls:)` matches a call to a thread by comment id alone. A call on another PR must not reach the card.
+    // A call on another PR would show on no thread, so `dropped` names it.
     let pr = entries[id]!.facts.pr
     card.reviewCalls.removeAll { call in
-      let target = try? ReplyTarget.parse(call.url)
-      if let pr, let target, target.matches(pr) { return false }
+      if let pr, call.target.matches(pr) { return false }
       let reason = pr.map { "it is not on \($0.repo)#\($0.number), the session's PR" } ?? "the session has no PR"
       dropped.append("review call \"\(oneLine(call.url, max: 80))\": \(reason)")
       return true

@@ -517,7 +517,7 @@ private func reviewOptionsItem(_ roots: [Int64?] = [1001, 1002], method: MergeMe
   if method == .unknown { pr.trunkConfig = nil }
   var facts = SessionFacts()
   facts.pr = pr
-  return Triage.ruleItem(Attention.readyToMerge(pr, facts))
+  return Triage.item(facts, Attention.readyToMerge(pr, facts), kind: .work)!
 }
 
 private let reviewActions: Set<TriageAction> = [.evaluateThreads, .addressThreads]
@@ -577,7 +577,7 @@ private func panelOptions(_ item: TriageItem, listOpen: Bool) -> [Int] {
         threads: 1, threadsRead: 1, openThreads: 1, threadDetails: [reviewThread(1001, replied: true)]))
     var facts = SessionFacts()
     facts.pr = pr
-    let item = Triage.ruleItem(Attention.readyToMerge(pr, facts))
+    let item = Triage.item(facts, Attention.readyToMerge(pr, facts), kind: .work)!
 
     #expect(DecisionCard.actionOptionIndices(item, listOpen: false) == Array(item.options.indices))
   }

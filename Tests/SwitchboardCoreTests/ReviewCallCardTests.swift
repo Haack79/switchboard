@@ -33,14 +33,14 @@ extension TriageCardTests {
       #expect(result.card.reviewCalls.count == 1)
       #expect(call.id == 1001)
       #expect(call.url == commentURL(1001))
-      #expect(call.legit == true)
-      #expect(call.reason == "The guard skips nil.")
+      #expect(call.verdict.legit == true)
+      #expect(call.verdict.reason == "The guard skips nil.")
     }
 
     @Test func keepsANotLegitCall() throws {
       let result = try callsCleaned([callEntry(1001, legit: false, reason: "The value is never nil.")])
 
-      #expect(result.card.reviewCalls.map(\.legit) == [false])
+      #expect(result.card.reviewCalls.map(\.verdict.legit) == [false])
       #expect(result.dropped.isEmpty)
     }
 
@@ -128,16 +128,16 @@ extension TriageCardTests {
 
       let call = try #require(try callsCleaned([callEntry(1001, reason: long)]).card.reviewCalls.first)
 
-      #expect(call.reason.count == TriageCard.lineLength)
+      #expect(call.verdict.reason.count == TriageCard.lineLength)
     }
 
     @Test func putsAMultilineReasonOnOneLine() throws {
       let call = try #require(
         try callsCleaned([callEntry(1001, reason: "The guard skips nil.\nIt also skips zero.")]).card.reviewCalls.first)
 
-      #expect(!call.reason.contains("\n"))
-      #expect(call.reason.contains("The guard skips nil."))
-      #expect(call.reason.contains("It also skips zero."))
+      #expect(!call.verdict.reason.contains("\n"))
+      #expect(call.verdict.reason.contains("The guard skips nil."))
+      #expect(call.verdict.reason.contains("It also skips zero."))
     }
 
     @Test func keepsTheFirstTenCallsAndSaysSo() throws {
@@ -169,8 +169,8 @@ extension TriageCardTests {
 
       let calls = result.card.reviewCalls.filter { $0.id == 1001 }
       #expect(calls.count == 1)
-      #expect(calls.first?.legit == false)
-      #expect(calls.first?.reason == "Second call.")
+      #expect(calls.first?.verdict.legit == false)
+      #expect(calls.first?.verdict.reason == "Second call.")
       #expect(Set(result.card.reviewCalls.map(\.id)) == [1001, 1002])
     }
 
@@ -183,7 +183,7 @@ extension TriageCardTests {
       ])
 
       #expect(result.card.reviewCalls.count == 1)
-      #expect(result.card.reviewCalls.first?.reason == "Second call.")
+      #expect(result.card.reviewCalls.first?.verdict.reason == "Second call.")
       #expect(result.card.reviewCalls.first?.url == "https://github.com/acme/widgets/pull/42/files#r1001")
     }
 
@@ -213,22 +213,18 @@ extension TriageCardTests {
       #expect(decoded.reviewCalls == summary.reviewCalls)
     }
 
-    @Test func aSummaryWithoutCallsLeavesTheKeyOut() throws {
-      let json = try JSON(encoding: sessionCard)
-
-      #expect(json["reviewCalls"] == nil)
-    }
-
     @Test func aSummaryWithCallsEncodesThem() throws {
       var summary = sessionCard
       summary.reviewCalls = try callsCleaned([callEntry(1001, reason: "The guard skips nil.")]).card.reviewCalls
 
       let call = try #require(try JSON(encoding: summary)["reviewCalls"]?.array?.first)
 
-      #expect(call["id"]?.int == 1001)
+      #expect(call["target"]?["repo"]?.string == "acme/widgets")
+      #expect(call["target"]?["pr"]?.int == 42)
+      #expect(call["target"]?["id"]?.int == 1001)
       #expect(call["url"]?.string == commentURL(1001))
-      #expect(call["legit"]?.bool == true)
-      #expect(call["reason"]?.string == "The guard skips nil.")
+      #expect(call["verdict"]?["legit"]?.bool == true)
+      #expect(call["verdict"]?["reason"]?.string == "The guard skips nil.")
     }
 
     /// A `summary` event that an older sbd recorded has no `reviewCalls`.
@@ -275,7 +271,8 @@ extension TriageCardTests {
       #expect(result.dropped.count == 1, "\(result.dropped)")
     }
 
-    /// The summarizer keeps its own cap, so the model's output doesn't change.
+    /// The summarizer's schema keeps its own cap. A change to `TriageDrafts.maxDrafts` does not change how many
+    /// drafts the model may return.
     @Test func theSummarizersSchemaStillAllowsFiveDrafts() {
       #expect(TriageSummarizer.schema["properties"]?["drafts"]?["maxItems"] == 5)
     }

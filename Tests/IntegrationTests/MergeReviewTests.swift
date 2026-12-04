@@ -523,8 +523,7 @@ extension Instance {
     #expect(result["dropped"]?.array?.isEmpty == true, "\(result)")
   }
 
-  /// Each URL names the shown thread's own comment id on a PR that is not the session's. `attach(calls:)` matches
-  /// by id alone, so only `setSummary` keeps such a call off the thread.
+  /// Each URL names the shown thread's own comment id on a PR that is not the session's.
   @Test(arguments: [
     MergeReviewTests.threadURL(MergeReviewTests.legitRoot, repo: "PostHog/posthog"),
     MergeReviewTests.threadURL(MergeReviewTests.legitRoot, repo: "haacked/charts"),
@@ -693,8 +692,8 @@ extension Instance {
 
   // MARK: What Address refuses
 
-  /// A refusal names the id that it refuses. The id of a covered thread then goes through, which the refusal of any
-  /// Address choice can't pass.
+  /// A refusal names the id that it refuses. sbd then accepts the id of a covered thread, so an sbd that refuses every
+  /// Address choice fails the check.
   func expectRefusedThenAccepted(
     _ sbd: Instance, _ id: String, refused: String, naming: String, sourceLocation: SourceLocation = #_sourceLocation
   ) throws {
@@ -737,7 +736,7 @@ extension Instance {
     try expectRefusedThenAccepted(sbd, s.id, refused: String(Self.otherRoot), naming: String(Self.otherRoot))
   }
 
-  /// A `threads` that is there but is not a list of id strings is refused, and never falls back to the legit threads.
+  /// sbd refuses a `threads` that is there but is not a list of id strings. It never falls back to the legit threads.
   @Test(arguments: [
     JSON.string(String(MergeReviewTests.legitRoot)), [.number(Double(MergeReviewTests.legitRoot))],
     ["99999999999999999999"],
@@ -767,7 +766,7 @@ extension Instance {
     try expectRefusedThenAccepted(sbd, s.id, refused: "\(Self.legitRoot),abc", naming: "abc")
   }
 
-  /// sbd builds the message at click time, so a thread that the user replied to after the look is refused even when
+  /// sbd builds the message at click time, so it refuses a thread that the user replied to after the look even when
   /// the click carries no ref.
   @Test func addressRefusesAThreadRepliedToAfterTheLook() throws {
     let github = try FakeGitHub()

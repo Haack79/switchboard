@@ -252,18 +252,22 @@ public struct MergeReview: Codable, Equatable, Sendable {
       guard let root = t.shown[i].rootId else { continue }
       t.shown[i].drafts = drafts.filter { draft in
         guard draft.replyTo != nil, let target = draft.post.target else { return false }
-        return target.target.kind == .reviewComment && Dependencies.sameRepo(target.target.repo, repo)
-          && target.target.pr == number && target.root == root
+        return target.target.kind == .reviewComment && target.target.matches(repo: repo, pr: number)
+          && target.root == root
       }.map(\.number)
     }
     threads = t
   }
 
-  /// Sets the call of each shown thread whose root id a call names. A call that matches no shown thread is ignored.
-  mutating func attach(calls: [ReviewCall]) {
+  /// Sets the call of each shown thread whose root id a call on the PR `repo`#`number` names. A later call on the
+  /// same comment replaces an earlier one. The method ignores a call that matches no shown thread.
+  mutating func attach(calls: [ReviewCall], repo: String, number: Int) {
     guard var t = threads else { return }
+    let verdicts = Dictionary(
+      calls.filter { $0.target.matches(repo: repo, pr: number) }.map { ($0.id, $0.verdict) },
+      uniquingKeysWith: { _, last in last })
     for i in t.shown.indices {
-      t.shown[i].call = t.shown[i].rootId.flatMap { root in calls.last { $0.id == root } }?.verdict
+      t.shown[i].call = t.shown[i].rootId.flatMap { verdicts[$0] }
     }
     threads = t
   }
@@ -273,6 +277,8 @@ public struct MergeReview: Codable, Equatable, Sendable {
   public var covered: [Thread] {
     (threads?.shown ?? []).filter { $0.rootId != nil && !$0.replied && $0.drafts.isEmpty }
   }
+
+  public var coveredIDs: Set<Int64> { Set(covered.compactMap(\.rootId)) }
 
   /// Whether the PR has open threads that the panel doesn't show, or threads that one read didn't cover.
   public var moreOpen: Bool {
@@ -309,7 +315,7 @@ public struct MergeReview: Codable, Equatable, Sendable {
     guard !covered.isEmpty else {
       throw APIError("no review thread is left to address: each shown thread has a reply or a draft")
     }
-    let unknown = fix.subtracting(covered.compactMap(\.rootId))
+    let unknown = fix.subtracting(coveredIDs)
     guard unknown.isEmpty else {
       let ids = unknown.sorted().map(String.init).joined(separator: ", ")
       throw APIError("the threads \(ids) are not open review threads without a reply or a draft. Look again")
@@ -348,9 +354,13 @@ public struct MergeReview: Codable, Equatable, Sendable {
   /// a file's path can hold a line break.
   private func threadList(_ threads: [Thread]) -> String {
     threads.map { thread in
-      let author = oneLine(thread.author, max: 80) + (thread.bot == true ? " (bot)" : "")
+      let author = Self.byline(oneLine(thread.author, max: 80), bot: thread.bot)
       return "- \(thread.url) (\(oneLine(thread.place, max: TriageCard.lineLength)), by \(author))"
     }.joined(separator: "\n")
+  }
+
+  private static func byline(_ author: String, bot: Bool?) -> String {
+    author + (bot == true ? " (bot)" : "")
   }
 
   private var moreOpenNote: String? {
@@ -392,7 +402,7 @@ public struct MergeReview: Codable, Equatable, Sendable {
     let lines = approvals.map { a in
       let notes = a.noteCount == 0 ? "" : ", \(a.noteCount) inline \(a.noteCount == 1 ? "comment" : "comments")"
       let body = a.body.map { ": " + oneLine($0, max: 200) } ?? ""
-      return "\(a.author)\(a.bot == true ? " (bot)" : ""), \(a.place)\(notes)\(body)"
+      return "\(Self.byline(a.author, bot: a.bot)), \(a.place)\(notes)\(body)"
     }
     return (approvalNote.map { [$0] } ?? []) + lines
   }
@@ -407,19 +417,20 @@ public struct MergeReview: Codable, Equatable, Sendable {
   /// Why the threads row can't list every open thread: sbd hasn't read the
   /// details, the PR has more threads than one read covers, or more open
   /// threads than the row shows. nil otherwise. A read without the threads'
-  /// comments shows no thread, and the row then adds no note.
+  /// comments shows no thread. The row then adds no note.
   public var threadsNote: String? {
     guard let t = threads else { return Self.notRead }
+    guard moreOpen else { return nil }
     if t.read < t.total { return "The PR has \(t.total) review threads, and sbd read \(t.read)." }
-    guard !t.shown.isEmpty, t.open > t.shown.count else { return nil }
+    guard !t.shown.isEmpty else { return nil }
     return "The PR has \(t.open) open review threads, and the Inbox shows the first \(t.shown.count)."
   }
 
   private var threadsDetails: [String] {
     (threadsNote.map { [$0] } ?? [])
       + (threads?.shown ?? []).map { thread in
-        let author = thread.author + (thread.bot == true ? " (bot)" : "")
-        let call = thread.call.map { ", \($0.legit ? "legit" : "not legit"): \($0.reason)" } ?? ""
+        let author = Self.byline(thread.author, bot: thread.bot)
+        let call = thread.call.map { ", \($0.label.lowercased()): \($0.reason)" } ?? ""
         return "\(thread.place), \(author), \(thread.replyLabel)\(call): \(thread.excerpt)"
       }
   }

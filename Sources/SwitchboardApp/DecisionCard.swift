@@ -131,8 +131,7 @@ struct DecisionCard: View {
   /// thread options as buttons, so the Action leaves those out and each option shows once.
   static func actionOptionIndices(_ item: TriageItem, listOpen: Bool) -> [Int] {
     guard showsReview(item, listOpen: listOpen) else { return Array(item.options.indices) }
-    let panel = Set(ThreadsSection.actions.compactMap { ThreadsSection.optionIndex($0, in: item) })
-    return item.options.indices.filter { !panel.contains($0) }
+    return item.options.indices.filter { !item.options[$0].action.isReviewThreads }
   }
 
   /// The numbers of the drafts that the threads of Before you merge show.

@@ -80,11 +80,14 @@ public enum TriageCard {
         dropped.append(droppedLine(name, label: value["label"]?.string, index: i, error))
       }
     }
-    if kept.count > max {
-      dropped.append("\(name)s after the first \(max)")
-      kept = Array(kept.prefix(max))
-    }
-    return kept
+    return cap(kept, name, max: max, &dropped)
+  }
+
+  /// The first `max` of `kept`. A cut adds a line to `dropped`.
+  static func cap<T>(_ kept: [T], _ name: String, max: Int, _ dropped: inout [String]) -> [T] {
+    guard kept.count > max else { return kept }
+    dropped.append("\(name)s after the first \(max)")
+    return Array(kept.prefix(max))
   }
 
   /// The line in `dropped` for the element at `index`, named by its label when it has one.

@@ -287,14 +287,28 @@ struct OptionButton: View {
         note: option.showsEffect ? effect : nil, shortcut: shortcut)
     }
     .buttonStyle(OptionCardStyle(prominent: primary))
-    .disabled(
-      model.choosing.contains("\(session.id)/\(number)")
-        || (option.action.isMerge && model.merging.contains(session.id))
-    )
-    .help(effect)
-    .accessibilityLabel(option.accessibilityLabel(pr: session.pr?.number))
-    .accessibilityHint(option.accessibilityHint(mergeMethod: session.pr?.mergeMethod))
+    .modifier(OptionControl(session: session, number: number, option: option))
     .primaryShortcut(shortcut)
+  }
+}
+
+/// The state and the descriptions that every button that runs an option shares. The modifier disables the button
+/// while its option runs. It also disables a merge option's button while the session merges.
+struct OptionControl: ViewModifier {
+  @EnvironmentObject var model: BoardModel
+  let session: SessionSummary
+  let number: Int
+  let option: TriageOption
+
+  func body(content: Content) -> some View {
+    content
+      .disabled(
+        model.choosing.contains("\(session.id)/\(number)")
+          || (option.action.isMerge && model.merging.contains(session.id))
+      )
+      .help(option.effect(mergeMethod: session.pr?.mergeMethod))
+      .accessibilityLabel(option.accessibilityLabel(pr: session.pr?.number))
+      .accessibilityHint(option.accessibilityHint(mergeMethod: session.pr?.mergeMethod))
   }
 }
 

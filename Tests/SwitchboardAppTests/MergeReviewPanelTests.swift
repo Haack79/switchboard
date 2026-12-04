@@ -289,7 +289,9 @@ private let threadsPRURL = "https://github.com/PostHog/charts/pull/18303"
 
 /// The session's call on the thread whose root is `root` on PostHog/charts#18303.
 private func reviewCall(_ root: Int64, legit: Bool, reason: String = "It names a real bug.") -> ReviewCall {
-  ReviewCall(id: root, url: "\(threadsPRURL)#discussion_r\(root)", legit: legit, reason: reason)
+  ReviewCall(
+    target: ReplyTarget(repo: "PostHog/charts", pr: 18303, kind: .reviewComment, id: root),
+    url: "\(threadsPRURL)#discussion_r\(root)", verdict: .init(legit: legit, reason: reason))
 }
 
 /// A ready reply target in the thread whose root is `root` on PostHog/charts#18303.
@@ -311,13 +313,13 @@ private func threadsItem(
   if method == .unknown { pr.trunkConfig = nil }
   var facts = SessionFacts()
   facts.pr = pr
-  var item = Triage.ruleItem(Attention.readyToMerge(pr, facts))
+  var item = Triage.item(facts, Attention.readyToMerge(pr, facts), kind: .work)!
   item.ref = ref
   item.drafts = drafted.enumerated().map {
     targetedDraft(.ready(threadTarget($1)), number: $0 + 1, replyTo: "\(threadsPRURL)#discussion_r\($1)")
   }
   item.review?.attach(drafts: item.drafts, repo: "PostHog/charts", number: 18303)
-  item.review?.attach(calls: calls)
+  item.review?.attach(calls: calls, repo: "PostHog/charts", number: 18303)
   return item
 }
 
@@ -329,7 +331,7 @@ private func threeThreadsItem(ref: String = "summary:1", drafted: [Int64] = [], 
 }
 
 private func coveredIDs(_ item: TriageItem) -> Set<Int64> {
-  Set((item.review?.covered ?? []).compactMap(\.rootId))
+  item.review?.coveredIDs ?? []
 }
 
 /// The panel's checkboxes: they start at the legit threads and belong to the item on screen.
@@ -402,7 +404,7 @@ private func coveredIDs(_ item: TriageItem) -> Set<Int64> {
     #expect(next.ids == (try #require(grown.review)).defaultPicks)
   }
 
-  /// Address sends the picks to sbd, and sbd refuses an id that is not covered.
+  /// Address sends the picks to sbd. sbd refuses an id that is not covered.
   @Test(arguments: [Int64(9999), 1003])
   func thePicksStayInsideTheCoveredSet(_ id: Int64) {
     let item = threadsItem(

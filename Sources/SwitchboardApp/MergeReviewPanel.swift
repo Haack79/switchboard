@@ -6,10 +6,10 @@ import SwitchboardCore
 /// more to show. Rows start closed, except that the threads row starts open
 /// when a thread holds one of the session's drafts or calls, or when Address
 /// can fix a thread. The threads row opens again when a thread takes a new
-/// draft from the Drafts section, so the draft stays in view, and when a
-/// thread becomes covered, so the Evaluate and Address buttons stay in view. Anyone who can
-/// comment on the PR wrote the bodies and excerpts. They draw as plain text. Their links open
-/// only over https.
+/// draft from the Drafts section, so that the draft stays in view. It also
+/// opens when a thread becomes covered, so that the Evaluate and Address buttons
+/// stay in view. Anyone who can comment on the PR wrote the bodies and
+/// excerpts. They draw as plain text. Their links open only over https.
 struct MergeReviewPanel: View {
   let session: SessionSummary
   let item: TriageItem
@@ -69,7 +69,7 @@ struct MergeReviewPanel: View {
     .onChange(of: held) { old, new in
       if Self.opensThreads(old, new) { open.insert(.threads) }
     }
-    .onChange(of: Set(review.covered.compactMap(\.rootId))) { old, new in
+    .onChange(of: review.coveredIDs) { old, new in
       if Self.opensThreads(old, new) { open.insert(.threads) }
     }
   }
@@ -130,7 +130,7 @@ struct ThreadPicks: Equatable {
   init() {}
 
   func on(_ item: TriageItem) -> ThreadPicks {
-    let covered = Set(item.review?.covered.compactMap(\.rootId) ?? [])
+    let covered = item.review?.coveredIDs ?? []
     guard item.ref != ref || covered != self.covered else { return self }
     var picks = ThreadPicks()
     picks.ref = item.ref
@@ -147,8 +147,8 @@ struct ThreadPicks: Equatable {
 
   /// What Address does with these picks, such as "Fixes 2, drafts a decline for 1".
   func preview(in review: MergeReview) -> String {
-    let covered = review.covered.compactMap(\.rootId)
-    let fix = covered.filter(ids.contains).count
+    let covered = review.coveredIDs
+    let fix = covered.intersection(ids).count
     let decline = covered.count - fix
     switch (fix, decline) {
     case (0, 0): return ""
@@ -169,18 +169,13 @@ struct ThreadsSection: View {
   let review: MergeReview
   @Binding var picks: ThreadPicks
 
-  private var current: ThreadPicks { picks.on(item) }
-
-  /// The actions of the options that this section draws as buttons.
-  static let actions: [TriageAction] = [.evaluateThreads, .addressThreads]
-
   /// The index of the item's option that the button for `action` runs.
   static func optionIndex(_ action: TriageAction, in item: TriageItem) -> Int? {
     item.options.firstIndex { $0.action == action }
   }
 
   static func badgeText(_ call: ReviewCall.Verdict?) -> String? {
-    call.map { $0.legit ? "Legit" : "Not legit" }
+    call?.label
   }
 
   /// VoiceOver can't see the badge, so the checkbox's label names the call.
@@ -191,11 +186,12 @@ struct ThreadsSection: View {
 
   var body: some View {
     if let text = review.threadsNote { MergeReviewPanel.note(text) }
-    let covered = Set(review.covered.compactMap(\.rootId))
+    let current = picks.on(item)
+    let covered = review.coveredIDs
     ForEach(Array((review.threads?.shown ?? []).enumerated()), id: \.offset) { _, thread in
       ThreadRow(
         session: session, item: item, thread: thread, drafts: MergeReviewPanel.drafts(thread, in: item),
-        picked: thread.rootId.flatMap { covered.contains($0) ? picked($0) : nil })
+        picked: thread.rootId.flatMap { covered.contains($0) ? picked($0, current) : nil })
     }
     let evaluate = Self.optionIndex(.evaluateThreads, in: item)
     let address = Self.optionIndex(.addressThreads, in: item)
@@ -213,11 +209,11 @@ struct ThreadsSection: View {
     }
   }
 
-  private func picked(_ id: Int64) -> Binding<Bool> {
+  private func picked(_ id: Int64, _ current: ThreadPicks) -> Binding<Bool> {
     Binding(
       get: { current.ids.contains(id) },
       set: { _ in
-        picks = current
+        picks = picks.on(item)
         picks.toggle(id)
       })
   }
@@ -229,9 +225,7 @@ struct ThreadsSection: View {
       model.choose(
         session.id, ref: item.ref, option: number, action: option.action, label: option.label, threads: threads)
     }
-    .disabled(model.choosing.contains("\(session.id)/\(number)"))
-    .help(option.effect(mergeMethod: session.pr?.mergeMethod))
-    .accessibilityHint(option.accessibilityHint(mergeMethod: session.pr?.mergeMethod))
+    .modifier(OptionControl(session: session, number: number, option: option))
   }
 }
 

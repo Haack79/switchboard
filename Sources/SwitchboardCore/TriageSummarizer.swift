@@ -10,7 +10,8 @@ public enum TriageSummarizer: HeadlessPrompt {
   static let maxDecisions = 10
   /// A summary that lists decisions has a line before them and up to two lines of context after them.
   static let summaryLines = maxDecisions + 3
-  /// The summarizer keeps its own cap, below `TriageDrafts.maxDrafts`, so the model's output stays as it was.
+  /// The summarizer's schema keeps its own cap, below `TriageDrafts.maxDrafts`. A change to
+  /// `TriageDrafts.maxDrafts` does not change how many drafts the model may return.
   static let maxDrafts = 5
 
   public static var system: String { Prompts.text(.triageSummarizer) }

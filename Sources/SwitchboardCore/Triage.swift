@@ -59,6 +59,9 @@ public enum TriageAction: String, Codable, Sendable, CaseIterable {
   /// Whether the action runs `sb merge`, which also acknowledges.
   public var isMerge: Bool { self == .merge || self == .dismiss }
 
+  /// Whether the action is one of the two review thread options that `Triage.item` offers.
+  public var isReviewThreads: Bool { self == .evaluateThreads || self == .addressThreads }
+
   /// Whether a click waits on gh for up to two minutes, so the app runs it
   /// apart from its other actions. The switch has no default, so a new
   /// action must state whether it waits on gh.
@@ -223,10 +226,6 @@ public struct TriageSummary: Codable, Equatable, Sendable {
     self.reviewCalls = reviewCalls
   }
 
-  private enum CodingKeys: String, CodingKey {
-    case title, kind, summary, options, callouts, multiSelect, decisions, drafts, reviewCalls, seen
-  }
-
   /// A `triage` event recorded before cards had callouts, multiSelect,
   /// decisions, drafts, or review calls holds none and a single-choice card.
   public init(from decoder: Decoder) throws {
@@ -241,21 +240,6 @@ public struct TriageSummary: Codable, Equatable, Sendable {
     drafts = try c.decodeIfPresent([TriageDraft].self, forKey: .drafts) ?? []
     reviewCalls = try c.decodeIfPresent([ReviewCall].self, forKey: .reviewCalls) ?? []
     seen = try c.decodeIfPresent(TriageSeen.self, forKey: .seen)
-  }
-
-  /// A card without review calls leaves the key out.
-  public func encode(to encoder: Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(title, forKey: .title)
-    try c.encode(kind, forKey: .kind)
-    try c.encode(summary, forKey: .summary)
-    try c.encode(options, forKey: .options)
-    try c.encode(callouts, forKey: .callouts)
-    try c.encode(multiSelect, forKey: .multiSelect)
-    try c.encode(decisions, forKey: .decisions)
-    try c.encode(drafts, forKey: .drafts)
-    if !reviewCalls.isEmpty { try c.encode(reviewCalls, forKey: .reviewCalls) }
-    try c.encodeIfPresent(seen, forKey: .seen)
   }
 }
 
@@ -589,17 +573,31 @@ public enum Triage {
         item.drafts[i].post = .copyOnly(reason: nil)
       }
     }
-    if let pr = facts.pr { item.review?.attach(drafts: item.drafts, repo: pr.repo, number: pr.number) }
-    if item.source == .session, item.ref == sessionSummaryRef(facts),
-      let calls = facts.sessionSummary?.value.reviewCalls
-    {
-      item.review?.attach(calls: calls)
+    if let pr = facts.pr {
+      item.review?.attach(drafts: item.drafts, repo: pr.repo, number: pr.number)
+      if item.source == .session, item.ref == sessionSummaryRef(facts),
+        let calls = facts.sessionSummary?.value.reviewCalls
+      {
+        item.review?.attach(calls: calls, repo: pr.repo, number: pr.number)
+      }
     }
-    // The rule offered both options before the drafts attached. A thread that now holds a draft is no longer covered.
-    if item.review?.covered.isEmpty ?? true {
-      item.options.removeAll { $0.action == .evaluateThreads || $0.action == .addressThreads }
-    }
+    offerReviewThreadOptions(&item)
     return item
+  }
+
+  /// Offers the two review thread options after the item's other options while its review covers a thread, so every
+  /// other option keeps its number. Neither is the main option. A held ask's saved item can carry both options after
+  /// its threads are no longer covered, so the function removes them then.
+  static func offerReviewThreadOptions(_ item: inout TriageItem) {
+    guard item.review?.covered.isEmpty == false else {
+      item.options.removeAll { $0.action.isReviewThreads }
+      return
+    }
+    let options = [
+      TriageOption(label: "Evaluate review comments", action: .evaluateThreads),
+      TriageOption(label: "Address review comments", action: .addressThreads),
+    ]
+    item.options += options.filter { !item.offers($0) }
   }
 
   /// The open decision list, with the decisions of a later item in `newer`.
