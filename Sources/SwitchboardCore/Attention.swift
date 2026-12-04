@@ -31,8 +31,8 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public var live = false
   public var turnRunning = false
   public var turnStarted: Int64?
-  /// When the last turn that ran ended. A Stop, a StopFailure, an Escape, or claude's exit ends it. The idle prompt
-  /// after a Stop does not move it.
+  /// When the last turn that ran ended. Each Stop moves it, and so does a StopFailure, an Escape, or claude's exit
+  /// that ends a running turn. The idle prompt after a Stop does not move it.
   public var lastTurnEnd: Int64?
   public var runningTool: ToolCall?
   public var openPermission: ToolCall?
@@ -565,7 +565,8 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     applyMergeBrief(event)
     applyPlanBrief(event)
     let turnEnded = turnWasRunning && !turnRunning
-    if turnEnded { lastTurnEnd = event.t }
+    // A Stop hook can continue a turn that already ended, and its last Stop ends it again.
+    if turnEnded || event.kind == "Stop" { lastTurnEnd = event.t }
     applyDecisions(event, turnEnded: turnEnded)
     applyDraftReplies(event)
     applyAutoContinue(event, userPrompt: userPrompt)

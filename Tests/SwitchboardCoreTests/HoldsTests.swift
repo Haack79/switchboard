@@ -354,6 +354,17 @@ private let conflictingPR = samplePR(mergeable: .conflicting)
     #expect(v == Verdict(state: .waiting, reason: "\(rule.reason); 1 background job running"))
   }
 
+  /// A Stop hook continued the turn, and the turn ended again at its last Stop.
+  @Test func theLastStopStartsTheHold() throws {
+    let rule = try ruleVerdict(conflictingPR)
+    let f = try prFacts(conflictingPR, then: [jobEvent(3), event("Stop", 70_000, ["last_assistant_message": "Done."])])
+
+    let v = Attention.evaluate(session(), f, now: busyEnd)
+
+    #expect(v == Verdict(state: .waiting, reason: "\(rule.reason); 1 background job running"))
+    #expect(Attention.evaluate(session(), f, now: 70_000 + RecheckSettings().requestedMs).busyHold == .ended)
+  }
+
   /// Claude Code reports the idle prompt 60 s after a Stop. The turn ended at the Stop.
   @Test func theIdlePromptDoesNotMoveTheEndOfTheHold() throws {
     let idle = event("Notification", 60_001, ["notification_type": "idle_prompt"])
@@ -452,6 +463,31 @@ private let waitingPRs: [PullRequest] = [inMergeQueue(), approvedPR(checks: "PEN
     #expect(v.also == [wait])
     // A Waiting hold's kind stays out, so an acknowledgment doesn't cover it once it needs you.
     #expect(v.holdKinds == [.question])
+  }
+
+  /// A stack base whose turn runs keeps the conflict behind it, so the question doesn't offer the conflict's button.
+  @Test func aQuestionAheadOfAWaitLeavesAConflictBehindItsWorkingBase() throws {
+    let base = Dependency(via: .stack, repo: "acme/widgets", number: 41, state: .open, session: "base")
+    let f = try prFacts(conflictingPR, reply: proseQuestion, then: [dependenciesEvent(3, [base])])
+
+    let v = Attention.evaluate(dateWait(), f, now: 10, stateOf: { $0 == "base" ? .working : nil })
+
+    #expect(v.source == .reply)
+    #expect(v.also.count == 1)
+    #expect(v.also.allSatisfy { $0.options.isEmpty })
+  }
+
+  /// The wait adds its callout and leaves the ask's lone option as the main one.
+  @Test func aWaitBesideTheQuestionKeepsItsMainOption() throws {
+    let confirmed: JSON = ["label": "Deployment confirmed", "message": "It's deployed.", "recommended": false]
+    var f = asked(proseQuestion)
+    f.apply(triageEvent(1, options: [confirmed]))
+
+    let item = try #require(Triage.item(f, Attention.evaluate(dateWait(), f, now: 10), kind: .work))
+
+    #expect(item.callouts.count == 1)
+    #expect(item.primary?.label == "Deployment confirmed")
+    #expect(!item.besideAsk)
   }
 
   @Test func theQuestionIsTheFirstHold() {

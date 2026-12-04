@@ -126,7 +126,10 @@ extension Attention {
       out.append(Hold(kind: reply.holdKind, verdict: replyVerdict(reply)))
       return
     }
-    out.insert(replyHold(reply, beside: out[first...].filter(leads)), at: first)
+    // A hold with a verdict that the reply doesn't lead, such as a stack base whose turn runs, keeps the holds after
+    // it behind it.
+    let led = out[first...].prefix { leads($0) || $0.verdict == nil }.filter(leads)
+    out.insert(replyHold(reply, beside: led), at: first)
   }
 
   /// Whether the rule's only buttons send the session a message, so the session's own ask comes first.
