@@ -96,6 +96,8 @@ public final class Service {
     var mergeBriefSkipped = false
     /// The card whose plan brief this sbd last started or skipped. A card gets one call per run of sbd.
     var planBriefAttempt: Int64?
+    /// Whether the budget skipped the brief of `planBriefAttempt`.
+    var planBriefSkipped = false
     /// When a start of claude queued behind the live cap.
     var queuedSince: Int64?
     /// What caused the queued start. It is set and cleared with `queuedSince`.

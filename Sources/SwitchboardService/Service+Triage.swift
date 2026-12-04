@@ -366,17 +366,22 @@ extension Service {
 
   /// Starts the model's TL;DR of the plan that the session's first plan card asks the user to approve, when the
   /// session is in the Inbox and no brief exists for that card. The result is a `planBrief` event keyed by the
-  /// card's id. The model reads only the plan.
+  /// card's id. The model reads only the plan. A card whose call the budget skipped gets its call on the first tick
+  /// after the budget returns.
   func summarizePlan(_ id: String, _ verdict: Verdict) {
     guard config.triage.enabled, !loading, AttentionState.inbox.contains(verdict.state), let e = entries[id],
       let card = e.facts.cards.first(where: { $0.markdown != nil }), let plan = card.markdown,
-      e.facts.planBrief(for: card) == nil, e.planBriefAttempt != card.id
+      e.facts.planBrief(for: card) == nil, e.planBriefAttempt != card.id || e.planBriefSkipped
     else { return }
+    let triage = triageAccount(for: id)
+    let skip = budgetSkip(e.facts, account: triage.key)
+    // A card records one skip, and then waits for the budget.
+    if e.planBriefAttempt == card.id, skip != nil { return }
     // A skip records an event, which calls this again.
     entries[id]?.planBriefAttempt = card.id
-    let triage = triageAccount(for: id)
+    entries[id]?.planBriefSkipped = skip != nil
     let key: [String: JSON] = ["card": .number(Double(card.id))]
-    if let skip = budgetSkip(e.facts, account: triage.key) {
+    if let skip {
       record(id, PlanBrief.event, .object(key.merging(["skipped": .string(skip)]) { $1 }))
       return
     }

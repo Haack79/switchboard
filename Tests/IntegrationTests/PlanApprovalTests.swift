@@ -43,7 +43,51 @@ extension Instance {
     #expect(input.components(separatedBy: "</plan>").count == 2)
     let event = try #require(try sbd.events(s.id).last { $0.kind == PlanBrief.event })
     #expect(event.data["card"]?.int == Int(try #require(shown.cards.first).id))
+    #expect(event.data["model"]?.string == "haiku")
+    _ = try sbd.waitForHeadlessUsageRow("planBrief", calls: 1)
     try sbd.poll()
+    #expect(sbd.planBriefCalls().count == 1)
+  }
+
+  @Test func aFailedBriefKeepsTheFallbackAndIsNotRetried() throws {
+    let sbd = try Instance()
+    try #"{"summary":""}"#.write(toFile: "\(sbd.home.path)/plan-brief-answer.json", atomically: true, encoding: .utf8)
+    let s = try planWrite(sbd)
+
+    let event = try sbd.waitFor(
+      "the failed brief", fetch: { try sbd.events(s.id).last { $0.kind == PlanBrief.event } }, until: { _ in true })
+    try sbd.poll()
+    try sbd.poll()
+
+    #expect(event.data["error"]?.string?.isEmpty == false)
+    #expect(sbd.planBriefCalls().count == 1)
+    #expect(
+      try sbd.get(s.id).triage?.summary
+        == "Claude asks you to approve its plan in `start.md`: Start a Session on a Report")
+  }
+
+  @Test func aBriefThatTheHourlyLimitSkippedRunsOnceTheHourPasses() throws {
+    let sbd = try Instance()
+    try sbd.restart(setting: "triage", to: ["systemPrompt": "", "perHour": 1])
+    try Self.plan.write(toFile: "\(sbd.home.path)/start.md", atomically: true, encoding: .utf8)
+    let s = try sbd.new(prompt: "mode plan")
+    try sbd.waitFor(s.id, "plan mode") { $0.lastReply == "Mode: plan" && $0.permissionMode == "plan" }
+    // The turn's summary uses the hour's one call.
+    _ = try sbd.waitForTriageEvents(s.id, count: 1)
+    try sbd.sb("send", s.id, "write plans/start.md start")
+    try sbd.waitFor(s.id, "the card") { !$0.cards.isEmpty }
+    let skip = try sbd.waitFor(
+      "the skip", fetch: { try sbd.events(s.id).last { $0.kind == PlanBrief.event } }, until: { _ in true })
+    try sbd.poll()
+    try sbd.advanceClock(1_000)
+
+    #expect(skip.data["skipped"]?.string?.isEmpty == false)
+    #expect(try sbd.events(s.id).filter { $0.kind == PlanBrief.event }.count == 1)
+    #expect(sbd.planBriefCalls().isEmpty)
+
+    try sbd.advanceClock(3_600_000)
+
+    try sbd.waitFor(s.id, "the brief") { $0.triage?.summary == MarkdownText.escaped("It plans the change.") }
     #expect(sbd.planBriefCalls().count == 1)
   }
 

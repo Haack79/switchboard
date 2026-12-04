@@ -366,11 +366,8 @@ private struct ScrollBox<Content: View>: View {
 struct ToolInputBox: View {
   let text: String
   let markdown: String?
-  /// The height of the raw input's box. A plan's formatted box is taller, because the user reads the whole plan.
   let maxHeight: CGFloat
   @State private var showsRaw = false
-
-  static let markdownMaxHeight: CGFloat = 480
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -381,7 +378,7 @@ struct ToolInputBox: View {
             showsRaw ? "Draws the call's text as formatted Markdown" : "Shows the call's whole input as JSON")
       }
       if let markdown, !showsRaw {
-        ScrollBox(maxHeight: Self.markdownMaxHeight) { MarkdownView(text: markdown) }
+        ScrollBox(maxHeight: maxHeight) { MarkdownView(text: markdown) }
       } else {
         TextBox(text: text, maxHeight: maxHeight)
       }

@@ -186,7 +186,7 @@ extension PlanBriefTests {
     @Test func theBriefOfAnotherCardIsNotTheSummary() throws {
       let item = try item(planWrite() + [briefEvent(card: 99, ["text": "Old plan."])])
 
-      #expect(!item.summary.contains("Old plan"))
+      #expect(item.summary == "Claude asks you to approve its plan in `start-session.md`: Start a Session on a Report")
     }
 
     /// The Summary is drawn as Markdown, so the plan's first line can't make a link there.
