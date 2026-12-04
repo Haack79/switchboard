@@ -63,11 +63,7 @@ private final class RequestedReads {
     poller.queue.sync { poller.requestRead(ids, after: after, trigger: trigger) }
   }
   /// Runs the wake on a large stack, as the poller's read timer does, because the wake can run a cycle.
-  func wake() {
-    // The poller serializes its state on its own queue, so the large-stack thread may use it.
-    nonisolated(unsafe) let poller = poller
-    LargeStackThread.run { poller.queue.sync { poller.readWake() } }
-  }
+  func wake() { LargeStackThread.run { [poller] in poller.queue.sync { poller.readWake() } } }
 
   /// What a poll at `now` would take from the requests, with each one's trigger.
   func pendingReads(now: Int64 = .max) -> [String: ReadTrigger] {
