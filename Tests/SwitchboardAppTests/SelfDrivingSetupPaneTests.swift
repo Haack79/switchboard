@@ -720,6 +720,51 @@ private final class KeyAnswer {
     #expect(draft.canSave)
   }
 
+  /// A stored change that arrives during an edit loads once the user undoes the edit, so Save can't send the old owner.
+  @Test func undoingAnEditLoadsTheStoredChangeThatArrivedDuringIt() throws {
+    var draft = try Self.offered()
+
+    draft.fields.enabled = false
+    draft.load(saved(reviewers: [hopper]), members: try Self.members())
+    #expect(draft.fields.reviewers == [ada])
+    draft.fields.enabled = true
+
+    #expect(draft.fields.reviewers == [hopper])
+    #expect(!draft.canSave)
+  }
+
+  /// The picker can show members before the settings arrive.
+  @Test func aReviewerPickedBeforeTheFirstLoadStaysPicked() throws {
+    var draft = SelfDrivingSetupDraft()
+
+    draft.offerOwner(try Self.members())
+    draft.reviewers = SelfDrivingReviewerPicker.toggled(draft.reviewers, hopper, on: true)
+    draft.load(saved(reviewers: []), members: try Self.members())
+
+    #expect(draft.fields.reviewers == [hopper])
+    #expect(draft.canSave)
+  }
+
+  /// Members that arrive while a save is on its way still count after sbd refuses the save.
+  @Test func aRefusedSaveSelectsTheOwnerOfTheMembersThatArrivedDuringIt() throws {
+    var draft = try Self.offered()
+
+    _ = draft.save()
+    draft.offerOwner([])
+    draft.refused(saved(reviewers: []))
+
+    #expect(draft.fields.reviewers.isEmpty)
+  }
+
+  /// A read of the setup can follow a key change, so the previous key's members don't count until it answers.
+  @Test func noMemberCountsWhileTheSetupLoads() throws {
+    let setup = try setupFixture()
+
+    #expect(SelfDrivingSetupView.ownerCandidates(setup, loading: true).isEmpty)
+    #expect(SelfDrivingSetupView.ownerCandidates(setup, loading: false) == setup.members)
+    #expect(SelfDrivingSetupView.ownerCandidates(nil, loading: false).isEmpty)
+  }
+
   @Test func aRefusedSaveKeepsTheOwnerCheckedAndSaveEnabled() throws {
     var draft = try Self.offered()
 
