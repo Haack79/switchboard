@@ -70,12 +70,15 @@ import Testing
       try sbd.get(op.id).claudeSessionId == op.claudeSessionId, "\(what)", sourceLocation: sourceLocation)
   }
 
-  /// An operator that had two turns with `maxTurns` 2, after its reset. Returns the operator before the reset (with
-  /// the old id), after it (with the new id), and the reset event.
+  /// An operator that had two turns, after its reset. Returns the operator before the reset (with the old id), after
+  /// it (with the new id), and the reset event. The turns run under the default limit of 20. `maxTurns` drops to 2 only
+  /// after the test reads the operator. sbd ticks on its own timer. A lower limit set before the turns could let a
+  /// tick reset the operator before the test reads its old id.
   func rotatedOperator(_ sbd: Instance) throws -> (old: SessionSummary, new: SessionSummary, reset: Event) {
-    try setMaxTurns(sbd, 2)
     let old = try operatorAfter(sbd)
+    try setMaxTurns(sbd, 2)
     let reset = try waitForReset(sbd, old.id)
+    try #require(reset.data["from"]?.string == old.claudeSessionId, "\(reset.data.text)")
     return (old, try sbd.get(old.id), reset)
   }
 
@@ -95,7 +98,6 @@ import Testing
 
     let (old, new, reset) = try rotatedOperator(sbd)
 
-    #expect(reset.data["from"]?.string == old.claudeSessionId, "\(reset.data.text)")
     #expect(reset.data["to"]?.string == new.claudeSessionId, "\(reset.data.text)")
     #expect(new.claudeSessionId != old.claudeSessionId)
   }
@@ -213,8 +215,8 @@ import Testing
 
     let (old, _, _) = try rotatedOperatorAfterTheNextTurn(sbd)
 
-    #expect(sbd.transcriptContains(old, "one"))
-    #expect(sbd.transcriptContains(old, "two"))
+    #expect(sbd.transcriptContains(old, "Done: one"))
+    #expect(sbd.transcriptContains(old, "Done: two"))
   }
 
   @Test func theNextTurnGoesToTheNewTranscriptOnly() throws {
@@ -228,9 +230,9 @@ import Testing
 
   @Test func noEventIsDeletedByTheReset() throws {
     let sbd = try Instance()
-    try setMaxTurns(sbd, 2)
     let op = try operatorAfter(sbd)
     let before = try sbd.events(op.id).map(\.id)
+    try setMaxTurns(sbd, 2)
 
     try waitForReset(sbd, op.id)
     try turn(sbd, op.id, "three")
