@@ -391,6 +391,13 @@ final class BoardModel: ObservableObject {
   /// The report of each action that is on its way, done, or failed, by report id. The detail pane keeps showing it
   /// after a list refresh drops it, until the user focuses another report.
   var keptReports: [String: InboxReport] = [:]
+  /// The project that the user picked for a report's Start, by report id. nil inside picks No Group. A report with no
+  /// entry starts in `reportGroup`'s default.
+  @Published var reportGroupPicks: [String: String?] = [:]
+  /// The folder that the last start of each report sent, by report id. A takeover sends it again.
+  var reportPaths: [String: String] = [:]
+  /// The report whose Take Over confirmation is on screen.
+  @Published var confirmingTakeover: InboxReport?
   /// The issues whose Start is on its way to sbd.
   @Published var startingIssues: Set<String> = []
   /// sbd's refusal of the last Start, by issue id. The issue's pane shows it.
