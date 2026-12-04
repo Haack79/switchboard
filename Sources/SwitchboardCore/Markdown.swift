@@ -218,7 +218,7 @@ public enum MarkdownBlock: Equatable, Sendable {
       return .code(language: info, text: codeText(node))
     case "block_quote":
       let blocks = blocks(of: node, depth: depth + 1, lines: lines)
-      let source = insideQuote(node) ? "" : quoteSource(node, lines: lines) ?? ""
+      let source = quoteSource(node, lines: lines) ?? ""
       // GitHub reads an alert only at the top level of the document.
       return cmark_node_get_type(cmark_node_parent(node)) == CMARK_NODE_DOCUMENT && firstLineIsPlainText(node)
         ? quote(alerting: blocks, source: source) : .quote(blocks, source: source)
@@ -229,16 +229,6 @@ public enum MarkdownBlock: Equatable, Sendable {
     default:
       return nil
     }
-  }
-
-  /// Whether a quote encloses the node.
-  private static func insideQuote(_ node: Node) -> Bool {
-    var parent = cmark_node_parent(node)
-    while let node = parent {
-      if cmark_node_get_type(node) == CMARK_NODE_BLOCK_QUOTE { return true }
-      parent = cmark_node_parent(node)
-    }
-    return false
   }
 
   /// Whether the quote's first paragraph opens with a line of plain text, which a line break or the paragraph's end
@@ -394,21 +384,28 @@ extension MarkdownBlock {
   }
 
   /// A quote node's Markdown without one level of `>`, read from `lines`, the lines of the parsed text. Nil when
-  /// cmark-gfm gives the node no line range inside `lines`.
+  /// cmark-gfm gives the node no line range inside `lines`, or when another quote's `>` comes before the quote's
+  /// own on its first line. Each line of such a quote also carries the other quote's `>`, which `quoteLine` does
+  /// not remove.
   private static func quoteSource(_ node: Node, lines: [Substring]) -> String? {
     let first = Int(cmark_node_get_start_line(node)) - 1
     let last = min(Int(cmark_node_get_end_line(node)), lines.count) - 1
     guard first >= 0, first <= last else { return nil }
     let column = Int(cmark_node_get_start_column(node)) - 1
+    // cmark-gfm moves a footnote definition to the end of the document. A quote inside that definition then has no
+    // quote above it in the tree.
+    guard !lines[first].utf8.prefix(column).contains(UInt8(ascii: ">")) else { return nil }
     return (first...last).map { quoteLine(lines[$0], column: column, opening: $0 == first) }.joined(separator: "\n")
   }
 
   /// A quote's line without its container's prefix, its `>`, and the one space after that. The prefix is the
-  /// `column` characters before the quote, such as a list item's marker on the quote's first line or its
-  /// indent on the others. A lazy continuation line has no `>` and keeps only its text.
+  /// `column` UTF-8 bytes before the quote, such as a list item's marker on the quote's first line or its
+  /// indent on the others. cmark-gfm counts columns in bytes. A lazy continuation line has no `>` and keeps only
+  /// its text.
   private static func quoteLine(_ line: Substring, column: Int, opening: Bool) -> String {
     let prefix = opening ? column : min(column, line.prefix { $0 == " " }.count)
-    let rest = line.dropFirst(prefix).drop { $0 == " " }
+    let start = line.utf8.index(line.startIndex, offsetBy: prefix, limitedBy: line.endIndex) ?? line.endIndex
+    let rest = line[start...].drop { $0 == " " }
     guard rest.first == ">" else { return String(rest) }
     let body = rest.dropFirst()
     return String(body.first == " " ? body.dropFirst() : body)

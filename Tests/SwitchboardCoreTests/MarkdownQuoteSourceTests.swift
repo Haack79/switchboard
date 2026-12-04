@@ -108,6 +108,23 @@ struct NonBreakingNewline: CustomTestStringConvertible, Sendable {
       outermostQuoteSources(MarkdownBlock.parse("> ```swift\n> let x = 1\n> ```")) == ["```swift\nlet x = 1\n```"])
   }
 
+  /// cmark-gfm counts a quote's column in UTF-8 bytes. Each CJK character in the label is three bytes.
+  @Test func aQuoteAfterANonASCIIFootnoteLabelKeepsItsWholeText() {
+    let markdown = "Text[^日本]\n\n[^日本]: > in note"
+
+    #expect(terminalQuoteTexts(markdown) == ["in note"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["in note"])
+  }
+
+  /// cmark-gfm moves the footnote definition to the document's end. No quote encloses the inner quote in the
+  /// tree. The inner quote's lines still carry the outer quote's `>`.
+  @Test func aQuoteInAFootnoteWrittenInsideAQuoteHasNoTextToCopy() {
+    let markdown = "Text[^1]\n\n> [^1]: > note\n>     > more"
+
+    #expect(!terminalQuoteTexts(markdown).contains { $0.hasPrefix("note") })
+    #expect(!outermostQuoteSources(MarkdownBlock.parse(markdown)).contains { $0.hasPrefix("note") })
+  }
+
   // MARK: - parity with sourceBlocks
 
   /// The card's copy button and the terminal's copy button give the same text for the same quote. Both paths

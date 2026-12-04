@@ -1,4 +1,5 @@
 import SwiftUI
+import SwitchboardCore
 import Testing
 
 @testable import SwitchboardApp
@@ -50,6 +51,20 @@ struct QuoteCopyViewCase: CustomTestStringConvertible, Sendable {
     let hosted = HostedView(MarkdownView(text: shape.markdown))
 
     #expect(copyQuoteButtons(hosted).isEmpty)
+  }
+
+  // MARK: - the Inbox Summary
+
+  @Test func aQuotedSummaryInTheInboxShowsOneCopyButton() {
+    var session = needsItem("quote")
+    session.triage?.summary = "> Could someone review #1?"
+
+    let hosted = HostedView(
+      TriageDetail(session: session)
+        .environmentObject(offlineModel())
+        .frame(width: ListDetailSplit<EmptyView, EmptyView>.detailMinWidth))
+
+    #expect(copyQuoteButtons(hosted).count == 1)
   }
 
   // MARK: - DraftCopyButton labels
