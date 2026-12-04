@@ -129,39 +129,64 @@ extension Service {
     try scriptAuthority(args, origin: origin, ancestry: caller.ancestry(command: "sb schedule --script"))
   }
 
-  /// Who sent a request from a client with `ancestry`, which must reach launchd, because a walk that stopped early
-  /// may have missed a pane. A request from a host is refused before `ancestry` is read, and nil ancestry is sbd's
-  /// own code. A client below no session's pane or run and outside sbd's tmux server is the user, when
-  /// the request claims no `caller` and has no `group` scope. A client below exactly one session is that session,
-  /// when the request claims no other `caller`: a Manager conversation without a group scope stores, the Operator is
-  /// refused, and any other session proposes. Every other shape is refused. It runs on the state queue, after
-  /// `install` of a fresh snapshot.
+  /// Where a request comes from, by its origin and its client's process tree alone.
+  enum RequestPlace: Equatable {
+    /// A host.
+    case host
+    /// sbd's own code.
+    case sbd
+    /// A client whose ancestry stops before launchd. The walk may have missed a pane.
+    case unfollowed
+    /// A client below no session's pane or run, inside sbd's tmux server.
+    case tmuxServer
+    /// A client below no session's pane or run, outside sbd's tmux server.
+    case outside
+    /// A client below the panes or runs of these sessions.
+    case inside([String])
+  }
+
+  /// Where a request comes from. It answers `host` for a request from a host before it reads `ancestry`. Nil
+  /// ancestry means sbd's own code. It runs on the state queue, after `install` of a fresh snapshot.
+  func requestPlace(origin: RequestOrigin, ancestry readAncestry: @autoclosure () throws -> Set<Int>?) throws
+    -> RequestPlace
+  {
+    guard case .mac = origin else { return .host }
+    guard let ancestry = try readAncestry() else { return .sbd }
+    guard ancestry.contains(1) else { return .unfollowed }
+    let place = callerPlace(ancestry)
+    if !place.inside.isEmpty { return .inside(place.inside) }
+    return place.inServer ? .tmuxServer : .outside
+  }
+
+  /// Who sent a request, by its `requestPlace`. A client below no session's pane or run and outside sbd's tmux
+  /// server is the user, when the request claims no `caller` and has no `group` scope. A client below exactly one
+  /// session is that session, when the request claims no other `caller`: a Manager conversation without a group
+  /// scope stores, the Operator is refused, and any other session proposes. sbd's own code is `sbd`. Every other
+  /// shape is refused. It runs on the state queue, after `install` of a fresh snapshot.
   func scriptAuthority(
     _ args: JSON, origin: RequestOrigin, ancestry readAncestry: @autoclosure () throws -> Set<Int>?
   ) throws -> ScriptAuthority {
-    guard case .mac = origin else {
-      throw APIError("a script schedule can't come from a host, because sbd runs it on this Mac")
-    }
-    guard let ancestry = try readAncestry() else { return .sbd }
-    guard ancestry.contains(1) else {
+    let claimed = args["caller"]?.string
+    let sessions: [String]
+    switch try requestPlace(origin: origin, ancestry: readAncestry()) {
+    case .host: throw APIError("a script schedule can't come from a host, because sbd runs it on this Mac")
+    case .sbd: return .sbd
+    case .unfollowed:
       throw APIError(
         "sbd can't follow the process that sent the request up to launchd, so it can't tell whether the request comes from a session. Run it again"
       )
-    }
-    let claimed = args["caller"]?.string
-    let place = callerPlace(ancestry)
-    guard place.inside.count <= 1 else {
-      throw APIError(
-        "\(Self.scriptRefusal), and the request runs inside \(place.inside.map { mention($0) }.joined(separator: " and "))"
-      )
-    }
-    guard let inside = place.inside.first else {
-      if place.inServer {
-        throw APIError("\(Self.scriptRefusal), and the request runs in sbd's tmux server, where the sessions run")
-      }
+    case .tmuxServer:
+      throw APIError("\(Self.scriptRefusal), and the request runs in sbd's tmux server, where the sessions run")
+    case .outside:
       if let claimed { throw APIError("\(Self.scriptRefusal), and the request names \(claimed) but runs outside it") }
       if args["group"] != nil { throw APIError("\(Self.scriptRefusal), and the request comes from a project chat") }
       return .user
+    case .inside(let found): sessions = found
+    }
+    guard sessions.count == 1, let inside = sessions.first else {
+      throw APIError(
+        "\(Self.scriptRefusal), and the request runs inside \(sessions.map { mention($0) }.joined(separator: " and "))"
+      )
     }
     if let claimed, claimed != inside {
       throw APIError("\(Self.scriptRefusal), and the request names \(claimed) but runs inside \(mention(inside))")

@@ -123,7 +123,7 @@ public struct IssuePreset: Codable, Equatable, Sendable {
   /// A follow-up's prompt: the issue's title and URL.
   public static let followup = IssuePreset(name: "followup", prompt: "{title}\n\n{url}")
 
-  /// The text inside `<tag>` and `</tag>`, with every tag of `family` in the text neutralized.
+  /// The text inside `<tag>` and `</tag>`. Each `<` that opens or closes a tag of `family` in the text becomes `&lt;`.
   static func fence(_ tag: String, _ text: String, family: String, block: Bool) -> String {
     let safe = UntrustedText.untagged(text, tags: family)
     return block ? "<\(tag)>\n\(safe)\n</\(tag)>" : "<\(tag)>\(safe)</\(tag)>"
@@ -174,6 +174,13 @@ public struct IssueSettings: Codable, Equatable, Sendable {
   public init() {}
 
   public var allPresets: [IssuePreset] { presets.flatMap { $0.isEmpty ? nil : $0 } ?? IssuePreset.defaults }
+
+  /// The preset that a Start runs when the request names none: `defaultPreset`, else the first preset.
+  public var startPreset: IssuePreset {
+    let presets = allPresets
+    // `allPresets` falls back to the defaults, so `presets` is never empty.
+    return IssuePreset.choose(presets, last: nil, default: defaultPreset) ?? presets[0]
+  }
 
   /// The sources that pass `IssueSource.parse`, and why each other one fails, by its key. A source written into
   /// config.json by hand skips `sb issues source add`'s check, and an org without a filter would read up to 1,000

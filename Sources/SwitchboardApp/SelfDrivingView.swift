@@ -291,22 +291,24 @@ private struct ReportFooter: View {
 
   var body: some View {
     let action = model.reportActions[report.id]
+    let showsStart = model.showsStart(for: report.id)
+    let session = openSession(action)
     VStack(alignment: .leading, spacing: 6) {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: Spacing.small) {
           openInPostHog
           Spacer(minLength: Spacing.small)
-          actions(action)
+          actions(action, session: session, showsStart: showsStart)
         }
         VStack(alignment: .trailing, spacing: 6) {
           HStack {
             openInPostHog
             Spacer(minLength: 0)
           }
-          HStack(spacing: Spacing.small) { actions(action) }
+          HStack(spacing: Spacing.small) { actions(action, session: session, showsStart: showsStart) }
         }
       }
-      if model.showsStart(for: report.id) {
+      if showsStart {
         Text("Starts in manual mode, because PostHog wrote this report from collected signals.").secondaryCaption()
       }
       if case .held(let holder) = action {
@@ -325,11 +327,12 @@ private struct ReportFooter: View {
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
         if case .failed(.start, let reason) = action, reason.contains(Followup.missingCheckout),
-          let slug = report.repoSlug, model.showsStart(for: report.id)
+          let slug = report.repoSlug, showsStart
         {
-          HStack(spacing: Spacing.small) {
-            Button("Clone \(slug)") { model.cloneAndStartReport(report) }
-            Button("Choose Folder…") { startInChosenFolder("Choose the checkout of \(slug)") }
+          MissingCheckoutActions(repo: slug) {
+            model.cloneAndStartReport(report)
+          } start: {
+            model.startReportSession(report, path: $0)
           }
         }
       }
@@ -354,8 +357,8 @@ private struct ReportFooter: View {
     }
   }
 
-  @ViewBuilder private func actions(_ action: ReportAction?) -> some View {
-    if let session = openSession(action) {
+  @ViewBuilder private func actions(_ action: ReportAction?, session: String?, showsStart: Bool) -> some View {
+    if let session {
       Button("Open Session") { model.selection = session }
         .buttonStyle(.borderedProminent)
         .help("Show the session that works on the report")
@@ -371,15 +374,10 @@ private struct ReportFooter: View {
         ProgressView().controlSize(.small)
         Button("Starting…") {}.disabled(true)
       case .sessionStarted, .held, .failed, nil:
-        if model.showsStart(for: report.id) {
-          Picker(
-            "Project",
-            selection: Binding(
-              get: { model.reportGroup(report) }, set: { model.reportGroupPicks[report.id] = $0 })
-          ) {
-            Text(BoardRows.ungroupedTitle).tag(String?.none)
-            ForEach(model.groups) { Text($0.name).tag(Optional($0.id)) }
-          }
+        if showsStart {
+          ProjectPicker(
+            selection: Binding(get: { model.reportGroup(report) }, set: { model.reportGroupPicks[report.id] = $0 })
+          )
           .labelsHidden()
           .frame(maxWidth: 160)
           .help("The project of the new session")
@@ -477,7 +475,7 @@ struct SelfDrivingKeySetup: View {
     case .noKey: return "The login Keychain has no PostHog key."
     case .refused: return "PostHog refused the key."
     case .scope: return "The PostHog key is missing a scope."
-    case .other: return "The last read of PostHog failed."
+    case .other, .claimConflict, .claimGone: return "The last read of PostHog failed."
     case nil: return list.polledAt == nil ? "sbd hasn't read PostHog yet." : "The key works."
     }
   }

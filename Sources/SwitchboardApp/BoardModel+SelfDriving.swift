@@ -158,15 +158,11 @@ extension BoardModel {
   /// The session that works on the report, live or stopped, by the report's id in any case, as sbd's
   /// `sessionWorking(onReport:)` finds it.
   func reportSession(for id: String) -> SessionSummary? {
-    let id = id.lowercased()
-    return allSessions.first { $0.selfDrivingReport?.reportId.lowercased() == id }
+    allSessions.first { $0.selfDrivingReport?.matches(id) == true }
   }
 
-  /// Whether Start needs a folder from the user. sbd treats a `repo_slug` that `Issues.validRepo` refuses as
-  /// missing, so the app applies the same check.
-  func reportNeedsFolder(_ report: InboxReport) -> Bool {
-    !(report.repoSlug.map(Issues.validRepo) ?? false)
-  }
+  /// Whether Start needs a folder from the user: the report has no `validRepoSlug`, as sbd reads it.
+  func reportNeedsFolder(_ report: InboxReport) -> Bool { report.validRepoSlug == nil }
 
   /// The project that Start uses for the report: the user's pick, else the group that holds the most sessions in the
   /// report's repository. A report without a usable slug has no default.

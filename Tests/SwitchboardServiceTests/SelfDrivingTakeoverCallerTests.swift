@@ -4,7 +4,7 @@ import Testing
 
 @testable import SwitchboardService
 
-/// Risk 2 of the self-driving start plan: only the user takes over a report's claim. A client that runs below a
+/// Only the user takes over a report's claim. A client that runs below a
 /// session's pane needs a live pane, so IntegrationTests/SelfDrivingTests covers those callers.
 @Suite struct SelfDrivingTakeoverCallerTests {
   private let takeover: JSON = [

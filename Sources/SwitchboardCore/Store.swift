@@ -213,7 +213,7 @@ public final class Store {
     try run("DELETE FROM removal_notices WHERE id = ?", [id])
   }
 
-  /// Saves the record under its report id, replacing the report's earlier record.
+  /// Saves the record under its report id. The record replaces the report's earlier record.
   public func save(claim: SelfDrivingClaim) throws {
     try run(
       "INSERT OR REPLACE INTO selfdriving_claims (report, json) VALUES (?, ?)",
@@ -223,6 +223,17 @@ public final class Store {
   /// The records of the claims that sbd made, by report id.
   public func selfDrivingClaims() throws -> [SelfDrivingClaim] {
     try jsonRows("SELECT json FROM selfdriving_claims ORDER BY report")
+  }
+
+  /// The record of the claim of the report, by its lowercased id.
+  public func selfDrivingClaim(report: String) throws -> SelfDrivingClaim? {
+    try jsonRows("SELECT json FROM selfdriving_claims WHERE report = ?", [report]).first
+  }
+
+  /// The record of the claim that the session works under.
+  public func selfDrivingClaim(session: String) throws -> SelfDrivingClaim? {
+    try jsonRows("SELECT json FROM selfdriving_claims WHERE json_extract(json, '$.session') = ? LIMIT 1", [session])
+      .first
   }
 
   public func deleteClaim(report: String) throws {

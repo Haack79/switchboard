@@ -66,18 +66,17 @@ extension Service {
     }
   }
 
-  /// Throws unless the user sent the takeover, as `requireUser` decides: the app, or `sb` in a terminal outside
-  /// every session pane. PostHog tells the holder about a takeover, so neither a session nor sbd's own code sends one.
-  /// The check leaves out `group`, because here it names the new session's project and not a project chat's scope.
+  /// Throws unless the user sent the takeover: the app, or `sb` in a terminal outside every session pane and sbd's
+  /// tmux server, as `requestPlace` reads the process tree. PostHog tells the holder about a takeover, so neither a
+  /// session nor sbd's own code sends one. A request that names a `caller` comes from a scoped MCP server, not the
+  /// user.
   private func requireUserTakeover(_ args: JSON, origin: RequestOrigin, caller: Caller) throws {
-    var checked = args.object ?? [:]
-    checked["group"] = nil
     let fresh = buildSnapshot()
     try queue.sync {
       install(fresh)
-      do {
-        try requireUser(.object(checked), origin: origin, caller: caller)
-      } catch {
+      guard args["caller"] == nil,
+        (try? requestPlace(origin: origin, ancestry: caller.ancestry(command: "sb self-driving start"))) == .outside
+      else {
         throw APIError(
           "only you can take over a report's claim, from the app or from sb in a terminal outside Switchboard, so sbd took nothing over"
         )
@@ -85,15 +84,13 @@ extension Service {
     }
   }
 
-  private func requireSelfDriving() throws -> SelfDrivingPoller {
-    guard let selfDriving else { throw APIError("sbd's self-driving reader hasn't started") }
-    return selfDriving
-  }
-
+  /// The claims, and with them the reader, which sbd starts together.
   private func requireClaims() throws -> SelfDrivingClaims {
     guard let selfDrivingClaims else { throw APIError("sbd's self-driving reader hasn't started") }
     return selfDrivingClaims
   }
+
+  private func requireSelfDriving() throws -> SelfDrivingPoller { try requireClaims().poller }
 
   /// The list with the count of claims that wait to be released. It runs on the state queue.
   private func selfDrivingList(_ list: SelfDrivingList) -> SelfDrivingList {
@@ -104,7 +101,7 @@ extension Service {
 
   /// The live session that works on the report, by the report's id in any case. It runs on the state queue.
   func sessionWorking(onReport id: String) -> String? {
-    entries.first { $0.value.session.selfDrivingReport?.reportId.lowercased() == id.lowercased() }?.key
+    entries.first { $0.value.session.selfDrivingReport?.matches(id) == true }?.key
   }
 
   /// The `selfDriving` keys that the request sets. It throws for a bad value and names it, so sbd saves nothing.

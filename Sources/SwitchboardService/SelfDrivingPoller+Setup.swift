@@ -52,7 +52,7 @@ extension SelfDrivingPoller {
   /// What the key can see. It throws when PostHog doesn't answer for the key, which is the only case in which sbd
   /// must not save it.
   static func setup(key: String, appURL: String) throws -> SelfDrivingSetup {
-    let client = PostHogRESTClient(appURL: try httpURL(appURL, setting: "appURL"), key: key)
+    let client = try restClient(appURL: appURL, key: key)
     let facts = try client.currentKey()
     let missing = PostHogScopes.missing(held: facts.scopes)
     var setup = SelfDrivingSetup(

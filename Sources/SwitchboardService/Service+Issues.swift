@@ -177,15 +177,12 @@ extension Service {
   /// the session's issue set to the issue, and the preset's prompt as its first message. An issue that the viewer or a
   /// teammate didn't write starts its session in manual mode.
   private func startIssue(_ args: JSON) throws -> SessionSummary {
-    let (issue, presets, defaultPreset, trusted) = try queue.sync {
+    let (issue, presets, startPreset, trusted) = try queue.sync {
       let issue = try cachedIssue(args["issue"]?.string ?? "")
       let inbox = IssueInbox(viewer: issueCache.viewer, team: issueSettings.team)
-      return (issue, issueSettings.allPresets, issueSettings.defaultPreset, inbox.trusts(issue))
+      return (issue, issueSettings.allPresets, issueSettings.startPreset, inbox.trusts(issue))
     }
-    // `allPresets` falls back to the defaults, so `presets` is never empty.
-    let preset =
-      try args["preset"]?.string.map { try IssuePreset.named($0, in: presets) }
-      ?? IssuePreset.choose(presets, last: nil, default: defaultPreset) ?? presets[0]
+    let preset = try args["preset"]?.string.map { try IssuePreset.named($0, in: presets) } ?? startPreset
     return try startIssueSession(
       issue, prompt: preset.prompt(for: issue), group: args["group"]?.string, path: args["path"]?.string,
       manualMode: !trusted)

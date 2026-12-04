@@ -169,13 +169,17 @@ final class SelfDrivingPoller: @unchecked Sendable {
 
   /// A client for the settings' endpoint, with the key that it reads from the login Keychain now.
   static func client(_ s: SelfDrivingSettings) throws -> PostHogClient {
-    try client(url: s.url, projectId: s.projectId, security: s.security)
+    try client(url: s.url, projectId: s.projectId, key: PostHogKey.read(security: s.security))
   }
 
-  /// A client for the endpoint and project, with the key that `security` reads from the login Keychain now.
-  static func client(url: String, projectId: Int, security: String) throws -> PostHogClient {
-    let key = try PostHogKey.read(security: security)
-    return PostHogClient(url: try httpURL(url, setting: "url"), projectId: projectId, key: key)
+  /// A client for the endpoint and project with the key.
+  static func client(url: String, projectId: Int, key: String) throws -> PostHogClient {
+    PostHogClient(url: try httpURL(url, setting: "url"), projectId: projectId, key: key)
+  }
+
+  /// A REST client for the PostHog app at `appURL` with the key.
+  static func restClient(appURL: String, key: String) throws -> PostHogRESTClient {
+    PostHogRESTClient(appURL: try httpURL(appURL, setting: "appURL"), key: key)
   }
 
   /// The setting's URL, which must be http or https with a host, because sbd sends the key there.

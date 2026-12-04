@@ -27,7 +27,7 @@ private func selfDrivingError(_ body: () throws -> Void) -> SelfDrivingError? {
 
 // MARK: - The read-only rule
 
-/// Risk 1: the header is absent on a request if and only if the operation's tool is exactly a member of WRITE_TOOLS.
+/// The header is absent on a request if and only if the operation's tool is exactly a member of WRITE_TOOLS.
 @Suite struct PostHogMCPReadOnlyTests {
   @Test func theRunToolIsTheOnlyWrite() {
     #expect(!PostHogMCP.readOnly(tool: "inbox-report-actions-run"))
@@ -340,7 +340,7 @@ private func selfDrivingError(_ body: () throws -> Void) -> SelfDrivingError? {
 
 // MARK: - The claim tool
 
-/// Risk 5 of the start plan: the read-only header is absent only for the run tool and exactly `inbox-reports-claim`.
+/// The read-only header is absent only for the run tool and exactly `inbox-reports-claim`.
 @Suite struct PostHogMCPClaimToolTests {
   @Test func theClaimToolIsInboxReportsClaim() {
     #expect(PostHogMCP.claimTool == "inbox-reports-claim")

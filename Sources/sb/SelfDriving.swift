@@ -15,8 +15,7 @@ func selfDriving(_ a: Args) {
     let result = call("selfdriving-report", ["id": .string(words[0])], timeout: 60)
     if a.json { return printJSON(result) }
     printReport(decode(result, as: InboxReportDetail.self))
-    let id = words[0].lowercased()
-    for s in decode(call("ls"), as: [SessionSummary].self) where s.selfDrivingReport?.reportId.lowercased() == id {
+    for s in decode(call("ls"), as: [SessionSummary].self) where s.selfDrivingReport?.matches(words[0]) == true {
       print("session: \(s.name) (\(s.id))".printable)
     }
   case "start":
@@ -24,9 +23,9 @@ func selfDriving(_ a: Args) {
     guard words.count == 1, a.switches.isSubset(of: ["--json"]),
       Set(a.allValues.keys).isSubset(of: ["--path", "--project"])
     else { die(usage) }
-    var args: [String: JSON] = ["id": .string(words[0])]
+    var args = a.strings(["--project": "group"])
+    args["id"] = .string(words[0])
     if let path = a.values["--path"] { args["path"] = .string(URL(fileURLWithPath: path.expandingTilde).path) }
-    if let group = a.values["--project"] { args["group"] = .string(group) }
     let result = call("selfdriving-start", args, timeout: 300)
     let answer = decode(result, as: SelfDrivingStart.self)
     if a.json {
@@ -125,7 +124,7 @@ private func printSelfDrivingError(_ error: SelfDrivingError, appURL: String) {
       \(SelfDriving.scopeDelay) Then save it in Settings ▸ Self-driving, or with this command, which prompts for it:
         sb self-driving key
       """)
-  case .other:
+  case .other, .claimConflict, .claimGone:
     break
   }
 }

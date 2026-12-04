@@ -468,7 +468,7 @@ private func repoSession(_ id: String, repository: String, group: String) -> Ses
     #expect(model.reportSession(for: p0.id)?.id == "swb_r1abc")
   }
 
-  /// With a session on the report, the footer shows Open Session, so neither Start nor Run sends anything (Risk 4).
+  /// With a session on the report, the footer shows Open Session, so neither Start nor Run sends anything.
   @Test func aReportWithASessionSendsNoStartOrRun() async throws {
     let sbd = FakeSelfDrivingSbd()
     sbd.reply("selfdriving-report", try JSON(encoding: reportDetailFixture(p0, workState: "unclaimed")))

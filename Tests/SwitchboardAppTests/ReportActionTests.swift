@@ -39,7 +39,7 @@ private func slugless(_ slug: String?) -> InboxReport {
   reportFixture("0f1e2d3c-0000-4000-8000-00000000000c", priority: "P1", repoSlug: slug)
 }
 
-/// The `repo_slug` values that sbd's `Issues.validRepo` refuses, so sbd treats each as missing (Risk 3).
+/// The `repo_slug` values that sbd's `Issues.validRepo` refuses, so sbd treats each as missing.
 private let unusableSlugs: [String?] = [
   nil, "", " ", "PostHog", "../../etc", "owner/name/..", "a/b/c", "/posthog", "PostHog/", " PostHog/posthog",
   "PostHog/posthog ", "PostHog/./", "../posthog", "PostHog/pöst",
@@ -98,7 +98,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(sbd.sent.value.first { $0.op == "selfdriving-run" }?.args == ["id": .string(first.id)])
   }
 
-  /// A double click, or Return pressed twice, while the first run is on its way sends no second run (Risk 2).
+  /// A double click, or Return pressed twice, while the first run is on its way sends no second run.
   @Test func aSecondRunWhileStartingSendsNothing() async throws {
     let sbd = FakeSelfDrivingSbd(holdsRun: true)
     sbd.reply("selfdriving-run", try JSON(encoding: started))
@@ -160,7 +160,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(model.actionError == nil)
   }
 
-  /// A failed run may have made a task, so nothing sends it again (Risk 2).
+  /// A failed run may have made a task, so nothing sends it again.
   @Test(arguments: [
     "PostHog answered HTTP 502: bad gateway", "sbd closed the connection",
     "PostHog didn't answer within 30 s, so the run may have started. Check the report in PostHog",
@@ -191,7 +191,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(message.lowercased().contains("the task exists but its run did not start"), "\(message)")
   }
 
-  /// Run is the footer's button, but the model refuses a run that the button would not offer (Risk 3).
+  /// Run is the footer's button, but the model refuses a run that the button would not offer.
   @Test(arguments: ["working", "in_review", "done"])
   func aClaimedReportSendsNoRun(_ workState: String) async throws {
     let sbd = FakeSelfDrivingSbd()
@@ -227,7 +227,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(sbd.count("selfdriving-run") == 1)
   }
 
-  /// Once the task exists, Run turns into Open run, so another call makes no second task (Risk 2).
+  /// Once the task exists, Run turns into Open run, so another call makes no second task.
   @Test func aRunAfterTheTaskExistsSendsNothing() async throws {
     let sbd = FakeSelfDrivingSbd()
     sbd.reply("selfdriving-run", try JSON(encoding: started))
@@ -336,7 +336,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(model.currentReport?.id == second.id)
   }
 
-  // MARK: When Run shows (Risk 3)
+  // MARK: When Run shows
 
   @Test func runIsHiddenBeforeTheDetailLoads() {
     let model = selfDrivingModel([first])
@@ -436,7 +436,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
 
   // MARK: Start Session
 
-  /// The app sends only the report's id. sbd builds the prompt from its own read of the report (Trust).
+  /// The app sends only the report's id. sbd builds the prompt from its own read of the report.
   @Test func startSendsOnlyTheReportsId() async throws {
     let sbd = FakeSelfDrivingSbd()
     sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
@@ -471,7 +471,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(model.reportActions[first.id]?.message == nil)
   }
 
-  /// A double click, or Return pressed twice, while the start is on its way sends no second start (Risk 4).
+  /// A double click, or Return pressed twice, while the start is on its way sends no second start.
   @Test func aSecondStartWhileStartingSendsNothing() async throws {
     let sbd = FakeSelfDrivingSbd(holdsStart: true)
     sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
@@ -492,7 +492,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
   }
 
   /// Start and Run share the report's one action, so a click on either while the other is on its way sends
-  /// nothing (Risk 4).
+  /// nothing.
   @Test func runWhileAStartIsOnItsWaySendsNothing() async throws {
     let sbd = FakeSelfDrivingSbd(holdsStart: true)
     sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
@@ -527,7 +527,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(model.reportActions[first.id] == .starting(.run))
   }
 
-  /// Once a cloud task works on the report, Start makes no local session beside it (Risk 4).
+  /// Once a cloud task works on the report, Start makes no local session beside it.
   @Test func startAfterARunSendsNothing() async throws {
     let sbd = FakeSelfDrivingSbd()
     sbd.reply("selfdriving-run", try JSON(encoding: started))
@@ -543,7 +543,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(sbd.count("issues-clone") == 0)
   }
 
-  /// Once a session works on the report, the footer shows Open Session, and neither action sends again (Risk 4).
+  /// Once a session works on the report, the footer shows Open Session, and neither action sends again.
   @Test func runAndStartAfterASessionStartedSendNothing() async throws {
     let sbd = FakeSelfDrivingSbd()
     sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
@@ -763,7 +763,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(model.reportActions[report.id] == nil)
   }
 
-  /// An untrusted slug never reaches `issues-clone` (Risk 3).
+  /// An untrusted slug never reaches `issues-clone`.
   @Test(arguments: unusableSlugs)
   func cloneSendsNothingForAReportWithNoUsableSlug(_ slug: String?) async throws {
     let sbd = FakeSelfDrivingSbd()
@@ -814,7 +814,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
     #expect(!model.showsTakeOver(for: first.id))
   }
 
-  /// Confirming the takeover sends the holder's claim id, which sbd compares with the active claim (Risk 2).
+  /// Confirming the takeover sends the holder's claim id, which sbd compares with the active claim.
   @Test func confirmingTheTakeoverSendsTheHoldersClaimId() async throws {
     let (model, sbd) = try await held(by: teammate)
     sbd.reply("selfdriving-start", try JSON(encoding: sessionStarted))
@@ -888,7 +888,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd, _ report: InboxReport = first) 
   }
 
   /// Nothing takes over on its own: a takeover goes out only for the claim id of another person's claim that the
-  /// pane shows (Risk 2).
+  /// pane shows.
   @Test(
     arguments: [
       (nil, teammate.claimId!),

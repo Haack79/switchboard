@@ -74,16 +74,25 @@ public enum PostHogMCP {
   }
 
   /// The error for an answer with this HTTP status and text. Text that names a missing scope is a `scope` error at
-  /// any status.
+  /// any status. Outside 401 and 403, PostHog's claim texts are `claimConflict` and `claimGone` errors.
   public static func classify(status: Int, text: String) -> SelfDrivingError {
     let excerpt = oneLine(text, max: 300)
     if text.contains("missing the required scope") { return .missingScopes(scopes(in: text)) }
     switch status {
     case 401, 403:
       return SelfDrivingError(code: .refused, message: "PostHog refused the key (HTTP \(status)): \(excerpt)")
-    case 200..<300: return SelfDrivingError(code: .other, message: "PostHog: \(excerpt)")
-    default: return SelfDrivingError(code: .other, message: "PostHog answered HTTP \(status): \(excerpt)")
+    case 200..<300: return SelfDrivingError(code: claimCode(text), message: "PostHog: \(excerpt)")
+    default: return SelfDrivingError(code: claimCode(text), message: "PostHog answered HTTP \(status): \(excerpt)")
     }
+  }
+
+  /// The code of PostHog's text about a claim, or `other`.
+  private static func claimCode(_ text: String) -> SelfDrivingError.Code {
+    if text.contains("is working on this report") || text.contains("The report's claim changed") {
+      return .claimConflict
+    }
+    if text.contains("This claim is no longer active") { return .claimGone }
+    return .other
   }
 
   /// The scope names in PostHog's text: the comma-separated list after "scope(s): " up to the next period.

@@ -136,7 +136,7 @@ private func texts(_ error: Error) -> [String] {
 
 // MARK: - The read-only header
 
-/// Risk 1: the header is absent on every request of an operation if and only if the operation's tool is exactly the
+/// The header is absent on every request of an operation if and only if the operation's tool is exactly the
 /// write tool. Each operation sends initialize, the notification, and one call.
 @Suite struct PostHogClientReadOnlyGuardTests {
   @Test func aListSaysReadOnlyOnAllThreeRequests() throws {
@@ -322,7 +322,7 @@ private func texts(_ error: Error) -> [String] {
 
 // MARK: - No retry
 
-/// Risk 2: one run sends at most one tools/call of the run tool, whatever happens to it.
+/// One run sends at most one tools/call of the run tool, whatever happens to it.
 @Suite struct PostHogClientNoRetryTests {
   enum CallFailure: String, CaseIterable, Sendable {
     case connectionLost, timedOut, serverError, sessionExpired, badGateway, notJSON, emptyBody
@@ -370,7 +370,7 @@ private func texts(_ error: Error) -> [String] {
 
 // MARK: - Deadline
 
-/// Risk 5: one deadline covers initialize, the notification, and the call. The fake transport honors each request's
+/// One deadline covers initialize, the notification, and the call. The fake transport honors each request's
 /// timeout as URLSession does, so the client can end on time only by giving each request the time that is left.
 @Suite(.timeLimit(.minutes(1))) struct PostHogClientDeadlineTests {
   static let deadline: TimeInterval = 0.5
@@ -512,7 +512,7 @@ private func texts(_ error: Error) -> [String] {
 
 // MARK: - Key hygiene
 
-/// Risk 4: no byte sequence equal to the key leaves the client except in the Authorization header.
+/// No byte sequence equal to the key leaves the client except in the Authorization header.
 @Suite struct PostHogClientRedactionTests {
   enum Echo: String, CaseIterable, Sendable {
     case httpBody, unauthorized, transportError, rpcError, toolError, afterInitialize
@@ -709,7 +709,7 @@ private func claimTransport() throws -> RecordingTransport {
   return t
 }
 
-/// Risk 5: each claim operation leaves out the read-only header on initialize, the notification, and the call.
+/// Each claim operation leaves out the read-only header on initialize, the notification, and the call.
 @Suite struct PostHogClientClaimTests {
   @Test(arguments: ClaimOp.allCases)
   func aClaimOperationLeavesOutTheReadOnlyHeaderOnAllThreeRequests(_ op: ClaimOp) throws {
