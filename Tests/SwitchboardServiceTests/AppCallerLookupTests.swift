@@ -6,10 +6,7 @@ import Testing
 
 /// The executable of the live process, as the kernel names it.
 private func executablePath(of pid: pid_t) throws -> String {
-  var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-  let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-  try #require(length > 0, "proc_pidpath \(pid): \(String(cString: strerror(errno)))")
-  return try #require(realPath(String(cString: buffer)))
+  try #require(ProcessTable.programPath(of: pid).flatMap(realPath), "no program path for \(pid)")
 }
 
 /// A listening socket in a new folder under /tmp, because a Unix socket path can't exceed 103 bytes.

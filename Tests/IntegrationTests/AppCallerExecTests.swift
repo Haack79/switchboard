@@ -8,10 +8,6 @@ import Testing
 @Suite(.blocking(timeLimit: .seconds(120))) struct AppCallerExecTests {
   static let url = "https://example.com/rfcs/flag-evaluations"
 
-  /// Part of the refusal that `isApp` gives a request that only the app may send. The implementation sets the
-  /// exact words. The test needs them, because sbd refuses an unknown op too.
-  static let refusal = "only from the Switchboard app"
-
   /// Connects, forks, and execs the app in the parent. The child keeps the connection and waits until the exec
   /// closes the pipe's write end, which is close-on-exec. So sbd reads the request only after the client's pid runs
   /// the app. The child then writes the parent's command, as ps shows it, and sbd's reply to `out`.
@@ -44,19 +40,12 @@ import Testing
     os.execv(app, [app])
     """
 
-  /// The stored link as sbd lists it, as JSON, so the test reads `approved` whatever type holds it.
-  func storedLink(_ sbd: Instance, _ id: String) throws -> JSON? {
-    let list = try #require(JSON.parse(try sbd.sb("group", "ls", "--json")))
-    let groups = list["groups"]?.array ?? []
-    return groups.flatMap { $0["links"]?.array ?? [] }.first { $0["id"]?.string == id }
-  }
-
   @Test func aClientThatExecsTheAppAfterItConnectsCanNotApproveALink() throws {
     let app = "\(Instance.bin)/Switchboard"
     try #require(FileManager.default.isExecutableFile(atPath: app), "no app beside sbd at \(app)")
     let python = try #require(Instance.python)
     let sbd = try Instance()
-    _ = try addGroup(sbd, "Flags")
+    let g = try addGroup(sbd, "Flags")
     let added = try decode(
       GroupSummary.self, sbd.sb(["group", "link", "add", "--json", "Flags", Self.url, "--title", "RFC"]))
     let link = try #require(added.links?.first { $0.url == Self.url })
@@ -66,9 +55,7 @@ import Testing
     // appears only after sbd answers, so the client's pid runs the app while sbd checks the request.
     let quit = "\(sbd.home.path)/quit"
     let out = "\(sbd.home.path)/exec-approve.out"
-    let line = Instance.requestLine(
-      "group-link-approve",
-      ["group": "Flags", "id": .string(link.id), "url": .string(Self.url), "title": "RFC"])
+    let line = Instance.requestLine("group-link-approve", Instance.approveArgs(g.id, link))
     let p = Process()
     p.executableURL = URL(fileURLWithPath: python)
     p.arguments = [script, sbd.home.socket, app, line, out]
@@ -94,7 +81,7 @@ import Testing
     #expect(parts[0] == app || parts[0].hasSuffix("/Switchboard"), "the client never ran the app: \(parts[0])")
     let reply = try #require(JSON.parse(parts[1].trimmingCharacters(in: .whitespacesAndNewlines)), "\(parts[1])")
     #expect(reply["ok"]?.bool == false, "\(reply)")
-    #expect(reply["error"]?.string?.contains(Self.refusal) == true, "\(reply)")
-    #expect(try storedLink(sbd, link.id)?["approved"]?.bool != true)
+    #expect(reply["error"]?.string?.contains(Instance.appOnlyRefusal) == true, "\(reply)")
+    #expect(try sbd.linkEntry(g.id, link.id)["approved"]?.bool != true)
   }
 }

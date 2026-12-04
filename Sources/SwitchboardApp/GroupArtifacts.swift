@@ -36,10 +36,10 @@ struct GroupArtifactRows {
         planLinks.contains(where: artifact.names) ? .plan : artifact.removed == nil ? .useAsPlan : .removed
       let link = artifact.link.flatMap { id in group.links?.first { $0.id == id } }
       let pending = link?.waitsForApproval == true ? link : nil
-      let caption = artifact.caption(now: now)
       return Row(
         artifact: artifact, sessionLabel: Self.sessionLabel(artifact, group: group, liveNames: liveNames),
-        caption: pending == nil ? caption : "\(caption) · \(LinkRows.waitsNote)", action: action, pendingLink: pending)
+        caption: LinkRows.caption(artifact.caption(now: now), waiting: pending != nil), action: action,
+        pendingLink: pending)
     }
     linkTitle = Self.linkTitle(group)
   }
@@ -101,11 +101,9 @@ struct GroupArtifactList: View {
         action(row)
         // A row that a group link gives lists only here, not under Links, so its Approve and Remove are here too.
         if let pending = row.pendingLink {
-          Button("Approve") { model.approveLink(pending, of: group.id) }
-            .buttonStyle(.link).font(.caption)
-            .help("Let this project's sessions see this link")
-            .accessibilityLabel("Approve link \(row.artifact.title)")
-            .clickAnchor("group-artifact-\(pending.id)-approve")
+          LinkApproveButton(title: row.artifact.title, anchor: "group-artifact-\(pending.id)-approve") {
+            model.approveLink(pending, of: group.id)
+          }
         }
         if let link = row.artifact.link {
           Button("Remove") { model.removeLink(link, of: .group(group.id)) }

@@ -3,7 +3,7 @@ import SwitchboardCore
 import Testing
 
 /// A description written anywhere but the app waits for the user's approval. sbd stores it with
-/// `descriptionApproved: false`, whatever its `by` says, and `sb` says so. The app's own writes, its Accept of a
+/// `descriptionApproved: false`, whatever its `by` says, and `sb` says so. The app's own writes, its Approve of a
 /// waiting description included, store `descriptionApproved: true`. A clear is allowed from anywhere, because it
 /// removes text.
 extension GroupDescriptionAuthorTests {
@@ -62,7 +62,7 @@ extension GroupDescriptionAuthorTests {
     #expect(try sbd.descriptionApproved(g.id) == false)
   }
 
-  /// An app older than Accept sends `group-describe` without `by`. From any client that is not the app, that waits.
+  /// An app older than the Approve button sends `group-describe` without `by`. From any client that is not the app, that waits.
   @Test func aRawDescribeWithoutByFromAClientThatIsNotTheAppWaitsForApproval() throws {
     let sbd = try Instance()
     let g = try add(sbd, "Flags")
@@ -116,7 +116,7 @@ extension GroupDescriptionAuthorTests {
     #expect(try sbd.descriptionApproved(g.id) == true)
   }
 
-  /// The app's Accept sends the text that it shows with `by: you`.
+  /// The app's Approve sends the text that it shows with `by: you`.
   @Test(arguments: [false, true])
   func theAppsAcceptOfAWaitingDescriptionApprovesIt(byClaude: Bool) throws {
     let sbd = try Instance(besideApp: true)

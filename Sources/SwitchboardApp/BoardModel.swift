@@ -1287,10 +1287,8 @@ final class BoardModel: ObservableObject {
       return false
     }
     guard clean != opened else { return true }
-    groups[index].description = clean
-    groups[index].descriptionBy = nil
     // sbd stores the app's text as approved.
-    groups[index].descriptionApproved = clean == nil ? nil : true
+    groups[index].describe(clean, by: nil, approved: true)
     if let clean {
       perform("group-describe", ["group": .string(id), "text": .string(clean), "by": .string(Author.you.rawValue)])
     } else {
@@ -2141,9 +2139,9 @@ final class BoardModel: ObservableObject {
   /// page.
   func removeLink(_ row: LinkRows.Row) { removeLink(row.link.id, of: row.owner) }
 
-  /// Approves a pending group link of the row. It sends nothing for a row that does not wait for approval.
+  /// Approves the row's link when a group owns it, as `approveLink(_:of:)` does.
   func approveLink(_ row: LinkRows.Row) {
-    guard row.pending, case .group(let id) = row.owner else { return }
+    guard case .group(let id) = row.owner else { return }
     approveLink(row.link, of: id)
   }
 
@@ -2154,7 +2152,7 @@ final class BoardModel: ObservableObject {
     guard link.waitsForApproval else { return }
     perform(
       "group-link-approve",
-      ["group": .string(group), "id": .string(link.id), "url": .string(link.url), "title": .string(link.title)])
+      ["group": .string(group), "link": .string(link.id), "url": .string(link.url), "title": .string(link.title)])
   }
 
   /// Removes the link with the id `link` from its session or group, as `removeLink(_:)` does for a row.

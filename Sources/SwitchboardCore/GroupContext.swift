@@ -11,13 +11,18 @@ public enum GroupContext {
   /// user's approval. A description without an author reads as the user's, and one without an approval state as
   /// approved.
   public static func trustsDescription(of group: SessionGroup) -> Bool {
-    group.descriptionBy != .claude && group.descriptionApproved != false
+    trustsDescription(by: group.descriptionBy, approved: group.descriptionApproved)
+  }
+
+  /// The rule of `trustsDescription(of:)` for a description with `author` and `approved`.
+  public static func trustsDescription(by author: Author?, approved: Bool?) -> Bool {
+    author != .claude && approved != false
   }
 
   /// Whether the link may reach session prompts: the user added it, and it does not wait for the user's approval.
   /// Claude can add a claude.ai artifact link, which counts as an artifact.
   public static func trusts(_ link: ExternalLink) -> Bool {
-    link.by == .you && link.approved != false
+    link.by == .you && !link.waitsForApproval
   }
 
   /// The group's description when `trustsDescription(of:)` holds. Session prompts and the project chat's guide quote

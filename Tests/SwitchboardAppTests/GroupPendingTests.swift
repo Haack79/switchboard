@@ -40,7 +40,7 @@ private func group(
     #expect(group(description: "Ship the flag cache.", by: by, approved: approved).pendingApprovals == 0)
   }
 
-  /// Stage 3 defines a pending description as one that the user wrote. A Claude description offers Approve in the
+  /// A pending description is one that the user wrote. A Claude description offers Approve in the
   /// description view, but the header does not count it.
   @Test func aClaudeDescriptionCountsZero() {
     #expect(group(description: "Ship the flag cache.", by: .claude, approved: false).pendingApprovals == 0)

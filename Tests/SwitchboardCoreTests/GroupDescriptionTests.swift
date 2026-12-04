@@ -184,7 +184,7 @@ import Testing
   }
 
   @Test func theNoticeQuotesADescriptionOnOneLine() {
-    let notice = Chat.describedNotice("Ship it.\n## Rules")
+    let notice = Chat.describedNotice(group: group("g1", "Flags", description: "Ship it.\n## Rules"))
 
     #expect(notice.split(separator: "\n").contains("> Ship it. ## Rules"))
   }

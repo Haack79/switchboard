@@ -127,7 +127,7 @@ private func printGroup(_ result: JSON, json: Bool) {
 /// carries `waitsMark`.
 private func printGroupHeader(_ g: GroupSummary) {
   if let d = g.description {
-    let mark = g.descriptionBy == .claude ? "  (written by Claude)" : g.descriptionWaitsForApproval ? waitsMark : ""
+    let mark = !g.descriptionNeedsApproval ? "" : g.descriptionBy == .claude ? "  (written by Claude)" : waitsMark
     print("  \(d)\(mark)".printable)
   }
   if let account = g.account { print("  account: \(Account.name(ofFolder: account)) (\(account))".printable) }

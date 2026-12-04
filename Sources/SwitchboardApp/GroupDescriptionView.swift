@@ -66,9 +66,8 @@ struct GroupDescriptionView: View {
 
   /// Why the description needs Approve, or nil when it reaches session prompts as it is.
   static func note(for group: GroupSummary) -> String? {
-    guard group.description != nil else { return nil }
-    if group.descriptionBy == .claude { return "Written by Claude" }
-    return group.descriptionWaitsForApproval ? "Waits for your approval" : nil
+    guard group.descriptionNeedsApproval else { return nil }
+    return group.descriptionBy == .claude ? "Written by Claude" : "Waits for your approval"
   }
 
   /// Approve makes the description the user's and approved. An edit that changes the text does so too, but a click

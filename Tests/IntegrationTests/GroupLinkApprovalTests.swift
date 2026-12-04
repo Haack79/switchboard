@@ -58,7 +58,7 @@ extension GroupLinkTests {
     let message = failure(
       sbd, "group-link-approve", Instance.approveArgs(g.id, added).merging(["fromApp": true, "by": "you"]) { $1 })
 
-    #expect(message.contains(AppCallerExecTests.refusal), "\(message)")
+    #expect(message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try approved(sbd, g.id, added) == false)
   }
 
@@ -150,7 +150,7 @@ extension GroupLinkTests {
 
     let message = failure(sbd, "group-link-approve", Instance.approveArgs(g.id, added))
 
-    #expect(message.contains(AppCallerExecTests.refusal), "\(message)")
+    #expect(message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try approved(sbd, g.id, added) == false)
   }
 
@@ -182,7 +182,7 @@ extension GroupLinkTests {
     let message = try sbd.appFailure("group-link-approve", mismatch.args(g.id, added))
 
     #expect(message != "no error")
-    #expect(!message.contains(AppCallerExecTests.refusal), "\(message)")
+    #expect(!message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try approved(sbd, g.id, added) == false)
     #expect(try approved(sbd, g.id, other) == false)
   }
@@ -199,7 +199,7 @@ extension GroupLinkTests {
     let message = try sbd.appFailure("group-link-approve", Instance.approveArgs(g.id, shown))
 
     #expect(message != "no error")
-    #expect(!message.contains(AppCallerExecTests.refusal), "\(message)")
+    #expect(!message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try approved(sbd, g.id, replaced) == false)
   }
 
@@ -214,7 +214,7 @@ extension GroupLinkTests {
     let message = try sbd.appFailure("group-link-approve", Instance.approveArgs(g.id, claudes))
 
     #expect(message != "no error")
-    #expect(!message.contains(AppCallerExecTests.refusal), "\(message)")
+    #expect(!message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try approved(sbd, g.id, claudes) != true)
     #expect(try sbd.groupLinks(g.id).first?.by == .claude)
   }
@@ -228,7 +228,7 @@ extension GroupLinkTests {
     let message = try sbd.appFailure("group-link-approve", Instance.approveArgs(flags.id, theirs))
 
     #expect(message != "no error")
-    #expect(!message.contains(AppCallerExecTests.refusal), "\(message)")
+    #expect(!message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try approved(sbd, billing.id, theirs) == false)
   }
 
@@ -237,7 +237,7 @@ extension GroupLinkTests {
     let g = try addGroup(sbd, "Flags")
 
     let message = try sbd.appFailure(
-      "group-link-approve", ["group": .string(g.id), "id": "lnope1", "url": .string(Self.rfc), "title": "RFC"])
+      "group-link-approve", ["group": .string(g.id), "link": "lnope1", "url": .string(Self.rfc), "title": "RFC"])
 
     #expect(message.contains("has no link"), "\(message)")
   }

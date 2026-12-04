@@ -58,11 +58,10 @@ extension BoardModel {
   /// showed. It sends nothing when sbd changed the text since then, because the user did not see the new text. The
   /// Board shows the new author and approval before sbd answers. Only a click on Approve may call it.
   func approveGroupDescription(_ id: String, shown: String) {
-    guard let index = groups.firstIndex(where: { $0.id == id }), let text = groups[index].description, text == shown,
-      groups[index].descriptionBy == .claude || groups[index].descriptionWaitsForApproval
+    guard let index = groups.firstIndex(where: { $0.id == id }), groups[index].descriptionNeedsApproval,
+      let text = groups[index].description, text == shown
     else { return }
-    groups[index].descriptionBy = .you
-    groups[index].descriptionApproved = true
+    groups[index].describe(text, by: .you, approved: true)
     perform("group-describe", ["group": .string(id), "text": .string(text), "by": .string(Author.you.rawValue)])
   }
 

@@ -5,7 +5,7 @@ import Testing
 /// A project chat's CLAUDE.md and the notices that a running chat hears carry only the description that the chat
 /// guide trusts. sbd rewrites the guide and tells the chat when the trusted description changes, not when the raw
 /// text changes. So a description that Claude wrote, or one that waits for approval, never reaches the chat, and the
-/// user's acceptance of it in the app puts it in the guide and sends one notice. Each sbd runs beside the app, so a
+/// user's approval of it in the app puts it in the guide and sends one notice. Each sbd runs beside the app, so a
 /// write by the user goes through `appCall`.
 @Suite(.blocking(timeLimit: .seconds(120))) struct ChatGuideTrustTests {
   let described = GroupDescriptionTests()
@@ -13,7 +13,10 @@ import Testing
 
   static let claudeText = "Claude's text."
   static let userText = "The user's text."
-  /// A phrase of each notice about the description: the user changed or cleared it, or it lost its trust.
+  /// The notice that the project no longer has a description that the user wrote or approved.
+  static let noDescription = "Switchboard: this project no longer has a description that the user wrote or approved."
+  /// A phrase of each notice about the description: the user changed it, or the project no longer has one that the
+  /// user wrote or approved.
   static let noticeMarks = ["this project's description", "a description that the user wrote or approved"]
 
   /// Adds the project from the app when the user wrote the description, and as Claude from the test process
@@ -33,11 +36,6 @@ import Testing
     return try sbd.client.call(
       "group-describe", ["group": .string(group), "text": .string(text), "by": .string(author.rawValue)],
       as: GroupSummary.self)
-  }
-
-  /// The request that the app's Accept button sends from the app: the text it shows, with `by: you`.
-  func accept(_ sbd: Instance, _ group: String, _ text: String) throws {
-    try sbd.appDescribe(group, text)
   }
 
   func guide(_ chat: SessionSummary) throws -> String {
@@ -161,7 +159,7 @@ import Testing
     let c = try described.liveChat(sbd, "Flags")
     try #require(try !guide(c).contains(Self.claudeText))
 
-    try accept(sbd, g.id, Self.claudeText)
+    try sbd.appDescribe(g.id, Self.claudeText)
 
     let text = try guide(c)
     #expect(text.hasPrefix(Chat.guide))
@@ -173,7 +171,7 @@ import Testing
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
 
-    try accept(sbd, g.id, Self.claudeText)
+    try sbd.appDescribe(g.id, Self.claudeText)
 
     let notices = try descriptionNotices(sbd, c)
     #expect(notices.count == 1, "\(notices)")
@@ -185,8 +183,8 @@ import Testing
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
 
-    try accept(sbd, g.id, Self.claudeText)
-    try accept(sbd, g.id, Self.claudeText)
+    try sbd.appDescribe(g.id, Self.claudeText)
+    try sbd.appDescribe(g.id, Self.claudeText)
 
     let notices = try descriptionNotices(sbd, c)
     #expect(notices.count == 1, "\(notices)")
@@ -214,7 +212,7 @@ import Testing
     let c = try described.liveChat(sbd, "Flags")
     try #require(try guide(c) == Chat.guide)
 
-    try accept(sbd, g.id, Self.userText)
+    try sbd.appDescribe(g.id, Self.userText)
 
     let text = try guide(c)
     #expect(text.hasSuffix("> \(Self.userText)"), "\(text)")
@@ -224,8 +222,8 @@ import Testing
 
   // MARK: Clears
 
-  /// Claude takes the user's description away. The chat hears that the project lost it, not that the user cleared it.
-  @Test func aClaudeClearOfTheUsersDescriptionDoesNotSayTheUserClearedIt() throws {
+  /// Claude takes the user's description away. The chat hears that the project no longer has a trusted description.
+  @Test func aClaudeClearOfTheUsersDescriptionSaysTheProjectNoLongerHasOne() throws {
     let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: Self.userText, by: .you)
     let c = try described.liveChat(sbd, "Flags")
@@ -235,14 +233,11 @@ import Testing
 
     #expect(try guide(c) == Chat.guide)
     let notices = try descriptionNotices(sbd, c)
-    #expect(notices.count == 1, "\(notices)")
-    #expect(!notices.contains(Chat.describedNotice(nil)), "\(notices)")
-    let texts = try sent(sbd, c.id)
-    #expect(!texts.contains { $0.contains("the user cleared") }, "\(texts)")
+    #expect(notices == [Self.noDescription], "\(notices)")
   }
 
   /// The same clear from inside a session, as Claude runs it.
-  @Test func aClearInsideClaudeOfTheUsersDescriptionDoesNotSayTheUserClearedIt() throws {
+  @Test func aClearInsideClaudeOfTheUsersDescriptionSaysTheProjectNoLongerHasOne() throws {
     let sbd = try Instance(besideApp: true)
     _ = try add(sbd, "Flags", description: Self.userText, by: .you)
     let c = try described.liveChat(sbd, "Flags")
@@ -251,13 +246,11 @@ import Testing
     try sbd.sb(["group", "describe", "Flags", "--clear"], env: inside(writer.id))
 
     let notices = try descriptionNotices(sbd, c)
-    #expect(notices.count == 1, "\(notices)")
-    let texts = try sent(sbd, c.id)
-    #expect(!texts.contains { $0.contains("the user cleared") }, "\(texts)")
+    #expect(notices == [Self.noDescription], "\(notices)")
   }
 
-  /// The user's own clear from a terminal is allowed, and the chat hears that the user cleared the description.
-  @Test func aTerminalClearOfTheUsersDescriptionSaysTheUserClearedIt() throws {
+  /// The user's own clear from a terminal is allowed, and the chat hears the same line as for Claude's clear.
+  @Test func aTerminalClearOfTheUsersDescriptionSaysTheProjectNoLongerHasOne() throws {
     let sbd = try Instance(besideApp: true)
     _ = try add(sbd, "Flags", description: Self.userText, by: .you)
     let c = try described.liveChat(sbd, "Flags")
@@ -266,7 +259,7 @@ import Testing
 
     #expect(try guide(c) == Chat.guide)
     let notices = try descriptionNotices(sbd, c)
-    #expect(notices == [Chat.describedNotice(nil)], "\(notices)")
+    #expect(notices == [Self.noDescription], "\(notices)")
   }
 
   /// A clear of a description that waits for approval changes nothing that the chat trusts.

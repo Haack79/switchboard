@@ -64,6 +64,14 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
     return true
   }
 
+  /// The link with the id and its index in `links`. It throws when the group has no such link.
+  public func link(id: String) throws -> (index: Int, link: ExternalLink) {
+    guard let links, let index = links.firstIndex(where: { $0.id == id }) else {
+      throw APIError("\(name) has no link \(id)")
+    }
+    return (index, links[index])
+  }
+
   /// Removes the link with the id. It returns false when the group has no such link.
   public mutating func removeLink(id: String) -> Bool {
     guard let all = links, all.contains(where: { $0.id == id }) else { return false }
@@ -173,10 +181,22 @@ public struct GroupSummary: Codable, Equatable, Sendable, Identifiable {
     self.sessions = sessions
   }
 
+  /// Whether the app offers Approve for the description: `GroupContext` doesn't trust it, because Claude wrote it
+  /// or it waits for the user's approval.
+  public var descriptionNeedsApproval: Bool {
+    description != nil && !GroupContext.trustsDescription(by: descriptionBy, approved: descriptionApproved)
+  }
+
   /// Whether the description is the user's text from outside the app and waits for the user's approval there. A
   /// description that Claude wrote never reaches prompts, so it does not count as waiting.
-  public var descriptionWaitsForApproval: Bool {
-    description != nil && descriptionBy != .claude && descriptionApproved == false
+  public var descriptionWaitsForApproval: Bool { descriptionNeedsApproval && descriptionBy != .claude }
+
+  /// Sets the description, its author, and its approval together, as `SessionGroup.describe` does. A nil
+  /// description has neither an author nor an approval.
+  public mutating func describe(_ text: String?, by author: Author?, approved: Bool?) {
+    description = text
+    descriptionBy = text == nil ? nil : author
+    descriptionApproved = text == nil ? nil : approved
   }
 
   /// How many of the group's changes wait for the user's approval: the description and each link.

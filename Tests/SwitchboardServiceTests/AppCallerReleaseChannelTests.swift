@@ -23,7 +23,6 @@ enum ReleaseChannelAudit {
     "SB_SNAPSHOT_SIZE", "SB_SNAPSHOT_EXIT", "SB_QUIT_FILE", "SB_TEST_VISIBLE",
   ]
 
-  // The pattern is a constant of this file.
   static let read = try! NSRegularExpression(
     pattern: #"(?:environment|env)\[\s*"(SB_[A-Z0-9_]+)"\s*\]|getenv\(\s*"(SB_[A-Z0-9_]+)"\s*\)"#)
 
@@ -72,6 +71,13 @@ enum ReleaseChannelAudit {
 /// Stage 2 of the project write approval plan: the release app has no command-running self-test channel, and the
 /// scripts that drive the app use the debug build.
 @Suite struct AppCallerReleaseChannelTests {
+  /// The channels that click, type, fill fields, answer dialogs, or send requests.
+  static let remoteControls = [
+    "SB_SHELL_TEST", "SB_TERMINAL_TEST", "SB_DRAFT_TEST", "SB_DROP_TEST", "SB_TERMINAL_DROP_TEST", "SB_KEY_TEST",
+    "SB_SLASH_TEST", "SB_WAKE_TEST", "SB_ACCOUNTS_CHOOSE", "SB_ACCOUNTS_MOVE", "SB_ACCOUNTS_CONFIRM",
+    "SB_ACCOUNT_MOVE", "SB_GROUP_ACCOUNT", "SB_SEARCH",
+  ]
+
   // MARK: The app's sources
 
   @Test func aReleaseBuildReadsOnlyTheVariablesThatChooseWhatTheAppShows() throws {
@@ -82,13 +88,8 @@ enum ReleaseChannelAudit {
     #expect(kept.isEmpty, "\(kept.map(\.description).joined(separator: "\n"))")
   }
 
-  /// The channels that click, type, fill fields, answer dialogs, or send requests. Each must still be read
-  /// somewhere, or the scan above would pass because it found nothing.
-  @Test(arguments: [
-    "SB_SHELL_TEST", "SB_TERMINAL_TEST", "SB_DRAFT_TEST", "SB_DROP_TEST", "SB_TERMINAL_DROP_TEST", "SB_KEY_TEST",
-    "SB_SLASH_TEST", "SB_WAKE_TEST", "SB_ACCOUNTS_CHOOSE", "SB_ACCOUNTS_MOVE", "SB_ACCOUNTS_CONFIRM",
-    "SB_ACCOUNT_MOVE", "SB_GROUP_ACCOUNT", "SB_SEARCH",
-  ])
+  /// Each remote control must still be read somewhere, or the scan above would pass because it found nothing.
+  @Test(arguments: AppCallerReleaseChannelTests.remoteControls)
   func eachRemoteControlIsReadOnlyInADebugBuild(_ name: String) throws {
     let reads = try ReleaseChannelAudit.appReads().filter { $0.name == name }
 
@@ -98,13 +99,7 @@ enum ReleaseChannelAudit {
   }
 
   @Test func noRemoteControlIsDisplayOnly() {
-    let controls: Set<String> = [
-      "SB_SHELL_TEST", "SB_TERMINAL_TEST", "SB_DRAFT_TEST", "SB_DROP_TEST", "SB_TERMINAL_DROP_TEST", "SB_KEY_TEST",
-      "SB_SLASH_TEST", "SB_WAKE_TEST", "SB_ACCOUNTS_CHOOSE", "SB_ACCOUNTS_MOVE", "SB_ACCOUNTS_CONFIRM",
-      "SB_ACCOUNT_MOVE", "SB_GROUP_ACCOUNT", "SB_SEARCH",
-    ]
-
-    #expect(controls.isDisjoint(with: ReleaseChannelAudit.displayOnly))
+    #expect(Set(Self.remoteControls).isDisjoint(with: ReleaseChannelAudit.displayOnly))
   }
 
   // MARK: The scripts that drive the app

@@ -66,15 +66,18 @@ import Testing
   }
 
   @Test func theNoticeForATrustedDescriptionQuotesIt() {
-    #expect(Chat.describedNotice(group: project(by: .you)) == Chat.describedNotice(Self.text))
+    #expect(Chat.describedNotice(group: project(by: .you)).hasSuffix("\n> \(Self.text)"))
   }
 
-  @Test func theNoticeForAProjectWithoutADescriptionSaysTheUserClearedIt() {
-    #expect(Chat.describedNotice(group: project(description: nil, by: nil)) == Chat.describedNotice(nil))
+  /// A clear by anyone sends the same line, because sbd can't tell who cleared the description.
+  @Test func theNoticeForAProjectWithoutADescriptionSaysItHasNoneThatTheUserWroteOrApproved() {
+    #expect(
+      Chat.describedNotice(group: project(description: nil, by: nil))
+        == "Switchboard: this project no longer has a description that the user wrote or approved.")
   }
 
   /// Claude's text over the user's description takes the trusted description away. The notice doesn't quote
-  /// Claude's text, and it doesn't say that the user cleared the description.
+  /// Claude's text.
   @Test(arguments: [Shape.byClaude, .mergeDefault])
   func theNoticeForAnUntrustedDescriptionQuotesNothing(shape: Shape) throws {
     let group = shape.project(self)

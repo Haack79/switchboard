@@ -105,12 +105,14 @@ struct LinkRows {
     let caption = [link.caption(now: now), link.status?.line(now: now)].compactMap { $0 }.joined(separator: " · ")
     var row = Row(
       link: link, owner: owner, ownerName: ownerName, caption: ownerName.map { "\($0) · \(caption)" } ?? caption)
-    if row.pending { row.caption += " · \(Self.waitsNote)" }
+    row.caption = Self.caption(row.caption, waiting: row.pending)
     return row
   }
 
-  /// The caption's note on a row that waits for the user's approval.
-  static let waitsNote = "waits for your approval"
+  /// The caption with a note at its end when its row waits for the user's approval.
+  static func caption(_ caption: String, waiting: Bool) -> String {
+    waiting ? "\(caption) · waits for your approval" : caption
+  }
 
   private static func sorted(_ rows: [Row]) -> [Row] {
     rows.sorted { ($1.link.t, $0.owner.id, $0.link.id) < ($0.link.t, $1.owner.id, $1.link.id) }

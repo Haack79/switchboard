@@ -271,6 +271,6 @@ extension ChatGuideTests {
     let notice = Chat.describedNotice(group: try pending())
 
     #expect(!notice.contains(Self.text), "\(notice)")
-    #expect(notice != Chat.describedNotice(nil), "\(notice)")
+    #expect(notice == "Switchboard: this project no longer has a description that the user wrote or approved.")
   }
 }

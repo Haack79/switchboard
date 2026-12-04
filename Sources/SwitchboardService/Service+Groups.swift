@@ -4,7 +4,7 @@ import SwitchboardCore
 extension Service {
   /// Runs a group request. `fromApp` is `isApp`'s answer for the request's client. A description or link that a
   /// client other than the app writes waits for the user's approval in the app.
-  func groupRequest(_ op: String, _ args: JSON, fromApp: Bool = false) throws -> JSON {
+  func groupRequest(_ op: String, _ args: JSON, fromApp: Bool) throws -> JSON {
     switch op {
     case "group-ls":
       return try JSON(encoding: groupList())
@@ -41,7 +41,7 @@ extension Service {
     case "group-describe":
       // A clear is allowed from anywhere, because it removes text.
       let by = try Author(parsing: args["by"]?.string)
-      return try updateGroup(args, by: by) { group in
+      return try updateGroup(args) { group in
         let clear = args["clear"]?.bool == true
         guard clear || args["text"]?.string != nil else { throw APIError("project describe needs text, or clear") }
         group.describe(
@@ -72,10 +72,8 @@ extension Service {
         throw APIError("a project link can be approved only from the Switchboard app, where the user sees it")
       }
       return try updateGroup(args) { group in
-        let id = args["id"]?.string ?? ""
-        guard let index = group.links?.firstIndex(where: { $0.id == id }), let link = group.links?[index] else {
-          throw APIError("\(group.name) has no link \(id)")
-        }
+        let id = args["link"]?.string ?? ""
+        let (index, link) = try group.link(id: id)
         guard link.by == .you else {
           throw APIError("\(id) is Claude's link to an artifact. Only a link that the user added can be approved")
         }
@@ -89,9 +87,7 @@ extension Service {
       let by = try Author(parsing: args["by"]?.string)
       return try updateGroup(args) { group in
         let linkId = args["link"]?.string ?? ""
-        guard let link = group.links?.first(where: { $0.id == linkId }) else {
-          throw APIError("\(group.name) has no link \(linkId)")
-        }
+        let link = try group.link(id: linkId).link
         guard by == .you || link.by == .claude else {
           throw APIError(
             "Only you can remove a link you added, and a command that runs inside a session counts as Claude's. "
@@ -202,28 +198,25 @@ extension Service {
   /// A change to the description that `GroupContext.userDescription` returns also rewrites the group chat's guide
   /// and tells the chat. A change to a description that it doesn't trust tells the chat nothing. A change of author
   /// alone can change what it returns. A failure there is logged, because the group is already saved and a merge
-  /// still has to move its plans and delete the absorbed group. `author` is who made the change, which a clear's
-  /// notice names.
-  private func saveGroup(_ group: SessionGroup, by author: Author = .you) throws {
+  /// still has to move its plans and delete the absorbed group.
+  private func saveGroup(_ group: SessionGroup) throws {
     let described =
       groups[group.id].map { GroupContext.userDescription($0) != GroupContext.userDescription(group) } ?? false
     try store.save(group: group)
     groups[group.id] = group
     guard described else { return }
     logFailure("groups: can't update the chat of \(group.id) with its description") {
-      try groupDescribed(group, by: author)
+      try groupDescribed(group)
     }
   }
 
-  /// Applies `change` to the request's group, saves the group as `saveGroup` does for `author`, and answers with its
-  /// summary. A throw from `change` saves nothing.
-  private func updateGroup(_ args: JSON, by author: Author = .you, _ change: (inout SessionGroup) throws -> Void) throws
-    -> JSON
-  {
+  /// Applies `change` to the request's group, saves the group as `saveGroup` does, and answers with its summary. A
+  /// throw from `change` saves nothing.
+  private func updateGroup(_ args: JSON, _ change: (inout SessionGroup) throws -> Void) throws -> JSON {
     let id = try lookupGroup(args)
     var group = groups[id]!
     try change(&group)
-    try saveGroup(group, by: author)
+    try saveGroup(group)
     return try JSON(encoding: groupSummary(id))
   }
 

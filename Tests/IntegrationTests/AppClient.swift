@@ -68,13 +68,16 @@ enum AppBeside {
     try Self.source.write(toFile: source, atomically: true, encoding: .utf8)
     let built = try runCommand("/usr/bin/xcrun", ["clang", "-o", "\(folder)/Switchboard", source], timeout: 120)
     guard built.status == 0 else { throw TestError(description: "clang failed: \(built.stderr)") }
-    let signed = try runCommand("/usr/bin/codesign", ["--force", "-s", "-", "\(folder)/Switchboard"])
-    guard signed.status == 0 else { throw TestError(description: "codesign failed: \(signed.stderr)") }
+    try signAdHoc("\(folder)/Switchboard")
     return folder
   }
 }
 
 extension Instance {
+  /// Part of the refusal that `isApp` gives a request that only the app may send. The implementation sets the
+  /// exact words. A test needs them, because sbd refuses an unknown op too.
+  static let appOnlyRefusal = "only from the Switchboard app"
+
   /// sbd's whole answer to a request that the app beside sbd sends: `ok`, and `result` or `error`. Only an instance
   /// made with `besideApp: true` runs the sbd that trusts this app.
   func appReply(_ op: String, _ args: [String: JSON] = [:]) throws -> JSON {
@@ -106,7 +109,7 @@ extension Instance {
     return try appCall("group-add", args, as: GroupSummary.self)
   }
 
-  /// Saves the description from the app, as its description view and its Accept button do.
+  /// Saves the description from the app, as its description view and its Approve button do.
   @discardableResult
   func appDescribe(_ group: String, _ text: String) throws -> GroupSummary {
     try appCall(
@@ -123,7 +126,7 @@ extension Instance {
 
   /// The `group-link-approve` request that the app's Approve button sends for the link as the app shows it.
   static func approveArgs(_ group: String, _ link: ExternalLink) -> [String: JSON] {
-    ["group": .string(group), "id": .string(link.id), "url": .string(link.url), "title": .string(link.title)]
+    ["group": .string(group), "link": .string(link.id), "url": .string(link.url), "title": .string(link.title)]
   }
 
   /// Approves the link from the app, with the URL and title that the app shows.

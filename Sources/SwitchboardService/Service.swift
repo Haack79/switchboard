@@ -591,7 +591,14 @@ public final class Service {
   func route(_ request: Request, origin: RequestOrigin, caller: Caller, hookGone: @escaping @Sendable () -> Bool) throws
     -> Response
   {
-    let request = withCallerAuthor(request, origin: origin, caller: caller)
+    // `isApp` and `withCallerAuthor` take a snapshot, so they run before the state queue block. A client that
+    // `isApp` accepts runs outside every session, so `withCallerAuthor` would leave its request as it is.
+    let fromApp = Self.appWriteOps.contains(request.op) ? isApp(origin: origin, caller: caller) : nil
+    let request = fromApp == true ? request : withCallerAuthor(request, origin: origin, caller: caller)
+    if let fromApp {
+      return try .success(
+        prepared(request, origin: origin) { try groupRequest(request.op, request.args, fromApp: fromApp) })
+    }
     switch request.op {
     case "hook":
       return try handleHook(request.args, caller: caller, hookGone: hookGone)
@@ -765,11 +772,6 @@ public final class Service {
     case "manager-skills":
       // A relabel scans the folders and the transcript, so it runs off the state queue.
       return .success(try managerSkills(request.args))
-    case "group-add", "group-describe", "group-link-add", "group-link-approve":
-      // `isApp` takes a snapshot, so it runs before the state queue block.
-      let fromApp = isApp(origin: origin, caller: caller)
-      return try .success(
-        prepared(request, origin: origin) { try groupRequest(request.op, request.args, fromApp: fromApp) })
     case "send" where request.args["images"] != nil:
       return try sendWithImages(request, hookGone: hookGone)
     case "account-use", "account-move", "group-account":
@@ -1050,7 +1052,7 @@ public final class Service {
       "group-suggest",
       "send-group",
       "send-pending":
-      return try groupRequest(op, args)
+      return try groupRequest(op, args, fromApp: false)
     case "plan-ls", "plan-get", "plan-detach", "plan-auto":
       return try planRequest(op, args)
     case "issues", "issues-source-add", "issues-source-rm", "issues-settings", "issues-dismiss":

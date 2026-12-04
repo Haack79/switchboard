@@ -181,7 +181,7 @@ private let groupArtifactLink = ExternalLink(
 
     #expect(sent.op == "group-link-approve")
     #expect(
-      sent.args == ["group": "g1", "id": .string(link.id), "url": .string(link.url), "title": .string(link.title)])
+      sent.args == ["group": "g1", "link": .string(link.id), "url": .string(link.url), "title": .string(link.title)])
   }
 
   /// The untitled case above tells the stored title from the shown one only when the two differ.
@@ -215,7 +215,7 @@ private let groupArtifactLink = ExternalLink(
     #expect(sent.op == "group-link-approve")
     #expect(
       sent.args == [
-        "group": "g1", "id": .string(pendingUntitledLink.id), "url": .string(pendingUntitledLink.url),
+        "group": "g1", "link": .string(pendingUntitledLink.id), "url": .string(pendingUntitledLink.url),
         "title": .string(pendingUntitledLink.title),
       ])
   }

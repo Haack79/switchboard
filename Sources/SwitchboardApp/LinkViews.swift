@@ -21,11 +21,7 @@ struct LinkRowView: View {
       titleHelp: row.link.url
     ) {
       if row.pending {
-        Button("Approve") { model.approveLink(row) }
-          .buttonStyle(.link).font(.caption)
-          .help("Let this project's sessions see this link")
-          .accessibilityLabel("Approve link \(row.spokenTitle)")
-          .clickAnchor("\(anchor)-approve")
+        LinkApproveButton(title: row.spokenTitle, anchor: "\(anchor)-approve") { model.approveLink(row) }
       }
       Button("Remove") { model.removeLink(row) }
         .buttonStyle(.link).font(.caption)
@@ -34,6 +30,21 @@ struct LinkRowView: View {
         .clickAnchor("\(anchor)-remove")
     }
     .clickAnchor(anchor)
+  }
+}
+
+/// The Approve button of a group link that waits for the user's approval. `title` names the link for VoiceOver.
+struct LinkApproveButton: View {
+  let title: String
+  let anchor: String
+  let action: () -> Void
+
+  var body: some View {
+    Button("Approve", action: action)
+      .buttonStyle(.link).font(.caption)
+      .help("Let this project's sessions see this link")
+      .accessibilityLabel("Approve link \(title)")
+      .clickAnchor(anchor)
   }
 }
 
