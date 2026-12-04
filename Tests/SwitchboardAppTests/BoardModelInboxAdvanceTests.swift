@@ -79,7 +79,9 @@ private let finishingActions: [Named<InboxAdvanceAction>] = [
   Named("retryRemoval", InboxAdvanceAction(shape: { removalSession($0, .failed) }) { $0.retryRemoval($1) }),
   Named("keepRemoval", InboxAdvanceAction(shape: { removalSession($0, .failed) }) { $0.keepRemoval($1) }),
   Named("startFollowup", InboxAdvanceAction { $0.startFollowup($1) }),
-  Named("clearTheLastOverdueWait", InboxAdvanceAction(shape: { overdueSession($0) }) { $0.clearWait($1, wait: "w1") }),
+  Named(
+    "clearTheLastOverdueWait",
+    InboxAdvanceAction(shape: { overdueSession($0) }) { $0.clearWait($1, wait: "w1", item: $1) }),
 ]
 
 /// The actions that leave the Inbox on the item.
@@ -428,7 +430,7 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     let (waits, cleared) = c.value
     let (model, sent) = try inbox([overdueSession("a"), overdueSession("b", waits), overdueSession("c")], focus: "b")
 
-    model.clearWait("b", wait: cleared)
+    model.clearWait("b", wait: cleared, item: "b")
     await answered(sent)
     await settle { model.clearingWaits.isEmpty }
 

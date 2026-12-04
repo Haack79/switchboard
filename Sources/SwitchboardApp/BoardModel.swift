@@ -1980,11 +1980,10 @@ final class BoardModel: ObservableObject {
   }
 
   /// Asks sbd to drop one wait of the session. A refusal shows in the wait panel, not in the error banner. `item`
-  /// is the Inbox item's session when the Operator holds the wait for it.
-  func clearWait(_ session: String, wait: String, item: String? = nil) {
+  /// is the Inbox item's session, which differs from `session` when the Operator holds the wait for it.
+  func clearWait(_ session: String, wait: String, item: String) {
     let key = Self.clearingWaitKey(session, wait)
     guard clearingWaits.insert(key).inserted else { return }
-    let item = item ?? session
     let overdue = sessions.first { $0.id == item }?.triage?.details.overdueWaits ?? []
     performWaitRequest(
       "clear-wait", ["session": .string(session), "wait": .string(wait)], session: session,

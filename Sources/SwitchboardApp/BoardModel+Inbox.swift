@@ -65,8 +65,7 @@ extension BoardModel {
     guard !list.isEmpty else { return }
     if showingInbox {
       moveInbox(by: 1)
-      // A field in the item that scrolls away would keep the keystrokes.
-      NSApp.keyWindow?.makeFirstResponder(nil)
+      resignInboxField()
     } else if let current = selection, let i = list.firstIndex(where: { $0.id == current }) {
       selection = list[(i + 1) % list.count].id
     } else {
@@ -80,7 +79,7 @@ extension BoardModel {
   /// `cards` names the session's other cards that the action's batch answers.
   func inboxAdvance(for id: String, finishes: Bool = true, cards: Set<Int64> = []) -> InboxAdvance? {
     // `triage` sorts every session, so the cheap checks run first.
-    guard finishes, visibleView == .inbox, !showsMultiSelectionPane, inboxOpenedFromBoard != id else { return nil }
+    guard finishes, inboxShows(id) else { return nil }
     let order = triage.map(\.id)
     guard order.contains(id), currentInboxItem == id else { return nil }
     return InboxAdvance(item: id, order: order, focus: inboxFocus, cards: cards)
@@ -91,8 +90,8 @@ extension BoardModel {
   /// card that the action answered was refused.
   /// A nil advance does nothing.
   func completeInboxAdvance(_ advance: InboxAdvance?) {
-    guard let advance, visibleView == .inbox, !showsMultiSelectionPane, inboxFocus == advance.focus,
-      inboxOpenedFromBoard != advance.item, !advance.cards.contains(where: { cardErrors[$0] != nil })
+    guard let advance, inboxShows(advance.item), inboxFocus == advance.focus,
+      !advance.cards.contains(where: { cardErrors[$0] != nil })
     else { return }
     advanceInbox(advance, record: .push)
   }
@@ -106,11 +105,18 @@ extension BoardModel {
     // The Inbox still shows the item as its first one, so this navigation added no history entry for it.
     if next == nil, record == .push, location.place == .inbox(advance.item) { inboxAnsweredLast = advance.item }
     inboxJumps += 1
-    // A field in the item that scrolls away would keep the keystrokes. A
-    // session's terminal outside the Inbox keeps them. A sheet or another
-    // window that is key keeps its own field.
-    if visibleView == .inbox { NSApp.switchboardWindow?.makeFirstResponder(nil) }
+    if visibleView == .inbox { resignInboxField() }
   }
+
+  /// Whether the Inbox can move on from `id`: the Inbox shows, no multi-selection replaces it, and a Board
+  /// double-click didn't open `id`.
+  private func inboxShows(_ id: String) -> Bool {
+    visibleView == .inbox && !showsMultiSelectionPane && inboxOpenedFromBoard != id
+  }
+
+  /// A field in the item that scrolls away would keep the keystrokes. A sheet or another window that is key keeps
+  /// its own field.
+  private func resignInboxField() { NSApp.switchboardWindow?.makeFirstResponder(nil) }
 
   /// The shown Inbox session when it is not in the Inbox list, such as one Claude works on after an answer.
   var leftInboxItem: SessionSummary? {
