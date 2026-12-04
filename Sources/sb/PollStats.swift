@@ -1,7 +1,8 @@
 import Foundation
 import SwitchboardCore
 
-/// Prints `sb poll --stats`: the totals, then one line for each trigger and owner of the PR reads.
+/// Prints `sb poll --stats`: the totals, then one line for each trigger and owner of the PR reads, then when the last
+/// poll finished and what keeps the poll from keeping up.
 func printPollStats(_ result: JSON) {
   let report = decode(result, as: GitHubUsage.Report.self)
   func rate(_ value: Double) -> String { String(format: "%.1f", value) }
@@ -15,4 +16,10 @@ func printPollStats(_ result: JSON) {
           + " and \(rate(r.pointsPerHour)) points an hour")
     }
   }
+  guard let health = result["health"].map({ decode($0, as: PollHealth.self) }) else { return }
+  let now = nowMs()
+  print(
+    health.lastPoll.map { "The last poll finished \(ago($0, now: now)) ago." }
+      ?? "No poll has finished since sbd started.")
+  for line in health.lines(now: now) { print(line) }
 }

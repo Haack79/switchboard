@@ -103,6 +103,7 @@ struct ContentView: View {
         if let error = model.actionError {
           WarningBanner(error) { Button("Dismiss") { model.actionError = nil } }
         }
+        ForEach(model.pollHealth.lines(), id: \.self) { WarningBanner($0) }
         switch column {
         case .multiSelection: MultiSelectionView()
         case .followup(let s, let f): FollowupView(session: s, followup: f).id(s.id)

@@ -460,6 +460,8 @@ final class BoardModel: ObservableObject {
   @Published var accounts: [AccountInfo] = []
   /// Each account's last usage reading.
   @Published var usage: [AccountUsage] = []
+  /// Whether sbd's GitHub poll keeps up. The window shows a banner for each of its lines.
+  @Published var pollHealth = PollHealth()
   /// A switch of the active account that waits for the user to say whether
   /// the sessions on the other accounts move too.
   @Published var switchingAccount: AccountSwitch?
@@ -547,6 +549,7 @@ final class BoardModel: ObservableObject {
   var followupsDue: Bool { Date().timeIntervalSince(followupsRead) >= 5 }
   /// sbd reads the usage every few minutes, so the app asks once a minute.
   private var usageRead = Date.distantPast
+  private var pollHealthRead = Date.distantPast
 
   static let orgFilterKey = "orgFilter"
   static let groupFilterKey = "groupFilter"
@@ -898,6 +901,8 @@ final class BoardModel: ObservableObject {
     if readFollowups { followupsRead = Date() }
     let readUsage = Date().timeIntervalSince(usageRead) >= 60
     if readUsage { usageRead = Date() }
+    let readPollHealth = Date().timeIntervalSince(pollHealthRead) >= 10
+    if readPollHealth { pollHealthRead = Date() }
     let readNotices = readFollowups || !removalNotices.isEmpty || allSessions.contains(where: \.isBeingRemoved)
     let readRemoved = takeRemovedRead()
     poller.async {
@@ -912,6 +917,7 @@ final class BoardModel: ObservableObject {
       let issues = readFollowups ? try? client.call("issues", as: IssueList.self) : nil
       let selfDriving = readFollowups ? try? client.call("selfdriving", as: SelfDrivingList.self) : nil
       let usage = readUsage ? try? client.usage() : nil
+      let pollHealth = readPollHealth ? try? client.call("poll-health", as: PollHealth.self) : nil
       let removed = readRemoved ? try? client.call("removed-ls", as: [RemovedSession].self) : nil
       let activity = readFollowups ? try? client.call("activity", ["counts": false], as: ActivityStatus.self) : nil
       Task { @MainActor in
@@ -923,6 +929,7 @@ final class BoardModel: ObservableObject {
         if let issues, self.issueList != issues { self.issueList = issues }
         if let selfDriving { self.apply(selfDrivingList: selfDriving) }
         if let usage, self.usage != usage { self.usage = usage }
+        if let pollHealth, self.pollHealth != pollHealth { self.pollHealth = pollHealth }
         if let notices, self.removalNotices != notices { self.removalNotices = notices }
         self.apply(result, followups: more, groups: groups, removed: removed, readRemoved: readRemoved)
       }

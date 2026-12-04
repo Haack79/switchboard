@@ -39,7 +39,7 @@ extension Service {
   /// deleted comes back at the tip and with the config that it had.
   func removeWorktree(_ repo: String, _ path: String, at site: any SessionSite) throws {
     guard let entry = try worktreeEntry(repo, holding: path, at: site), entry.lockedBySupacode else {
-      _ = try gitOutput(repo, ["worktree", "remove", path], at: site)
+      _ = try gitOutput(repo, ["worktree", "remove", path], at: site, limit: .write)
       return
     }
     try requireSupacode(for: entry.path, at: site)
@@ -61,9 +61,9 @@ extension Service {
     }
     if let kept, !branchExists(repo, kept.name, at: site) {
       // The empty old value makes git refuse when the ref exists.
-      _ = try gitOutput(repo, ["update-ref", "refs/heads/\(kept.name)", kept.tip, ""], at: site)
+      _ = try gitOutput(repo, ["update-ref", "refs/heads/\(kept.name)", kept.tip, ""], at: site, limit: .write)
       for (key, value) in kept.config {
-        _ = try? gitOutput(repo, ["config", "--local", "--add", key, value], at: site)
+        _ = try? gitOutput(repo, ["config", "--local", "--add", key, value], at: site, limit: .write)
       }
     }
   }

@@ -39,6 +39,7 @@ public final class Service {
   let removalQueue = DispatchQueue(label: "sbd.removal")
   /// The sweep of `removeDoneAfterDays` runs `rm`'s checks here, off the state queue.
   let autoRemovalQueue = DispatchQueue(label: "sbd.auto-remove")
+  let gitStalls = GitStalls()
   /// Deletes the trash folders, one at a time.
   let trashQueue = DispatchQueue(label: "sbd.trash", qos: .background)
 
@@ -736,9 +737,16 @@ public final class Service {
       // They wait on ArgoCD, the IdP, or the browser, so they run off the state queue.
       return .success(try argoCDRequest(request.op, request.args))
     case "poll":
-      if request.args["stats"]?.bool == true { return .success(github?.usageReport() ?? [:]) }
+      if request.args["stats"]?.bool == true {
+        var report = github?.usageReport().object ?? [:]
+        if let health = github?.health(now: nowMs()) { report["health"] = try JSON(encoding: health) }
+        return .success(.object(report))
+      }
       // A poll waits on GitHub, so it runs off the state queue.
       return .success(github?.poll(all: request.args["all"]?.bool ?? false) ?? [:])
+    case "poll-health":
+      // A stalled poll holds the poller's queue, so the health reads only locks.
+      return .success(try JSON(encoding: github?.health(now: nowMs()) ?? PollHealth()))
     case "sources":
       // The report waits for the poller's queue. A poll holds that queue while it waits for the state queue, so the
       // report runs off the state queue.
@@ -1307,10 +1315,10 @@ public final class Service {
     try site.machine.createFolder((dir as NSString).deletingLastPathComponent)
     _ = try gitOutput(
       path, exists ? ["worktree", "add", dir, branch] : ["worktree", "add", "-b", branch, dir, args.base ?? "HEAD"],
-      at: site)
+      at: site, limit: .write)
     if let reason = refusal(dir) {
-      _ = try? gitOutput(path, ["worktree", "remove", "--force", dir], at: site)
-      if !exists { _ = try? gitOutput(path, ["branch", "-D", branch], at: site) }
+      _ = try? gitOutput(path, ["worktree", "remove", "--force", dir], at: site, limit: .write)
+      if !exists { _ = try? gitOutput(path, ["branch", "-D", branch], at: site, limit: .write) }
       throw APIError(reason)
     }
     return (dir, branch, repo)
@@ -1413,7 +1421,7 @@ public final class Service {
     }
     if repositoryLookups.insert(key).inserted {
       DispatchQueue.global().async { [self] in
-        let result = try? site.machine.run(site.git(), ["-C", checkout, "remote", "get-url", "origin"])
+        let result = try? runGit(checkout, ["remote", "get-url", "origin"], at: site)
         let url = result?.status == 0 ? result?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let hosts = config.gitlab.hostSet
         let github = url.flatMap { GitHub.repo(remoteURL: $0) }
@@ -1454,24 +1462,16 @@ public final class Service {
     APIError("\(path) is a locked worktree, so git won't remove it. Unlock it with `git worktree unlock` first.")
   }
 
+  /// Whether git answered that the branch exists. A git that did not answer reads as no branch.
   func branchExists(_ repo: String, _ branch: String, at site: any SessionSite) -> Bool {
-    (try? site.machine.run(site.git(), ["-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"]))?
+    (try? runGit(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], at: site))?
       .status == 0
   }
 
   /// Whether `commit` is in origin/main of the repo that `dir` belongs to.
   func isInMain(_ dir: String, _ commit: String, at site: any SessionSite) -> Bool {
-    (try? site.machine.run(
-      site.git(), ["-C", dir, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"]))?.status == 0
-  }
-
-  /// The trimmed output of git in `cwd` at the site, or throws what git printed when it fails.
-  func gitOutput(_ cwd: String, _ args: [String], at site: any SessionSite) throws -> String {
-    let r = try site.machine.run(site.git(), ["-C", cwd] + args)
-    guard r.status == 0 else {
-      throw APIError("git \(args.joined(separator: " ")): \(r.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
-    }
-    return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    (try? runGit(dir, ["merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"], at: site))?
+      .status == 0
   }
 
   /// Starts the session that a `new` request asks for, on the host that `SessionHost.choose` picks. A request
@@ -2808,7 +2808,8 @@ public final class Service {
       )
     }
     _ = try gitOutput(
-      repo, ["push", remote, "--delete", "--force-with-lease=refs/heads/\(branch):\(tip)", branch], at: site)
+      repo, ["push", remote, "--delete", "--force-with-lease=refs/heads/\(branch):\(tip)", branch], at: site,
+      limit: .write)
     return true
   }
 
@@ -2892,9 +2893,9 @@ public final class Service {
 
   /// Deletes the branch's ref at the checked tip, so git refuses when a commit landed after the check.
   func deleteBranchRef(_ repo: String, _ branch: (name: String, tip: String), at site: any SessionSite) throws {
-    _ = try gitOutput(repo, ["update-ref", "-d", "refs/heads/\(branch.name)", branch.tip], at: site)
+    _ = try gitOutput(repo, ["update-ref", "-d", "refs/heads/\(branch.name)", branch.tip], at: site, limit: .write)
     // `update-ref` leaves the upstream settings that `branch -D` removes. A later branch of the same name would track the old one.
-    _ = try? gitOutput(repo, ["config", "--remove-section", "branch.\(branch.name)"], at: site)
+    _ = try? gitOutput(repo, ["config", "--remove-section", "branch.\(branch.name)"], at: site, limit: .write)
   }
 
   /// Another session that runs in the session's folder at the session's site.
