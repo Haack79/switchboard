@@ -340,6 +340,20 @@ private let conflictingPR = samplePR(mergeable: .conflicting)
     #expect(v.holdKinds == [.question, .pr])
   }
 
+  /// A prompt answered the question, and the turn that it started ended without a Stop.
+  @Test func anAnsweredQuestionWaitsBesideARunningJob() throws {
+    let rule = try ruleVerdict(conflictingPR)
+    let f = try prFacts(
+      conflictingPR, reply: proseQuestion,
+      then: [jobEvent(3), event("UserPromptSubmit", 4, ["prompt": "Yes"]), event("idle", 5)])
+    try #require(!f.turnRunning)
+    try #require(f.promptSinceReply)
+
+    let v = Attention.evaluate(session(), f, now: 10)
+
+    #expect(v == Verdict(state: .waiting, reason: "\(rule.reason); 1 background job running"))
+  }
+
   /// Claude Code reports the idle prompt 60 s after a Stop. The turn ended at the Stop.
   @Test func theIdlePromptDoesNotMoveTheEndOfTheHold() throws {
     let idle = event("Notification", 60_001, ["notification_type": "idle_prompt"])

@@ -148,8 +148,8 @@ extension Attention {
   /// The Waiting hold of a background job or a subagent that runs beside `rule`, until `requestedMs` after the
   /// turn ended. A session whose turn end sbd didn't record gets none, so the rule leads. While the work runs past
   /// that limit, or while a request of the user's covers the rule, the rule leads with `busyHold` set to `.ended`.
-  /// The request's own end then says why the rule came back. The hold has no Board line, because the job's own hold
-  /// gives it.
+  /// Once the request's hold runs out, the rule's reason ends with the request's "time to recheck" note. The hold
+  /// has no Board line, because the job's own hold gives it.
   private static func busyHold(beside rule: inout Verdict, _ facts: SessionFacts, now: Int64, requestedMs: Int64)
     -> Hold?
   {

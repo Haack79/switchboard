@@ -215,8 +215,10 @@ extension Instance {
     try sbd.advanceClock(1)
     // The running job holds the conflict back until `recheckSeconds.requested` after the turn ended.
     #expect(try sbd.get(s.id).reason == "\(Self.conflict); 1 background job running")
+    #expect(try sbd.get(s.id).busyHoldEnded == nil)
     try sbd.advanceClock(RecheckSettings().requestedMs)
     #expect(try sbd.get(s.id).reason == Self.conflict)
+    #expect(try sbd.get(s.id).busyHoldEnded == true)
 
     try chooseMerge(sbd, s)
     try sbd.advanceClock(Self.readMs + Self.minuteMs)

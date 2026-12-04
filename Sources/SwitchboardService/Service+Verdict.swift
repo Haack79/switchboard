@@ -2,8 +2,9 @@ import Foundation
 import SwitchboardCore
 
 extension Service {
-  /// The session's verdict, which reads every other session's tracked state and `recheckSeconds.requested`. sbd
-  /// evaluates a session only through these three functions, so each verdict reads the same config.
+  /// The session's verdict, which reads every other session's tracked state and `recheckSeconds.requested`. Every
+  /// live verdict goes through these three functions, so each one reads the same config. Startup replay evaluates
+  /// with the default limit.
   func evaluate(_ session: Session, _ facts: SessionFacts, now: Int64) -> Verdict {
     Attention.evaluate(session, facts, now: now, stateOf: lastState, requestedMs: config.recheck.requestedMs)
   }
