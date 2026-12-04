@@ -19,14 +19,26 @@ final class TerminalGlyphFallback: TerminalGlyphFallbackProvider, @unchecked Sen
     }
   }
 
-  static let symbols = (UInt32(0xE0A0)...0xE0BF).filter { policy(for: $0) != nil }
+  /// The placement of each symbol that `font` has.
+  static func policies(in font: CTFont) -> [UInt32: TerminalGlyphPlacementPolicy] {
+    var policies: [UInt32: TerminalGlyphPlacementPolicy] = [:]
+    for value in UInt32(0xE0A0)...0xE0BF where advance(of: value, in: font) != nil {
+      policies[value] = policy(for: value)
+    }
+    return policies
+  }
 
-  /// The fallback that the installed fonts allow, or nil when no installed font qualifies.
+  /// The fallback that the installed fonts allow, or nil when no installed font qualifies. The first read searches
+  /// the installed fonts, which takes about half a second.
   static let installed = TerminalGlyphFallback(candidates: installedCandidates())
 
+  /// Reads `installed` off the main thread.
+  static func loadInstalled() async -> TerminalGlyphFallback? {
+    await Task.detached(priority: .userInitiated) { installed }.value
+  }
+
   let font: CTFont
-  /// The symbols that `font` has.
-  let claimed: Set<UInt32>
+  let policies: [UInt32: TerminalGlyphPlacementPolicy]
   let generation: UInt64 = 0
   private let lock = NSLock()
   private var sizedFonts: [CGFloat: CTFont] = [:]
@@ -37,15 +49,15 @@ final class TerminalGlyphFallback: TerminalGlyphFallbackProvider, @unchecked Sen
     let ranked = candidates.filter(Self.qualifies).map { font in
       let traits = CTFontGetSymbolicTraits(font)
       let weight = (CTFontCopyTraits(font) as? [CFString: Any])?[kCTFontWeightTrait] as? CGFloat ?? 0
-      let claimed = Set(Self.symbols.filter { Self.advance(of: $0, in: font) != nil })
+      let policies = Self.policies(in: font)
       let rank = (
-        -claimed.count, traits.contains(.traitItalic) ? 1 : 0, abs(weight), CTFontCopyPostScriptName(font) as String
+        -policies.count, traits.contains(.traitItalic) ? 1 : 0, abs(weight), CTFontCopyPostScriptName(font) as String
       )
-      return (font: font, claimed: claimed, rank: rank)
+      return (font: font, policies: policies, rank: rank)
     }
     guard let best = ranked.min(by: { $0.rank < $1.rank }) else { return nil }
     font = best.font
-    claimed = best.claimed
+    policies = best.policies
   }
 
   /// Whether `font` is a terminal font with the Powerline symbols. It must have every core symbol, and "0", "M",
@@ -79,7 +91,7 @@ final class TerminalGlyphFallback: TerminalGlyphFallbackProvider, @unchecked Sen
   }
 
   func placementPolicy(for scalar: Unicode.Scalar) -> TerminalGlyphPlacementPolicy? {
-    claimed.contains(scalar.value) ? Self.policy(for: scalar.value) : nil
+    policies[scalar.value]
   }
 
   /// Returns one instance per size. SwiftTerm's caches key on the font's identity.
