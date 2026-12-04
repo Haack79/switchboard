@@ -16,7 +16,7 @@ import SwiftUI
 /// sidebar stays hidden only when the user hid it as the last run ended. Any other restored hide is the rule's. The
 /// sidebar then shows again when the narrow list case does not hold.
 struct SidebarFit: Equatable {
-  /// The defaults key under which the caller keeps `userHidden` across launches.
+  /// The defaults key under which `save(to:)` keeps `userHidden` across launches.
   static let userHiddenKey = "sidebarUserHidden"
 
   /// A detail this wide shows the Inbox detail's header without truncating it.

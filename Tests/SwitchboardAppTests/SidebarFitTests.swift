@@ -406,17 +406,17 @@ enum ZeroWidthStart: String, CaseIterable, Sendable {
 /// These tests keep the record of the user's hide in a private defaults suite.
 @MainActor
 @Suite struct SidebarFitSaved {
-  /// Runs `body` with a defaults suite that holds `stored`, and removes the suite afterward.
-  func withDefaults(stored: Bool, _ body: (UserDefaults) throws -> Void) throws {
+  /// Runs `body` with a defaults suite that records a user hide. It removes the suite afterward.
+  func withUserHideRecord(_ body: (UserDefaults) throws -> Void) throws {
     let name = "SidebarFitTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
-    defaults.set(stored, forKey: SidebarFit.userHiddenKey)
+    defaults.set(true, forKey: SidebarFit.userHiddenKey)
     try body(defaults)
   }
 
   @Test func aStaleUserHideRecordIsClearedWhenOnlyTheRuleHides() throws {
-    try withDefaults(stored: true) { defaults in
+    try withUserHideRecord { defaults in
       var fit = SidebarFit(restoringFrom: defaults)
       fit.update(windowWidth: narrow, isListDetail: true)
       try #require(!fit.showsSidebar)
@@ -428,7 +428,7 @@ enum ZeroWidthStart: String, CaseIterable, Sendable {
   }
 
   @Test func aRestoredUserHideIsSavedAgain() throws {
-    try withDefaults(stored: true) { defaults in
+    try withUserHideRecord { defaults in
       var fit = SidebarFit(restoringFrom: defaults)
       fit.userSet(.detailOnly)
       fit.update(windowWidth: wide, isListDetail: false)
