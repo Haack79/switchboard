@@ -206,6 +206,13 @@ extension PlanBriefTests {
       #expect(item.ref == "card:3")
     }
 
+    @Test func theSummarySaysWhenTheBriefCoversOnlyThePlansStart() throws {
+      let long = "# Goal\n" + String(repeating: "x", count: PlanBrief.planCharacters)
+      let item = try item(planWrite(long) + [briefEvent(card: 3, ["text": "It adds a button."])])
+
+      #expect(item.summary == "It adds a button. \(PlanBrief.cutSummary)")
+    }
+
     @Test func theBriefOfAnotherCardIsNotTheSummary() throws {
       let item = try item(planWrite() + [briefEvent(card: 99, ["text": "Old plan."])])
 

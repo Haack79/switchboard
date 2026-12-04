@@ -836,7 +836,10 @@ public enum Triage {
   /// The Summary of a plan's approval: the model's TL;DR of the plan, else the plan's first heading or line.
   /// The plan is the session's text and the Summary is drawn as Markdown, so both are escaped.
   static func planSummary(_ card: Card, plan: String, brief: PlanBrief?) -> String {
-    if let brief { return MarkdownText.escaped(brief.text) }
+    if let brief {
+      let cut = PlanBrief.isCut(plan) ? " \(PlanBrief.cutSummary)" : ""
+      return MarkdownText.escaped(brief.text) + cut
+    }
     let file = planFile(card).map { " in \(codeSpan($0))" } ?? ""
     let first = PlanBrief.firstLine(plan).map { ": \(MarkdownText.escaped($0))" } ?? ""
     return "Claude asks you to approve its plan\(file)\(first)"
