@@ -47,7 +47,7 @@ struct DecisionCard: View {
       if !item.details.overdueWaits.isEmpty,
         let holder = Self.waitPanelSession(item, on: session, sessions: model.allSessions)
       {
-        WaitPanel(store: model.references, session: holder, ids: item.details.overdueWaits)
+        WaitPanel(store: model.references, session: holder, item: session.id, ids: item.details.overdueWaits)
       }
       if Self.showsReview(item, listOpen: list != nil), let review = item.review {
         MergeReviewPanel(session: session, item: item, review: review, held: held).id(item.ref)
