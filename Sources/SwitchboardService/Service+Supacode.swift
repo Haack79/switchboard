@@ -65,7 +65,7 @@ extension Service {
         for (key, value) in kept.config {
           _ = try? gitOutput(repo, ["config", "--local", "--add", key, value], at: site, limit: .unlimited)
         }
-      } else if try !branchExists(repo, kept.name, at: site, limit: .unlimited) {
+      } else if try !branchExists(repo, kept.name, at: site) {
         throw APIError("sbd couldn't restore \(kept.name) at \(kept.tip): \(restored.problem)")
       }
     }

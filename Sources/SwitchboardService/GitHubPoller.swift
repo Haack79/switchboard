@@ -265,8 +265,8 @@ final class GitHubPoller {
     var stamp: [String]?
     var at: Int64?
     var counted: Counted?
-    /// The ref that git last counted against.
-    var ref: String?
+    /// The ref and the HEAD that git last counted, as `recount` takes them.
+    var against: String?
   }
 
   /// The folder's count against its base branch.
@@ -660,7 +660,7 @@ final class GitHubPoller {
     let machine = site.machine
     let read = machine.text
     var head = b.gitDir.flatMap { read("\($0)/HEAD") }
-    // A git that didn't answer keeps the last folders, and the next poll asks again.
+    // A git that didn't answer keeps the last folders and branch, and the next poll asks again.
     if head == nil && (all || GitHub.elapsed(since: b.gitDirRead, settings.idleMs, now: now)) {
       do {
         let dirs = try git(cwd, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], at: site)?
@@ -670,6 +670,7 @@ final class GitHubPoller {
         b.gitDirRead = now
         head = b.gitDir.flatMap { read("\($0)/HEAD") }
       } catch {
+        b.gitDirRead = nil
         return
       }
     }
@@ -733,7 +734,9 @@ final class GitHubPoller {
     }
     let ref = "refs/remotes/\(remote)/\(base)"
     let stamp = ["\(target)"] + countStamp(ref, b, gitDir: gitDir, common: common, head: head, machine)
-    recount(&d, stamp: stamp, ref: ref, base: "\(remote)/\(base)", s, at: site, all: all, now: now) {
+    recount(
+      &d, stamp: stamp, against: "\(ref) \(head)", ref: ref, base: "\(remote)/\(base)", s, at: site, all: all, now: now
+    ) {
       CountedDivergence(base: target, value: $0)
     }
   }
@@ -753,25 +756,27 @@ final class GitHubPoller {
     let pushRef = "\(pushRemote)/\(pr.head)"
     let ref = "refs/remotes/\(pushRef)"
     let stamp = countStamp(ref, b, gitDir: gitDir, common: common, head: head, site.machine)
-    recount(&d, stamp: stamp, ref: ref, base: pushRef, s, at: site, all: all, now: now) { $0 }
+    recount(&d, stamp: stamp, against: "\(ref) \(head)", ref: ref, base: pushRef, s, at: site, all: all, now: now) {
+      $0
+    }
   }
 
   /// Runs `git rev-list --left-right --count` against `ref` when `stamp` differs from the last count's, and once
   /// per idle interval besides.
   private func recount<Counted>(
-    _ d: inout CountRead<Counted>, stamp: [String], ref: String, base: String, _ s: Watched, at site: any SessionSite,
-    all: Bool, now: Int64, _ counted: (BranchDivergence) -> Counted
+    _ d: inout CountRead<Counted>, stamp: [String], against: String, ref: String, base: String, _ s: Watched,
+    at site: any SessionSite, all: Bool, now: Int64, _ counted: (BranchDivergence) -> Counted
   ) {
     guard all || stamp != d.stamp || GitHub.elapsed(since: d.at, settings.idleMs, now: now) else { return }
     let output: String?
     do {
       output = try git(s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site)
     } catch {
-      // A git that didn't answer keeps the last count of the same ref, and the next poll counts again.
-      if d.ref != ref { d = CountRead() }
+      // A git that didn't answer keeps the last count of the same ref and HEAD, and the next poll counts again.
+      if d.against != against { d = CountRead() }
       return
     }
-    d.ref = ref
+    d.against = against
     d.stamp = stamp
     d.at = now
     d.counted = output.flatMap { BranchDivergence(base: base, revListCount: $0).map(counted) }
@@ -824,28 +829,33 @@ final class GitHubPoller {
   /// PR adds its cleanup checks. A session without a PR adds whether HEAD is on a default branch. It returns nil when
   /// that read failed, so the poller records nothing.
   private func folderExtra(_ s: Watched, finished pr: PullRequest?, dirty: Int?) -> (
-    data: [String: JSON], changed: Bool
+    data: [String: JSON], changed: Bool, answered: Bool
   )? {
     guard let pr else {
       guard let onDefault = dirty == 0 ? headOnDefault(s) : false else { return nil }
-      return (["onDefault": .bool(onDefault)], onDefault != s.facts.headOnDefault)
+      return (["onDefault": .bool(onDefault)], onDefault != s.facts.headOnDefault, true)
     }
     // The checks run 8 git commands, or 9 in a worktree that Supacode locked.
     // `sb cleanup` refuses a running turn, so the poller keeps the last result during one.
     let checked: CleanupStatus?
+    var answered = true
     if dirty != 0 || pr.state != .merged {
       checked = nil
     } else if s.facts.turnRunning {
       checked = s.facts.cleanupChecked
     } else {
-      // A check that git didn't answer records nothing, so the next poll checks again.
       do {
         checked = CleanupStatus(blocker: try cleanupBlocker(s, pr: pr))
       } catch {
-        return nil
+        // A check that git didn't answer blocks cleanup until a later poll checks again.
+        checked = CleanupStatus(blocker: "\(error)")
+        answered = false
       }
     }
-    return (checked.map { ["cleanup": $0.reason.map(JSON.string) ?? .null] } ?? [:], checked != s.facts.cleanupChecked)
+    return (
+      checked.map { ["cleanup": $0.reason.map(JSON.string) ?? .null] } ?? [:], checked != s.facts.cleanupChecked,
+      answered
+    )
   }
 
   /// `Service.cleanupBlocker`, which `health` names while it runs.
@@ -1193,7 +1203,8 @@ final class GitHubPoller {
     if let key = countKey, shouldCount(t, s, key, all, now), let (dirty, gone) = worktreeCount(s),
       let extra = folderExtra(s, finished: finished, dirty: dirty)
     {
-      t.counted = (now, s.facts.lastActivity, key)
+      // A count whose checks git didn't answer counts again at the next poll.
+      t.counted = extra.answered ? (now, s.facts.lastActivity, key) : nil
       if dirty != s.facts.dirty || gone != s.facts.folderGone || extra.changed {
         let data: [String: JSON] = ["dirty": dirty.map { .number(Double($0)) } ?? .null, "gone": .bool(gone)]
         // A finished PR's count must land before its `pr` event, so only a count without a PR waits for the next poll.

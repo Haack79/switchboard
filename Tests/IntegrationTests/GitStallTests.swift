@@ -23,6 +23,12 @@ private func stallObjects(_ dir: String) throws -> String {
   return pipe
 }
 
+/// The lines of sbd's log that report a git command that ran past its timeout.
+private func timeoutsLogged(_ sbd: Instance) throws -> Int {
+  try String(contentsOfFile: sbd.home.log, encoding: .utf8).components(separatedBy: "\n")
+    .filter { $0.contains("didn't answer within") }.count
+}
+
 /// A git command that doesn't answer holds neither the GitHub poll nor a removal, and never passes a removal's check.
 @Suite(.blocking(timeLimit: .seconds(120))) struct GitStallTests {
   @Test func aGitThatDoesNotAnswerHoldsNeitherThePollNorItsGitHubReads() throws {
@@ -51,11 +57,13 @@ private func stallObjects(_ dir: String) throws -> String {
     #expect(stalls.count == 1, "\(stalls)")
     #expect(stalls.first?.command.hasPrefix("rev-list") == true, "\(stalls)")
 
-    // The repo's stall keeps the next poll from starting git there. A git that ran would time out and record a new stall.
+    // The repo's stall keeps the next poll from starting git there. A git that ran would time out and log it.
+    let timeouts = try timeoutsLogged(sbd)
     github.change(DepotTests.number) { $0["title"] = "Renamed again" }
     try sbd.poll(all: true)
     try sbd.waitFor(s.id, "the PR renamed again") { $0.pr?.title == "Renamed again" }
     #expect(try sbd.pollHealth().stalls == stalls)
+    #expect(try timeoutsLogged(sbd) == timeouts)
   }
 
   /// git status can't count the worktree's files, so the worktree may hold uncommitted work.

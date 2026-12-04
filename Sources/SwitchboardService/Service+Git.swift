@@ -16,22 +16,14 @@ final class GitStalls: Sendable {
 
   private struct State {
     var stalls: [SitePath: GitStall] = [:]
-    /// Each folder's repo, as `repo(of:at:)` found it.
-    var repos: [SitePath: SitePath] = [:]
 
     /// The repo's stall if it still lasts at `now`. It drops a stall that ended.
     mutating func live(_ repo: SitePath, now: Int64) -> GitStall? {
       guard let stall = stalls[repo], now < stall.retryAt else {
         stalls[repo] = nil
-        forgetReposIfIdle()
         return nil
       }
       return stall
-    }
-
-    /// A folder can hold another clone after its worktree goes, so the found repos last only while a stall does.
-    mutating func forgetReposIfIdle() {
-      if stalls.isEmpty { repos = [:] }
     }
   }
 
@@ -64,17 +56,15 @@ final class GitStalls: Sendable {
   func list(now: Int64) -> [GitStall] {
     state.withLock { s in
       s.stalls = s.stalls.filter { now < $0.value.retryAt }
-      s.forgetReposIfIdle()
       return s.stalls.values.sorted { $0.at < $1.at }
     }
   }
 
   /// The common git folder of the repo that holds `folder`, read from the `.git` file or folder of `folder` or of
-  /// the nearest folder above it, without running git, because every worktree of a slow repo is slow. A folder
-  /// outside a repo, or one that the site can't read, is its own key.
+  /// the nearest folder above it, or the nearest bare repo, without running git, because every worktree of a slow repo
+  /// is slow. A folder outside a repo, or one that the site can't read, is its own key. It reads the files on each
+  /// call, because a folder can hold another clone after its worktree goes.
   func repo(of folder: String, at site: any SessionSite) -> SitePath {
-    let key = SitePath(folder, at: site)
-    if let known = state.withLock({ $0.repos[key] }) { return known }
     let machine = site.machine
     var top = folder
     let common: String
@@ -89,13 +79,15 @@ final class GitStalls: Sendable {
         common = dotGit
         break
       }
+      if machine.isFolder("\(top)/objects"), machine.isFolder("\(top)/refs"), machine.text("\(top)/HEAD") != nil {
+        common = top
+        break
+      }
       let parent = (top as NSString).deletingLastPathComponent
-      guard !parent.isEmpty, parent != top else { return key }
+      guard !parent.isEmpty, parent != top else { return SitePath(folder, at: site) }
       top = parent
     }
-    let repo = SitePath(common, at: site)
-    state.withLock { $0.repos[key] = repo }
-    return repo
+    return SitePath(common, at: site)
   }
 
   private static func resolve(_ path: String, from folder: String) -> String {
