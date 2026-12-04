@@ -142,6 +142,8 @@ extension Service {
       return Request(op: "wait", args: .object(wait))
     case .done:
       return Request(op: "done", args: ["session": session])
+    case .evaluateThreads, .addressThreads:
+      throw APIError("this sbd can't run \(option.label)")
     case .allow, .deny, .allowAutoMode, .answer:
       // A conversation's item can name a card behind a send card.
       guard item.source == .card, let card = entries[id]!.facts.cards.first(where: { $0.ref == item.ref }) else {

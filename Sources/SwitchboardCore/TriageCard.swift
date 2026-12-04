@@ -58,11 +58,12 @@ public enum TriageCard {
       }
     }
     let drafts = TriageDrafts.read(raw["drafts"], &dropped)
+    let reviewCalls = ReviewCall.read(raw["reviewCalls"], &dropped)
     let card = TriageSummary(
       title: nonEmptyLine(raw["title"], max: Triage.titleLength) ?? oneLine(first, max: Triage.titleLength),
       kind: kind ?? (decisions.formList ? .decision : self.kind(for: options)),
       summary: lines.prefix(maxLines).joined(separator: "\n"), options: options, callouts: callouts,
-      multiSelect: multiSelect, decisions: decisions, drafts: drafts)
+      multiSelect: multiSelect, decisions: decisions, drafts: drafts, reviewCalls: reviewCalls)
     return Cleaned(card: card, dropped: dropped)
   }
 

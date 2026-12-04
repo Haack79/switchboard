@@ -50,6 +50,11 @@ public enum TriageAction: String, Codable, Sendable, CaseIterable {
   case allowAutoMode
   /// Answers the session's held question with the option's message.
   case answer
+  /// Sends the session sbd's message that asks it to judge each review thread that the merge panel covers.
+  case evaluateThreads
+  /// Sends the session sbd's message that asks it to fix the picked review threads and draft a reply to each covered
+  /// thread.
+  case addressThreads
 
   /// Whether the action runs `sb merge`, which also acknowledges.
   public var isMerge: Bool { self == .merge || self == .dismiss }
@@ -60,7 +65,9 @@ public enum TriageAction: String, Codable, Sendable, CaseIterable {
   public var waitsOnGh: Bool {
     switch self {
     case .merge, .requestReview: true
-    case .send, .reply, .dismiss, .wait, .done, .allow, .deny, .allowAutoMode, .answer: false
+    case .send, .reply, .dismiss, .wait, .done, .allow, .deny, .allowAutoMode, .answer, .evaluateThreads,
+      .addressThreads:
+      false
     }
   }
 
@@ -70,7 +77,7 @@ public enum TriageAction: String, Codable, Sendable, CaseIterable {
   public var needsClick: Bool {
     switch self {
     case .merge, .dismiss, .requestReview: true
-    case .send, .reply, .wait, .done, .allow, .deny, .allowAutoMode, .answer: false
+    case .send, .reply, .wait, .done, .allow, .deny, .allowAutoMode, .answer, .evaluateThreads, .addressThreads: false
     }
   }
 
@@ -126,6 +133,8 @@ public struct TriageOption: Codable, Equatable, Sendable {
     case .allowAutoMode: return "Allows the prompt and switches the session to auto mode"
     case .deny: return "Denies the prompt"
     case .answer: return "Answers: \(oneLine(message ?? label, max: 200))"
+    case .evaluateThreads: return "Asks the session to judge each review thread and change nothing"
+    case .addressThreads: return "Asks the session to fix the checked threads and draft a reply to each thread"
     }
   }
 
@@ -193,12 +202,15 @@ public struct TriageSummary: Codable, Equatable, Sendable {
   /// The separate decisions that the reply asks for, each with its own options.
   public var decisions: [PendingDecision]
   public var drafts: [TriageDraft]
+  /// The session's call on each open review thread of its PR.
+  public var reviewCalls: [ReviewCall]
   /// What sbd recorded beside the card or the summary. The session and the model never set it.
   public var seen: TriageSeen?
 
   public init(
     title: String, kind: TriageKind, summary: String, options: [TriageOption] = [], callouts: [Callout] = [],
-    multiSelect: Bool = false, decisions: [PendingDecision] = [], drafts: [TriageDraft] = []
+    multiSelect: Bool = false, decisions: [PendingDecision] = [], drafts: [TriageDraft] = [],
+    reviewCalls: [ReviewCall] = []
   ) {
     self.title = title
     self.kind = kind
@@ -208,10 +220,15 @@ public struct TriageSummary: Codable, Equatable, Sendable {
     self.multiSelect = multiSelect
     self.decisions = decisions
     self.drafts = drafts
+    self.reviewCalls = reviewCalls
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case title, kind, summary, options, callouts, multiSelect, decisions, drafts, reviewCalls, seen
   }
 
   /// A `triage` event recorded before cards had callouts, multiSelect,
-  /// decisions, or drafts holds none and a single-choice card.
+  /// decisions, drafts, or review calls holds none and a single-choice card.
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     title = try c.decode(String.self, forKey: .title)
@@ -222,7 +239,23 @@ public struct TriageSummary: Codable, Equatable, Sendable {
     multiSelect = try c.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
     decisions = try c.decodeIfPresent([PendingDecision].self, forKey: .decisions) ?? []
     drafts = try c.decodeIfPresent([TriageDraft].self, forKey: .drafts) ?? []
+    reviewCalls = try c.decodeIfPresent([ReviewCall].self, forKey: .reviewCalls) ?? []
     seen = try c.decodeIfPresent(TriageSeen.self, forKey: .seen)
+  }
+
+  /// A card without review calls leaves the key out.
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(title, forKey: .title)
+    try c.encode(kind, forKey: .kind)
+    try c.encode(summary, forKey: .summary)
+    try c.encode(options, forKey: .options)
+    try c.encode(callouts, forKey: .callouts)
+    try c.encode(multiSelect, forKey: .multiSelect)
+    try c.encode(decisions, forKey: .decisions)
+    try c.encode(drafts, forKey: .drafts)
+    if !reviewCalls.isEmpty { try c.encode(reviewCalls, forKey: .reviewCalls) }
+    try c.encodeIfPresent(seen, forKey: .seen)
   }
 }
 
@@ -557,6 +590,15 @@ public enum Triage {
       }
     }
     if let pr = facts.pr { item.review?.attach(drafts: item.drafts, repo: pr.repo, number: pr.number) }
+    if item.source == .session, item.ref == sessionSummaryRef(facts),
+      let calls = facts.sessionSummary?.value.reviewCalls
+    {
+      item.review?.attach(calls: calls)
+    }
+    // The rule offered both options before the drafts attached. A thread that now holds a draft is no longer covered.
+    if item.review?.covered.isEmpty ?? true {
+      item.options.removeAll { $0.action == .evaluateThreads || $0.action == .addressThreads }
+    }
     return item
   }
 
