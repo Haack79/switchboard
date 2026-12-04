@@ -56,13 +56,17 @@ extension Service {
       throw APIError(
         "supacode couldn't delete the worktree \(entry.path): \(output.isEmpty ? "exit \(result.status)" : output)")
     }
-    // sbd restores the branch before the check below, which can fail. This read waits without a limit, so a stall
-    // in the repo can't leave the branch deleted.
-    if let kept, try !branchExists(repo, kept.name, at: site, limit: .unlimited) {
-      // The empty old value makes git refuse when the ref exists.
-      _ = try gitOutput(repo, ["update-ref", "refs/heads/\(kept.name)", kept.tip, ""], at: site, limit: .unlimited)
-      for (key, value) in kept.config {
-        _ = try? gitOutput(repo, ["config", "--local", "--add", key, value], at: site, limit: .unlimited)
+    // sbd restores the branch before the check below, which can fail. The empty old value makes git refuse when
+    // the ref exists, so no read of the ref comes first that could fail and skip the restore.
+    if let kept {
+      let restored = try runGit(
+        repo, ["update-ref", "refs/heads/\(kept.name)", kept.tip, ""], at: site, limit: .unlimited)
+      if restored.status == 0 {
+        for (key, value) in kept.config {
+          _ = try? gitOutput(repo, ["config", "--local", "--add", key, value], at: site, limit: .unlimited)
+        }
+      } else if try !branchExists(repo, kept.name, at: site, limit: .unlimited) {
+        throw APIError("sbd couldn't restore \(kept.name) at \(kept.tip): \(restored.problem)")
       }
     }
     guard try worktreeEntry(repo, holding: path, at: site) == nil else {
@@ -100,7 +104,7 @@ extension Service {
     // A PR that the transcript linked from another checkout can be merged
     // while the session's own branch has none.
     if pr?.state == .merged { _ = try requireMergedPR(pr, of: branch.name) }
-    return isInMain(session.cwd, branch.tip, at: site) ? branch : nil
+    return try isInMain(session.cwd, branch.tip, at: site) ? branch : nil
   }
 
   /// Deletes the branch that `supacodeBranch` returned, after the worktree is
@@ -110,7 +114,7 @@ extension Service {
     _ repo: String, _ branch: (name: String, tip: String), at site: any SessionSite
   ) throws -> Bool {
     guard try branchExists(repo, branch.name, at: site) else { throw APIError("\(branch.name) no longer exists.") }
-    guard isInMain(repo, branch.tip, at: site) else { return false }
+    guard try isInMain(repo, branch.tip, at: site) else { return false }
     try requireNotCheckedOut(repo, branch.name, at: site)
     try deleteBranchRef(repo, branch, at: site)
     return true

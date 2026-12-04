@@ -1473,10 +1473,15 @@ public final class Service {
     }
   }
 
-  /// Whether `commit` is in origin/main of the repo that `dir` belongs to.
-  func isInMain(_ dir: String, _ commit: String, at site: any SessionSite) -> Bool {
-    (try? runGit(dir, ["merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"], at: site))?
-      .status == 0
+  /// Whether `commit` is in origin/main of the repo that `dir` belongs to. It throws when git didn't answer.
+  func isInMain(_ dir: String, _ commit: String, at site: any SessionSite) throws -> Bool {
+    do {
+      return try runGit(dir, ["merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"], at: site).status == 0
+    } catch let unanswered as GitUnanswered {
+      throw unanswered
+    } catch {
+      return false
+    }
   }
 
   /// Starts the session that a `new` request asks for, on the host that `SessionHost.choose` picks. A request
@@ -2515,7 +2520,7 @@ public final class Service {
       branch: branch, at: site)
     // A local branch that is already gone still has its remote branch checked.
     if remoteBranch, let repo = checked.repo, let name = checked.branch?.name ?? session.branch {
-      check.remoteTarget = (repo, trackedRemote(repo, name, at: site), name)
+      check.remoteTarget = (repo, try trackedRemote(repo, name, at: site), name)
     }
     return check
   }
@@ -2796,8 +2801,16 @@ public final class Service {
   }
 
   /// The remote that the branch tracks, or origin.
-  private func trackedRemote(_ repo: String, _ branch: String, at site: any SessionSite) -> String {
-    let tracked = try? gitOutput(repo, ["config", "branch.\(branch).remote"], at: site)
+  /// The remote that the branch tracks, else origin. It throws when git didn't answer.
+  private func trackedRemote(_ repo: String, _ branch: String, at site: any SessionSite) throws -> String {
+    let tracked: String?
+    do {
+      tracked = try gitOutput(repo, ["config", "branch.\(branch).remote"], at: site)
+    } catch let unanswered as GitUnanswered {
+      throw unanswered
+    } catch {
+      tracked = nil
+    }
     return tracked.flatMap { $0.isEmpty ? nil : $0 } ?? "origin"
   }
 

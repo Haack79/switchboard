@@ -265,6 +265,8 @@ final class GitHubPoller {
     var stamp: [String]?
     var at: Int64?
     var counted: Counted?
+    /// The ref that git last counted against.
+    var ref: String?
   }
 
   /// The folder's count against its base branch.
@@ -667,7 +669,9 @@ final class GitHubPoller {
         b.commonDir = dirs?.last
         b.gitDirRead = now
         head = b.gitDir.flatMap { read("\($0)/HEAD") }
-      } catch {}
+      } catch {
+        return
+      }
     }
     let stamp = b.commonDir.flatMap { machine.modified("\($0)/config") }
     let reflogMoved = watchReflog && b.gitDir.flatMap { machine.size("\($0)/logs/HEAD") } != b.reflogSize
@@ -763,9 +767,11 @@ final class GitHubPoller {
     do {
       output = try git(s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site)
     } catch {
-      // A git that didn't answer keeps the last count, and the next poll counts again.
+      // A git that didn't answer keeps the last count of the same ref, and the next poll counts again.
+      if d.ref != ref { d = CountRead() }
       return
     }
+    d.ref = ref
     d.stamp = stamp
     d.at = now
     d.counted = output.flatMap { BranchDivergence(base: base, revListCount: $0).map(counted) }
@@ -826,17 +832,26 @@ final class GitHubPoller {
     }
     // The checks run 8 git commands, or 9 in a worktree that Supacode locked.
     // `sb cleanup` refuses a running turn, so the poller keeps the last result during one.
-    let checked: CleanupStatus? =
-      dirty != 0 || pr.state != .merged
-      ? nil
-      : s.facts.turnRunning ? s.facts.cleanupChecked : CleanupStatus(blocker: cleanupBlocker(s, pr: pr))
+    let checked: CleanupStatus?
+    if dirty != 0 || pr.state != .merged {
+      checked = nil
+    } else if s.facts.turnRunning {
+      checked = s.facts.cleanupChecked
+    } else {
+      // A check that git didn't answer records nothing, so the next poll checks again.
+      do {
+        checked = CleanupStatus(blocker: try cleanupBlocker(s, pr: pr))
+      } catch {
+        return nil
+      }
+    }
     return (checked.map { ["cleanup": $0.reason.map(JSON.string) ?? .null] } ?? [:], checked != s.facts.cleanupChecked)
   }
 
   /// `Service.cleanupBlocker`, which `health` names while it runs.
-  private func cleanupBlocker(_ s: Watched, pr: PullRequest) -> String? {
-    waiting(on: "the cleanup checks of \(s.id) in \(s.cwd)") {
-      service.cleanupBlocker(s.id, pr: pr, gitSeconds: Self.gitSeconds)
+  private func cleanupBlocker(_ s: Watched, pr: PullRequest) throws -> String? {
+    try waiting(on: "the cleanup checks of \(s.id) in \(s.cwd)") {
+      try service.cleanupBlocker(s.id, pr: pr, gitSeconds: Self.gitSeconds)
     }
   }
 

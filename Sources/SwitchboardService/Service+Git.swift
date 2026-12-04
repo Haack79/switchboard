@@ -23,9 +23,15 @@ final class GitStalls: Sendable {
     mutating func live(_ repo: SitePath, now: Int64) -> GitStall? {
       guard let stall = stalls[repo], now < stall.retryAt else {
         stalls[repo] = nil
+        forgetReposIfIdle()
         return nil
       }
       return stall
+    }
+
+    /// A folder can hold another clone after its worktree goes, so the found repos last only while a stall does.
+    mutating func forgetReposIfIdle() {
+      if stalls.isEmpty { repos = [:] }
     }
   }
 
@@ -36,18 +42,21 @@ final class GitStalls: Sendable {
     state.withLock { s in s.live(repo, now: now).flatMap { seconds <= $0.seconds ? $0 : nil } }
   }
 
-  /// `stall(_:seconds:now:)` for the repo that holds `folder`. It reads no file while no repo has a stall.
+  /// `stall(_:seconds:now:)` for the repo that holds `folder`, or for the folder itself when a timeout there left
+  /// its repo unknown. It reads no file while no repo has a stall.
   func stall(of folder: String, at site: any SessionSite, seconds: Double, now: Int64) -> GitStall? {
     guard state.withLock({ !$0.stalls.isEmpty }) else { return nil }
-    return stall(repo(of: folder, at: site), seconds: seconds, now: now)
+    return stall(SitePath(folder, at: site), seconds: seconds, now: now)
+      ?? stall(repo(of: folder, at: site), seconds: seconds, now: now)
   }
 
-  /// Records that a read with `seconds` ran past them. A stall that still lasts keeps the longer of the two limits.
+  /// Records that a read with `seconds` ran past them. A stall that still lasts with at least as long a limit stays
+  /// as it is.
   func record(_ repo: SitePath, command: String, seconds: Double, now: Int64) {
     state.withLock { s in
-      let longest = max(seconds, s.live(repo, now: now)?.seconds ?? 0)
+      if let live = s.live(repo, now: now), live.seconds >= seconds { return }
       s.stalls[repo] = GitStall(
-        repo: repo.path, host: repo.host, command: command, seconds: longest, at: now, retryAt: now + Self.retryMs)
+        repo: repo.path, host: repo.host, command: command, seconds: seconds, at: now, retryAt: now + Self.retryMs)
     }
   }
 
@@ -55,26 +64,34 @@ final class GitStalls: Sendable {
   func list(now: Int64) -> [GitStall] {
     state.withLock { s in
       s.stalls = s.stalls.filter { now < $0.value.retryAt }
+      s.forgetReposIfIdle()
       return s.stalls.values.sorted { $0.at < $1.at }
     }
   }
 
-  /// The common git folder of the repo that holds `folder`, read from the `.git` file or folder without running
-  /// git, because every worktree of a slow repo is slow. A folder below a worktree's top, or one that the site can't
-  /// read, is its own key.
+  /// The common git folder of the repo that holds `folder`, read from the `.git` file or folder of `folder` or of
+  /// the nearest folder above it, without running git, because every worktree of a slow repo is slow. A folder
+  /// outside a repo, or one that the site can't read, is its own key.
   func repo(of folder: String, at site: any SessionSite) -> SitePath {
     let key = SitePath(folder, at: site)
     if let known = state.withLock({ $0.repos[key] }) { return known }
     let machine = site.machine
-    let dotGit = (folder as NSString).appendingPathComponent(".git")
+    var top = folder
     let common: String
-    if let text = machine.text(dotGit), text.hasPrefix("gitdir: ") {
-      let gitDir = Self.resolve(String(text.dropFirst("gitdir: ".count)), from: folder)
-      common = machine.text("\(gitDir)/commondir").map { Self.resolve($0, from: gitDir) } ?? gitDir
-    } else if machine.isFolder(dotGit) {
-      common = dotGit
-    } else {
-      return key
+    while true {
+      let dotGit = (top as NSString).appendingPathComponent(".git")
+      if let text = machine.text(dotGit), text.hasPrefix("gitdir: ") {
+        let gitDir = Self.resolve(String(text.dropFirst("gitdir: ".count)), from: top)
+        common = machine.text("\(gitDir)/commondir").map { Self.resolve($0, from: gitDir) } ?? gitDir
+        break
+      }
+      if machine.isFolder(dotGit) {
+        common = dotGit
+        break
+      }
+      let parent = (top as NSString).deletingLastPathComponent
+      guard !parent.isEmpty, parent != top else { return key }
+      top = parent
     }
     let repo = SitePath(common, at: site)
     state.withLock { $0.repos[key] = repo }

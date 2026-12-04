@@ -19,19 +19,22 @@ import Testing
     }
   }
 
-  @Test func aShorterStallKeepsTheLongerLimit() throws {
+  /// A shorter timeout during a longer stall neither replaces it nor makes it last longer.
+  @Test func aShorterStallLeavesTheLongerOne() throws {
     try withService { service, home in
       let stalls = GitStalls()
       let repo = SitePath("\(home.path)/r/.git", at: service.mac)
       stalls.record(repo, command: "status", seconds: 120, now: 0)
       stalls.record(repo, command: "rev-list", seconds: 30, now: 10)
 
-      #expect(stalls.stall(repo, seconds: 120, now: 20)?.command == "rev-list")
+      #expect(stalls.stall(repo, seconds: 120, now: 20)?.command == "status")
       #expect(stalls.list(now: 20).map(\.seconds) == [120])
+      #expect(stalls.stall(repo, seconds: 120, now: GitStalls.retryMs) == nil)
     }
   }
 
-  /// Every worktree of a repo shares its packs, so a stall in one worktree is a stall in all of them.
+  /// Every worktree of a repo shares its packs, so a stall in one worktree, or in a folder below it, is a stall in all
+  /// of them.
   @Test func aWorktreeAndItsMainCheckoutShareOneRepo() throws {
     try withService { service, home in
       let main = "\(home.path)/main"
@@ -50,6 +53,10 @@ import Testing
       let real = { (p: SitePath) in URL(fileURLWithPath: p.path).resolvingSymlinksInPath().path }
       #expect(real(stalls.repo(of: linked, at: service.mac)) == real(SitePath("\(main)/.git", at: service.mac)))
       #expect(real(stalls.repo(of: main, at: service.mac)) == real(SitePath("\(main)/.git", at: service.mac)))
+      try FileManager.default.createDirectory(atPath: "\(linked)/Sources/a", withIntermediateDirectories: true)
+      #expect(
+        real(stalls.repo(of: "\(linked)/Sources/a", at: service.mac)) == real(SitePath("\(main)/.git", at: service.mac))
+      )
     }
   }
 

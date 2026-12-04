@@ -852,7 +852,7 @@ func withReadyService(
       service.queue.sync { service.entries["s1"] = entry }
       let gone = "\(facts.home)/work is gone. `sb rm --worktree` removes the session and the worktree's record."
 
-      let blocker = service.cleanupBlocker("s1", pr: merged())
+      let blocker = try service.cleanupBlocker("s1", pr: merged())
       #expect(blocker == gone)
       do {
         _ = try service.cleanup(["session": "s1"], caller: .inProcess)
@@ -873,7 +873,7 @@ func withReadyService(
       session.repo = "\(home.path)/repo"
       service.queue.sync { service.entries["s1"] = Service.Entry(session: session) }
 
-      let blocker = try #require(service.cleanupBlocker("s1", pr: merged()))
+      let blocker = try #require(try service.cleanupBlocker("s1", pr: merged()))
 
       #expect(blocker.contains("is gone"), "\(blocker)")
     }
@@ -1314,9 +1314,9 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
     hold(entry, in: service, facts)
   }
 
-  private func blocker(_ service: Service) -> String? {
+  private func blocker(_ service: Service) throws -> String? {
     guard let pr = service.queue.sync(execute: { service.entries["s1"]?.facts.pr }) else { return "no PR" }
-    return service.cleanupBlocker("s1", pr: pr)
+    return try service.cleanupBlocker("s1", pr: pr)
   }
 
   @Test(.timeLimit(.minutes(1)))
@@ -1324,7 +1324,8 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
     try withRemovalService { _, service, facts in
       try addSession(service, facts)
 
-      #expect(blocker(service) == nil)
+      let reason = try blocker(service)
+      #expect(reason == nil)
     }
   }
 
@@ -1339,7 +1340,10 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
       try addSession(service, facts)
       try b.set("git-end-word", word)
 
-      #expect(blocker(service) != nil, "cleanup could run though `git \(word)` got no answer")
+      // A check that got no answer refuses, or throws so that the poller asks again.
+      if case .success(nil) = Result(catching: { try blocker(service) }) {
+        Issue.record("cleanup could run though `git \(word)` got no answer")
+      }
     }
   }
 
@@ -1349,7 +1353,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
       try addSession(service, facts)
       service.hostLinks["mini"]?.disconnect()
 
-      let reason = try #require(blocker(service))
+      let reason = try #require(try blocker(service))
 
       #expect(reason.contains("mini"), "\(reason)")
     }
@@ -1362,7 +1366,7 @@ private func hold(_ entry: Service.Entry, in service: Service, _ facts: BoxFacts
       try addSession(service, facts)
       try b.set("script-status", "143")
 
-      let reason = try #require(blocker(service))
+      let reason = try #require(try blocker(service))
 
       #expect(!reason.contains("is gone"), "\(reason)")
     }

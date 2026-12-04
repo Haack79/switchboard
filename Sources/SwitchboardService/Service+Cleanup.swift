@@ -75,8 +75,9 @@ extension Service {
   /// read, because the session's facts may still hold the PR's earlier state.
   /// It runs git, so it runs off the state queue. For a session on a host, it
   /// does not wait for the host, and a host that is not ready blocks cleanup. `gitSeconds` caps each git read, as
-  /// `SessionSite.gitSeconds` does.
-  func cleanupBlocker(_ id: String, pr: PullRequest, gitSeconds: Double? = nil) -> String? {
+  /// `SessionSite.gitSeconds` does. It throws `GitUnanswered` when a git read didn't answer, so the caller can ask
+  /// again later.
+  func cleanupBlocker(_ id: String, pr: PullRequest, gitSeconds: Double? = nil) throws -> String? {
     let (found, gone): ((Session, String?)?, String?) = queue.sync {
       guard let e = entries[id] else { return (nil, "\(mention(id)) is gone") }
       return ((e.session, sharedSession(e.session)), nil)
@@ -89,6 +90,8 @@ extension Service {
           at: CheckedSite($0.site, machine: $0.site.machine, gitSeconds: gitSeconds))
       }
       return nil
+    } catch let unanswered as GitUnanswered {
+      throw unanswered
     } catch {
       return "\(error)"
     }

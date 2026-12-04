@@ -18,7 +18,8 @@ func printPollStats(_ result: JSON) {
   }
   guard let health = result["health"].map({ decode($0, as: PollHealth.self) }) else { return }
   let now = nowMs()
-  if health.stalledSince == nil {
+  // A late poll's own line already says when the last poll finished.
+  if health.stalledSince == nil || health.stalledSince != health.lastPoll {
     print(
       health.lastPoll.map { "The last poll finished \(ago($0, now: now)) ago." }
         ?? "No poll has finished since sbd started.")
