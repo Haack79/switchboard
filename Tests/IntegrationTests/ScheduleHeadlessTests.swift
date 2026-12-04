@@ -111,7 +111,7 @@ extension Instance {
   static let accountRefusal = "Add --headless to run it as its own claude -p turn"
 
   /// `checkActionCaller`'s refusal, which Decision 4 applies to a headless schedule on a coordinator.
-  static let coordinatorRefusal = "only a Manager conversation, the Operator, or you can"
+  static let coordinatorRefusal = "only \(Manager.actionArmers) can"
 
   /// A usage reading whose weekly limit is spent until 2099.
   static let spentReading =

@@ -80,6 +80,7 @@ extension Service {
   /// session and starts now. Other starts wait for the tick to find a free slot.
   /// `author` is who wrote the prompt, which the queued message's `sent` event records.
   func launch(_ id: String, prompt: String?, by author: MessageAuthor = .you, trigger: LaunchTrigger) throws {
+    if prompt != nil, author == .claude { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
     let host = entries[id]?.session.host
     if hasRoom(onHost: host) { return try startClaude(id, prompt: prompt, trigger: trigger) }
     _ = try requireStartable(id)
@@ -94,6 +95,8 @@ extension Service {
       entries[id]?.queuedTrigger = trigger
     }
     if let prompt, !prompt.isEmpty { try queueMessage(id, prompt, by: author) }
+    // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
+    if prompt != nil, author == .you, entries[id]?.session.kind == .operatorChat { entries[id]?.jumpedAt = nowMs() }
     if entries[id].flatMap(liveStart)?.urgent == true { runQueuedStarts(now: nowMs()) }
   }
 

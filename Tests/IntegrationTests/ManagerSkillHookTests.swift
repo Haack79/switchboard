@@ -196,7 +196,7 @@ private func toolReason(_ skill: String) -> String {
     case .manager:
       s = c
     case .operatorSession:
-      let op = try decode(SessionSummary.self, sbd.sb("operator", "--json"))
+      let op = try decode(SessionSummary.self, sbd.sb("operator", "background", "--json"))
       s = try sbd.waitFor(op.id, "the operator's claude") { $0.live }
     case .work:
       let w = try sbd.new(prompt: "hello")

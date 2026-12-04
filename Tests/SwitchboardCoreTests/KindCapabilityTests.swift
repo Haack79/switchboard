@@ -11,12 +11,12 @@ enum KindCapability: String, CaseIterable, Sendable {
 
   var holders: Set<SessionKind> {
     switch self {
-    case .handsWaitsToOperator, .tracksContextSize, .recordsSpawnedChildren, .addsScriptSchedulesDirectly,
-      .receivesOperatorItems, .mayRequestMCPServers:
-      [.manager]
-    case .mayArmActions, .spansAllProjects: [.manager, .operator]
+    case .handsWaitsToOperator, .tracksContextSize, .recordsSpawnedChildren, .mayRequestMCPServers:
+      [.manager, .operatorChat]
+    case .addsScriptSchedulesDirectly, .receivesOperatorItems: [.manager]
+    case .mayArmActions, .spansAllProjects: [.manager, .operator, .operatorChat]
     case .getsChildDigest, .listedBySbLs: [.work, .manager, .chat]
-    case .hasConversationFields: [.manager, .chat]
+    case .hasConversationFields: [.manager, .chat, .operatorChat]
     }
   }
 

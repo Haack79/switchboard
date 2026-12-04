@@ -1177,5 +1177,6 @@ extension Service {
     github?.start()
     usageReader?.start()
     selfDriving?.start()
+    selfDrivingClaims?.start()
   }
 }
