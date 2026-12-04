@@ -444,13 +444,15 @@ let usage = """
                                   finding. --fresh first reads every PR from
                                   GitHub and compares each transcript's last
                                   reply with the one sbd recorded
-    choose <session> <option> [--text T]
+    choose <session> <option> [--threads ID,ID] [--text T]
                                   click an option, by number or label: run its action,
                                   such as send its message or merge. A reply option
                                   sends T. On a pick-any card, options separated by
                                   commas (1,3) go as one reply. Request review requests
-                                  the reviewers in T. Card, merge, and review options
-                                  refuse inside Claude Code
+                                  the reviewers in T. Address review comments fixes the
+                                  threads whose ids --threads lists, or else the legit
+                                  ones. Card, merge, and review options refuse inside
+                                  Claude Code
     decide <session>              the decisions of the session's item, each with its
                                   options and its answer so far
     decide <session> <n> <option> | --text T | --skip
@@ -770,7 +772,7 @@ struct Args {
       "--id", "--resolve", "--rm", "--card",
       "--title", "--repo", "--on", "--after", "--link", "--parent", "--path", "--file",
       "--to", "--note", "--accept", "--decline", "--undecline", "--existing", "--send", "--pending",
-      "--plan", "--text", "--wait",
+      "--plan", "--text", "--threads", "--wait",
       "--set", "--description", "--artifact", "--kind", "--version", "--limit", "--org", "--next",
       "--preset", "--label", "--person", "--backlog", "--steps", "--for",
       "--reason", "--message", "--drop", "--end", "--template-file", "--rubric-file", "--input", "--agent", "--run",

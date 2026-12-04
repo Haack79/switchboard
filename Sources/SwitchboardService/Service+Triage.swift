@@ -43,6 +43,16 @@ extension Service {
     guard let raw = args["card"] else { throw APIError("summary set needs the card as JSON") }
     let cleaned = try TriageCard.clean(raw, now: nowMs())
     var card = cleaned.card
+    var dropped = cleaned.dropped
+    // `attach(calls:)` matches a call to a thread by comment id alone. A call on another PR must not reach the card.
+    let pr = entries[id]!.facts.pr
+    card.reviewCalls.removeAll { call in
+      let target = try? ReplyTarget.parse(call.url)
+      if let pr, let target, target.matches(pr) { return false }
+      let reason = pr.map { "it is not on \($0.repo)#\($0.number), the session's PR" } ?? "the session has no PR"
+      dropped.append("review call \"\(oneLine(call.url, max: 80))\": \(reason)")
+      return true
+    }
     let shown = summary(id)
     card.seen = TriageSeen(pr: shown.pr?.line, state: shown.state)
     let event = record(id, Triage.sessionEvent, try JSON(encoding: card))
@@ -53,7 +63,8 @@ extension Service {
       "callouts": .number(Double(cleaned.card.callouts.count)),
       "decisions": .number(Double(cleaned.card.decisions.count)),
       "drafts": .number(Double(cleaned.card.drafts.count)),
-      "dropped": .array(cleaned.dropped.map(JSON.string)),
+      "reviewCalls": .number(Double(card.reviewCalls.count)),
+      "dropped": .array(dropped.map(JSON.string)),
       "childItems": .array(asks ? childItems(of: id, for: origin) : []),
     ]
   }
@@ -80,7 +91,8 @@ extension Service {
   private func chooseRequest(_ args: JSON) throws -> Request {
     let id = try lookup(args)
     let name = entries[id]!.session.name
-    guard let item = summary(id).triage else { throw APIError("\(name) needs nothing from you") }
+    let shown = summary(id)
+    guard let item = shown.triage else { throw APIError("\(name) needs nothing from you") }
     guard !item.options.isEmpty else { throw APIError("\(name) offers no options. Send it a message instead") }
     // The caller's `ref` names the item that the user saw.
     if let ref = args["ref"]?.string, ref != item.ref {
@@ -116,6 +128,10 @@ extension Service {
           "via": .string(via),
         ])
     }
+    func reviewed() throws -> (MergeReview, PRSummary) {
+      guard let review = item.review, let pr = shown.pr else { throw APIError("\(name) has no review threads") }
+      return (review, pr)
+    }
     switch option.action {
     case .send:
       return send(option.message ?? option.label, via: "option")
@@ -142,8 +158,14 @@ extension Service {
       return Request(op: "wait", args: .object(wait))
     case .done:
       return Request(op: "done", args: ["session": session])
-    case .evaluateThreads, .addressThreads:
-      throw APIError("this sbd can't run \(option.label)")
+    case .evaluateThreads:
+      let (review, pr) = try reviewed()
+      return send(review.evaluateMessage(pr: pr), via: "option")
+    case .addressThreads:
+      let (review, pr) = try reviewed()
+      // A missing list means the legit threads. An empty list means that the user unchecked every thread.
+      let fix = try args["threads"].map(Service.threadIDs) ?? review.defaultPicks
+      return send(try review.addressMessage(pr: pr, fix: fix), via: "option")
     case .allow, .deny, .allowAutoMode, .answer:
       // A conversation's item can name a card behind a send card.
       guard item.source == .card, let card = entries[id]!.facts.cards.first(where: { $0.ref == item.ref }) else {
@@ -159,6 +181,18 @@ extension Service {
       }
       return Request(op: "answer", args: .object(answer))
     }
+  }
+
+  /// The root ids that a `choose` of Address review comments names, each as a string.
+  private static func threadIDs(_ threads: JSON) throws -> Set<Int64> {
+    guard let list = threads.array else { throw APIError("threads must be a list of review thread ids") }
+    return Set(
+      try list.map { value in
+        guard let text = value.string, let id = Int64(text.trimmingCharacters(in: .whitespaces)) else {
+          throw APIError("\(oneLine(value.string ?? value.text, max: 40)) is not a review thread id")
+        }
+        return id
+      })
   }
 
   /// The request that sends the reply on `id`'s ask item to the operator. It names the session, unless `id` is the
