@@ -120,7 +120,7 @@ public struct WaitRequest: Codable, Equatable, Sendable {
 /// is not set, its resolution reads nothing of the waiter, and it is not a `session` wait on the operator, whose id
 /// is `operatorID`.
 public func handsOff(_ wait: Wait, namedSession: Session, here: Bool, operatorID: String?) -> Bool {
-  let fromConversation = namedSession.kind == .manager && !here
+  let fromConversation = namedSession.kind.handsWaitsToOperator && !here
   let claudeResumeWait = wait.by == .claude && wait.then == .resume
   let resolvesTheSameOnOperator = !wait.readsWaiter && (wait.session.map { $0.id != operatorID } ?? true)
   return fromConversation && (claudeResumeWait || wait.action != nil) && resolvesTheSameOnOperator

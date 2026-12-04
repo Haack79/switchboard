@@ -23,7 +23,7 @@ public struct GroupFilter: KeyFilter {
   /// answers. Once it answers, a work session whose id it no longer lists
   /// counts as ungrouped, as the Board's Ungrouped lane counts it.
   public static func key(of s: SessionSummary, known: Set<String>?) -> String? {
-    guard s.kind != .manager && s.kind != .operator else { return nil }
+    guard !s.kind.spansAllProjects else { return nil }
     guard let group = group(of: s) else { return ungroupedKey }
     guard known?.contains(group) ?? true else { return s.kind == .chat ? nil : ungroupedKey }
     return group

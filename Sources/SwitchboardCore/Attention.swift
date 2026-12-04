@@ -357,7 +357,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       live = true
     case "account-moved":
       transcriptPath = nil
-    case OperatorReset.event:
+    case ConversationReset.event:
       transcriptPath = nil
       turnsSinceReset = 0
       conversationStarted = event.t

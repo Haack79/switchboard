@@ -238,6 +238,99 @@ public enum SessionKind: String, Codable, Sendable {
     case .operator: .operatorItems
     }
   }
+
+  /// Whether sbd stores a resuming wait that the session sets on the operator instead, so that the wait survives the
+  /// end of the conversation.
+  public var handsWaitsToOperator: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager: true
+    }
+  }
+
+  /// Whether the session may arm a wait's action, such as a merge or a cleanup, or add a headless schedule.
+  public var mayArmActions: Bool {
+    switch self {
+    case .work, .chat: false
+    case .manager, .operator: true
+    }
+  }
+
+  /// Whether the session's prompts carry a digest of the children that changed. The operator's turns come from
+  /// schedules and waits that carry their own status.
+  public var getsChildDigest: Bool {
+    switch self {
+    case .work, .manager, .chat: true
+    case .operator: false
+    }
+  }
+
+  /// Whether sbd records the size of the session's context after each turn, for the hint to start fresh.
+  public var tracksContextSize: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager: true
+    }
+  }
+
+  /// Whether sbd records a `child` event on the session when it starts a session.
+  public var recordsSpawnedChildren: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager: true
+    }
+  }
+
+  /// Whether the session's summary carries the conversation fields: pinned, context size, end hint, handed waits,
+  /// and archived. A kind can carry these fields without being a conversation that the user starts and ends, so this
+  /// is separate from `isUserConversation`.
+  public var hasConversationFields: Bool {
+    switch self {
+    case .work, .operator: false
+    case .manager, .chat: true
+    }
+  }
+
+  /// Whether a script schedule that the session adds outside a project takes effect without the user's approval.
+  public var addsScriptSchedulesDirectly: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager: true
+    }
+  }
+
+  /// Whether the session can be the fallback owner of the operator's asks and overdue waits that no other session
+  /// shows.
+  public var receivesOperatorItems: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager: true
+    }
+  }
+
+  /// Whether the session may ask the user for an MCP server and lists the tool that asks.
+  public var mayRequestMCPServers: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager: true
+    }
+  }
+
+  /// Whether the session shows under every project filter.
+  public var spansAllProjects: Bool {
+    switch self {
+    case .work, .chat: false
+    case .manager, .operator: true
+    }
+  }
+
+  /// Whether the text forms of `sb ls` list the session. The JSON lists every kind for scripts.
+  public var listedBySbLs: Bool {
+    switch self {
+    case .work, .manager, .chat: true
+    case .operator: false
+    }
+  }
 }
 
 public enum InboxItems: Sendable {
