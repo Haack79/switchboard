@@ -708,6 +708,18 @@ private final class KeyAnswer {
     #expect(!draft.canSave)
   }
 
+  @Test func theOwnerCheckWithNoProjectPickedDoesNotSave() throws {
+    var draft = SelfDrivingSetupDraft()
+    draft.load(saved(projectId: 0, reviewers: []), members: try Self.members())
+
+    #expect(draft.fields.reviewers == [ada])
+    #expect(!draft.canSave)
+    #expect(draft.save() == nil)
+
+    draft.fields.projectId = 2
+    #expect(draft.canSave)
+  }
+
   @Test func aRefusedSaveKeepsTheOwnerCheckedAndSaveEnabled() throws {
     var draft = try Self.offered()
 

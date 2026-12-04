@@ -113,9 +113,9 @@ struct SelfDrivingSetupView: View {
     return lines
   }
 
-  /// The saved reviewers, then the key's owner, then the other members. A selected reviewer outside both keeps a row,
-  /// so the user can see and clear it after the member list changes. The owner's row comes first among the members, so
-  /// the owner that the draft selects stays in view in a long list.
+  /// The saved reviewers, then the key's owner, then the other members. A selected reviewer that neither list holds
+  /// keeps a row, so the user can see and clear it after the member list changes. The owner's row comes first among
+  /// the members, so the owner that the draft selects stays in view in a long list.
   static func reviewerRows(loaded: [String], selected: [String], members: [PostHogMember]) -> [SelfDrivingSetup
     .ReviewerRow]
   {
