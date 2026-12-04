@@ -715,7 +715,8 @@ public struct Verdict: Equatable, Sendable {
 public enum BusyHold: Equatable, Sendable {
   /// The job or subagent leads, so the session is Waiting.
   case holds
-  /// `requestedMs` passed since the turn ended while the work still runs, so the rule leads again.
+  /// The rule leads while the work still runs, because `requestedMs` passed since the turn ended or because a request
+  /// of the user's on the rule decides.
   case ended
 }
 

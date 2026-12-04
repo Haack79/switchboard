@@ -356,7 +356,24 @@ private let conflictingPR = samplePR(mergeable: .conflicting)
     f.pr = conflictingPR
     f.jobs = 1
 
-    #expect(Attention.evaluate(session(), f, now: 10) == (try ruleVerdict(conflictingPR)))
+    let v = Attention.evaluate(session(), f, now: 10)
+
+    #expect(v == (try ruleVerdict(conflictingPR)))
+    #expect(v.busyHold == nil)
+  }
+
+  /// A request on the rule decides, and after its time limit the rule comes back with the request's note, though the
+  /// job still runs.
+  @Test func aRequestOnTheRuleDecidesInPlaceOfTheJob() throws {
+    var f = try prFacts(conflictingPR, then: [jobEvent(3)])
+    let request = InboxRequest(try ruleVerdict(conflictingPR), f, message: "Merge main.", until: 50, readMs: 0)
+    f.apply(event(InboxRequest.event, 4, try JSON(encoding: request).object ?? [:]))
+
+    #expect(Attention.evaluate(session(), f, now: 20).requested)
+    let v = Attention.evaluate(session(), f, now: 60)
+    #expect(!v.requested)
+    #expect(v.reason.hasSuffix("time to recheck)"))
+    #expect(v.busyHold == .ended)
   }
 
   @Test(arguments: otherPRs)
@@ -419,7 +436,8 @@ private let waitingPRs: [PullRequest] = [inMergeQueue(), approvedPR(checks: "PEN
     #expect(v.source == .reply)
     #expect(v.state == .needsYou)
     #expect(v.also == [wait])
-    #expect(v.holdKinds == [.question, .wait])
+    // A Waiting hold's kind stays out, so an acknowledgment doesn't cover it once it needs you.
+    #expect(v.holdKinds == [.question])
   }
 
   @Test func theQuestionIsTheFirstHold() {
@@ -483,9 +501,36 @@ private let waitingPRs: [PullRequest] = [inMergeQueue(), approvedPR(checks: "PEN
 
     let v = Attention.evaluate(dateWait(), f, now: 10)
 
-    #expect(v.holdKinds == [.question, .wait, .pr])
+    #expect(v.holdKinds == [.question, .pr])
     #expect(v.also.count == 2)
     #expect(v.also.last == (try ruleVerdict(conflictingPR)))
+  }
+
+  /// The acknowledgment leaves out the running checks, so their failure brings the item back.
+  @Test func anAcknowledgedQuestionComesBackWhenTheChecksThatItWaitedOnFail() throws {
+    var f = try prFacts(approvedPR(checks: "PENDING"), reply: proseQuestion)
+    let seen = Attention.evaluate(session(), f, now: 10)
+    try #require(seen.state == .needsYou)
+    f.apply(event("ack", 11, try JSON(encoding: Acknowledgment(seen, f)).object ?? [:]))
+    try #require(auditSummary(f, now: 12).acknowledged == true)
+
+    f.apply(try prEvent(13, approvedPR(checks: "FAILURE")))
+
+    #expect(auditSummary(f, now: 14).acknowledged != true)
+  }
+
+  @Test func anAcknowledgedQuestionComesBackWhenTheWaitGoesOverdue() throws {
+    var s = session()
+    var wait = Wait(id: "w1", kind: .ci, note: "CI on #42", created: 0)
+    wait.recheck = 100
+    s.waits = [wait]
+    var f = asked(proseQuestion)
+    let seen = Attention.evaluate(s, f, now: 10)
+    try #require(seen.state == .needsYou)
+    f.apply(event("ack", 11, try JSON(encoding: Acknowledgment(seen, f)).object ?? [:]))
+    try #require(auditSummary(f, session: s, now: 12).acknowledged == true)
+
+    #expect(auditSummary(f, session: s, now: 100).acknowledged != true)
   }
 
   @Test func theItemLeadsWithTheQuestionAndShowsTheWait() throws {

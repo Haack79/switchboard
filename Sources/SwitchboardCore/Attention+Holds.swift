@@ -74,10 +74,12 @@ extension Attention {
     if let v = finishedWithoutPR(kind: kind, facts, now: now) { out.append(Hold(kind: .finished, verdict: v)) }
     if let v = blockedPR(facts, stateOf: stateOf) { out.append(Hold(kind: .dependency, verdict: v)) }
     if var v = openPR(facts) {
-      if onlySends(v), !reply.isQuestion || facts.promptSinceReply, facts.request?.covers(v, facts) != true {
-        if let busy = busyHold(beside: v, facts, now: now, requestedMs: requestedMs) {
+      // A request of the user's on the rule decides instead, and its own end says why the rule came back.
+      let requested = facts.request?.covers(v, facts) == true
+      if onlySends(v), !reply.isQuestion || facts.promptSinceReply {
+        if !requested, let busy = busyHold(beside: v, facts, now: now, requestedMs: requestedMs) {
           out.append(busy)
-        } else if facts.jobsRunning(now: now) || facts.subagentsRunning(now: now) {
+        } else if facts.lastTurnEnd != nil, facts.jobsRunning(now: now) || facts.subagentsRunning(now: now) {
           v.busyHold = .ended
         }
       }
@@ -137,12 +139,13 @@ extension Attention {
   }
 
   /// The reply's hold when it leads `holds`. Its state is the most urgent of them, so an offer beside a failed run
-  /// stays in Needs you and auto-continue doesn't answer it.
+  /// stays in Needs you and auto-continue doesn't answer it. Its kinds leave out each Waiting hold, so an
+  /// acknowledgment of the item doesn't cover that hold once it needs the user, such as running checks that fail.
   private static func replyHold(_ reply: ReplyKind, beside holds: [Hold]) -> Hold {
     var v = replyVerdict(reply)
     if holds.contains(where: { $0.verdict?.state == .needsYou }) { v.state = .needsYou }
     v.also = holds.compactMap(\.verdict)
-    v.holdKinds = [reply.holdKind] + holds.map(\.kind)
+    v.holdKinds = [reply.holdKind] + holds.filter { $0.verdict?.state != .waiting }.map(\.kind)
     return Hold(kind: reply.holdKind, verdict: v)
   }
 
