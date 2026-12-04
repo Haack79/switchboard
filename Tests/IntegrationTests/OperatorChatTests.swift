@@ -819,11 +819,43 @@ import Testing
     try sbd.sb("stop", chat.id)
     try sbd.waitFor(chat.id, "the chat's stop") { $0.claudePid == nil && !$0.live }
 
+    let mark = try sbd.lastEventId(chat.id)
+
     let r = try sbd.run(["resume", Manager.operatorChatName, flag, "hi"], env: inside(c.id))
 
     #expect(r.status != 0, Comment(rawValue: r.stdout))
     #expect(r.stderr.contains("sb send \(Manager.operatorName)"), Comment(rawValue: r.stderr))
-    #expect(try !sent(sbd, chat.id).contains("hi"))
+    let after = try sbd.events(chat.id, after: mark).map(\.kind)
+    #expect(!after.contains("started") && !after.contains("sent"), "\(after)")
+    #expect(try !sbd.get(chat.id).live)
+  }
+
+  /// A request that names its sending session in `from` comes from that session's Claude, even without `by`.
+  @Test func aResumeWithTextThatNamesItsSenderIsRefused() throws {
+    let sbd = try Instance()
+    let chat = try idleChat(sbd)
+    let c = try idleConversation(sbd)
+    try sbd.sb("stop", chat.id)
+    try sbd.waitFor(chat.id, "the chat's stop") { $0.claudePid == nil && !$0.live }
+    let mark = try sbd.lastEventId(chat.id)
+
+    #expect(throws: (any Error).self) {
+      _ = try sbd.client.call(
+        "resume", ["session": .string(chat.id), "from": .string(c.id), "message": .string("hello")])
+    }
+    let after = try sbd.events(chat.id, after: mark).map(\.kind)
+    #expect(!after.contains("started") && !after.contains("sent"), "\(after)")
+  }
+
+  /// sbd checks a send's fields before it creates the chat, so a refused first send leaves no chat.
+  @Test func aRefusedFirstSendToTheChatCreatesNoChat() throws {
+    let sbd = try Instance()
+
+    #expect(throws: (any Error).self) {
+      _ = try sbd.client.call(
+        "send", ["session": .string(Manager.operatorChatName), "text": .string("hi"), "reports": .string("x")])
+    }
+    #expect(try chats(sbd).isEmpty)
   }
 
   /// A shell pane has SB_SESSION_ID but no CLAUDECODE, so the user typed the message, and sb sends it without `from`.
@@ -843,7 +875,8 @@ import Testing
   // MARK: The queue jump
 
   /// Ticks run only when the test moves the clock, so the order comes from the request alone.
-  @Test func aUsersMessageStartsAStoppedChatAheadOfAQueuedStart() throws {
+  @Test(arguments: [["operator", "next"], ["resume", Manager.operatorChatName, "--message", "next"]] as [[String]])
+  func aUsersMessageStartsAStoppedChatAheadOfAQueuedStart(_ command: [String]) throws {
     let sbd = try liveCap.jumpInstance(cap: 1)
     let chat = try idleChat(sbd)
     try sbd.sb("stop", chat.id)
@@ -853,7 +886,7 @@ import Testing
     let background = try sbd.new(prompt: "hello", name: "background")
     try liveCap.waitForQueued(sbd, background.id, cap: 1)
 
-    try sbd.sb("operator", "next")
+    try sbd.sb(command)
 
     _ = try sbd.waitFor("the chat's start ahead of the queued one", fetch: { try sbd.liveIds("queued") }) {
       $0 == [chat.id, background.id]

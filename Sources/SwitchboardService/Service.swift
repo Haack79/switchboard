@@ -1060,8 +1060,12 @@ public final class Service {
   /// Finds a session by id, by unique id prefix, or by unique name.
   func lookup(_ args: JSON) throws -> String {
     guard let key = args["session"]?.string, !key.isEmpty else { throw APIError("name a session") }
-    // An older sbd let any session take a name that is now reserved, so the name finds the reserved kind's session.
-    if let kind = Manager.reservedKind(named: key), let id = keptSessionID(kind, quiet: true) { return id }
+    // An older sbd let any session take a name that is now reserved. The name finds only the reserved kind's session,
+    // so a retried `sb rm` can't reach the other session.
+    if let kind = Manager.reservedKind(named: key) {
+      guard let id = keptSessionID(kind, quiet: true) else { throw APIError("no session \(key)") }
+      return id
+    }
     return try resolveRef(key, "session", entries.values.map { ($0.session.id, $0.session.name) })
   }
 
@@ -1920,6 +1924,14 @@ public final class Service {
   /// on the state queue.
   func sendRequest(_ args: JSON, by author: MessageAuthor) throws -> JSON {
     guard let text = args["text"]?.string, !text.isEmpty else { throw APIError("send needs text") }
+    // sbd checks `reports` before it finds the target, so a refused send never creates a reserved session.
+    let reports = try args["reports"].map { value -> [JSON] in
+      // A dropped `reports` would make the `sent` event close every open report.
+      guard let list = value.array, list.allSatisfy({ $0.int != nil }) else {
+        throw APIError("send's reports must be an array of integer report ids")
+      }
+      return list
+    }
     let id = try messageTarget(args, by: author)
     let runHere = args["runHere"]?.bool == true
     if runHere { try refuseRunHere(id, args) }
@@ -1934,13 +1946,7 @@ public final class Service {
     let trigger: LaunchTrigger = sender == nil || sender == id ? .send : .session
     // Only the user's message closes the operator's reports, so `reports` from a Claude Code is dropped.
     var extra: [String: JSON] = [:]
-    if let reports = args["reports"] {
-      // A dropped `reports` would make the `sent` event close every open report.
-      guard let list = reports.array, list.allSatisfy({ $0.int != nil }) else {
-        throw APIError("send's reports must be an array of integer report ids")
-      }
-      if author == .you, id == operatorID() { extra["reports"] = .array(list) }
-    }
+    if let reports, author == .you, id == operatorID() { extra["reports"] = .array(reports) }
     // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
     let jumps = author == .you && entries[id]?.session.kind == .operatorChat && claudeState(id) == .stopped
     let jumpedAt = entries[id]?.jumpedAt

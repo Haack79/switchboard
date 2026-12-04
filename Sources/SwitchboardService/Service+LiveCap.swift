@@ -95,6 +95,8 @@ extension Service {
       entries[id]?.queuedTrigger = trigger
     }
     if let prompt, !prompt.isEmpty { try queueMessage(id, prompt, by: author) }
+    // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
+    if prompt != nil, author == .you, entries[id]?.session.kind == .operatorChat { entries[id]?.jumpedAt = nowMs() }
     if entries[id].flatMap(liveStart)?.urgent == true { runQueuedStarts(now: nowMs()) }
   }
 

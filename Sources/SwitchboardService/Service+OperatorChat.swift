@@ -74,7 +74,7 @@ extension Service {
     "this wait would stay on the Operator chat, which holds no standing work. sbd hands a wait to "
       + "\(Manager.operatorName) when it resumes without --here or runs a --then action, such as --then report "
       + "--needs-you, and when it reads nothing of the chat. Name a PR with its repository, such as owner/repo#42, "
-      + "not #42"
+      + "not #42. Or set the wait on \(Manager.operatorName) itself: sb wait \(Manager.operatorName) <options>"
   }
 
   static var operatorChatSendRefusal: String {

@@ -186,6 +186,27 @@ import Testing
     }
   }
 
+  /// A reserved name finds only its kind's session, so a retried `sb rm Follow-through` can't remove the work
+  /// session. The work session's id still finds it.
+  @Test(.timeLimit(.minutes(1)))
+  func followThroughFindsNoWorkSessionWithTheNameWhenNoOperatorExists() throws {
+    try withService { service, home in
+      try service.store.save(
+        Session(id: Self.workId, name: Manager.operatorName, cwd: "/tmp", claudeSessionId: "c-work", created: 0))
+      let started = try Service(home: home, sbPath: "/usr/bin/true")
+      defer { for link in started.hostLinks.values { link.disconnect() } }
+
+      try started.load()
+      started.queue.sync {}
+
+      #expect(throws: (any Error).self) {
+        try started.queue.sync { try started.lookup(["session": .string(Manager.operatorName)]) }
+      }
+      let byId = try started.queue.sync { try started.lookup(["session": .string(Self.workId)]) }
+      #expect(byId == Self.workId)
+    }
+  }
+
   /// An operator that already has its new name gets no rename.
   @Test(.timeLimit(.minutes(1)))
   func theStartLeavesFollowThroughAsItIs() throws {
