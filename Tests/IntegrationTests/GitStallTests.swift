@@ -51,11 +51,9 @@ private func stallObjects(_ dir: String) throws -> String {
     #expect(stalls.count == 1, "\(stalls)")
     #expect(stalls.first?.command.hasPrefix("rev-list") == true, "\(stalls)")
 
-    // The repo's stall keeps the next poll from starting git there.
+    // The repo's stall keeps the next poll from starting git there. A git that ran would time out and record a new stall.
     github.change(DepotTests.number) { $0["title"] = "Renamed again" }
-    let again = Date()
     try sbd.poll(all: true)
-    #expect(Date().timeIntervalSince(again) < 5)
     try sbd.waitFor(s.id, "the PR renamed again") { $0.pr?.title == "Renamed again" }
     #expect(try sbd.pollHealth().stalls == stalls)
   }

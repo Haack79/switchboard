@@ -31,7 +31,8 @@ public struct GitStall: Codable, Equatable, Sendable {
 
 /// Whether sbd's GitHub poll keeps up, for `sb poll --stats` and the app's banner.
 public struct PollHealth: Codable, Equatable, Sendable {
-  /// When the poll that still runs started, once it has run longer than `PollHealth.stalledAfterMs`.
+  /// Since when no poll has finished, once that is longer than `PollHealth.stalledAfterMs`: the start of the poll
+  /// that still runs, else the end of the last poll, else sbd's start.
   public var stalledSince: Int64?
   /// What that poll waits on, such as a git command, or nil when it waits on no git command.
   public var step: String?
@@ -54,8 +55,10 @@ public struct PollHealth: Codable, Equatable, Sendable {
     var out: [String] = []
     if let since = stalledSince {
       out.append(
-        "sbd's GitHub poll has run for \(ago(since, now: now))\(step.map { ", waiting on \($0)" } ?? ""), "
-          + "so PR status may be out of date.")
+        since == lastPoll
+          ? "sbd's last GitHub poll finished \(ago(since, now: now)) ago, so PR status may be out of date."
+          : "sbd's GitHub poll hasn't finished for \(ago(since, now: now))\(step.map { ", waiting on \($0)" } ?? ""), "
+            + "so PR status may be out of date.")
     }
     return out + stalls.map { $0.line(now: now) }
   }

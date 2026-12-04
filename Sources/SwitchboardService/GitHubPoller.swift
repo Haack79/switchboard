@@ -111,14 +111,17 @@ final class GitHubPoller {
 
   /// The poll that runs. `health` reads it off `queue`, which a stalled poll holds.
   let progress = OSAllocatedUnfairLock(initialState: Progress())
+  private let createdAt = nowMs()
 
-  /// Whether the poll keeps up: the poll that runs once it has run longer than `PollHealth.stalledAfterMs`, with
-  /// what it waits on, and the repos where git didn't answer.
+  /// Whether the poll keeps up: since when no poll has finished, once that is longer than
+  /// `PollHealth.stalledAfterMs`, with what the running poll waits on, and the repos where git didn't answer. With the
+  /// timer off, no poll is due, so none counts as late.
   func health(now: Int64) -> PollHealth {
     let p = progress.withLock { $0 }
-    let stalled = p.started.flatMap {
-      now - $0 > PollHealth.stalledAfterMs(pollSeconds: settings.pollSeconds) ? $0 : nil
-    }
+    let since = p.started ?? p.finished ?? createdAt
+    let stalled =
+      settings.pollSeconds > 0 && now - since > PollHealth.stalledAfterMs(pollSeconds: settings.pollSeconds)
+      ? since : nil
     return PollHealth(
       stalledSince: stalled, step: stalled == nil ? nil : p.step, lastPoll: p.finished,
       stalls: service.gitStalls.list(now: now))

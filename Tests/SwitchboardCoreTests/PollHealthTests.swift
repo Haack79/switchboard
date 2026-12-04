@@ -9,11 +9,19 @@ import Testing
   }
 
   @Test func aStalledPollSaysHowLongItRanAndWhatItWaitsOn() {
-    let health = PollHealth(stalledSince: 0, step: "git rev-list in /w", lastPoll: nil)
+    let health = PollHealth(stalledSince: 60_000, step: "git rev-list in /w", lastPoll: 0)
 
     #expect(
-      health.lines(now: 300_000)
-        == ["sbd's GitHub poll has run for 5m, waiting on git rev-list in /w, so PR status may be out of date."])
+      health.lines(now: 360_000)
+        == ["sbd's GitHub poll hasn't finished for 5m, waiting on git rev-list in /w, so PR status may be out of date."]
+    )
+  }
+
+  /// A poll that never starts, such as one behind a held queue, leaves only the end of the last poll.
+  @Test func aLatePollSaysWhenTheLastPollFinished() {
+    let health = PollHealth(stalledSince: 0, lastPoll: 0)
+
+    #expect(health.lines(now: 300_000) == ["sbd's last GitHub poll finished 5m ago, so PR status may be out of date."])
   }
 
   @Test func aStallNamesTheRepoTheCommandAndWhenGitRunsThereAgain() {
