@@ -394,15 +394,23 @@ enum ShellSelfTest {
       type(of: view), #selector(NSView.acceptsFirstMouse(for:)), imp_implementationWithBlock(block), "c@:@")
   }
 
-  /// Clicks `count` times at `point` through the window. The clicks are 0.1 s apart, so each one's mouse-up is
-  /// handled before the next mouse-down.
+  /// Clicks `count` times at `point` through the window. `TerminalSelfTest.click` queues each mouse-up and sends
+  /// the mouse-down at once. Each later click therefore waits, for up to half a second, until the queue holds no
+  /// mouse-up. Without the wait, the app can see both mouse-downs before the first mouse-up. A double click then
+  /// acts as a single click. The run loop handles an event in the same pass that takes it from the queue. A
+  /// mouse-up that has left the queue has therefore been handled.
   private static func press(at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = []) -> String {
     guard let window, let view = hitView(at: point) else { return "nothing at \(Int(point.x)),\(Int(point.y))" }
     acceptFirstMouse(view)
     Task { @MainActor in
       for n in 1...max(count, 1) {
+        for _ in 0..<50
+        where n > 1
+          && NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) != nil
+        {
+          try? await Task.sleep(for: .milliseconds(10))
+        }
         TerminalSelfTest.click(at: point, in: window, count: n, flags: flags)
-        try? await Task.sleep(for: .milliseconds(100))
       }
     }
     return "posted on \(type(of: view))"

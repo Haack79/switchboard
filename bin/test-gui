@@ -1081,7 +1081,8 @@ check_boardselect() {
   app snapshot "$shots/rectangle.png" >/dev/null
   posted board-click "$a" 2 || fail "the app could not double-click the card of $a: $result"
   # The stand-in's sessions wait for input, so a double click opens the Inbox on the session's item.
-  wait_for 5 shows "inbox(Optional(\"$a\"))" || fail "a double click did not open $a: $(app where)"
+  wait_for 5 shows "inbox(Optional(\"$a\"))" ||
+    fail "a double click did not open $a: $(app where), Board selection $(app board-selection)"
   selection_is none || fail "opening $a kept the Board selection: $(app board-selection)"
   end_app
   save_shots
