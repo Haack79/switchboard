@@ -1041,7 +1041,7 @@ private final class BackgroundCall: Sendable {
     let answer = try h.start()
 
     #expect(answer.started == nil)
-    #expect(answer.heldBy != nil)
+    #expect(answer.heldBy?.isYou == true)
     #expect(try h.sessions().isEmpty)
     #expect(h.fake.claimCalls.count == 1)
     #expect(h.fake.claimCalls(.release).isEmpty)

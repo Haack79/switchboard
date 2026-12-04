@@ -577,6 +577,17 @@ private func repoSession(_ id: String, repository: String, group: String) -> Ses
     #expect(line.contains(ago(since, now: now)))
   }
 
+  /// VoiceOver announces a refusal, a started session, and a holder, and nothing for an action on its way.
+  @Test func theAnnouncementFollowsTheAction() {
+    let holder = ReportHolder(name: "Robin Lee", since: "2026-12-03T09:00:00Z", claimId: "c1", isYou: false)
+    let now: Int64 = 1_800_000_000_000
+
+    #expect(ReportAction.failed(.start, "No checkout").announcement(now: now) == "No checkout")
+    #expect(ReportAction.sessionStarted(id: "s1", name: "Fix flags").announcement(now: now) == "Started Fix flags")
+    #expect(ReportAction.held(holder).announcement(now: now) == SelfDrivingView.holderLine(holder, now: now))
+    #expect(ReportAction.starting(.run).announcement(now: now) == nil)
+  }
+
   /// A claim without a time still names the holder.
   @Test(arguments: [nil, "", "yesterday"] as [String?])
   func theHolderLineWithoutATimeNamesTheHolder(_ since: String?) {

@@ -29,6 +29,15 @@ enum ReportAction: Equatable {
     }
   }
 
+  /// What VoiceOver announces when the action changes: the refusal, the started session, or the holder.
+  func announcement(now: Int64) -> String? {
+    switch self {
+    case .sessionStarted(_, let name): "Started \(name)"
+    case .held(let holder): SelfDrivingView.holderLine(holder, now: now)
+    case .starting, .ran, .failed: message
+    }
+  }
+
   /// Whether the report has no action on its way or done, so Run and Start may send.
   var allowsAction: Bool {
     switch self {
@@ -87,8 +96,8 @@ extension BoardModel {
   }
 
   /// Reads the report's detail again, even when it has loaded or a read of it is on its way. `reportWork` is serial,
-  /// so this read's answer lands after any earlier read's. A refusal replaces the earlier detail, so Run hides when
-  /// the read fails.
+  /// so this read's answer lands after any earlier read's. Run hides until the read lands. A refusal replaces the
+  /// earlier detail, so Run stays hidden when the read fails.
   func reloadReport(_ id: String) {
     loadingReports.insert(id)
     readReport(id)
@@ -111,11 +120,11 @@ extension BoardModel {
     }
   }
 
-  /// Whether the report's detail has loaded and PostHog says that no one has claimed it. It answers false
-  /// when `work_state` is missing or unknown. `showsStart` adds the action checks and decides whether the footer
-  /// offers Start and Run.
+  /// Whether the report's detail has loaded, no read of it is on its way, and PostHog says that no one has claimed it.
+  /// It answers false when `work_state` is missing or unknown. `showsStart` adds the action checks and decides
+  /// whether the footer offers Start and Run.
   func showsRun(for id: String) -> Bool {
-    guard case .success(let detail) = reportDetails[id] else { return false }
+    guard !loadingReports.contains(id), case .success(let detail) = reportDetails[id] else { return false }
     return detail.workState == "unclaimed"
   }
 
@@ -236,9 +245,7 @@ extension BoardModel {
           self.reportActions[id] = .sessionStarted(id: session.id, name: session.name)
           self.refreshSelfDriving(olderThan: 0)
         } else if let holder = answer?.heldBy {
-          // sbd read the report after the cached detail, so the stale unclaimed detail must not offer Start or Run.
           self.reportActions[id] = .held(holder)
-          self.reportDetails[id] = nil
           self.reloadReport(id)
         } else {
           self.failStart(id, "sbd's answer to the start names no session and no holder. Check the report in PostHog")
@@ -264,7 +271,6 @@ extension BoardModel {
   /// until that read says unclaimed.
   private func failRun(_ id: String, _ reason: String) {
     reportActions[id] = .failed(.run, reason)
-    reportDetails[id] = nil
     reloadReport(id)
   }
 

@@ -1,5 +1,6 @@
 import Foundation
 import SwitchboardCore
+import os
 
 /// The PostHog claims that sbd makes for local sessions on self-driving reports. PostHog's claims never expire, so
 /// sbd keeps a record of each claim in the store until a release succeeds or PostHog says the claim is gone. Every
@@ -14,6 +15,14 @@ final class SelfDrivingClaims: @unchecked Sendable {
   /// Each report's wait after a failed call. Only `queue` reads and writes it.
   private var backoffs: [String: Backoff] = [:]
   private var timer: DispatchSourceTimer?
+  /// The uuid of each key's owner by key and app URL, or nil when PostHog lists no owner for the key. The cache keeps
+  /// only reads that succeeded.
+  private let owners = OSAllocatedUnfairLock<[OwnerKey: String?]>(initialState: [:])
+
+  private struct OwnerKey: Hashable {
+    var key: String
+    var appURL: String
+  }
 
   private struct Backoff {
     /// When the record may next call PostHog.
@@ -83,7 +92,9 @@ final class SelfDrivingClaims: @unchecked Sendable {
       return (try group.map { try service.lookupGroup(["group": .string($0)]) }, service.issueSettings.startPreset)
     }
     let client = try SelfDrivingPoller.client(s)
-    func held(_ holder: ReportClaim) -> SelfDrivingStart { SelfDrivingStart(heldBy: heldBy(holder, client, s)) }
+    func held(_ holder: ReportClaim) -> SelfDrivingStart {
+      SelfDrivingStart(heldBy: Self.holder(holder, isYou: isKeyOwner(holder, client, s)))
+    }
     var detail = try SelfDrivingPoller.detail(client, id: id, s)
     guard detail.report.id.lowercased() == id else {
       throw APIError("PostHog answered report \(detail.report.id) for \(id), so sbd started nothing")
@@ -130,7 +141,7 @@ final class SelfDrivingClaims: @unchecked Sendable {
     guard claimed.isSwitchboards else {
       // PostHog resumed a claim that another actor of the key's owner made, which isn't sbd's to release.
       try delete(record)
-      return held(claimed)
+      return SelfDrivingStart(heldBy: Self.holder(claimed, isYou: true))
     }
     record.claimId = claimed.claimId
     try service.queue.sync { try service.store.save(claim: record) }
@@ -171,22 +182,27 @@ final class SelfDrivingClaims: @unchecked Sendable {
     return SelfDrivingStart(started: started)
   }
 
-  /// The holder as `heldBy` answers it. `isYou` compares the holder's uuid with the uuid of the key's owner in the
-  /// organization's members, because PostHog's claim names a person by uuid and not by distinct id. A failed read of
-  /// the owner leaves it false.
-  private func heldBy(_ holder: ReportClaim, _ client: PostHogClient, _ s: SelfDrivingSettings) -> ReportHolder {
-    var isYou = false
-    if let person = holder.personUUID,
-      let rest = try? SelfDrivingPoller.restClient(appURL: s.appURL, key: client.key),
-      let facts = try? rest.currentKey(), let found = facts.organization,
-      let organization = try? PostHogRESTClient.organizationPath(found),
-      let members = try? rest.members(organization: organization, owner: facts.userDistinctId),
-      let owner = members.rows.first(where: \.isKeyOwner)
-    {
-      isYou = owner.uuid.lowercased() == person.lowercased()
+  /// The holder as `heldBy` answers it.
+  private static func holder(_ holder: ReportClaim, isYou: Bool) -> ReportHolder {
+    ReportHolder(name: holder.person ?? "Someone", since: holder.claimedAt, claimId: holder.claimId, isYou: isYou)
+  }
+
+  /// Whether the holder's uuid is the uuid of the key's owner among the organization's members. PostHog's claim names
+  /// a person by uuid and not by distinct id. A failed read of the owner answers false.
+  private func isKeyOwner(_ holder: ReportClaim, _ client: PostHogClient, _ s: SelfDrivingSettings) -> Bool {
+    guard let person = holder.personUUID, let owner = try? keyOwnerUUID(key: client.key, appURL: s.appURL) else {
+      return false
     }
-    return ReportHolder(
-      name: holder.person ?? "Someone", since: holder.claimedAt, claimId: holder.claimId, isYou: isYou)
+    return owner.lowercased() == person.lowercased()
+  }
+
+  /// The uuid of the key's owner, from the cache or else from PostHog.
+  private func keyOwnerUUID(key: String, appURL: String) throws -> String? {
+    let id = OwnerKey(key: key, appURL: appURL)
+    if let cached = owners.withLock({ $0[id] }) { return cached }
+    let owner = try SelfDrivingPoller.restClient(appURL: appURL, key: key).keyOwnerUUID()
+    owners.withLock { _ = $0.updateValue(owner, forKey: id) }
+    return owner
   }
 
   // MARK: Release

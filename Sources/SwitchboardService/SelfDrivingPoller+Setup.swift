@@ -87,7 +87,7 @@ extension SelfDrivingPoller {
       return setup
     }
     let members = list("reviewers", needs: "organization_member:read", missing: missing) {
-      try client.members(organization: organization, owner: facts.userDistinctId)
+      try client.members(of: facts) ?? ([], false)
     }
     setup.members = PostHogREST.sorted(members.rows)
     setup.membersLimited = members.rows.count == 1 && members.rows[0].isKeyOwner

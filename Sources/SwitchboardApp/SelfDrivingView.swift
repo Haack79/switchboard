@@ -337,14 +337,9 @@ private struct ReportFooter: View {
         }
       }
     }
-    .announcesRefusal(action?.message)
+    // The holder line names the time since the claim, so the announcement follows the action and not the text.
     .onChange(of: action) {
-      switch action {
-      case .sessionStarted(_, let name): AccessibilityNotification.Announcement("Started \(name)").post()
-      case .held(let holder):
-        AccessibilityNotification.Announcement(SelfDrivingView.holderLine(holder, now: nowMs())).post()
-      default: break
-      }
+      if let text = action?.announcement(now: nowMs()) { AccessibilityNotification.Announcement(text).post() }
     }
     .confirmationDialog(
       "Take over this report?",
