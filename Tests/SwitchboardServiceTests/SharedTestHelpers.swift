@@ -8,22 +8,31 @@ extension CustomTestStringConvertible where Self: RawRepresentable, Self.RawValu
   var testDescription: String { rawValue }
 }
 
-/// The address that an IPv4 socket is bound to.
-func boundAddress(_ fd: Int32) -> sockaddr_in? {
+/// The IPv4 address that `getsockname` or `getpeername` reads for the socket.
+private func address(
+  _ fd: Int32, _ read: (Int32, UnsafeMutablePointer<sockaddr>, UnsafeMutablePointer<socklen_t>) -> Int32
+) -> sockaddr_in? {
   var addr = sockaddr_in()
   var length = socklen_t(MemoryLayout<sockaddr_in>.size)
   let named = withUnsafeMutablePointer(to: &addr) {
-    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) == 0 }
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { read(fd, $0, &length) == 0 }
   }
   return named ? addr : nil
 }
 
+/// The address that an IPv4 socket is bound to.
+func boundAddress(_ fd: Int32) -> sockaddr_in? { address(fd, getsockname) }
+
 /// The port that an IPv4 socket is bound to.
 func boundPort(_ fd: Int32) -> Int? { boundAddress(fd).map { Int(UInt16(bigEndian: $0.sin_port)) } }
+
+/// The port of the remote end of a connected IPv4 socket.
+func peerPort(_ fd: Int32) -> Int? { address(fd, getpeername).map { Int(UInt16(bigEndian: $0.sin_port)) } }
 
 /// A connection to the port that sends nothing. The caller closes it.
 func idleConnection(_ port: Int) throws -> Int32 {
   let fd = socket(AF_INET, SOCK_STREAM, 0)
+  guard fd >= 0 else { throw APIError("can't open a socket: \(String(cString: strerror(errno)))") }
   var addr = sockaddr_in()
   addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
   addr.sin_family = sa_family_t(AF_INET)
@@ -34,7 +43,10 @@ func idleConnection(_ port: Int) throws -> Int32 {
       connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
     }
   }
-  guard fd >= 0, connected else { throw APIError("can't connect to 127.0.0.1:\(port)") }
+  guard connected else {
+    close(fd)
+    throw APIError("can't connect to 127.0.0.1:\(port)")
+  }
   return fd
 }
 

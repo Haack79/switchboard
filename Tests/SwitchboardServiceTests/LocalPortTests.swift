@@ -43,14 +43,21 @@ import Testing
     let first = try LocalPort.listen(0)
     let port = try #require(boundPort(first))
     let client = try idleConnection(port)
-    let server = accept(first, nil, nil)
+    let clientPort = boundPort(client)
+    // accept takes the oldest queued connection. Another process can connect to the port before the client does.
+    var server = accept(first, nil, nil)
+    while server >= 0 && peerPort(server) != clientPort {
+      close(server)
+      server = accept(first, nil, nil)
+    }
     try #require(server >= 0)
     close(server)
     close(client)
     close(first)
 
     let second = try LocalPort.listen(port)
+    defer { close(second) }
 
-    close(second)
+    #expect(boundPort(second) == port)
   }
 }
