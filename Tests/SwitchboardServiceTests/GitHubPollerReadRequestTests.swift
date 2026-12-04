@@ -133,6 +133,7 @@ private final class RequestedReads {
     r.request(["PR_7"], after: 0)
     let deadline = Date().addingTimeInterval(30)
     while r.count == 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    r.poller.queue.sync {}
     #expect(r.count == 1)
   }
 }
