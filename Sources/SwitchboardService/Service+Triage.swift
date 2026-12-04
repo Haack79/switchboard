@@ -361,7 +361,7 @@ extension Service {
   /// after the budget returns.
   func summarizePlan(_ id: String, _ verdict: Verdict) {
     guard config.triage.enabled, !loading, AttentionState.inbox.contains(verdict.state), let e = entries[id],
-      let card = e.facts.cards.first(where: { $0.markdown != nil }), let plan = card.markdown,
+      let card = e.facts.cards.first(where: { $0.markdown != nil }), let plan = card.markdown, card.id != 0,
       e.facts.planBrief(for: card) == nil
     else { return }
     let key: [String: JSON] = ["card": .number(Double(card.id))]

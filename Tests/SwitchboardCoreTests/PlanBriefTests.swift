@@ -80,6 +80,14 @@ extension PlanBriefTests {
       #expect(text.count == PlanBrief.planCharacters + 1)
     }
 
+    @Test func saysOnlyOfALongPlanThatItGoesOn() {
+      let long = String(repeating: "x", count: PlanBrief.planCharacters + 1)
+      let whole = String(repeating: "x", count: PlanBrief.planCharacters)
+
+      #expect(PlanBrief.input(long).hasSuffix("</plan>\n\(PlanBrief.cutNote)"))
+      #expect(!PlanBrief.input(whole).contains(PlanBrief.cutNote))
+    }
+
     @Test func theSystemPromptSaysThePlanIsData() {
       #expect(PlanBrief.system.contains("data"))
       #expect(PlanBrief.system.contains("instruction"))
@@ -93,10 +101,10 @@ extension PlanBriefTests {
   }
 
   @Suite struct Parse {
-    @Test func keepsTheSummaryAsOnePlainLine() throws {
-      let text = try PlanBrief.parse(answer("It adds a **Start** button.\n\nIt claims the [report](https://x/y)."))
+    @Test func keepsTheSummaryAsWrittenOnOneLine() throws {
+      let text = try PlanBrief.parse(answer("It uses __init__ and cleans **/generated/**.\n\nIt keeps the rest."))
 
-      #expect(text == "It adds a Start button. It claims the report.")
+      #expect(text == "It uses __init__ and cleans **/generated/**. It keeps the rest.")
     }
 
     @Test func cutsALongSummary() throws {
@@ -105,7 +113,7 @@ extension PlanBriefTests {
       #expect(text.count == PlanBrief.maxText)
     }
 
-    @Test(arguments: ["", "   \n", "![](https://x/y.png)"])
+    @Test(arguments: ["", "   \n"])
     func throwsForAnEmptySummary(_ summary: String) {
       #expect(throws: (any Error).self) { try PlanBrief.parse(answer(summary)) }
     }
@@ -139,6 +147,21 @@ extension PlanBriefTests {
       let f = facts(planWrite() + [briefEvent(card: 3, data)])
 
       #expect(f.planBrief == nil)
+    }
+
+    @Test func anEarlierCardsBriefThatArrivesLastDoesNotReplaceTheLaterOne() {
+      let f = facts(
+        planWrite() + [briefEvent(card: 5, ["text": "New plan."]), briefEvent(card: 3, ["text": "Old plan."])])
+
+      #expect(f.planBrief?.value == PlanBrief(card: 5, text: "New plan."))
+    }
+
+    @Test func aCardThatTheStoreCouldNotKeepHasNoBrief() throws {
+      var card = try #require(facts(planWrite()).cards.first)
+      card.id = 0
+      let f = facts(planWrite() + [briefEvent(card: 0, ["text": "Another plan."])])
+
+      #expect(f.planBrief(for: card) == nil)
     }
 
     @Test func aBriefOfAnotherCardIsNotThisCardsBrief() throws {
@@ -189,9 +212,10 @@ extension PlanBriefTests {
       #expect(item.summary == "Claude asks you to approve its plan in `start-session.md`: Start a Session on a Report")
     }
 
-    /// The Summary is drawn as Markdown, so the plan's first line can't make a link there.
+    /// The Summary is drawn as Markdown, so the plan's first line can't make a link or emphasis there. Code spans
+    /// keep the Markdown in the first line's plain text.
     @Test func thePlansFirstLineIsEscaped() throws {
-      let item = try item(planWrite("# Plan [click](https://evil.example) *now*"))
+      let item = try item(planWrite("# Plan `[click](https://evil.example)` `*now*`"))
 
       let blocks = MarkdownBlock.parse(item.summary)
       guard case .paragraph(let text) = try #require(blocks.first) else {
@@ -199,7 +223,7 @@ extension PlanBriefTests {
         return
       }
       #expect(text.runs.allSatisfy { $0.link == nil && !$0.style.contains(.emphasis) })
-      #expect(text.plain.hasSuffix(": Plan click now"))
+      #expect(text.plain.hasSuffix(": Plan [click](https://evil.example) *now*"))
     }
 
     @Test(arguments: [("plan", "/n/notes.swift"), ("default", "/n/plans/x.md"), (nil, "/n/plans/x.md")])
