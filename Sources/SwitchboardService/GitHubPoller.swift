@@ -29,6 +29,9 @@ final class GitHubPoller {
     var readAt: Int64
   }
   let gitlabProjects = OSAllocatedUnfairLock(initialState: [String: GitLabProjectInfo]())
+  /// The merge requests whose last read could not read the notes that a review wait needs. Their review waits don't
+  /// resolve until a read gets the notes.
+  var gitlabNotesUnread: Set<String> = []
   var tracked: [String: Tracked] = [:]
   /// The PRs that this sbd has read, by node id. `store` writes each entry.
   var prs: [String: CachedPR] = [:]
@@ -503,6 +506,7 @@ final class GitHubPoller {
     let stacksError = readStacks(sessions, all: all, now: now, stats: &stats)
     let kept = namedPRIds
     prs = prs.filter { kept.contains($0.key) }
+    gitlabNotesUnread.formIntersection(kept)
     // The needs come after `resolveWaits`, so a wait that this poll resolved no longer counts.
     let (waited, queued) = (waitedOn(interest), queuedPRs())
     let published = Dictionary(
@@ -931,7 +935,7 @@ final class GitHubPoller {
       }
     }
     // A GitHub failure still reads the merge requests that this poll already found.
-    gone.formUnion(readGitLab(gitlabIDs, now: now))
+    gone.formUnion(readGitLab(gitlabIDs, now: now, reviewed: waited.reviewed))
     for (id, var t) in tracked {
       if let prId = t.branch.prId, gone.contains(prId) {
         t.branch.prId = nil
@@ -1038,16 +1042,24 @@ final class GitHubPoller {
 
   // MARK: Events
 
-  /// Records the folder's branch when it differs from the branch that sbd
-  /// shows. Once the PR has merged or closed, it records the folder's count of
-  /// uncommitted files and whether the folder is gone. It counts the folder of a
-  /// work session without a PR once `Attention.awaitsFolderCheck` holds. It records the
-  /// session's PR when the PR changed. The count comes before the PR, so the
-  /// attention rules never judge a finished PR by the count of the session's
-  /// previous PR. Returns whether it recorded a `pr` event.
+  /// Records what changed in the session's branch, folder, and PR. The count comes before the PR, so the attention
+  /// rules never judge a finished PR by the count of the session's previous PR. Returns whether it recorded a `pr`
+  /// event.
+  ///
+  /// A debug build gives each local and temporary of a function its own stack slot. Each part is its own function, so
+  /// the deep fold of the `pr` event sits under only `recordPR`'s locals on the 512 KB GCD thread that runs `cycle`.
+  /// `PollStackDepthTests` measures this path.
   private func record(_ s: Watched, all: Bool, now: Int64) -> Bool {
     guard var t = tracked[s.id] else { return false }
     defer { tracked[s.id] = t }
+    recordBranch(s, &t)
+    recordFolderCount(s, &t, all: all, now: now)
+    return recordPR(s, t)
+  }
+
+  /// Pins the session's open PR while its branch has another PR. Records the branch, its remote count, and a refused PR
+  /// when they changed.
+  private func recordBranch(_ s: Watched, _ t: inout Tracked) {
     t.pinnedPRId = nil
     if let held = s.facts.pr, held.state == .open, let other = t.branch.prId, other != held.id,
       t.candidatePRId == other
@@ -1065,6 +1077,11 @@ final class GitHubPoller {
     if t.remoteBranch.counted != s.facts.remoteBranch?.value {
       event(s.id, "remote-branch", ["divergence": t.remoteBranch.counted.flatMap { try? JSON(encoding: $0) } ?? .null])
     }
+  }
+
+  /// Records the folder's count of uncommitted files and whether it is gone, once the PR has merged or closed, or for
+  /// a work session without a PR once `Attention.awaitsFolderCheck` holds.
+  private func recordFolderCount(_ s: Watched, _ t: inout Tracked, all: Bool, now: Int64) {
     let finished = (t.prId.flatMap({ prs[$0]?.pr }) ?? s.facts.pr).flatMap {
       $0.state != .open && s.facts.cleanedUp == nil ? $0 : nil
     }
@@ -1087,6 +1104,10 @@ final class GitHubPoller {
           ifNoActivitySince: key.isEmpty ? s.facts.lastActivity : nil)
       }
     }
+  }
+
+  /// Records the session's PR, or that another session owns it, when it changed. Returns whether it recorded one.
+  private func recordPR(_ s: Watched, _ t: Tracked) -> Bool {
     var changed = false
     let branchHasNoPR =
       t.branch.key != nil
@@ -1156,5 +1177,6 @@ extension Service {
     github?.start()
     usageReader?.start()
     selfDriving?.start()
+    selfDrivingClaims?.start()
   }
 }

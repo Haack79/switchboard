@@ -190,6 +190,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// The model's summary of the PR for the merge card, from the last
   /// `mergeBrief` event that has one. The box keeps `SessionFacts` small enough for the server threads' stacks.
   public var mergeBrief: Box<MergeBrief>?
+  /// The model's TL;DR of a card's plan, from the last `planBrief` event that has one. The box keeps
+  /// `SessionFacts` small enough for the server threads' stacks.
+  public var planBrief: Box<PlanBrief>?
   /// When sbd called the model for a summary, within the last hour.
   public var summaryCalls: [Int64] = []
   /// When the user last sent the session a prompt or answered its card, or 0.
@@ -357,7 +360,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       live = true
     case "account-moved":
       transcriptPath = nil
-    case OperatorReset.event:
+    case ConversationReset.event:
       transcriptPath = nil
       turnsSinceReset = 0
       conversationStarted = event.t
@@ -557,6 +560,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     applyCards(event, userPrompt: userPrompt)
     applyTriage(event)
     applyMergeBrief(event)
+    applyPlanBrief(event)
     let turnEnded = turnWasRunning && !turnRunning
     applyDecisions(event, turnEnded: turnEnded)
     applyDraftReplies(event)

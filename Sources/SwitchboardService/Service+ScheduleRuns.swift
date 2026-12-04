@@ -97,7 +97,7 @@ extension Service {
       ?? (session.runningAgent == .claude
         ? SessionModel.launch(
           kind: session.kind, stored: session.model, coordinatorModel: managerModel,
-          operatorModel: operatorSettings.model) : nil)
+          operatorModel: operatorSettings.model, operatorChatModel: operatorChatSettings.model) : nil)
     let argv = ScheduleRun.headlessArguments(
       claude: claude, kind: session.kind, model: model,
       permissionMode: PermissionMode.forLaunch(session, resume: false, lastReported: nil),
