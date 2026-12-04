@@ -936,6 +936,19 @@ import Testing
     #expect(try sbd.get(fresh).name == "Next steps")
   }
 
+  /// sbd checks the new conversation's name before it removes the old one. A refused name ends nothing.
+  @Test(arguments: [Manager.operatorName, Manager.operatorChatName])
+  func newWithAReservedNameIsRefusedAndKeepsTheConversation(_ name: String) throws {
+    let sbd = try Instance()
+    let c = try conversation(sbd)
+    let before = try sbd.get(c.id)
+
+    let refused = try refusedEnd(sbd, c, ["--new", "--name", name])
+
+    #expect(refused.stderr.contains("belongs to"), "\(refused.stderr)")
+    try expectUnchanged(sbd, before)
+  }
+
   @Test func theTextAnswerOfNewNamesTheNewConversation() throws {
     let sbd = try Instance()
     let c = try conversation(sbd)

@@ -16,8 +16,8 @@ import Testing
   static let target = "fix-cache"
   static let note = "merge per the rule"
   /// The start of sbd's refusal for a caller that may not arm an action.
-  static let refusal = "only a Manager conversation, the Operator, or you can arm"
-  static let mergeRefusal = "only a Manager conversation, the Operator, or you can arm merge"
+  static let refusal = "only \(Manager.actionArmers) can arm"
+  static let mergeRefusal = "only \(Manager.actionArmers) can arm merge"
 
   /// A private sbd whose poller asks `github`, with Fixtures/gh-merge-stub as its gh, so `ghMerges` shows any merge.
   /// `mergeRepos` is `operator.mergeRepos` in config.json, or nil to leave the key out.

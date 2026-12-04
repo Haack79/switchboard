@@ -14,6 +14,7 @@ import Testing
   let proposals = ScriptProposalTests()
   let liveCap = LiveCapTests()
   let models = ManagerModelTests()
+  let lists = ConversationListTests()
 
   /// Runs `sb operator --json`, which opens the chat and creates it when none exists.
   func openChat(_ sbd: Instance) throws -> SessionSummary {
@@ -700,12 +701,13 @@ import Testing
     #expect(try decode(SessionSummary.self, sbd.sb("get", "--json", c.name)).id == owner)
   }
 
-  // MARK: Refused: a send to the chat that carries from
+  // MARK: Refused: a Claude's send to the chat
 
-  /// How a session's message reaches the chat. Each one carries `from`.
+  /// How a Claude's message reaches the chat. A Claude Code outside every session has CLAUDECODE but no
+  /// SB_SESSION_ID. Its message carries `insideClaude` and no `from`. Each other route carries `from`.
   enum SendRoute: CaseIterable {
     case sbSendInsideAWorkSession, requestWithFrom, mcpSendFromAWorkSession, sbOperatorInsideAConversation
-    case sbSendInsideFollowThrough
+    case sbSendInsideFollowThrough, sbOperatorOutsideASession, sbSendOutsideASession
   }
 
   /// Sends "hi" to the chat by the route, and returns sbd's message, or nil when sbd accepted it.
@@ -731,6 +733,10 @@ import Testing
       return try cli(["operator", "hi"], inside: try idleConversation(sbd).id)
     case .sbSendInsideFollowThrough:
       return try cli(["send", Manager.operatorChatName, "hi"], inside: try operatorHelpers.idleOperator(sbd).id)
+    case .sbOperatorOutsideASession, .sbSendOutsideASession:
+      let args = route == .sbOperatorOutsideASession ? ["operator", "hi"] : ["send", Manager.operatorChatName, "hi"]
+      let r = try sbd.run(args, env: ["CLAUDECODE": "1"])
+      return r.status == 0 ? nil : r.stderr
     }
   }
 
@@ -745,12 +751,26 @@ import Testing
     #expect(refusal?.contains("sb send \(Manager.operatorName)") == true, "\(refusal ?? "sbd accepted the message")")
   }
 
-  /// The refusal runs before the lookup, so a refused message never creates the chat.
-  @Test func aSessionsSbOperatorCreatesNoChatWhenNoneExists() throws {
-    let sbd = try Instance()
-    let c = try idleConversation(sbd)
+  /// How a Claude's message would create the chat when none exists. A Claude Code outside every session has
+  /// CLAUDECODE but no SB_SESSION_ID.
+  struct CreateRoute: Sendable, CustomTestStringConvertible {
+    let args: [String]
+    let insideAConversation: Bool
+    var testDescription: String {
+      "sb \(args[0]) \(insideAConversation ? "inside a conversation" : "outside a session")"
+    }
+  }
 
-    let r = try sbd.run(["operator", "hi"], env: inside(c.id))
+  static let createRoutes = [["operator", "hi"], ["send", Manager.operatorChatName, "hi"]].flatMap { args in
+    [true, false].map { CreateRoute(args: args, insideAConversation: $0) }
+  }
+
+  /// The refusal runs before the lookup, so a refused message never creates the chat.
+  @Test(arguments: createRoutes) func aClaudesMessageCreatesNoChatWhenNoneExists(_ route: CreateRoute) throws {
+    let sbd = try Instance()
+    let env = try route.insideAConversation ? inside(idleConversation(sbd).id) : ["CLAUDECODE": "1"]
+
+    let r = try sbd.run(route.args, env: env)
 
     #expect(r.status != 0, Comment(rawValue: r.stdout))
     #expect(r.stderr.contains("sb send \(Manager.operatorName)"), Comment(rawValue: r.stderr))
@@ -767,6 +787,43 @@ import Testing
     #expect(r.status == 0, Comment(rawValue: r.stderr))
     let operators = try sbd.client.call("ls", as: [SessionSummary].self).filter { $0.kind == .operator }
     #expect(operators.map(\.name) == [Manager.operatorName])
+  }
+
+  /// An older sbd let a work session take the name Follow-through. The name still means the background session.
+  /// The send creates it and leaves the work session alone.
+  @Test func aSendToFollowThroughCreatesItBesideAnOlderWorkSessionWithTheName() throws {
+    let sbd = try Instance()
+    let work = try sbd.new(name: "work")
+    sbd.stopSbd()
+    do {
+      let store = try Store(path: sbd.home.database)
+      var stored = try #require(try store.sessions().first { $0.id == work.id })
+      stored.name = Manager.operatorName
+      try store.save(stored)
+    }
+    try sbd.startSbd()
+    let c = try idleConversation(sbd)
+
+    try sbd.sb(["send", Manager.operatorName, "keep the loop"], env: inside(c.id))
+
+    #expect(try operatorHelpers.operators(sbd).map(\.name) == [Manager.operatorName])
+    #expect(try !sent(sbd, work.id).contains("keep the loop"))
+  }
+
+  /// A resume with text starts the chat's claude on that text. That text is a message to the chat.
+  @Test(arguments: ["--message", "--prompt"])
+  func aConversationsResumeOfTheStoppedChatWithTextIsRefused(_ flag: String) throws {
+    let sbd = try Instance()
+    let chat = try idleChat(sbd)
+    let c = try idleConversation(sbd)
+    try sbd.sb("stop", chat.id)
+    try sbd.waitFor(chat.id, "the chat's stop") { $0.claudePid == nil && !$0.live }
+
+    let r = try sbd.run(["resume", Manager.operatorChatName, flag, "hi"], env: inside(c.id))
+
+    #expect(r.status != 0, Comment(rawValue: r.stdout))
+    #expect(r.stderr.contains("sb send \(Manager.operatorName)"), Comment(rawValue: r.stderr))
+    #expect(try !sent(sbd, chat.id).contains("hi"))
   }
 
   /// A shell pane has SB_SESSION_ID but no CLAUDECODE, so the user typed the message, and sb sends it without `from`.
@@ -804,6 +861,39 @@ import Testing
     try sbd.sb("stop", a.id)
     try liveCap.waitFor(sbd, chat.id, "the chat's start", ticking: true) { $0.live }
     #expect(try sbd.liveIds("queued") == [background.id])
+  }
+
+  // MARK: The conversation list
+
+  /// The user never ends the chat. It shows no end hint.
+  @Test func theChatShowsNoEndHintAtAContextThatGivesAConversationOne() throws {
+    let sbd = try Instance()
+    let chat = try idleChat(sbd)
+
+    try sbd.sb("operator", "context 250000")
+
+    let after = try sbd.waitFor(chat.id, "the chat's context size", timeout: 30) { $0.contextTokens == 250_000 }
+    #expect(after.endHint == nil, "\(String(describing: after.endHint))")
+  }
+
+  /// The archive hides an old conversation in the sidebar. The chat always stays in view. A read conversation
+  /// that is just as old shows that the clock passed the archive wait.
+  @Test func theChatIsNeverArchived() throws {
+    let sbd = try Instance()
+    let chat = try idleChat(sbd)
+    _ = try sbd.client.call(ChatActivity.readEvent, ["session": .string(chat.id)])
+    let control = try lists.readConversation(sbd, name: "control")
+    for id in [chat.id, control.id] { try lists.stopAndSettle(sbd, id) }
+    let latest = try [chat.id, control.id].map { try sbd.get($0).lastActivity }.max() ?? 0
+    let step = latest + Conversations.archiveAfterMs + 1 - (try sbd.now())
+    try #require(step > 0)
+
+    try sbd.advanceClock(step)
+
+    try #require(try sbd.get(control.id).activity?.archived == true)
+    let after = try sbd.get(chat.id)
+    #expect(after.activity != nil)
+    #expect(after.activity?.archived != true)
   }
 
   // MARK: Inbox reach

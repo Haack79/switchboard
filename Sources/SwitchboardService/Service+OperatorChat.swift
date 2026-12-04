@@ -27,6 +27,21 @@ extension Service {
     }
   }
 
+  /// The session that a message in `args` goes to. A reserved name always means its kind's session, which the send
+  /// creates when none exists, as `sb schedule` does. The Manager guide and the Operator chat hand standing work to
+  /// the operator by name. A host's request names an id by now, so it never creates a session here. Only the user
+  /// writes to the Operator chat, so a Claude's message to it is refused before sbd creates or wakes the chat. It runs
+  /// on the state queue.
+  func messageTarget(_ args: JSON, by author: MessageAuthor) throws -> String {
+    if let ref = args["session"]?.string, let kind = Manager.reservedKind(named: ref) {
+      if kind == .operatorChat, author == .claude { throw APIError(Self.operatorChatSendRefusal) }
+      return try ensureKept(kind)
+    }
+    let id = try lookup(args)
+    if author == .claude { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
+    return id
+  }
+
   /// Refuses a request on the Operator chat with `refusal`, which names what to do instead. It runs on the state
   /// queue.
   func refuseOnOperatorChat(_ id: String, _ refusal: @autoclosure () -> String) throws {
@@ -56,8 +71,10 @@ extension Service {
   }
 
   static var operatorChatWaitRefusal: String {
-    "this wait would stay on the Operator chat, which holds no standing work. Set a wait that resumes without --here, "
-      + "which sbd hands to \(Manager.operatorName), or use --then report --needs-you, whose question reaches the Inbox"
+    "this wait would stay on the Operator chat, which holds no standing work. sbd hands a wait to "
+      + "\(Manager.operatorName) when it resumes without --here or runs a --then action, such as --then report "
+      + "--needs-you, and when it reads nothing of the chat. Name a PR with its repository, such as owner/repo#42, "
+      + "not #42"
   }
 
   static var operatorChatSendRefusal: String {

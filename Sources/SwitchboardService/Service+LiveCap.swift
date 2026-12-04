@@ -80,6 +80,7 @@ extension Service {
   /// session and starts now. Other starts wait for the tick to find a free slot.
   /// `author` is who wrote the prompt, which the queued message's `sent` event records.
   func launch(_ id: String, prompt: String?, by author: MessageAuthor = .you, trigger: LaunchTrigger) throws {
+    if prompt != nil, author == .claude { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
     let host = entries[id]?.session.host
     if hasRoom(onHost: host) { return try startClaude(id, prompt: prompt, trigger: trigger) }
     _ = try requireStartable(id)

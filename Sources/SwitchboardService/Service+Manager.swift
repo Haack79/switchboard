@@ -97,7 +97,7 @@ extension Service {
     do {
       let text = args["text"]?.string.flatMap { $0.isEmpty ? nil : $0 }
       // The refusal runs before the lookup, so a refused message never creates the chat.
-      if kind == .operatorChat, text != nil, args["from"]?.string?.isEmpty == false {
+      if kind == .operatorChat, text != nil, Self.author(args) == .claude {
         throw APIError(Self.operatorChatSendRefusal)
       }
       let (id, created) = try queue.sync { () -> (String, SessionSummary?) in

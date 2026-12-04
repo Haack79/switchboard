@@ -155,7 +155,7 @@ extension Service {
     if let subject, claimed == subject || ancestry.map({ isInside(subject, $0) }) == true {
       throw APIError("a session can't arm \(arms) on itself")
     }
-    let refusal = "only a Manager conversation, the Operator, or you can arm \(arms)"
+    let refusal = "only \(Manager.actionArmers) can arm \(arms)"
     let mayArm = { (id: String) in self.entries[id]?.session.kind.mayArmActions == true }
     if let claimed, !mayArm(claimed) {
       throw APIError("\(refusal), and the request comes from \(entries[claimed] == nil ? claimed : mention(claimed))")

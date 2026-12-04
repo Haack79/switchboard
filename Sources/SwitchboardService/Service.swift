@@ -1060,6 +1060,8 @@ public final class Service {
   /// Finds a session by id, by unique id prefix, or by unique name.
   func lookup(_ args: JSON) throws -> String {
     guard let key = args["session"]?.string, !key.isEmpty else { throw APIError("name a session") }
+    // An older sbd let any session take a name that is now reserved, so the name finds the reserved kind's session.
+    if let kind = Manager.reservedKind(named: key), let id = keptSessionID(kind, quiet: true) { return id }
     return try resolveRef(key, "session", entries.values.map { ($0.session.id, $0.session.name) })
   }
 
@@ -1918,19 +1920,7 @@ public final class Service {
   /// on the state queue.
   func sendRequest(_ args: JSON, by author: MessageAuthor) throws -> JSON {
     guard let text = args["text"]?.string, !text.isEmpty else { throw APIError("send needs text") }
-    let id: String
-    do {
-      id = try lookup(args)
-    } catch  where args["session"]?.string == Manager.operatorName {
-      // The Manager guide and the Operator chat hand standing work to the operator by name, so a send creates it as
-      // `sb schedule` does. A host's request names an id by now, so it never reaches this fallback.
-      id = try ensureOperator()
-    }
-    if args["from"]?.string?.isEmpty == false { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
-    // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
-    if author == .you, entries[id]?.session.kind == .operatorChat, claudeState(id) == .stopped {
-      entries[id]?.jumpedAt = nowMs()
-    }
+    let id = try messageTarget(args, by: author)
     let runHere = args["runHere"]?.bool == true
     if runHere { try refuseRunHere(id, args) }
     // The `sent` event names a session that messages itself as the sender. Its launch trigger stays `send`.
@@ -1951,8 +1941,18 @@ public final class Service {
       }
       if author == .you, id == operatorID() { extra["reports"] = .array(list) }
     }
-    let delivery = try deliver(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
-      .delivery
+    // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
+    let jumps = author == .you && entries[id]?.session.kind == .operatorChat && claudeState(id) == .stopped
+    let jumpedAt = entries[id]?.jumpedAt
+    if jumps { entries[id]?.jumpedAt = nowMs() }
+    let delivery: Delivery
+    do {
+      delivery = try deliver(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+        .delivery
+    } catch {
+      if jumps { entries[id]?.jumpedAt = jumpedAt }
+      throw error
+    }
     if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
@@ -1983,6 +1983,7 @@ public final class Service {
     from: String? = nil, runHere: Bool = false, extra: [String: JSON] = [:]
   ) throws -> SentMessage {
     guard let e = entries[id] else { throw APIError("no session \(id)") }
+    if by == .claude { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
     if let refusal = removalRefusal(id) { throw refusal }
     var extra = extra
     if runHere { extra["runHere"] = true }

@@ -10,6 +10,7 @@ import Testing
 @Suite struct OperatorChatMigrationTests {
   static let opId = "sop001"
   static let workId = "swork1"
+  static let chatId = "schat1"
   static let waitId = "w1"
   static let scheduleId = "sch001"
   static let report: JSON = ["text": "PR #12 is green. Merge it?", "needsYou": true]
@@ -151,6 +152,37 @@ import Testing
       #expect(service.queue.sync { service.entries[Self.workId]?.session.name } == Manager.operatorChatName)
       let renamed = try store.events(session: Self.workId, kinds: ["renamed"])
       #expect(renamed.isEmpty)
+    }
+  }
+
+  /// An older sbd let a work session take a name that is now reserved. The name still finds the reserved kind's
+  /// session.
+  @Test(.timeLimit(.minutes(1)))
+  func followThroughFindsTheOperatorBesideAWorkSessionWithTheName() throws {
+    let seed = { (store: Store) in
+      try store.save(
+        Session(id: Self.workId, name: Manager.operatorName, cwd: "/tmp", claudeSessionId: "c-work", created: 0))
+    }
+    try afterStarts(1, seed: seed) { service, _ in
+      let found = try service.queue.sync { try service.lookup(["session": .string(Manager.operatorName)]) }
+      #expect(found == Self.opId)
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func operatorFindsTheChatBesideAWorkSessionWithTheName() throws {
+    let seed = { (store: Store) in
+      try store.save(
+        Session(id: Self.workId, name: Manager.operatorChatName, cwd: "/tmp", claudeSessionId: "c-work", created: 0))
+      var chat = Session(
+        id: Self.chatId, name: Manager.operatorChatName, cwd: "/tmp", claudeSessionId: "c-chat", created: 2)
+      chat.manager = true
+      chat.operatorChat = true
+      try store.save(chat)
+    }
+    try afterStarts(1, seed: seed) { service, _ in
+      let found = try service.queue.sync { try service.lookup(["session": .string(Manager.operatorChatName)]) }
+      #expect(found == Self.chatId)
     }
   }
 

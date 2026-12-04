@@ -133,6 +133,39 @@ private func config(_ text: String) throws -> Config { try JSONCoding.decode(Con
     #expect(decoded.kind == .operatorChat)
   }
 
+  // MARK: A pause from the chat
+
+  static let chatPauser = Pause.Pauser(id: "s1", name: Manager.operatorChatName, kind: .operatorChat)
+
+  /// An sbd from before the chat can't decode its kind. The chat is stored as a Manager conversation for it.
+  @Test func theChatAsPauserEncodesAsAManagerConversation() throws {
+    #expect(try JSON(encoding: Self.chatPauser)["kind"]?.string == "manager")
+  }
+
+  @Test func theChatAsPauserEncodesOperatorChat() throws {
+    #expect(try JSON(encoding: Self.chatPauser)["operatorChat"]?.bool == true)
+  }
+
+  @Test func theChatAsPauserDecodesBackToTheChat() throws {
+    let decoded = try JSONCoding.decode(Pause.Pauser.self, from: try JSON(encoding: Self.chatPauser).text)
+
+    #expect(decoded.kind == .operatorChat)
+  }
+
+  @Test func aManagerPauserEncodesNoOperatorChat() throws {
+    let pauser = Pause.Pauser(id: "s1", name: "Cache work", kind: .manager)
+
+    #expect(try JSON(encoding: pauser)["operatorChat"] == nil)
+  }
+
+  @Test func aStoredManagerPauserWithoutOperatorChatDecodesAsAManagerConversation() throws {
+    let stored = #"{"id": "s1", "name": "Cache work", "kind": "manager"}"#
+
+    let decoded = try JSONCoding.decode(Pause.Pauser.self, from: stored)
+
+    #expect(decoded.kind == .manager)
+  }
+
   @Test func theChatsLabelIsTheOperator() {
     #expect(SessionKind.operatorChat.label == "the Operator")
   }

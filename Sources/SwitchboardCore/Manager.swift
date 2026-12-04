@@ -57,6 +57,9 @@ public enum Manager {
   /// by name, so a second session with one breaks `sb get`.
   public static let reservedNames = Set(SessionKind.allCases.compactMap(reservedName(of:)))
 
+  /// The sessions that may arm a wait's action, as the refusals name them.
+  public static var actionArmers: String { "a Manager conversation, \(operatorName), the Operator chat, or you" }
+
   /// The kind whose sessions keep `name`, or nil when `name` is not reserved.
   public static func reservedKind(named name: String) -> SessionKind? {
     SessionKind.allCases.first { reservedName(of: $0) == name }
