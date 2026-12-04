@@ -122,6 +122,8 @@ public struct Session: Codable, Equatable, Sendable {
   /// Set by `sb issue`. It replaces the issues that sbd finds in the PR body
   /// and the branch name.
   public var issue: IssueRef?
+  /// The PostHog self-driving report that `selfdriving-start` started the session on.
+  public var selfDrivingReport: SelfDrivingReportRef?
   /// The name of the remote host that the session runs on, as config.json lists it. Nil means this Mac.
   public var host: String?
   /// The MCP servers that a Manager conversation or the operator loads besides switchboard,
@@ -543,6 +545,8 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   /// shows. nil when no source names one, for every session that has no
   /// `board`, and for a follow-up that hasn't started.
   public var issues: [SessionIssue]?
+  /// The PostHog self-driving report that the session works on.
+  public var selfDrivingReport: SelfDrivingReportRef?
   /// The remote host that the session runs on, or nil for this Mac.
   public var host: String?
   /// The state of the host's link, or nil for a session on this Mac and for a host that has no link.

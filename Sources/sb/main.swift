@@ -1370,7 +1370,8 @@ case "rm":
     "remote_branch": .bool(a.switches.contains("--delete-remote-branch")),
   ]
   addResolveFlags(a, to: &args)
-  let result = call("rm", args)
+  // sbd answers the removal of a self-driving session after PostHog answers its attach and release, each up to 30 s.
+  let result = call("rm", args, timeout: 180)
   if a.json { printJSON(result) } else { print("removed \(result["removed"]?.string ?? "")") }
 case "merge":
   merge(a)
