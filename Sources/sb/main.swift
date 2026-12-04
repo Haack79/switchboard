@@ -1148,10 +1148,13 @@ func service(_ a: Args) {
     let stopWait = ProcessInfo.processInfo.environment["SB_SERVICE_STOP_WAIT"].flatMap(TimeInterval.init) ?? 30
     let stopping = ProcessInfo.processInfo.systemUptime
     while case let left = stopWait - (ProcessInfo.processInfo.systemUptime - stopping), left > 0 {
-      // print exits 113 when launchd has no service with the label. A failed or slow print proves nothing.
-      guard let probe = try? runCommand(launchctl, ["print", "gui/\(uid)/\(label)"], timeout: min(5, left)),
-        probe.status != 113
-      else { break }
+      // print exits 113 when launchd has no service with the label. A print that fails to start or times out
+      // leaves the service's state unknown.
+      if let probe = try? runCommand(launchctl, ["print", "gui/\(uid)/\(label)"], timeout: min(5, left)),
+        !probe.timedOut, probe.status == 113
+      {
+        break
+      }
       usleep(100_000)
     }
     let bootstrap: CommandResult
