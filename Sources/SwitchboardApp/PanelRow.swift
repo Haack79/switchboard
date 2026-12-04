@@ -87,7 +87,7 @@ struct PopoverListButton<Content: View>: View {
         .frame(maxHeight: 360)
         .frame(width: 420)
       }
-      // `showing` stays true when the link leaves the view because its list is empty. Without the reset, the
+      // `showing` stays true when the button leaves the view because its list is empty. Without the reset, the
       // popover would open by itself when the list fills again.
       .onDisappear { showing = false }
   }

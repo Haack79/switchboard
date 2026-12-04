@@ -95,7 +95,7 @@ struct GeneralSettings: View {
               PopoverListButton(
                 title: SkippedRemovals.title(skipped.count),
                 help: "Show the sessions that the last cleanup did not remove, and why",
-                accessibilityLabel: "\(skipped.count) skipped by the last cleanup",
+                accessibilityLabel: "Skipped \(skipped.count) by the last cleanup",
                 identifier: "settings-skipped-removals", link: false
               ) { SkipList(title: "Skipped by the last cleanup", skips: skipped) }
             }
