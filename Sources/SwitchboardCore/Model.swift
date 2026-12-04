@@ -568,6 +568,9 @@ public struct SessionSummary: Codable, Equatable, Sendable, Identifiable {
   public var backgroundJobs: Int?
   /// The session's subagents that run, or nil when none runs.
   public var subagents: Int?
+  /// True when a PR rule leads although the session's background job or subagent runs, because
+  /// `recheckSeconds.requested` passed since its turn ended. Nil otherwise.
+  public var busyHoldEnded: Bool?
   /// The session's place in sbd's removal job, or nil when no removal is
   /// queued, running, or failed.
   public var removal: Removal?

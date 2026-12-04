@@ -269,3 +269,233 @@ private func onlySends(_ v: Verdict) -> Bool {
     #expect(v.holdKinds == nil)
   }
 }
+
+// MARK: A running job or subagent ahead of a rule that only sends
+
+/// The turn of `prFacts` ends at t = 1, so the hold of a job lasts until `busyEnd`.
+private let busyEnd = 1 + RecheckSettings().requestedMs
+
+private func jobEvent(_ t: Int64) -> Event { event("job", t, ["count": 1]) }
+
+private func subagentEvent(_ t: Int64) -> Event { event("SubagentStart", t, ["agent_id": "a1"]) }
+
+private let conflictingPR = samplePR(mergeable: .conflicting)
+
+@Suite struct HoldsBusyLeads {
+  @Test(arguments: sendOnlyPRs)
+  func aRunningJobLeadsARuleThatOnlySends(_ pr: PullRequest) throws {
+    let rule = try ruleVerdict(pr)
+
+    let v = Attention.evaluate(session(), try prFacts(pr, then: [jobEvent(3)]), now: 10)
+
+    #expect(v == Verdict(state: .waiting, reason: "\(rule.reason); 1 background job running"))
+    #expect(v.holdKinds == [.job, .pr])
+  }
+
+  @Test(arguments: sendOnlyPRs)
+  func theRuleLeadsAgainOnceTheHoldEnds(_ pr: PullRequest) throws {
+    let rule = try ruleVerdict(pr)
+    let f = try prFacts(pr, then: [jobEvent(3)])
+
+    #expect(Attention.evaluate(session(), f, now: busyEnd - 1).state == .waiting)
+    let v = Attention.evaluate(session(), f, now: busyEnd)
+    #expect(v == rule)
+    #expect(v.busyHold == .ended)
+  }
+
+  @Test func aRunningSubagentLeadsARuleThatOnlySends() throws {
+    let f = try prFacts(conflictingPR, then: [subagentEvent(3)])
+
+    let v = Attention.evaluate(session(), f, now: 10)
+
+    #expect(v == Verdict(state: .waiting, reason: "merge main in; #42 conflicts with main; 1 subagent running"))
+    #expect(v.holdKinds == [.subagent, .pr])
+  }
+
+  @Test func theHoldEndsAtTheConfiguredTime() throws {
+    let f = try prFacts(conflictingPR, then: [subagentEvent(3)])
+
+    #expect(Attention.evaluate(session(), f, now: 60_000, requestedMs: 60_000).state == .waiting)
+    #expect(Attention.evaluate(session(), f, now: 60_001, requestedMs: 60_000).state == .needsYou)
+  }
+
+  @Test func anOfferWaitsBesideARunningJobAndLeadsOnceTheHoldEnds() throws {
+    let rule = try ruleVerdict(conflictingPR)
+    let f = try prFacts(conflictingPR, reply: offerReply, then: [jobEvent(3)])
+
+    #expect(Attention.evaluate(session(), f, now: 10).state == .waiting)
+    let v = Attention.evaluate(session(), f, now: busyEnd)
+    #expect(v.source == .reply)
+    #expect(v.state == .needsYou)
+    #expect(v.also == [rule])
+  }
+
+  @Test func aQuestionLeadsARunningJob() throws {
+    let f = try prFacts(conflictingPR, reply: proseQuestion, then: [jobEvent(3)])
+
+    let v = Attention.evaluate(session(), f, now: 10)
+
+    #expect(v.source == .reply)
+    #expect(v.state == .needsYou)
+    #expect(v.holdKinds == [.question, .pr])
+  }
+
+  /// Claude Code reports the idle prompt 60 s after a Stop. The turn ended at the Stop.
+  @Test func theIdlePromptDoesNotMoveTheEndOfTheHold() throws {
+    let idle = event("Notification", 60_001, ["notification_type": "idle_prompt"])
+    let f = try prFacts(conflictingPR, then: [jobEvent(3), idle])
+
+    #expect(f.lastTurnEnd == 1)
+    #expect(Attention.evaluate(session(), f, now: busyEnd).state == .needsYou)
+  }
+
+  @Test func aSessionWithoutATurnEndGivesTheRuleTheLead() throws {
+    var f = SessionFacts()
+    f.prompts = 1
+    f.lastReply = "Pushed."
+    f.pr = conflictingPR
+    f.jobs = 1
+
+    #expect(Attention.evaluate(session(), f, now: 10) == (try ruleVerdict(conflictingPR)))
+  }
+
+  @Test(arguments: otherPRs)
+  func aRuleWithAButtonThatDoesNotSendKeepsItsPlaceBesideAJob(_ pr: PullRequest) throws {
+    let rule = try ruleVerdict(pr)
+
+    #expect(Attention.evaluate(session(), try prFacts(pr, then: [jobEvent(3)]), now: 10) == rule)
+  }
+
+  /// The busy hold has no Board line, so the Board's order stays: a dependency, the job, then the PR.
+  @Test func theBoardKeepsItsLine() throws {
+    let stacked = Dependency(via: .stack, repo: "acme/widgets", number: 41, state: .open)
+    let f = try prFacts(conflictingPR, then: [jobEvent(3), dependenciesEvent(4, [stacked])])
+
+    let holds = Attention.holds(session(), f, now: 10, stateOf: { _ in nil })
+
+    #expect(holds.first?.kind == .job)
+    #expect(holds.first?.line == nil)
+    #expect(BoardColumn.waitingOn(holds)?.line == holds.first { $0.kind == .dependency }?.line)
+  }
+
+  @Test func theAuditFindsNoBusySendBeforeOrAfterTheHoldEnds() throws {
+    let f = try prFacts(conflictingPR, then: [jobEvent(3)])
+
+    #expect(auditChecks(f, now: 10).isEmpty)
+    // The Board's holder beside the job's line is D6, which Stage 4 fixes.
+    #expect(!auditChecks(f, now: busyEnd).contains(.sendWhileBusy))
+  }
+}
+
+// MARK: A question ahead of a wait and of a PR that waits
+
+private func dateWait() -> Session {
+  var s = session()
+  s.waits = [Wait(id: "w1", kind: .date, until: 100 * Attention.dayMs, note: "check the recalc", created: 0)]
+  return s
+}
+
+private func asked(_ reply: String) -> SessionFacts {
+  facts([event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, reply)])
+}
+
+private func inMergeQueue() -> PullRequest {
+  var pr = approvedPR(checks: "SUCCESS")
+  pr.inMergeQueue = true
+  return pr
+}
+
+/// An approved PR in the merge queue, and one whose checks run.
+private let waitingPRs: [PullRequest] = [inMergeQueue(), approvedPR(checks: "PENDING")]
+
+@Suite struct HoldsQuestionLeadsWaits {
+  @Test func aQuestionLeadsAnOpenWait() throws {
+    let s = dateWait()
+    let wait = Attention.evaluate(s, asked("Pushed."), now: 10)
+    try #require(wait.state == .waiting)
+
+    let v = Attention.evaluate(s, asked(proseQuestion), now: 10)
+
+    #expect(v.source == .reply)
+    #expect(v.state == .needsYou)
+    #expect(v.also == [wait])
+    #expect(v.holdKinds == [.question, .wait])
+  }
+
+  @Test func theQuestionIsTheFirstHold() {
+    let kinds = Attention.holds(dateWait(), asked(proseQuestion), now: 10, stateOf: { _ in nil }).map(\.kind)
+
+    #expect(kinds == [.question, .wait])
+  }
+
+  @Test func anOfferWaitsBehindAnOpenWait() {
+    let s = dateWait()
+
+    let v = Attention.evaluate(s, asked(offerReply), now: 10)
+
+    #expect(v.state == .waiting)
+    #expect(v.source == .rule)
+  }
+
+  @Test func aQuestionThatAPromptAnsweredWaitsBehindAnOpenWait() {
+    let f = facts([
+      event("UserPromptSubmit", 0, ["prompt": "go"]), stop(1, 1, proseQuestion),
+      event("UserPromptSubmit", 2, ["prompt": "Postgres"]), event("idle", 3),
+    ])
+
+    #expect(Attention.evaluate(dateWait(), f, now: 10).state == .waiting)
+  }
+
+  /// An overdue wait already needs you, and its item lists the overdue waits.
+  @Test func anOverdueWaitKeepsTheLead() {
+    var s = session()
+    var wait = Wait(id: "w1", kind: .ci, note: "CI on #42", created: 0)
+    wait.recheck = 5
+    s.waits = [wait]
+
+    let v = Attention.evaluate(s, asked(proseQuestion), now: 10)
+
+    #expect(v.state == .needsYou)
+    #expect(v.overdueWaits == ["w1"])
+  }
+
+  @Test(arguments: waitingPRs)
+  func aQuestionLeadsAPRThatWaits(_ pr: PullRequest) throws {
+    let rule = try #require(Attention.openPR(try prFacts(pr)))
+    try #require(rule.state == .waiting, "\(rule.state): \(rule.reason)")
+
+    let v = Attention.evaluate(session(), try prFacts(pr, reply: proseQuestion), now: 10)
+
+    #expect(v.source == .reply)
+    #expect(v.state == .needsYou)
+    #expect(v.also == [rule])
+  }
+
+  @Test(arguments: waitingPRs)
+  func anOfferWaitsBehindAPRThatWaits(_ pr: PullRequest) throws {
+    let rule = Attention.evaluate(session(), try prFacts(pr), now: 10)
+
+    #expect(Attention.evaluate(session(), try prFacts(pr, reply: offerReply), now: 10) == rule)
+  }
+
+  @Test func aQuestionLeadsAWaitAndAPRThatOnlySends() throws {
+    let f = try prFacts(conflictingPR, reply: proseQuestion)
+
+    let v = Attention.evaluate(dateWait(), f, now: 10)
+
+    #expect(v.holdKinds == [.question, .wait, .pr])
+    #expect(v.also.count == 2)
+    #expect(v.also.last == (try ruleVerdict(conflictingPR)))
+  }
+
+  @Test func theItemLeadsWithTheQuestionAndShowsTheWait() throws {
+    let s = dateWait()
+    let f = asked(proseQuestion)
+    let v = Attention.evaluate(s, f, now: 10)
+
+    let item = try #require(Triage.item(f, v, kind: s.kind))
+
+    #expect(item.source != .rule)
+    #expect(item.callouts.first?.kind == .info)
+  }
+}

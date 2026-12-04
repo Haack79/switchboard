@@ -3364,6 +3364,7 @@ public final class Service {
     if verdict.acknowledged { out.acknowledged = true }
     if s.highlighted == true { out.highlighted = true }
     if verdict.requested { out.requested = true }
+    if verdict.busyHold == .ended { out.busyHoldEnded = true }
     out.snoozedUntil = facts.snooze.flatMap { $0.isActive(at: now) ? $0.until : nil }
     out.snoozeNote = verdict.snoozeNote
     out.permissionMode = facts.permissionMode
