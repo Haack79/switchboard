@@ -105,7 +105,7 @@ public enum InboxAudit {
       }
     }
     guard item.source == .rule, item.options.contains(where: { $0.action == .send }) else { return out }
-    // Past `recheckSeconds.requested` after the turn, the rule leads even though the work still runs.
+    // The rule leads on purpose while the work runs once its busy hold ended.
     if (s.backgroundJobs ?? 0) > 0 || (s.subagents ?? 0) > 0, s.busyHoldEnded != true {
       out.append(
         Finding(.sendWhileBusy, "\"\(item.title)\" offers to message the session while its background work runs"))

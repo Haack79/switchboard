@@ -89,7 +89,7 @@ A message that answers a PR rule's item holds the session in Waiting while it wo
 - `unanswered-question`: the last reply ends in a question that no later prompt of yours answered, the session is Waiting or Ready for review without an item, you didn't acknowledge, snooze, or pause it, no request hold covers it, and its start doesn't wait behind the live cap. A reply that ends in an offer, such as "Want me to push?", doesn't count.
 - `summary-repeats-title`: a rule's item has its title as its summary, while the session has a last reply to summarize.
 - `mixed-buttons`: a rule's item leads while the last reply asks something that no prompt of yours answered, except a due pause's item and a failed removal's item, which lead by design.
-- `send-while-busy`: a rule's item offers to message the session while its background job or subagent runs, before `recheckSeconds.requested` has passed since the turn ended.
+- `send-while-busy`: a rule's item offers to message the session while its background job or subagent runs, unless `recheckSeconds.requested` has passed since the turn ended or your request on the rule decides.
 - `board-line`: the Board says that you hold a Waiting card whose line names a dependency that holds its PR, or a background job, while the session has no open wait and you didn't set it aside.
 - `item-state`: the session has an item outside Needs you, Ready to merge, and Claude can continue, or is in one of them without an item.
 - `paused-column`: a paused session's Board column comes from its PR.
@@ -101,7 +101,7 @@ A message that answers a PR rule's item holds the session in Waiting while it wo
 
 sbd also runs the audit every minute. For each session and check that the last run didn't find, it writes the finding to `sbd.log` once, as `audit: <name> (<id>): <check>: <what it found>`, with the path of a JSON file under `~/.sb/audit/` that holds the finding and the session's summary. A later change to what the same check finds isn't logged. A check that stops finding something and finds it again is logged again, and so is every finding after sbd restarts. sbd doesn't delete those files.
 
-`sb get --json` and `sb ls --json` set `backgroundJobs` and `subagents` to the counts that run, and leave each out at zero. They set `replyAnswered` to true when a prompt that you sent arrived after the last reply, and `busyHoldEnded` to true when a PR rule leads although a background job or subagent runs, because `recheckSeconds.requested` passed since the turn ended.
+`sb get --json` and `sb ls --json` set `backgroundJobs` and `subagents` to the counts that run, and leave each out at zero. They set `replyAnswered` to true when a prompt that you sent arrived after the last reply, and `busyHoldEnded` to true when a PR rule leads although a background job or subagent runs, because `recheckSeconds.requested` passed since the turn ended or your request on the rule decides.
 
 ## Decision lists
 
