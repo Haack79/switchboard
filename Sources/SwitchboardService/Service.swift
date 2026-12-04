@@ -278,6 +278,8 @@ public final class Service {
   var afterHostAuthorize: (() -> Void)?
   /// Runs this Mac's `sb` for the hosts' `cli` requests. Only tests replace it.
   var hostCLIRunner: HostCLIRunner
+  /// Finds the program behind a client's audit token for `isApp`. Only tests replace it.
+  var appCode: any AppCodeLookup = SecAppCodeLookup()
   /// How long a write of an answer on a host's socket may wait for the client to read before sbd drops the
   /// connection. Only tests change it.
   var hostSendTimeoutSeconds: Double = 30
