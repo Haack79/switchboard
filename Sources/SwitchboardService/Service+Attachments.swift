@@ -18,7 +18,7 @@ extension Service {
   /// refuses one image.
   private func savingImages(_ request: Request) throws -> (send: Request, saved: [String]) {
     let id = try queue.sync {
-      let id = try lookup(request.args)
+      let id = try messageTarget(request.args, by: Self.author(request.args))
       if let host = entries[id]?.session.host {
         throw APIError("images can't reach a session on a host yet, and \(id) is on \(host)")
       }

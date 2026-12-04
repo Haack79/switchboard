@@ -383,7 +383,7 @@ final class BoardModel: ObservableObject {
   private(set) var shownReports: [InboxReport] = []
   /// The report that the user last moved to in the Self-driving view, by id.
   @Published var reportFocus: String? {
-    didSet { if let oldValue, oldValue != reportFocus { startedReports[oldValue] = nil } }
+    didSet { if let oldValue, oldValue != reportFocus { keptReports[oldValue] = nil } }
   }
   /// Counts moves in the Self-driving view. Each one scrolls to the current report.
   @Published var reportJumps = 0
@@ -391,11 +391,20 @@ final class BoardModel: ObservableObject {
   @Published var reportDetails: [String: Result<InboxReportDetail, APIError>] = [:]
   /// The reports whose detail read is on its way to sbd.
   var loadingReports: Set<String> = []
-  /// Each report's Run in PostHog, by report id. A report with no entry has not run since the app started.
-  @Published var reportRuns: [String: ReportRunState] = [:]
-  /// The report of each Run that is on its way, started, or failed, by report id. The detail pane keeps showing it
+  /// Each report's action, by report id. A report with no entry has had no action since the app started. An entry
+  /// outlives the focus, so focusing the report again keeps its action. A started session's entry goes once the app
+  /// has listed the session and the session leaves the list.
+  @Published var reportActions: [String: ReportAction] = [:]
+  /// The report of each action that is on its way, done, or failed, by report id. The detail pane keeps showing it
   /// after a list refresh drops it, until the user focuses another report.
-  var startedReports: [String: InboxReport] = [:]
+  var keptReports: [String: InboxReport] = [:]
+  /// The project that the user picked for a report's Start, by report id. nil inside picks No Group. A report with no
+  /// entry starts in `reportGroup`'s default.
+  @Published var reportGroupPicks: [String: String?] = [:]
+  /// The folder that the last start of each report sent, by report id. A takeover sends it again.
+  var reportPaths: [String: String] = [:]
+  /// The report whose Take Over confirmation is on screen.
+  @Published var confirmingTakeover: InboxReport?
   /// The issues whose Start is on its way to sbd.
   @Published var startingIssues: Set<String> = []
   /// sbd's refusal of the last Start, by issue id. The issue's pane shows it.
@@ -963,7 +972,10 @@ final class BoardModel: ObservableObject {
       // refresh every second would redraw the views each time.
       if unreachable != nil { unreachable = nil }
       if let more, allFollowups != more { allFollowups = more }
-      if !Set(allSessions.map(\.id)).isSubset(of: list.map(\.id)) { readRemovedNext = true }
+      // A session that this app's start made and `ls` doesn't list may be one that sbd removed before `ls` listed it.
+      if !Set(allSessions.map(\.id)).union(startedReportSessions).isSubset(of: list.map(\.id)) {
+        readRemovedNext = true
+      }
       // Before the notifications, so that a body naming a session from this refresh resolves.
       updateSessionNames(list + allFollowups, removed: removed)
       // Only shown sessions notify. The last seen sessions cover every session.
@@ -982,6 +994,7 @@ final class BoardModel: ObservableObject {
       if decisionSteps.keys.contains(where: { !ids.contains($0) }) {
         decisionSteps = decisionSteps.filter { ids.contains($0.key) }
       }
+      forgetStartsOfRemovedSessions(keeping: list, removed: removed)
       if !sameShown(allSessions, list) { allSessions = list }
       // After the new list, so that the filter change reads each session's group from the same poll as the groups.
       if let groups { applyGroups(groups) }

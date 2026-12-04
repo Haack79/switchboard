@@ -74,6 +74,7 @@ extension Service {
     var waiter = named
     let op = operatorID()
     let hands = handsOff(wait, namedSession: session, here: args["here"]?.bool == true, operatorID: op)
+    if !hands { try refuseOnOperatorChat(named, Self.operatorChatWaitRefusal) }
     if wait.action?.kind == .merge, !hands, session.kind != .operator {
       throw APIError(
         "then merge goes only on a wait that the operator holds, because only the operator approves the merge. Set it "
@@ -154,8 +155,8 @@ extension Service {
     if let subject, claimed == subject || ancestry.map({ isInside(subject, $0) }) == true {
       throw APIError("a session can't arm \(arms) on itself")
     }
-    let refusal = "only a Manager conversation, the Operator, or you can arm \(arms)"
-    let mayArm = { (id: String) in self.isKind(id, in: [.manager, .operator]) }
+    let refusal = "only \(Manager.actionArmers) can arm \(arms)"
+    let mayArm = { (id: String) in self.entries[id]?.session.kind.mayArmActions == true }
     if let claimed, !mayArm(claimed) {
       throw APIError("\(refusal), and the request comes from \(entries[claimed] == nil ? claimed : mention(claimed))")
     }
@@ -168,11 +169,6 @@ extension Service {
         throw APIError("\(refusal), and `\(command)` runs in sbd's tmux server, where the sessions run")
       }
     }
-  }
-
-  /// Whether sbd has the session and its kind is one of `kinds`. It runs on the state queue.
-  func isKind(_ id: String, in kinds: Set<SessionKind>) -> Bool {
-    entries[id].map { kinds.contains($0.session.kind) } ?? false
   }
 
   /// The data of a `wait` or `wait-resolved` event, with `from` naming the

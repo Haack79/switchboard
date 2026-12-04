@@ -231,7 +231,7 @@ extension MCPToolServer {
         "topup": [
           "type": "object",
           "description": .string(
-            "Makes the schedule a work queue top-up. On each run Switchboard counts the active work sessions of the project in the repository. A session needs attention when it is Ready to merge and no wait will merge it, when it is Done or merged and no wait will remove it, or when Switchboard can't read its repository or host. When the project has its target and no session needs attention, Switchboard records the check and sends nothing. When the project is short and no session needs attention, a one-shot judge picks the most important open issues and follow-ups by the rubric, and Switchboard starts each issue with the template as its prompt and each follow-up with its own prompt, arms the removal of its worktree once it is done, and records one report. Otherwise, or when the top-up fails, it sends the prompt with the queue status, the rubric, and the template to the session. Only a Manager conversation, the Operator, or the user can add one, and a project chat can't."
+            "Makes the schedule a work queue top-up. On each run Switchboard counts the active work sessions of the project in the repository. A session needs attention when it is Ready to merge and no wait will merge it, when it is Done or merged and no wait will remove it, or when Switchboard can't read its repository or host. When the project has its target and no session needs attention, Switchboard records the check and sends nothing. When the project is short and no session needs attention, a one-shot judge picks the most important open issues and follow-ups by the rubric, and Switchboard starts each issue with the template as its prompt and each follow-up with its own prompt, arms the removal of its worktree once it is done, and records one report. Otherwise, or when the top-up fails, it sends the prompt with the queue status, the rubric, and the template to the session. Only a Manager conversation, \(Manager.operatorName), the Operator chat, or the user can add one, and a project chat can't."
           ),
           "properties": [
             "project": project,
@@ -254,7 +254,7 @@ extension MCPToolServer {
           "How long a headless or script run may take, one number and one unit, such as 5m: 10s to 2h, and no longer than the interval. The default is 30m for a headless run and 10m for a script, or the interval when that is shorter."
         ),
         "headless": boolean(
-          "Runs the prompt as its own claude -p turn in the session's folder instead of sending it. Each run starts with empty context, and its reply goes to the run's log and never reaches the conversation, so write a prompt that acts on what it finds. The run has the session's permission mode and MCP servers. A headless schedule on a Manager conversation or the Operator must come from a Manager conversation or the Operator."
+          "Runs the prompt as its own claude -p turn in the session's folder instead of sending it. Each run starts with empty context, and its reply goes to the run's log and never reaches the conversation, so write a prompt that acts on what it finds. The run has the session's permission mode and MCP servers. A headless schedule on a Manager conversation or \(Manager.operatorName) must come from a Manager conversation, \(Manager.operatorName), or the Operator chat."
         ),
         "account": string(
           "The Claude account of a headless run, by name. The default is the account of the session. It needs headless."
