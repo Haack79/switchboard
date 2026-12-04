@@ -3,10 +3,11 @@ import SwitchboardCore
 import os
 
 /// Finds each session's PR and polls GitHub for its state. One poll runs at
-/// a time, on `queue`. A poll reads the sessions from the service, asks
-/// GitHub off the service's queue, and records a `pr` event for each session
-/// whose PR changed, and a `worktree` event when a finished PR's folder
-/// changes between clean and dirty.
+/// a time, on `queue`, from a thread with `LargeStackThread.stackSize` of
+/// stack. A poll reads the sessions from the service, asks GitHub off the
+/// service's queue, and records a `pr` event for each session whose PR
+/// changed, and a `worktree` event when a finished PR's folder changes between
+/// clean and dirty.
 final class GitHubPoller {
   unowned let service: Service
   let settings: GitHubSettings
@@ -357,9 +358,17 @@ final class GitHubPoller {
     guard settings.pollSeconds > 0 else { return }
     let t = DispatchSource.makeTimerSource(queue: queue)
     t.schedule(deadline: .now() + settings.pollSeconds, repeating: settings.pollSeconds)
-    t.setEventHandler { [self] in _ = cycle(all: false) }
+    // The handler runs on `queue`, so the ticks that come during a cycle merge into one.
+    t.setEventHandler { [self] in onCycleThread { [self] in _ = cycle(all: false) } }
     t.resume()
     timer = t
+  }
+
+  /// Runs `body` on `queue` from a new thread with `LargeStackThread.stackSize` of stack, and returns at once. A
+  /// block on `queue` from a GCD thread or a Swift concurrency thread gets 512 KB of stack. `cycle` can use more
+  /// when its events evaluate sessions. `queue.sync` runs the block on the new thread.
+  private func onCycleThread(_ body: @escaping @Sendable () -> Void) {
+    LargeStackThread.start { [self] in queue.sync(execute: body) }
   }
 
   /// Reads the PRs, whether or not they are due, at a poll `after` ms from now or later. The requests that come
@@ -395,7 +404,10 @@ final class GitHubPoller {
       readTimer
       ?? {
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.setEventHandler { [weak self] in self?.readWake() }
+        t.setEventHandler { [weak self] in
+          guard let self else { return }
+          onCycleThread { self.readWake() }
+        }
         t.resume()
         readTimer = t
         return t
@@ -426,7 +438,8 @@ final class GitHubPoller {
   /// Runs one poll and returns what it did. With `all`, it reads every PR,
   /// looks up every branch, and counts every finished PR's folder, due or not.
   func poll(all: Bool) -> JSON {
-    queue.sync { cycle(all: all) }
+    dispatchPrecondition(condition: .notOnQueue(queue))
+    return LargeStackThread.run { [self] in queue.sync { cycle(all: all) } }
   }
 
   /// The sources of PR changes, for `sb sources`. With `recheck`, each provider first tries again what made it
@@ -1120,10 +1133,6 @@ final class GitHubPoller {
   /// Records what changed in the session's branch, folder, and PR. The count comes before the PR, so the attention
   /// rules never judge a finished PR by the count of the session's previous PR. Returns whether it recorded a `pr`
   /// event.
-  ///
-  /// A debug build gives each local and temporary of a function its own stack slot. Each part is its own function, so
-  /// the deep fold of the `pr` event sits under only `recordPR`'s locals on the 512 KB GCD thread that runs `cycle`.
-  /// `PollStackDepthTests` measures this path.
   private func record(_ s: Watched, all: Bool, now: Int64) -> Bool {
     guard var t = tracked[s.id] else { return false }
     defer { tracked[s.id] = t }
