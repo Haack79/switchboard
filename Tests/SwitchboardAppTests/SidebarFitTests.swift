@@ -432,6 +432,7 @@ enum ZeroWidthStart: String, CaseIterable, Sendable {
       var fit = SidebarFit(restoringFrom: defaults)
       fit.userSet(.detailOnly)
       fit.update(windowWidth: wide, isListDetail: false)
+      defaults.removeObject(forKey: SidebarFit.userHiddenKey)
 
       fit.save(to: defaults)
 
