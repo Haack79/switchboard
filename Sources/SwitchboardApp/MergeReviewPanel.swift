@@ -132,11 +132,9 @@ struct ThreadPicks: Equatable {
 
   func on(_ item: TriageItem) -> ThreadPicks {
     let covered = item.review?.coveredIDs ?? []
-    guard covered != self.covered else { return self }
-    let kept = self.covered.intersection(covered)
     var picks = ThreadPicks()
     picks.covered = covered
-    picks.ids = ids.intersection(kept).union((item.review?.defaultPicks ?? []).subtracting(kept))
+    picks.ids = ids.intersection(covered).union((item.review?.defaultPicks ?? []).subtracting(self.covered))
     return picks
   }
 
