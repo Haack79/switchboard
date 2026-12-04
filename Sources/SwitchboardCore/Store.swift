@@ -12,15 +12,19 @@ public struct SessionRemoval: Equatable, Sendable {
   public var host: String?
   /// The group to save in the same transaction, with the session's artifacts added to its kept rows.
   public var group: SessionGroup?
+  /// The record of the session's PostHog claim to save in the same transaction, marked for release.
+  public var claim: SelfDrivingClaim?
 
   public init(
-    id: String, name: String, todos: [ResolvedTodo] = [], host: String? = nil, group: SessionGroup? = nil
+    id: String, name: String, todos: [ResolvedTodo] = [], host: String? = nil, group: SessionGroup? = nil,
+    claim: SelfDrivingClaim? = nil
   ) {
     self.id = id
     self.name = name
     self.todos = todos
     self.host = host
     self.group = group
+    self.claim = claim
   }
 }
 
@@ -135,6 +139,7 @@ public final class Store {
   private func deleteRows(_ removal: SessionRemoval) throws {
     try refuseUnresolvedTodos(removal)
     if let group = removal.group { try save(group: group) }
+    if let claim = removal.claim { try save(claim: claim) }
     for todo in removal.todos { try insert(todo) }
     try run("DELETE FROM sessions WHERE id = ?", [removal.id])
     try run("DELETE FROM events WHERE session = ?", [removal.id])

@@ -167,7 +167,8 @@ public struct ReportClaim: Codable, Equatable, Sendable {
   public var isSwitchboardAgent: Bool { kind == "agent" && agent == PostHogMCP.clientName }
 
   /// The claim of an `assignee`. The person is `responsible_user`, else `user`, which an agent claim leaves null.
-  /// An older answer sends a string, which names the person and no claim.
+  /// An older answer sends a string, which names the person and no claim. An object with no claim id and no person
+  /// is no claim, unless it names sbd's agent, because sbd keeps the record of a claim that may be its own.
   public static func parse(_ value: JSON) -> ReportClaim? {
     if let text = value.string { return text.isEmpty ? nil : ReportClaim(person: text) }
     guard value.object != nil else { return nil }
@@ -181,7 +182,7 @@ public struct ReportClaim: Codable, Equatable, Sendable {
       claimId: nonEmpty(value["claim_id"]), kind: nonEmpty(value["kind"]), agent: nonEmpty(value["agent"]),
       person: name.isEmpty ? email : name, personUUID: nonEmpty(user["uuid"]),
       claimedAt: nonEmpty(value["claimed_at"]))
-    return claim.claimId == nil && claim.person == nil ? nil : claim
+    return claim.claimId == nil && claim.person == nil && !claim.isSwitchboardAgent ? nil : claim
   }
 
   static func nonEmpty(_ value: JSON?) -> String? { value?.string.flatMap { $0.isEmpty ? nil : $0 } }
@@ -500,23 +501,38 @@ public enum SelfDriving {
     return safe ? url : reportURL(appURL: appURL, projectId: projectId, id: report.id)
   }
 
-  /// The branch of a session on the report: `<prefix>report-<last 8 hex digits of the id>-<slug of the plain title>`.
+  /// The branch of a session on the report: `<prefix>report-<last 12 hex digits of the id>-<slug of the plain title>`.
   /// The id makes a second start of the report find its branch taken. PostHog's report ids are UUIDv7, whose first
-  /// digits are a timestamp that reports made close together share, and whose last digits are random.
+  /// digits are a timestamp that reports made close together share, and whose last 12 digits are 48 random bits.
   public static func branch(for report: InboxReport, prefix: String) -> String {
     let base = "\(prefix)report-\(shortId(report.id))"
     let slug = Followup.slug(plainTitle(report.title), max: 30)
     return slug.isEmpty ? base : "\(base)-\(slug)"
   }
 
-  /// The slug of the plain title, or `report-<last 8 hex digits of the id>` for a title with no ASCII letters or digits.
+  /// The slug of the plain title, or `report-<last 12 hex digits of the id>` for a title with no ASCII letters or digits.
   public static func sessionName(for report: InboxReport) -> String {
     let slug = Followup.slug(plainTitle(report.title), max: 30)
     return slug.isEmpty ? "report-\(shortId(report.id))" : slug
   }
 
   private static func shortId(_ id: String) -> String {
-    String(id.lowercased().filter { $0.isASCII && $0.isHexDigit }.suffix(8))
+    String(id.lowercased().filter { $0.isASCII && $0.isHexDigit }.suffix(12))
+  }
+
+  /// Whether two endpoint URLs name the same endpoint: the scheme and the host in any case, a default port written or
+  /// left out, and a path with or without a trailing slash. Any other difference counts.
+  public static func sameEndpoint(_ a: String, _ b: String) -> Bool {
+    func key(_ text: String) -> String? {
+      guard var parts = URLComponents(string: text), let scheme = parts.scheme?.lowercased() else { return nil }
+      parts.scheme = scheme
+      parts.host = parts.host?.lowercased()
+      if parts.port == ["https": 443, "http": 80][scheme] { parts.port = nil }
+      while parts.path.hasSuffix("/") { parts.path.removeLast() }
+      return parts.string
+    }
+    guard let left = key(a) else { return a == b }
+    return left == key(b)
   }
 
   /// Whether sbd attaches the URL to a claim: a github.com PR, exactly `https://github.com/<owner>/<name>/pull/<N>`.

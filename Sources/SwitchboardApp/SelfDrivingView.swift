@@ -330,13 +330,12 @@ private struct ReportFooter: View {
           .foregroundStyle(.red)
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
-        if case .failed(.start, let reason) = action, reason.contains(Followup.missingCheckout),
-          let slug = report.repoSlug, showsStart
-        {
+        if model.offersCheckout(for: report.id), let slug = report.repoSlug {
+          let takeover = model.failedTakeover(of: report.id)
           MissingCheckoutActions(repo: slug) {
-            model.cloneAndStartReport(report)
+            model.cloneAndStartReport(report, takeoverClaimId: takeover)
           } start: {
-            model.startReportSession(report, path: $0)
+            model.startReportSession(report, path: $0, takeoverClaimId: takeover)
           }
         }
       }

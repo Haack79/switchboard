@@ -968,7 +968,10 @@ final class BoardModel: ObservableObject {
       // refresh every second would redraw the views each time.
       if unreachable != nil { unreachable = nil }
       if let more, allFollowups != more { allFollowups = more }
-      if !Set(allSessions.map(\.id)).isSubset(of: list.map(\.id)) { readRemovedNext = true }
+      // A session that this app's start made and `ls` doesn't list may be one that sbd removed before `ls` listed it.
+      if !Set(allSessions.map(\.id)).union(startedReportSessions).isSubset(of: list.map(\.id)) {
+        readRemovedNext = true
+      }
       // Before the notifications, so that a body naming a session from this refresh resolves.
       updateSessionNames(list + allFollowups, removed: removed)
       // Only shown sessions notify. The last seen sessions cover every session.
@@ -987,7 +990,7 @@ final class BoardModel: ObservableObject {
       if decisionSteps.keys.contains(where: { !ids.contains($0) }) {
         decisionSteps = decisionSteps.filter { ids.contains($0.key) }
       }
-      forgetStartsOfRemovedSessions(keeping: list)
+      forgetStartsOfRemovedSessions(keeping: list, removed: removed)
       if !sameShown(allSessions, list) { allSessions = list }
       // After the new list, so that the filter change reads each session's group from the same poll as the groups.
       if let groups { applyGroups(groups) }

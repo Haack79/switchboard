@@ -205,10 +205,10 @@ private let hostileTexts = [
 // MARK: - Branch and name
 
 @Suite struct SelfDrivingBranchTests {
-  @Test func theBranchIsThePrefixReportTheIdsLast8HexAndTheSlugOfThePlainTitle() throws {
+  @Test func theBranchIsThePrefixReportTheIdsLast12HexAndTheSlugOfThePlainTitle() throws {
     let report = try detail(title: "fix: Stop the crash").report
 
-    #expect(SelfDriving.branch(for: report, prefix: "robin/") == "robin/report-00000001-stop-the-crash")
+    #expect(SelfDriving.branch(for: report, prefix: "robin/") == "robin/report-000000000001-stop-the-crash")
   }
 
   @Test func theSlugIsAtMost30Characters() throws {
@@ -217,21 +217,21 @@ private let hostileTexts = [
 
     let branch = SelfDriving.branch(for: report, prefix: "robin/")
 
-    #expect(branch == "robin/report-00000001-" + Followup.slug(SelfDriving.plainTitle(title), max: 30))
-    #expect(branch.dropFirst("robin/report-00000001-".count).count <= 30)
+    #expect(branch == "robin/report-000000000001-" + Followup.slug(SelfDriving.plainTitle(title), max: 30))
+    #expect(branch.dropFirst("robin/report-000000000001-".count).count <= 30)
   }
 
   @Test(arguments: ["", "!!!", "日本語のタイトル"])
   func aTitleWithNoSlugGivesTheIdAlone(_ title: String) throws {
     let report = try detail(title: title).report
 
-    #expect(SelfDriving.branch(for: report, prefix: "robin/") == "robin/report-00000001")
+    #expect(SelfDriving.branch(for: report, prefix: "robin/") == "robin/report-000000000001")
   }
 
   @Test func anEmptyPrefixStartsWithReport() throws {
     let report = try detail(title: "fix: Stop the crash").report
 
-    #expect(SelfDriving.branch(for: report, prefix: "") == "report-00000001-stop-the-crash")
+    #expect(SelfDriving.branch(for: report, prefix: "") == "report-000000000001-stop-the-crash")
   }
 
   /// The branch names the report, so a second Start of one report finds its branch taken whatever the id's
@@ -261,6 +261,17 @@ private let hostileTexts = [
         != SelfDriving.sessionName(for: try detail(id: "019a1234-1001-7000-8000-000000000002", title: "").report))
   }
 
+  /// Two ids that share their last 8 hex digits differ in the 4 digits before them, which are random in UUIDv7 too.
+  @Test func twoReportsThatShareTheIdsLast8HexGetTwoBranches() throws {
+    let one = try detail(id: "019a1234-1000-7000-8000-100000000001", title: "Fix timeout").report
+    let two = try detail(id: "019bccde-1001-7000-8000-200000000001", title: "Fix timeout").report
+
+    #expect(SelfDriving.branch(for: one, prefix: "robin/") != SelfDriving.branch(for: two, prefix: "robin/"))
+    #expect(
+      SelfDriving.sessionName(for: try detail(id: "019a1234-1000-7000-8000-100000000001", title: "").report)
+        != SelfDriving.sessionName(for: try detail(id: "019bccde-1001-7000-8000-200000000001", title: "").report))
+  }
+
   /// Report text can't add a folder or a `..` to the branch.
   @Test(arguments: ["../../etc/passwd", "a/b/c", "..", "fix: ../../x", "refs/heads/main"])
   func aTitleWithPathTextAddsNoFolderToTheBranch(_ title: String) throws {
@@ -268,7 +279,7 @@ private let hostileTexts = [
 
     let branch = SelfDriving.branch(for: report, prefix: "robin/")
 
-    #expect(branch.hasPrefix("robin/report-00000001"))
+    #expect(branch.hasPrefix("robin/report-000000000001"))
     #expect(!branch.dropFirst("robin/".count).contains("/"))
     #expect(!branch.contains(".."))
   }
@@ -283,7 +294,7 @@ private let hostileTexts = [
   func aTitleWithNoSlugNamesTheSessionByTheId(_ title: String) throws {
     let report = try detail(title: title).report
 
-    #expect(SelfDriving.sessionName(for: report) == "report-00000001")
+    #expect(SelfDriving.sessionName(for: report) == "report-000000000001")
   }
 }
 
@@ -497,5 +508,45 @@ private let hostileTexts = [
   func aSwitchboardAgentClaimWithoutAnIdIsNotSbds(_ id: JSON) {
     #expect(claim(["claim_id": id])?.isSwitchboards != true)
     #expect(claim(["claim_id": id])?.isSwitchboardAgent == true)
+  }
+
+  /// A claim under sbd's agent name with no id and no person may be sbd's, so it stays a claim that recovery keeps
+  /// its record for.
+  @Test func aSwitchboardAgentClaimWithNoIdAndNoPersonIsStillAClaim() {
+    let unnamed = claim(["claim_id": .null, "responsible_user": .null])
+
+    #expect(unnamed?.isSwitchboardAgent == true)
+    #expect(unnamed?.isSwitchboards == false)
+  }
+
+  @Test func anotherClaimWithNoIdAndNoPersonIsNoClaim() {
+    #expect(claim(["claim_id": .null, "responsible_user": .null, "kind": "user", "agent": .null]) == nil)
+    #expect(claim(["claim_id": .null, "responsible_user": .null, "agent": "Codex"]) == nil)
+  }
+}
+
+// MARK: - The claim's endpoint
+
+@Suite struct SelfDrivingEndpointTests {
+  @Test(arguments: [
+    "https://mcp.posthog.com:443/mcp", "HTTPS://MCP.PostHog.com/mcp", "https://mcp.posthog.com/mcp/",
+    "https://mcp.posthog.com/mcp",
+  ])
+  func aSpellingOfTheSameEndpointIsTheSame(_ other: String) {
+    #expect(SelfDriving.sameEndpoint("https://mcp.posthog.com/mcp", other))
+    #expect(SelfDriving.sameEndpoint(other, "https://mcp.posthog.com/mcp"))
+  }
+
+  @Test func plainHTTPDropsPort80() {
+    #expect(SelfDriving.sameEndpoint("http://127.0.0.1/mcp", "http://127.0.0.1:80/mcp"))
+  }
+
+  @Test(arguments: [
+    "https://mcp.posthog.com:8443/mcp", "http://mcp.posthog.com/mcp", "https://mcp.eu.posthog.com/mcp",
+    "https://mcp.posthog.com/MCP", "https://mcp.posthog.com/mcp?x=1", "https://mcp.posthog.com:80/mcp",
+    "https://evil.example/https://mcp.posthog.com/mcp", "",
+  ])
+  func anotherEndpointIsNotTheSame(_ other: String) {
+    #expect(!SelfDriving.sameEndpoint("https://mcp.posthog.com/mcp", other))
   }
 }
