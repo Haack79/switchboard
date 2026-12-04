@@ -1796,8 +1796,10 @@ public final class Service {
       }
       session = entries[id]!.session
     }
+    let claudeArgs = local ? session.launchSettings.args(current: config.claudeArgs) : []
     let start = PermissionMode.launch(
-      session, resume: resume, lastReported: entries[id]?.facts.permissionMode, prompt: prompt)
+      session, resume: resume, lastReported: entries[id]?.facts.permissionMode, prompt: prompt,
+      slashCommands: !claudeArgs.contains("--disable-slash-commands"))
     let model = SessionModel.launch(
       kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model,
       operatorChatModel: operatorChatSettings.model)

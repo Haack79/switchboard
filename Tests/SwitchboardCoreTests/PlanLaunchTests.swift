@@ -113,6 +113,29 @@ import Testing
     #expect(launch.fields == expectedPlan(prompt))
   }
 
+  /// Claude Code runs `/plan open` and `/plan share` as its own actions, which start no turn.
+  @Test(arguments: ["open", "share", " open ", "share\n", "Open"])
+  func aPromptThatIsAPlanActionPassesPlan(prompt: String) {
+    let launch = PermissionMode.launch(session(), resume: false, lastReported: nil, prompt: prompt)
+
+    #expect(launch.fields == expectedPlan(prompt))
+  }
+
+  @Test(arguments: ["open the file", "share it"])
+  func aPromptThatOnlyStartsWithAPlanActionEntersPlanFromAuto(prompt: String) {
+    let launch = PermissionMode.launch(session(), resume: false, lastReported: nil, prompt: prompt)
+
+    #expect(launch.flag == "auto")
+    #expect(launch.prompt == "/plan " + prompt)
+  }
+
+  @Test func aLaunchWithSlashCommandsOffPassesPlan() {
+    let launch = PermissionMode.launch(
+      session(), resume: false, lastReported: nil, prompt: "hello", slashCommands: false)
+
+    #expect(launch.fields == expectedPlan("hello"))
+  }
+
   @Test func aResumeWithASlashPromptPassesPlan() {
     let launch = PermissionMode.launch(session(), resume: true, lastReported: "plan", prompt: "/go again")
 

@@ -34,14 +34,23 @@ public enum PermissionMode {
   /// In Code Mode, Claude Code runs its auto mode classifier in plan mode only when plan mode starts from auto mode.
   /// From `--permission-mode plan`, every call that no allow rule covers asks the user. The launch keeps passing plan
   /// without a prompt, because a bare `/plan` starts no turn. It also keeps passing plan for a prompt that starts with
-  /// `/`, because claude reads the text after `/plan` as a message and would not run that command.
-  public static func launch(_ session: Session, resume: Bool, lastReported: String?, prompt: String?) -> LaunchMode {
+  /// `/`, because claude reads the text after `/plan` as a message and would not run that command. Claude Code runs
+  /// `/plan open` and `/plan share` as its own actions, so those prompts keep plan too. `slashCommands` is false when
+  /// claude's arguments turn slash commands off, which leaves `/plan` unavailable.
+  public static func launch(
+    _ session: Session, resume: Bool, lastReported: String?, prompt: String?, slashCommands: Bool = true
+  ) -> LaunchMode {
     let mode = forLaunch(session, resume: resume, lastReported: lastReported)
-    guard mode == plan, session.runningAgent == .claude, session.autoMode == true, session.manualMode != true,
-      let prompt,
-      let first = prompt.first(where: { !$0.isWhitespace }), first != "/"
+    guard mode == plan, slashCommands, session.runningAgent == .claude, session.autoMode == true,
+      session.manualMode != true, let prompt, carriesAsPlanArgument(prompt)
     else { return LaunchMode(flag: mode, mode: mode, prompt: prompt) }
     return LaunchMode(flag: auto, mode: plan, prompt: planCommand + prompt)
+  }
+
+  /// Whether `/plan <prompt>` sends `prompt` to the model as a message.
+  private static func carriesAsPlanArgument(_ prompt: String) -> Bool {
+    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !text.isEmpty && !text.hasPrefix("/") && !["open", "share"].contains(text.lowercased())
   }
 
   /// The command that `launch` puts before a prompt to enter plan mode from auto mode.
