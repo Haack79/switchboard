@@ -65,6 +65,7 @@ public final class Store {
     "CREATE TABLE IF NOT EXISTS removed_host_sessions (id TEXT NOT NULL, host TEXT NOT NULL, PRIMARY KEY (id, host))",
     "CREATE TABLE IF NOT EXISTS removal_notices (id INTEGER PRIMARY KEY, session TEXT NOT NULL, name TEXT NOT NULL, message TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS removed_sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, removed INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS selfdriving_claims (report TEXT PRIMARY KEY, json TEXT NOT NULL)",
   ]
 
   deinit { sqlite3_close(db) }
@@ -210,6 +211,22 @@ public final class Store {
 
   public func deleteRemovalNotice(id: Int64) throws {
     try run("DELETE FROM removal_notices WHERE id = ?", [id])
+  }
+
+  /// Saves the record under its report id, replacing the report's earlier record.
+  public func save(claim: SelfDrivingClaim) throws {
+    try run(
+      "INSERT OR REPLACE INTO selfdriving_claims (report, json) VALUES (?, ?)",
+      [claim.reportId, try JSONCoding.encode(claim)])
+  }
+
+  /// The records of the claims that sbd made, by report id.
+  public func selfDrivingClaims() throws -> [SelfDrivingClaim] {
+    try jsonRows("SELECT json FROM selfdriving_claims ORDER BY report")
+  }
+
+  public func deleteClaim(report: String) throws {
+    try run("DELETE FROM selfdriving_claims WHERE report = ?", [report])
   }
 
   /// The snapshot that `Snapshots` saved for the session, as JSON text.

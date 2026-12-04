@@ -2,7 +2,7 @@ import Foundation
 import SwitchboardCore
 
 /// `sb self-driving`: the PostHog self-driving inbox reports that sbd caches. It has no run command, because each
-/// run creates a real cloud task.
+/// run creates a real cloud task. `start` claims a report for a local session and never takes one over.
 func selfDriving(_ a: Args) {
   let words = Array(a.positional.dropFirst())
   switch a.positional.first {
@@ -15,6 +15,36 @@ func selfDriving(_ a: Args) {
     let result = call("selfdriving-report", ["id": .string(words[0])], timeout: 60)
     if a.json { return printJSON(result) }
     printReport(decode(result, as: InboxReportDetail.self))
+    let id = words[0].lowercased()
+    for s in decode(call("ls"), as: [SessionSummary].self) where s.selfDrivingReport?.reportId.lowercased() == id {
+      print("session: \(s.name) (\(s.id))".printable)
+    }
+  case "start":
+    let usage = "usage: sb self-driving start <id> [--path <folder>] [--project <project>] [--json]"
+    guard words.count == 1, a.switches.isSubset(of: ["--json"]),
+      Set(a.allValues.keys).isSubset(of: ["--path", "--project"])
+    else { die(usage) }
+    var args: [String: JSON] = ["id": .string(words[0])]
+    if let path = a.values["--path"] { args["path"] = .string(URL(fileURLWithPath: path.expandingTilde).path) }
+    if let group = a.values["--project"] { args["group"] = .string(group) }
+    let result = call("selfdriving-start", args, timeout: 300)
+    let answer = decode(result, as: SelfDrivingStart.self)
+    if a.json {
+      printJSON(result)
+    } else if let session = answer.started {
+      printSession(session)
+    }
+    if let holder = answer.heldBy {
+      if !a.json { warn(holdingLine(holder)) }
+      exit(1)
+    }
+  case "release":
+    guard words.count == 1, a.switches.isSubset(of: ["--json"]), a.allValues.isEmpty else {
+      die("usage: sb self-driving release <session> [--json]")
+    }
+    let result = call("selfdriving-release", ["session": .string(words[0])], timeout: 120)
+    if a.json { return printJSON(result) }
+    print("Released the PostHog claim of report \(result["released"]?.string ?? "?"). The session stays.")
   case "setup":
     let result = call("selfdriving-setup", timeout: 60)
     if a.json { return printJSON(result) }
@@ -56,7 +86,9 @@ func selfDriving(_ a: Args) {
     print("reviewers: \(list.reviewers.isEmpty ? "none" : list.reviewers.joined(separator: ", "))")
     print("tags: \(list.tags.joined(separator: ", "))")
   default:
-    die("usage: sb self-driving [--json] | show <id> [--json] | refresh | setup [--json] | key [--check] | settings")
+    die(
+      "usage: sb self-driving [--json] | show <id> [--json] | start <id> | release <session> | refresh | setup [--json] | key [--check] | settings"
+    )
   }
 }
 
@@ -67,6 +99,9 @@ private func printSelfDrivingList(_ result: JSON, _ a: Args) {
     return print(SelfDriving.offHint)
   }
   if let error = list.error { printSelfDrivingError(error, appURL: list.appURL) }
+  if let waiting = list.claimsToRelease, waiting > 0 {
+    warn("\(waiting) \(waiting == 1 ? "claim waits" : "claims wait") to be released in PostHog")
+  }
   for r in list.reports {
     let age = r.createdMs.map { ago($0) } ?? "?"
     let repo = r.repoSlug.map { "  \($0)" } ?? ""
@@ -134,6 +169,13 @@ private func readKey() -> String {
   text = text.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !text.isEmpty else { die("no key: paste a PostHog personal API key, or pipe it to sb self-driving key") }
   return text
+}
+
+/// Who holds a report that `start` didn't claim, and since when.
+private func holdingLine(_ holder: ReportHolder) -> String {
+  let since = holder.sinceMs.map { " since \(ago($0)) ago" } ?? ""
+  let who = holder.isYou ? "You (\(holder.name))" : holder.name
+  return "\(who) has worked on this report\(since), so sbd didn't claim it."
 }
 
 private func printReport(_ d: InboxReportDetail) {

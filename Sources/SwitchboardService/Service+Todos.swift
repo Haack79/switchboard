@@ -120,6 +120,7 @@ extension Service {
     if let group = record.group { groups[group.id] = group }
     removedNames[id] = session.name
     if let removed { markAddressedIssues(removed) }
+    selfDrivingClaims?.releaseRemoved(id, pr: entries[id]?.facts.pr?.url)
     entries[id] = nil
     forgetChild(id)
     slashListings[id] = nil

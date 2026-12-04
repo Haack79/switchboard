@@ -87,6 +87,8 @@ See [Live cap and auto-continue](docs/live-cap.md).
 
 Once the feature is on, the toolbar's Self-driving view (⌘5) lists the reports, highest priority first. Its flags button keeps only the reports with one of the configured tags. Select a report to read its summary, and Run in PostHog starts PostHog's cloud agent on a report that no one has claimed. Each Run makes a new cloud task, so the button turns into Open Run once the task exists. `sb self-driving` lists the reports, `sb self-driving show <id>` prints one, and `sb self-driving refresh` reads the list again. For another PostHog region, set `url` (the MCP endpoint) and `appURL` in the section. `appURL` is the app that links open and the REST API that setup sends the key to, so it must be a PostHog host you trust.
 
+`sb self-driving start <id> [--path <folder>] [--project <project>]` starts a local session on a report that no one has claimed. `sbd` claims the report in PostHog for you, so teammates see it held by "<your first name>'s Switchboard", and starts the session on a worktree of the report's repository. The session starts in manual mode, because PostHog writes reports from collected signals. When someone else holds the report, the command prints who and fails. `sb` never takes a report over. `sbd` attaches the session's GitHub PR to the claim and releases the claim when you remove the session. `sb self-driving release <session>` releases the claim and keeps the session. A release that fails is retried until PostHog answers it, and `sb self-driving` says how many claims wait to be released.
+
 ## Quick start
 
 On a Mac with macOS 14 or later, Xcode 26 or later, `tmux`, `gh` signed in, and Claude Code signed in:

@@ -6,9 +6,22 @@ public enum PostHogMCP {
   public static let listTool = "inbox-reports-list"
   public static let retrieveTool = "inbox-reports-retrieve"
   public static let runTool = "inbox-report-actions-run"
+  /// Claims, takes over, attaches PRs to, and releases a report's claim.
+  public static let claimTool = "inbox-reports-claim"
 
   /// The tools that change PostHog data. An operation of any other tool sends `x-posthog-read-only: true`.
-  public static let writeTools: Set<String> = [runTool]
+  public static let writeTools: Set<String> = [runTool, claimTool]
+
+  /// The MCP client name of every operation. PostHog shows an agent claim as "<first name>'s <client name>" and
+  /// matches a claim's owner by the name, so it never changes.
+  public static let clientName = "Switchboard"
+
+  /// `MCPClient.initializeParams` with `clientName`. The other MCP clients keep their own name.
+  public static let initializeParams: JSON = {
+    var params = MCPClient.initializeParams.object ?? [:]
+    params["clientInfo"] = ["name": .string(clientName), "version": "1"]
+    return .object(params)
+  }()
 
   /// Whether an operation of the tool sends the read-only header. Only an exact member of `writeTools` doesn't.
   public static func readOnly(tool: String) -> Bool { !writeTools.contains(tool) }

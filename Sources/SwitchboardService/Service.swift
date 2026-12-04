@@ -345,6 +345,7 @@ public final class Service {
   var github: GitHubPoller?
   var usageReader: UsageReader?
   var selfDriving: SelfDrivingPoller?
+  var selfDrivingClaims: SelfDrivingClaims?
   var argoCD: ArgoCDAuth?
   /// Why the Trunk poller couldn't read trunk, such as a missing login.
   var trunkProblem: String?
@@ -505,7 +506,9 @@ public final class Service {
     let reader = UsageReader(service: self, settings: config.usage)
     usageReader = reader
     quota = reader
-    selfDriving = SelfDrivingPoller(settings: config.selfDriving)
+    let poller = SelfDrivingPoller(settings: config.selfDriving)
+    selfDriving = poller
+    selfDrivingClaims = SelfDrivingClaims(service: self, poller: poller)
     argoCD = ArgoCDAuth(settings: config.argocd)
     // The deliveries change `entries` on the state queue, so they start after load's own changes.
     queue.async { [self] in
@@ -722,9 +725,10 @@ public final class Service {
       return .success(try JSON(encoding: planFollowup(request.args)))
     case "issues-refresh", "issues-start", "issues-clone":
       return .success(try issueWorkRequest(request.op, request.args))
-    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-setup", "selfdriving-key":
+    case "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-setup", "selfdriving-key",
+      "selfdriving-start", "selfdriving-release":
       // They wait on PostHog, so they run off the state queue.
-      return .success(try selfDrivingWorkRequest(request.op, request.args))
+      return .success(try selfDrivingWorkRequest(request.op, request.args, origin: origin, caller: caller))
     case "argocd-login-start", "argocd-login-wait", "argocd-status":
       // They wait on ArgoCD, the IdP, or the browser, so they run off the state queue.
       return .success(try argoCDRequest(request.op, request.args))
@@ -2408,6 +2412,8 @@ public final class Service {
     waitAtGate("hold-removal-forget")
     let notice = runner == .job ? released.keptMessage(entry.session.mention, remoteBranch: remoteBranch) : nil
     try forgetRemoved(entry.session, released, resolving: resolving, for: runner, notice: notice, at: site)
+    // The removal answers after PostHog answers the release of the session's claim.
+    if entry.session.selfDrivingReport != nil { selfDrivingClaims?.waitForQueue() }
     return released
   }
 
@@ -3307,6 +3313,7 @@ public final class Service {
     if shown.decisionsSent { out.decisionsSent = true }
     out.decisionsDelivery = facts.decisionsDelivery
     out.followup = s.followup
+    out.selfDrivingReport = s.selfDrivingReport
     out.created = s.created
     out.account = s.claudeConfigDir
     out.agent = s.runningAgent

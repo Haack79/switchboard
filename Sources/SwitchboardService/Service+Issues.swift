@@ -205,17 +205,23 @@ extension Service {
   }
 
   /// The checkout that a new worktree on `branch` starts from: `path` when it has a remote on github.com for
-  /// `repository`, else the repository's checkout. It refuses a branch or worktree folder that exists. It runs off
-  /// the state queue.
-  func worktreeCheckout(of repository: String, path: String?, branch: String) throws -> String {
+  /// `repository`, else the repository's checkout. Without a repository, `path` only has to be in a git checkout,
+  /// and a missing `path` fails. It refuses a branch or worktree folder that exists. It runs off the state queue.
+  func worktreeCheckout(of repository: String?, path: String?, branch: String) throws -> String {
     let repo: String
     if let path {
       repo = (path.expandingTilde as NSString).standardizingPath
-      guard hasRemote(repo, for: repository, at: mac) else {
-        throw APIError("\(repo) has no remote on github.com for \(repository)")
+      if let repository {
+        guard hasRemote(repo, for: repository, at: mac) else {
+          throw APIError("\(repo) has no remote on github.com for \(repository)")
+        }
+      } else {
+        _ = try mainCheckout(of: repo)
       }
-    } else {
+    } else if let repository {
       repo = try checkout(of: repository, hint: "Clone it or choose its folder")
+    } else {
+      throw APIError("no repository names the checkout, so choose its folder")
     }
     guard !branchOrFolderTaken(repo, branch, at: mac) else {
       throw APIError("branch \(branch) or its worktree exists in \(repo)")
