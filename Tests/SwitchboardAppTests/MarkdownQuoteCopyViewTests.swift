@@ -95,6 +95,10 @@ struct QuoteCopyViewCase: CustomTestStringConvertible, Sendable {
         == "Could someone from feature flags review [#146157](https://x.example) `flags`?\nThanks.")
   }
 
+  @Test func theFirstLineCopiesAQuoteAfterAByteOrderMark() {
+    #expect(MarkdownView.firstQuoteSource("\u{FEFF}> a\n> b") == "a\nb")
+  }
+
   @Test(arguments: ["text\n\n> q", "- > q", "", "Just a paragraph."])
   func theFirstLineHasNoQuoteToCopyWhenAnotherBlockOpensTheText(_ summary: String) {
     #expect(MarkdownView.firstQuoteSource(summary) == nil)

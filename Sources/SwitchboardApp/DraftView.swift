@@ -351,6 +351,8 @@ struct DraftCopyButton: View {
   var help = "Copy the draft's text"
   var accessibilityLabel = "Copy draft"
   @State private var copied = false
+  /// Counts the clicks, so that only the latest click's timer ends the "Copied" label.
+  @State private var clicks = 0
 
   /// The button on a Markdown quote.
   static func quote(_ source: String) -> Self {
@@ -361,7 +363,11 @@ struct DraftCopyButton: View {
     Button {
       DraftCopy.copy(text)
       copied = true
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.copiedSeconds) { copied = false }
+      clicks += 1
+      let click = clicks
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.copiedSeconds) {
+        if clicks == click { copied = false }
+      }
     } label: {
       if copied {
         Label("Copied", systemImage: "checkmark").labelStyle(.titleAndIcon)

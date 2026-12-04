@@ -121,8 +121,45 @@ struct NonBreakingNewline: CustomTestStringConvertible, Sendable {
   @Test func aQuoteInAFootnoteWrittenInsideAQuoteHasNoTextToCopy() {
     let markdown = "Text[^1]\n\n> [^1]: > note\n>     > more"
 
-    #expect(!terminalQuoteTexts(markdown).contains { $0.hasPrefix("note") })
-    #expect(!outermostQuoteSources(MarkdownBlock.parse(markdown)).contains { $0.hasPrefix("note") })
+    #expect(terminalQuoteTexts(markdown) == ["[^1]: > note\n    > more"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["[^1]: > note\n    > more", ""])
+  }
+
+  @Test func aTabBeforeAContinuationLinesMarkerIsIndent() {
+    let markdown = "- > one\n\t> two"
+
+    #expect(terminalQuoteTexts(markdown) == ["one\ntwo"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["one\ntwo"])
+  }
+
+  /// cmark-gfm reads a `>` indented 4 columns past the quote as text of a lazy continuation line.
+  @Test func anIndentedLazyLineKeepsItsGreaterThanSign() {
+    let markdown = "> one\n    > literal"
+
+    #expect(terminalQuoteTexts(markdown) == ["one\n> literal"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["one\n> literal"])
+  }
+
+  @Test func aGreaterThanSignInAFootnoteLabelKeepsTheQuote() {
+    let markdown = "Text[^a>b]\n\n[^a>b]: > note"
+
+    #expect(terminalQuoteTexts(markdown) == ["note"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["note"])
+  }
+
+  /// Swift joins `>` and the combining mark after it into one character. cmark-gfm still reads the `>` as a marker.
+  @Test func aCombiningMarkAfterTheMarkerLeavesOnlyTheMark() {
+    let markdown = ">\u{301}a"
+
+    #expect(terminalQuoteTexts(markdown) == ["\u{301}a"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["\u{301}a"])
+  }
+
+  @Test func aByteOrderMarkBeforeTheQuoteIsNotCopied() {
+    let markdown = "\u{FEFF}> first\n> second"
+
+    #expect(terminalQuoteTexts(markdown) == ["first\nsecond"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["first\nsecond"])
   }
 
   // MARK: - parity with sourceBlocks

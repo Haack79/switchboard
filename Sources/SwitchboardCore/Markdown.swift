@@ -380,7 +380,7 @@ extension MarkdownBlock {
   private static func sourceLines(_ markdown: String) -> [Substring] {
     // cmark-gfm breaks lines only at LF, CR, and CRLF, not at other newlines such as U+2028 or a form feed. Swift
     // reads CRLF as one character.
-    markdown.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
+    return markdown.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
   }
 
   /// A quote node's Markdown without one level of `>`, read from `lines`, the lines of the parsed text. Nil when
@@ -394,21 +394,35 @@ extension MarkdownBlock {
     let column = Int(cmark_node_get_start_column(node)) - 1
     // Every line of a quote nested in another quote carries the outer quote's `>` before `column`. The check reads
     // the line instead of the tree, because cmark-gfm moves a footnote definition out of the quote that holds it.
-    guard !lines[first].utf8.prefix(column).contains(UInt8(ascii: ">")) else { return nil }
+    // A footnote label can hold `>`, so the check stops at the label's `[^`.
+    let prefix = Array(lines[first].utf8.prefix(column))
+    let label = prefix.indices.first {
+      prefix[$0] == UInt8(ascii: "[") && prefix.dropFirst($0 + 1).first == UInt8(ascii: "^")
+    }
+    guard !prefix[..<(label ?? prefix.endIndex)].contains(UInt8(ascii: ">")) else { return nil }
     return (first...last).map { quoteLine(lines[$0], column: column, opening: $0 == first) }.joined(separator: "\n")
   }
 
-  /// A quote's line without its container's prefix, its `>`, and the one space after that. The prefix is the
-  /// `column` UTF-8 bytes before the quote, such as a list item's marker on the quote's first line or its
-  /// indent on the others. cmark-gfm counts columns in bytes. A lazy continuation line has no `>` and keeps only
-  /// its text.
+  /// A quote's line without its container's prefix, its `>`, and the one space after that. On the quote's first
+  /// line the prefix is the `column` UTF-8 bytes before the `>`, because cmark-gfm counts that column in bytes. On
+  /// the other lines the prefix is the leading indent, and a `>` is the quote's marker only when the indent reaches
+  /// at most 3 columns past `column`. A tab advances the indent to the next multiple of 4 columns, as in cmark-gfm.
+  /// A line without the marker is a lazy continuation and keeps its text.
   private static func quoteLine(_ line: Substring, column: Int, opening: Bool) -> String {
-    let prefix = opening ? column : min(column, line.prefix { $0 == " " }.count)
-    let start = line.utf8.index(line.startIndex, offsetBy: prefix, limitedBy: line.endIndex) ?? line.endIndex
-    let rest = line[start...].drop { $0 == " " }
-    guard rest.first == ">" else { return String(rest) }
-    let body = rest.dropFirst()
-    return String(body.first == " " ? body.dropFirst() : body)
+    let space = UInt8(ascii: " ")
+    let tab = UInt8(ascii: "\t")
+    var rest = line.utf8.dropFirst(opening ? column : 0)
+    var indent = 0
+    while let byte = rest.first, byte == space || byte == tab {
+      indent = byte == tab ? indent / 4 * 4 + 4 : indent + 1
+      rest = rest.dropFirst()
+    }
+    // The marker is compared as a byte, because a combining mark after it joins it into one Swift character.
+    if rest.first == UInt8(ascii: ">"), opening || indent - column <= 3 {
+      rest = rest.dropFirst()
+      if rest.first == space { rest = rest.dropFirst() }
+    }
+    return String(decoding: rest, as: UTF8.self)
   }
 }
 
