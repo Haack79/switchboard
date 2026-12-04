@@ -188,7 +188,8 @@ public enum MarkdownBlock: Equatable, Sendable {
       case "html_block":
         builder.html(literal(node))
       case "footnote_definition":
-        footnotes.append(Footnote(number: footnotes.count + 1, blocks: blocks(of: node, depth: depth + 1, lines: lines)))
+        footnotes.append(
+          Footnote(number: footnotes.count + 1, blocks: blocks(of: node, depth: depth + 1, lines: lines)))
       default:
         if let block = block(node, depth: builder.depth, lines: lines) { builder.append(block) }
       }

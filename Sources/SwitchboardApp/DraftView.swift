@@ -344,9 +344,18 @@ struct DraftEditor: View {
 
 struct DraftCopyButton: View {
   static let copiedSeconds = 1.5
+  /// The label of the button on a quote, in the terminal and in Markdown.
+  static let quoteLabel = "Copy quote"
 
   let text: String
+  var help = "Copy the draft's text"
+  var accessibilityLabel = "Copy draft"
   @State private var copied = false
+
+  /// The button on a Markdown quote.
+  static func quote(_ source: String) -> Self {
+    Self(text: source, help: "Copy the quote's text", accessibilityLabel: quoteLabel)
+  }
 
   var body: some View {
     Button {
@@ -365,7 +374,7 @@ struct DraftCopyButton: View {
     .padding(.horizontal, 6)
     .padding(.vertical, 3)
     .background(Capsule().fill(.background.opacity(0.85)))
-    .help("Copy the draft's text")
-    .accessibilityLabel(copied ? "Copied" : "Copy draft")
+    .help(help)
+    .accessibilityLabel(copied ? "Copied" : accessibilityLabel)
   }
 }

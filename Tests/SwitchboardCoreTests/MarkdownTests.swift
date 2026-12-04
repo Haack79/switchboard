@@ -172,7 +172,8 @@ private func alert(_ kind: MarkdownBlock.AlertKind, _ blocks: [MarkdownBlock], s
   }
 
   @Test func anAlertMarkerIgnoresCaseAndKeepsTheBlocksAfterIt() {
-    #expect(MarkdownBlock.parse("> [!note]\n> lower") == [alert(.note, [.paragraph("lower")], source: "[!note]\nlower")])
+    #expect(
+      MarkdownBlock.parse("> [!note]\n> lower") == [alert(.note, [.paragraph("lower")], source: "[!note]\nlower")])
     #expect(
       MarkdownBlock.parse("> [!TIP]\n> **Bold** start\n>\n> - one\n> - two\n>\n> ```swift\n> let x = 1\n> ```") == [
         alert(
@@ -188,15 +189,21 @@ private func alert(_ kind: MarkdownBlock.AlertKind, _ blocks: [MarkdownBlock], s
         alert(.important, [.paragraph("After a blank line.")], source: "[!IMPORTANT]\n\nAfter a blank line.")
       ])
     #expect(
-      MarkdownBlock.parse("> [!CAUTION]\r\n> One.\r\n> Two.") == [alert(.caution, [.paragraph("One.\nTwo.")], source: "[!CAUTION]\nOne.\nTwo.")])
+      MarkdownBlock.parse("> [!CAUTION]\r\n> One.\r\n> Two.") == [
+        alert(.caution, [.paragraph("One.\nTwo.")], source: "[!CAUTION]\nOne.\nTwo.")
+      ])
   }
 
   @Test func aQuoteThatGitHubWouldNotReadAsAnAlertStaysAQuote() {
     // Text on the marker's line, no text after the marker, an unknown kind, or a styled marker.
-    #expect(MarkdownBlock.parse("> [!NOTE] same line") == [.quote([.paragraph("[!NOTE] same line")], source: "[!NOTE] same line")])
+    #expect(
+      MarkdownBlock.parse("> [!NOTE] same line") == [
+        .quote([.paragraph("[!NOTE] same line")], source: "[!NOTE] same line")
+      ])
     #expect(
       MarkdownBlock.parse("> [!NOTE] **bold**\n> text") == [
-        .quote([.paragraph(text(Run("[!NOTE] "), Run("bold", .strong), Run("\ntext")))], source: "[!NOTE] **bold**\ntext")
+        .quote(
+          [.paragraph(text(Run("[!NOTE] "), Run("bold", .strong), Run("\ntext")))], source: "[!NOTE] **bold**\ntext")
       ])
     #expect(
       MarkdownBlock.parse("> [!NOTE] [link](https://x.example)\n> text") == [
@@ -212,13 +219,21 @@ private func alert(_ kind: MarkdownBlock.AlertKind, _ blocks: [MarkdownBlock], s
     for html in ["<br>", "<br/>", "<div>", "<p>", "<b>x</b>", "<span>x</span>"] {
       let blocks = MarkdownBlock.parse("> [!NOTE]\(html)Body\n> more")
       #expect(blocks.count == 1, "\(html)")
-      if case .quote(_, let alert, _) = blocks.first { #expect(alert == nil, "\(html)") } else { Issue.record("\(html)") }
+      if case .quote(_, let alert, _) = blocks.first {
+        #expect(alert == nil, "\(html)")
+      } else {
+        Issue.record("\(html)")
+      }
     }
     // A hard line break after the marker ends its line, as a soft one does.
-    #expect(MarkdownBlock.parse("> [!NOTE]  \n> Body") == [alert(.note, [.paragraph("Body")], source: "[!NOTE]  \nBody")])
-    #expect(MarkdownBlock.parse("> [!NOTE]\\\n> Body") == [alert(.note, [.paragraph("Body")], source: "[!NOTE]\\\nBody")])
+    #expect(
+      MarkdownBlock.parse("> [!NOTE]  \n> Body") == [alert(.note, [.paragraph("Body")], source: "[!NOTE]  \nBody")])
+    #expect(
+      MarkdownBlock.parse("> [!NOTE]\\\n> Body") == [alert(.note, [.paragraph("Body")], source: "[!NOTE]\\\nBody")])
     #expect(MarkdownBlock.parse("> [!NOTE]") == [.quote([.paragraph("[!NOTE]")], source: "[!NOTE]")])
-    #expect(MarkdownBlock.parse("> [!DANGER]\n> text") == [.quote([.paragraph("[!DANGER]\ntext")], source: "[!DANGER]\ntext")])
+    #expect(
+      MarkdownBlock.parse("> [!DANGER]\n> text") == [.quote([.paragraph("[!DANGER]\ntext")], source: "[!DANGER]\ntext")]
+    )
     #expect(
       MarkdownBlock.parse("> `[!NOTE]`\n> text") == [
         .quote([.paragraph(text(Run("[!NOTE]", .code), Run("\ntext")))], source: "`[!NOTE]`\ntext")
@@ -226,9 +241,12 @@ private func alert(_ kind: MarkdownBlock.AlertKind, _ blocks: [MarkdownBlock], s
     // GitHub reads an alert only at the top level, not inside a list or another quote.
     #expect(
       MarkdownBlock.parse("- > [!NOTE]\n  > text") == [
-        .list(number: nil, items: [.init(checked: nil, blocks: [.quote([.paragraph("[!NOTE]\ntext")], source: "[!NOTE]\ntext")])])
+        .list(
+          number: nil,
+          items: [.init(checked: nil, blocks: [.quote([.paragraph("[!NOTE]\ntext")], source: "[!NOTE]\ntext")])])
       ])
-    #expect(MarkdownBlock.parse("> > [!NOTE]\n> > text") == [
+    #expect(
+      MarkdownBlock.parse("> > [!NOTE]\n> > text") == [
         .quote([.quote([.paragraph("[!NOTE]\ntext")], source: "")], source: "> [!NOTE]\n> text")
       ])
   }

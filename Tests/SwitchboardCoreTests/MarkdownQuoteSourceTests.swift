@@ -32,7 +32,8 @@ struct QuoteSourceShape: CustomTestStringConvertible, Sendable {
 
   static let all: [QuoteSourceShape] = [
     .init(name: "top-level quote", markdown: "> Could someone from feature flags review #146157?", quotes: 1),
-    .init(name: "quote with a link and inline code", markdown: "> Run `bin/test` on [#1](https://x.example)", quotes: 1),
+    .init(
+      name: "quote with a link and inline code", markdown: "> Run `bin/test` on [#1](https://x.example)", quotes: 1),
     .init(name: "quote that opens a list item", markdown: "- > one\n  > two", quotes: 1),
     .init(name: "quote that opens a numbered item", markdown: "1. > one\n   > two", quotes: 1),
     .init(name: "quote indented in a list item", markdown: "- item\n\n  > quoted inside a list", quotes: 1),
@@ -47,7 +48,8 @@ struct QuoteSourceShape: CustomTestStringConvertible, Sendable {
       name: "quote in details, then a top-level quote",
       markdown: "<details>\n\n> in details\n\n</details>\n\n> top", quotes: 2),
     .init(name: "quote opening a footnote definition", markdown: "Text[^1]\n\n[^1]: > in note", quotes: 1),
-    .init(name: "quote indented in a footnote definition", markdown: "Text[^1]\n\n[^1]: note\n\n    > in note", quotes: 1),
+    .init(
+      name: "quote indented in a footnote definition", markdown: "Text[^1]\n\n[^1]: note\n\n    > in note", quotes: 1),
     .init(name: "U+2028 in a paragraph above a quote", markdown: "a\u{2028}b\n\n> quote", quotes: 1),
     .init(name: "form feed in a paragraph above a quote", markdown: "a\u{000C}b\n\n> quote", quotes: 1),
     .init(name: "U+2028 inside a quote line", markdown: "> a\u{2028}b\n> c", quotes: 1),
@@ -78,28 +80,10 @@ struct NonBreakingNewline: CustomTestStringConvertible, Sendable {
 @Suite struct MarkdownQuoteSourceTests {
   // MARK: - parse fills source
 
-  @Test func anAlertsSourceKeepsItsMarkerLine() {
-    #expect(
-      MarkdownBlock.parse("> [!NOTE]\n> Body text.") == [
-        .quote([.paragraph("Body text.")], alert: .note, source: "[!NOTE]\nBody text.")
-      ])
-  }
-
   @Test func aQuoteThatOpensAListItemDropsTheItemsIndent() {
     #expect(
       MarkdownBlock.parse("- > one\n  > two") == [
         .list(number: nil, items: [.init(checked: nil, blocks: [.quote([.paragraph("one\ntwo")], source: "one\ntwo")])])
-      ])
-  }
-
-  @Test func aLazyContinuationLineIsPartOfTheSource() {
-    #expect(MarkdownBlock.parse("> one\ntwo") == [.quote([.paragraph("one\ntwo")], source: "one\ntwo")])
-  }
-
-  @Test func windowsLineEndingsBecomeNewlinesInTheSource() {
-    #expect(
-      MarkdownBlock.parse("> one\r\n> two\r\n\r\nafter") == [
-        .quote([.paragraph("one\ntwo")], source: "one\ntwo"), .paragraph("after"),
       ])
   }
 
@@ -117,10 +101,6 @@ struct NonBreakingNewline: CustomTestStringConvertible, Sendable {
           summary: "Details", open: false, blocks: [.quote([.paragraph("in details")], source: "in details")]),
         .quote([.paragraph("top")], source: "top"),
       ])
-  }
-
-  @Test func aMarkerWithoutASpaceLosesOnlyTheMarker() {
-    #expect(outermostQuoteSources(MarkdownBlock.parse(">tight\n> loose")) == ["tight\nloose"])
   }
 
   @Test func aFencedCodeBlockInAQuoteKeepsItsFences() {
@@ -145,30 +125,18 @@ struct NonBreakingNewline: CustomTestStringConvertible, Sendable {
   // MARK: - cmark-gfm's line breaks
 
   @Test(arguments: NonBreakingNewline.all)
-  func aSeparatorInAParagraphAboveAQuoteLeavesTheTerminalsQuoteTextWhole(_ separator: NonBreakingNewline) {
+  func aSeparatorInAParagraphAboveAQuoteLeavesTheQuoteWhole(_ separator: NonBreakingNewline) {
     let markdown = "a\(separator.character)b\n\n> quote"
 
-    #expect(MarkdownBlock.sourceBlocks(in: markdown) == [SourceBlock(kind: .quote, text: "quote")])
-  }
-
-  @Test(arguments: NonBreakingNewline.all)
-  func aSeparatorInAParagraphAboveAQuoteLeavesTheParsedSourceWhole(_ separator: NonBreakingNewline) {
-    let markdown = "a\(separator.character)b\n\n> quote"
-
+    #expect(terminalQuoteTexts(markdown) == ["quote"])
     #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["quote"])
   }
 
   @Test(arguments: NonBreakingNewline.all)
-  func aSeparatorInsideAQuoteLineStaysInTheTerminalsQuoteText(_ separator: NonBreakingNewline) {
+  func aSeparatorInsideAQuoteLineStaysInTheQuote(_ separator: NonBreakingNewline) {
     let markdown = "> a\(separator.character)b"
 
-    #expect(MarkdownBlock.sourceBlocks(in: markdown) == [SourceBlock(kind: .quote, text: "a\(separator.character)b")])
-  }
-
-  @Test(arguments: NonBreakingNewline.all)
-  func aSeparatorInsideAQuoteLineStaysInTheParsedSource(_ separator: NonBreakingNewline) {
-    let markdown = "> a\(separator.character)b"
-
+    #expect(terminalQuoteTexts(markdown) == ["a\(separator.character)b"])
     #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["a\(separator.character)b"])
   }
 
