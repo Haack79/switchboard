@@ -11,9 +11,10 @@ import SwiftUI
 ///
 /// At launch, SwiftUI passes the sidebar state that AppKit restored to the setter before the first measurement. That state
 /// can be older than the last run's last change, for example when the app was killed. The caller keeps `userHidden`
-/// across launches and writes it at each change. A restored hidden sidebar stays hidden only when the user hid it as the
-/// last run ended. Any other restored hide is the rule's. The sidebar then shows again when the narrow list case does
-/// not hold.
+/// across launches with `save(to:)`, at launch and at each change. A run in which only the rule hides the sidebar never
+/// changes `userHidden`. In that run, the launch write replaces a stale record from an earlier run. A restored hidden
+/// sidebar stays hidden only when the user hid it as the last run ended. Any other restored hide is the rule's. The
+/// sidebar then shows again when the narrow list case does not hold.
 struct SidebarFit: Equatable {
   /// The defaults key under which the caller keeps `userHidden` across launches.
   static let userHiddenKey = "sidebarUserHidden"
@@ -42,6 +43,16 @@ struct SidebarFit: Equatable {
 
   init(userHidLastRun: Bool = false) {
     self.userHidLastRun = userHidLastRun
+  }
+
+  /// Reads the record that `save(to:)` wrote in the last run.
+  init(restoringFrom defaults: UserDefaults) {
+    self.init(userHidLastRun: defaults.bool(forKey: Self.userHiddenKey))
+  }
+
+  /// Records `userHidden` for the next launch.
+  func save(to defaults: UserDefaults) {
+    defaults.set(userHidden, forKey: Self.userHiddenKey)
   }
 
   /// `.all`, `.doubleColumn`, and `.automatic` all show a two-column split's sidebar.
