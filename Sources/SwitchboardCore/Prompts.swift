@@ -8,6 +8,7 @@ public enum Prompt: String, CaseIterable, Sendable {
   case chatGuide = "chat-guide"
   case skillClassifier = "skill-classifier"
   case mergeBrief = "merge-brief"
+  case planBrief = "plan-brief"
   case quickAsk = "quick-ask"
   case triageSummarizer = "triage-summarizer"
   case topupPick = "topup-pick"
@@ -35,7 +36,7 @@ public enum Prompt: String, CaseIterable, Sendable {
       ]
     case .chatGuide:
       return ["childQuestionsGuidance": ChildQuestions.guidance, "sessionLinkGuidance": SessionLink.guidance]
-    case .skillClassifier, .mergeBrief, .quickAsk, .topupPick, .operatorReplyGate, .sessionNamer:
+    case .skillClassifier, .mergeBrief, .planBrief, .quickAsk, .topupPick, .operatorReplyGate, .sessionNamer:
       return [:]
     case .triageSummarizer:
       return Self.triageLimits

@@ -205,17 +205,31 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
     return input.prettyText
   }
 
-  /// The part of the input that the app draws as Markdown, such as ExitPlanMode's plan.
-  public var markdown: String? { Self.markdown(tool: tool, input: input) }
+  /// The plan that the call asks the user to approve, which the app draws as Markdown.
+  public var markdown: String? { Self.markdown(tool: tool, input: input, planMode: planMode) }
 
-  /// The input field that holds Markdown: ExitPlanMode's plan. It is nil for
-  /// every other tool and when the field is missing, empty, or not a string.
-  public static func markdown(tool: String, input: JSON) -> String? {
-    guard let field = markdownField(tool), let text = input[field]?.string, !text.isEmpty else { return nil }
+  /// Whether the session was in plan mode when it asked.
+  public var planMode: Bool { permissionMode == "plan" }
+
+  /// The plan in the call's input: ExitPlanMode's `plan`, or the `content` of a Write of a `.md` file in plan
+  /// mode, where that file is the session's plan. It is nil for every other call and when the field is missing,
+  /// empty, or not a string.
+  public static func markdown(tool: String, input: JSON, planMode: Bool) -> String? {
+    guard let field = markdownField(tool, planMode: planMode), let text = input[field]?.string, !text.isEmpty else {
+      return nil
+    }
+    if tool == "Write", input["file_path"]?.string?.lowercased().hasSuffix(".md") != true { return nil }
     return text
   }
 
-  static func markdownField(_ tool: String) -> String? { tool == "ExitPlanMode" ? "plan" : nil }
+  /// The input field that can hold a plan. Callers check it before they parse a large input.
+  static func markdownField(_ tool: String, planMode: Bool) -> String? {
+    switch tool {
+    case "ExitPlanMode": "plan"
+    case "Write" where planMode: "content"
+    default: nil
+    }
+  }
 
   /// The card with the given id, or the session's only card. A session with
   /// several cards needs the id, so an answer never reaches the wrong one.

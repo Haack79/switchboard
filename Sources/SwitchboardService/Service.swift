@@ -89,11 +89,10 @@ public final class Service {
     /// skipped. A turn gets one attempt per run of sbd, so a restart retries
     /// a summary that failed.
     var summaryAttempt: Int64 = 0
-    /// The PR and head commit whose merge brief this sbd last started or
-    /// skipped, as `#N@sha`. A head gets one call per run of sbd.
-    var mergeBriefAttempt: String?
-    /// Whether the budget skipped the brief of `mergeBriefAttempt`.
-    var mergeBriefSkipped = false
+    /// The PR and head commit whose merge brief this sbd last started or skipped, as `#N@sha`.
+    var mergeBrief = BriefAttempt()
+    /// The card whose plan brief this sbd last started or skipped.
+    var planBrief = BriefAttempt()
     /// When a start of claude queued behind the live cap.
     var queuedSince: Int64?
     /// What caused the queued start. It is set and cleared with `queuedSince`.
@@ -1233,6 +1232,7 @@ public final class Service {
     recordDoneSince(id, verdict)
     summarizeTurn(id, verdict)
     summarizeMerge(id, verdict)
+    summarizePlan(id, verdict)
     resolveDraftTargets(id, verdict)
     clearHighlightOnDone(id, verdict)
   }
