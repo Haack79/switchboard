@@ -1694,10 +1694,11 @@ final class BoardModel: ObservableObject {
 
   /// Clicks the item's option. `text` is what the user typed for a reply
   /// option, or the reviewers, separated by commas, for a review request.
-  /// `sent` runs once sbd accepts the choice.
+  /// `threads` are the root ids of the review threads to fix. sbd fixes the
+  /// legit threads when it is nil. `sent` runs once sbd accepts the choice.
   func choose(
     _ session: String, ref: String, option number: Int, action: TriageAction, label: String? = nil,
-    text: String? = nil, sent: (() -> Void)? = nil
+    text: String? = nil, threads: Set<Int64>? = nil, sent: (() -> Void)? = nil
   ) {
     let key = "\(session)/\(number)"
     // The Board's merge buttons read `merging`, so a merge from the card shows there too.
@@ -1710,6 +1711,7 @@ final class BoardModel: ObservableObject {
     ]
     if let label { args["label"] = .string(label) }
     if let text { args["text"] = .string(text) }
+    if let threads { args["threads"] = .array(threads.sorted().map { .string(String($0)) }) }
     if merge { merging.insert(session) }
     perform(
       "choose", args, on: action.waitsOnGh ? merges : nil, then: { _ in sent?() },

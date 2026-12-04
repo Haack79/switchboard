@@ -172,6 +172,8 @@ struct OptionList: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
   let item: TriageItem
+  /// The indices of the options to draw. Each keeps its number in the item.
+  let indices: [Int]
   /// False when another control on the card answers ⌘⇧Return.
   var takesShortcut = true
   /// Typed replies by item ref and option index. The view outlives its item,
@@ -205,7 +207,7 @@ struct OptionList: View {
     let owner = Self.shortcutOwner(item)
     let primary = item.primaryIndex
     VStack(alignment: .leading, spacing: 8) {
-      ForEach(item.options.indices, id: \.self) { i in
+      ForEach(indices, id: \.self) { i in
         let option = item.options[i]
         if option.action == .reply {
           let key = "\(item.ref)/\(i)"

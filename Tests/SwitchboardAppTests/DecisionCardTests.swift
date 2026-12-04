@@ -510,3 +510,99 @@ private let draftPlacements: [DraftPlacement] = [
     #expect(!DecisionCard.detailsHoldCall(cardSession: "s1", cardRef: "card:7", of: decoded, session: "s1"))
   }
 }
+
+/// sbd's Ready to merge item on PostHog/charts#18303 with the open threads `roots`, merged by `method`.
+private func reviewOptionsItem(_ roots: [Int64?] = [1001, 1002], method: MergeMethod = .merge) -> TriageItem {
+  var pr = reviewedPR(details: openThreads(roots), method: method)
+  if method == .unknown { pr.trunkConfig = nil }
+  var facts = SessionFacts()
+  facts.pr = pr
+  return Triage.ruleItem(Attention.readyToMerge(pr, facts))
+}
+
+private let reviewActions: Set<TriageAction> = [.evaluateThreads, .addressThreads]
+
+/// The indices of the review thread options that Before you merge draws as buttons, or none when the card hides it.
+private func panelOptions(_ item: TriageItem, listOpen: Bool) -> [Int] {
+  guard DecisionCard.showsReview(item, listOpen: listOpen) else { return [] }
+  return [TriageAction.evaluateThreads, .addressThreads].compactMap { ThreadsSection.optionIndex($0, in: item) }
+}
+
+/// The Evaluate and Address review comments options show once: as buttons under the threads while the panel shows,
+/// and in the Action otherwise. Every other option stays in the Action at its own number.
+@Suite struct DecisionCardReviewOptions {
+  @Test(arguments: [MergeMethod.merge, .mergeQueue, .trunk, .unknown])
+  func theActionLeavesOutBothReviewOptions(_ method: MergeMethod) throws {
+    let item = reviewOptionsItem(method: method)
+    try #require(item.options.contains { reviewActions.contains($0.action) })
+
+    let shown = DecisionCard.actionOptionIndices(item, listOpen: false)
+
+    #expect(shown.allSatisfy { !reviewActions.contains(item.options[$0].action) })
+  }
+
+  /// A button's number is the option's index plus one, which `choose` reads against the item.
+  @Test(arguments: [MergeMethod.merge, .mergeQueue, .trunk, .unknown])
+  func theActionKeepsEveryOtherOptionAtItsIndex(_ method: MergeMethod) {
+    let item = reviewOptionsItem(method: method)
+    let others = item.options.indices.filter { !reviewActions.contains(item.options[$0].action) }
+
+    #expect(DecisionCard.actionOptionIndices(item, listOpen: false) == others)
+  }
+
+  @Test func theMergeAndAcknowledgeOptionsKeepTheirNumbers() {
+    let item = reviewOptionsItem()
+
+    let shown = DecisionCard.actionOptionIndices(item, listOpen: false).map { item.options[$0] }
+
+    #expect(shown.map(\.action) == [.merge, .dismiss])
+  }
+
+  @Test func anItemWithoutReviewOptionsShowsEveryOption() {
+    let options = [
+      TriageOption(label: "Fix items 3 and 5", action: .send, message: "Fix them.", recommended: true),
+      TriageOption(label: "Merge as is", action: .merge),
+      TriageOption(label: "Skip", action: .done),
+    ]
+    let item = TriageItem(
+      title: "Pick how to land #98", kind: .decision, summary: "s", options: options, source: .session)
+
+    #expect(DecisionCard.actionOptionIndices(item, listOpen: false) == [0, 1, 2])
+  }
+
+  /// Every thread has a reply, so the rule offers neither option and the Action shows the rest.
+  @Test func anItemWithoutCoveredThreadsKeepsItsOptions() {
+    let pr = reviewedPR(
+      details: MergeDetails(
+        threads: 1, threadsRead: 1, openThreads: 1, threadDetails: [reviewThread(1001, replied: true)]))
+    var facts = SessionFacts()
+    facts.pr = pr
+    let item = Triage.ruleItem(Attention.readyToMerge(pr, facts))
+
+    #expect(DecisionCard.actionOptionIndices(item, listOpen: false) == Array(item.options.indices))
+  }
+
+  /// The step view hides Before you merge while a decision list is open, so the Action keeps both options.
+  @Test func anOpenDecisionListKeepsBothReviewOptionsInTheAction() {
+    let item = reviewOptionsItem()
+
+    #expect(DecisionCard.actionOptionIndices(item, listOpen: true) == Array(item.options.indices))
+  }
+
+  @Test func aCardWithoutAReviewKeepsBothReviewOptionsInTheAction() {
+    var item = reviewOptionsItem()
+    item.review = nil
+
+    #expect(DecisionCard.actionOptionIndices(item, listOpen: false) == Array(item.options.indices))
+  }
+
+  @Test(arguments: [MergeMethod.merge, .unknown], [false, true])
+  func eachReviewOptionShowsOnce(_ method: MergeMethod, _ listOpen: Bool) {
+    let item = reviewOptionsItem(method: method)
+    let shown = panelOptions(item, listOpen: listOpen) + DecisionCard.actionOptionIndices(item, listOpen: listOpen)
+
+    for i in item.options.indices {
+      #expect(shown.filter { $0 == i }.count == 1, "\(item.options[i].label)")
+    }
+  }
+}

@@ -68,7 +68,7 @@ struct DecisionCard: View {
         } else if session.decisionsSent == true {
           Text("Sent your answers. The session gets them as its next prompt.").foregroundStyle(.secondary)
         }
-        actions(reply.presentation)
+        actions(reply.presentation, listOpen: list != nil)
       }
     }
   }
@@ -127,6 +127,14 @@ struct DecisionCard: View {
     item.review != nil && !listOpen
   }
 
+  /// The indices of the options that the Action draws. While Before you merge shows, its threads draw the review
+  /// thread options as buttons, so the Action leaves those out and each option shows once.
+  static func actionOptionIndices(_ item: TriageItem, listOpen: Bool) -> [Int] {
+    guard showsReview(item, listOpen: listOpen) else { return Array(item.options.indices) }
+    let panel = Set(ThreadsSection.actions.compactMap { ThreadsSection.optionIndex($0, in: item) })
+    return item.options.indices.filter { !panel.contains($0) }
+  }
+
   /// The numbers of the drafts that the threads of Before you merge show.
   /// None while the card hides the panel.
   static func heldDrafts(_ item: TriageItem, listOpen: Bool) -> Set<Int> {
@@ -173,7 +181,7 @@ struct DecisionCard: View {
   }
 
   @ViewBuilder
-  private func actions(_ reply: ReplyPresentation) -> some View {
+  private func actions(_ reply: ReplyPresentation, listOpen: Bool) -> some View {
     if session.canMerge {
       MergeBatch(sessions: session.readyToMergeSessions(all: model.sessions))
     }
@@ -191,7 +199,9 @@ struct DecisionCard: View {
           offersTerminal: true)
       }
     } else if !item.options.isEmpty {
-      OptionList(session: session, item: item, takesShortcut: !item.hasDecisionList)
+      OptionList(
+        session: session, item: item, indices: Self.actionOptionIndices(item, listOpen: listOpen),
+        takesShortcut: !item.hasDecisionList)
     } else if session.openPrompt {
       // A message would only queue behind the open dialog. The Summary says why the prompt has no card.
       OpenTerminalButton().disabled(!session.runsClaude)

@@ -405,10 +405,14 @@ public struct MergeReview: Codable, Equatable, Sendable {
   }
 
   /// Why the threads row can't list every open thread: sbd hasn't read the
-  /// details, or the PR has more threads than one read covers. nil otherwise.
+  /// details, the PR has more threads than one read covers, or more open
+  /// threads than the row shows. nil otherwise. A read without the threads'
+  /// comments shows no thread, and the row then adds no note.
   public var threadsNote: String? {
     guard let t = threads else { return Self.notRead }
-    return t.read < t.total ? "The PR has \(t.total) review threads, and sbd read \(t.read)." : nil
+    if t.read < t.total { return "The PR has \(t.total) review threads, and sbd read \(t.read)." }
+    guard !t.shown.isEmpty, t.open > t.shown.count else { return nil }
+    return "The PR has \(t.open) open review threads, and the Inbox shows the first \(t.shown.count)."
   }
 
   private var threadsDetails: [String] {

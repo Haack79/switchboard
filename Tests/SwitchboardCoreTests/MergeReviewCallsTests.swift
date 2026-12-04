@@ -274,6 +274,22 @@ extension MergeReviewTests {
     @Test func noOpenThreadsAreNotMoreOpen() {
       #expect(!review([]).moreOpen)
     }
+
+    @Test func moreOpenThreadsThanShownAddANote() {
+      let threads = (1001...1010).map { thread(Int64($0)) }
+
+      #expect(
+        review(threads, open: 12).threadsNote == "The PR has 12 open review threads, and the Inbox shows the first 10.")
+    }
+
+    @Test func everyOpenThreadShownAddsNoNote() {
+      #expect(review([thread(1001), thread(1002)]).threadsNote == nil)
+    }
+
+    /// A read without the threads' comments shows no thread, and the title already counts the open threads.
+    @Test func openThreadsWithoutTheirCommentsAddNoNote() {
+      #expect(review([], open: 3).threadsNote == nil)
+    }
   }
 }
 
