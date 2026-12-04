@@ -212,6 +212,23 @@ public enum Headless {
     output.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" })
   }
 
+  /// The schema of a brief's answer: one `summary` string.
+  public static let summarySchema: JSON = [
+    "type": "object",
+    "properties": ["summary": ["type": "string"]],
+    "required": ["summary"],
+  ]
+
+  /// The `summary` of a brief's answer as plain text on one line, cut to `max` characters. Throws when it is empty.
+  /// `what` names the summary in the error.
+  static func summaryText(_ output: String, max: Int, what: String) throws -> String {
+    let markdown = JSON.object(try answer(output))["summary"]?.string ?? ""
+    let plain = MarkdownBlock.parse(markdown).map(\.plainText).joined(separator: " ")
+    let text = oneLine(collapsingWhitespace(plain), max: max)
+    guard !text.isEmpty else { throw APIError("claude's \(what) is empty") }
+    return text
+  }
+
   /// The JSON object that the envelope of `claude -p` answers with.
   public static func answer(_ output: String) throws -> [String: JSON] {
     let envelope = envelope(output)

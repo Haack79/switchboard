@@ -356,26 +356,12 @@ extension Service {
       record(id, MergeBrief.event, .object(key.merging(["skipped": .string(skip)]) { $1 }))
       return
     }
-    let input = MergeBrief.input(pr, description: details.description)
-    let env = headlessEnv(session: id, account: triage.account)
-    let (number, title) = (pr.number, pr.title)
-    triageJobs.addOperation { [self] in
-      let call = headlessCall(
-        .mergeBrief, session: id, arguments: MergeBrief.arguments(model: config.triage.model), input: input, env: env,
-        folder: home.path, timeout: config.triage.timeoutSeconds
-      ) { try MergeBrief.parse($0, title: title) }
-      queue.async {
-        guard self.entries[id] != nil else { return }
-        var data = key.merging(call.reply?.eventFields ?? [:]) { $1 }
-        switch call.result {
-        case .success(let text): data["text"] = .string(text)
-        case .failure(let error):
-          logLine("can't summarize #\(number) of \(id): \(error)")
-          data["error"] = .string("\(error)")
-        }
-        self.record(id, MergeBrief.event, .object(data))
-      }
-    }
+    let title = pr.title
+    runBrief(
+      id, .mergeBrief, event: MergeBrief.event, key: key, input: MergeBrief.input(pr, description: details.description),
+      arguments: MergeBrief.arguments(model: config.triage.model), account: triage.account,
+      what: "#\(pr.number) of \(id)"
+    ) { try MergeBrief.parse($0, title: title) }
   }
 
   /// Starts the model's TL;DR of the plan that the session's first plan card asks the user to approve, when the
@@ -394,23 +380,33 @@ extension Service {
       record(id, PlanBrief.event, .object(key.merging(["skipped": .string(skip)]) { $1 }))
       return
     }
-    let input = PlanBrief.input(plan)
-    let env = headlessEnv(session: id, account: triage.account)
+    runBrief(
+      id, .planBrief, event: PlanBrief.event, key: key, input: PlanBrief.input(plan),
+      arguments: PlanBrief.arguments(model: config.triage.model), account: triage.account,
+      what: "the plan of \(id)", parse: PlanBrief.parse)
+  }
+
+  /// Runs a brief's model call on `triageJobs` and records its text or its error as an `event` with `key`'s fields.
+  /// `what` names the brief in sbd's log.
+  private func runBrief(
+    _ id: String, _ kind: HeadlessKind, event: String, key: [String: JSON], input: String, arguments: [String],
+    account: ClaudeAccount?, what: String, parse: @escaping (String) throws -> String
+  ) {
+    let env = headlessEnv(session: id, account: account)
     triageJobs.addOperation { [self] in
       let call = headlessCall(
-        .planBrief, session: id, arguments: PlanBrief.arguments(model: config.triage.model), input: input, env: env,
-        folder: home.path, timeout: config.triage.timeoutSeconds
-      ) { try PlanBrief.parse($0) }
+        kind, session: id, arguments: arguments, input: input, env: env, folder: home.path,
+        timeout: config.triage.timeoutSeconds, parse: parse)
       queue.async {
         guard self.entries[id] != nil else { return }
         var data = key.merging(call.reply?.eventFields ?? [:]) { $1 }
         switch call.result {
         case .success(let text): data["text"] = .string(text)
         case .failure(let error):
-          logLine("can't summarize the plan of \(id): \(error)")
+          logLine("can't summarize \(what): \(error)")
           data["error"] = .string("\(error)")
         }
-        self.record(id, PlanBrief.event, .object(data))
+        self.record(id, event, .object(data))
       }
     }
   }

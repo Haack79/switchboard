@@ -11,14 +11,12 @@ public struct PlanBrief: Codable, Equatable, Sendable, HeadlessPrompt {
   static let maxText = 700
   /// How much of the plan the model sees, from its start.
   static let planCharacters = 20_000
+  /// How much of the plan `firstLine` reads.
+  static let firstLineCharacters = 2_000
 
   public static var system: String { Prompts.text(.planBrief) }
 
-  public static let schema: JSON = [
-    "type": "object",
-    "properties": ["summary": ["type": "string"]],
-    "required": ["summary"],
-  ]
+  public static var schema: JSON { Headless.summarySchema }
 
   public static func input(_ plan: String) -> String {
     // A plan that holds the closing tag could end the data early.
@@ -34,30 +32,23 @@ public struct PlanBrief: Codable, Equatable, Sendable, HeadlessPrompt {
   /// Reads the output of `claude -p --output-format json`. The text comes back as plain text on one line, at most
   /// `maxText` characters. Throws when it is empty.
   public static func parse(_ output: String) throws -> String {
-    let markdown = JSON.object(try Headless.answer(output))["summary"]?.string ?? ""
-    let plain = MarkdownBlock.parse(markdown).map(\.plainText).joined(separator: " ")
-    let text = oneLine(collapsingWhitespace(plain), max: maxText)
-    guard !text.isEmpty else { throw APIError("claude's plan summary is empty") }
-    return text
+    try Headless.summaryText(output, max: maxText, what: "plan summary")
   }
 
-  /// The plan's first heading or paragraph as plain text on one line, or nil when it has neither.
+  /// The plan's first heading or paragraph as plain text on one line, or nil when it has neither. sbd builds the
+  /// Summary every second while the card is open, so it parses only the plan's start.
   static func firstLine(_ plan: String) -> String? {
-    MarkdownBlock.parse(plan).lazy.map { oneLine(collapsingWhitespace($0.plainText), max: Triage.titleLength) }
-      .first { !$0.isEmpty }
+    MarkdownBlock.parse(String(plan.prefix(firstLineCharacters))).lazy.map {
+      oneLine(collapsingWhitespace($0.plainText), max: Triage.titleLength)
+    }
+    .first { !$0.isEmpty }
   }
 }
 
 extension SessionFacts {
-  /// Keeps the brief of a `planBrief` event that has one. A call that was not skipped counts toward
-  /// `triage.perHour`, as a turn summary does.
+  /// Keeps the brief of a `planBrief` event that has one.
   mutating func applyPlanBrief(_ event: Event) {
-    guard event.kind == PlanBrief.event else { return }
-    countSummaryCall(event)
-    guard event.data["error"] == nil, event.data["skipped"] == nil,
-      let brief = try? JSONCoding.convert(event.data, to: PlanBrief.self)
-    else { return }
-    planBrief = Box(brief)
+    if let brief = brief(PlanBrief.self, from: event, kind: PlanBrief.event) { planBrief = Box(brief) }
   }
 
   /// The brief of the card's plan, or nil when the last brief is another card's.

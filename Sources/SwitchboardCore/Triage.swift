@@ -766,7 +766,7 @@ public enum Triage {
       && !verdict.fromOperator && verdict.pauseDue == nil
   }
 
-  /// `brief` is the model's TL;DR of the card's plan, when it has one.
+  /// `brief` is the model's TL;DR of the card's plan, from `SessionFacts.planBrief(for:)`.
   static func cardItem(_ card: Card, brief: PlanBrief? = nil) -> TriageItem {
     func approval(
       _ summary: String, title itemTitle: String? = nil, allow: String = "Allow", deny: String = "Deny",
@@ -833,10 +833,10 @@ public enum Triage {
     title(planFile(card).map { "approve the plan in \($0)" } ?? "approve the plan")
   }
 
-  /// The Summary of a plan's approval: the model's TL;DR of this card's plan, else the plan's first heading or line.
+  /// The Summary of a plan's approval: the model's TL;DR of the plan, else the plan's first heading or line.
   /// The plan is the session's text and the Summary is drawn as Markdown, so both are escaped.
   static func planSummary(_ card: Card, plan: String, brief: PlanBrief?) -> String {
-    if let brief, brief.card == card.id { return MarkdownText.escaped(brief.text) }
+    if let brief { return MarkdownText.escaped(brief.text) }
     let file = planFile(card).map { " in \(codeSpan($0))" } ?? ""
     let first = PlanBrief.firstLine(plan).map { ": \(MarkdownText.escaped($0))" } ?? ""
     return "Claude asks you to approve its plan\(file)\(first)"
