@@ -1051,13 +1051,16 @@ private final class BackgroundCall: Sendable {
 
   // MARK: Takeover
 
+  /// The app sends the report's project with a takeover. Here `group` names the new session's project.
   @Test func aTakeoverOfTheActiveClaimClaimsWithTakeover() throws {
     let h = try SelfDrivingHarness()
     h.fake.setHolder(reportId, graceClaim)
+    let flags = try addGroup(h.sbd, "Flags")
 
-    let s = try h.started(reportId, ["takeoverClaimId": .string(otherClaimId)])
+    let s = try h.started(reportId, ["takeoverClaimId": .string(otherClaimId), "group": .string(flags.id)])
 
     #expect(try h.sessions().map(\.id) == [s.id])
+    #expect(s.group == flags.id)
     #expect(
       h.fake.claimCalls.map(\.args) == [
         ["id": .string(reportId), "takeover": true, "takeover_claim_id": .string(otherClaimId)]
@@ -1097,9 +1100,11 @@ private final class BackgroundCall: Sendable {
   @Test func aTakeoverOfAnUnclaimedReportSendsNoTakeover() throws {
     let h = try SelfDrivingHarness()
 
-    _ = h.outcome("selfdriving-start", ["id": .string(reportId), "takeoverClaimId": .string(otherClaimId)])
+    let text = h.outcome("selfdriving-start", ["id": .string(reportId), "takeoverClaimId": .string(otherClaimId)])
 
-    #expect(h.fake.claimCalls(.takeover).isEmpty)
+    #expect(text.contains("no one holds the report any more"), "\(text)")
+    #expect(h.fake.claimCalls.isEmpty)
+    #expect(try h.sessions().isEmpty)
   }
 
   /// A pane of sbd's sessions, below which a client could send a takeover.
@@ -1214,7 +1219,8 @@ private final class BackgroundCall: Sendable {
 
     try removal.remove(h, s)
 
-    try h.sbd.waitFor("the release") { !h.fake.claimCalls(.release).isEmpty }
+    // The removal answers only after PostHog answers the release, so the test checks the release without a wait.
+    #expect(h.fake.claimCalls(.release).count == 1, "rm answered before PostHog answered the release")
     #expect(
       h.fake.claimCalls(.release).first?.args == [
         "id": .string(reportId), "claim_id": .string(claimId), "release": true,
@@ -1258,6 +1264,24 @@ private final class BackgroundCall: Sendable {
     #expect(h.fake.claimCalls(.attach).count == 1)
     #expect(h.fake.pullRequests(of: reportId) == [url])
     #expect(h.fake.claimCalls(.release).isEmpty)
+  }
+
+  /// Someone took the report over before the session's PR appeared, so PostHog answers that sbd's claim is no longer
+  /// active. sbd drops the record and stops attaching.
+  @Test func anAttachAfterSomeoneTookOverDropsTheRecordAndStopsAttaching() throws {
+    let github = try FakeGitHub()
+    let h = try SelfDrivingHarness(pollSeconds: 1, github: github)
+    let s = try h.started()
+    h.fake.setHolder(reportId, graceClaim)
+    _ = try h.givePR(s)
+
+    try h.advance(until: "the refused attach") { !h.fake.claimCalls(.attach).isEmpty }
+    try h.passTimers()
+    try h.sbd.sb("rm", s.id)
+
+    #expect(h.fake.claimCalls(.attach).count == 1)
+    #expect(h.fake.claimCalls(.release).isEmpty)
+    #expect(h.fake.holder(of: reportId) == graceClaim)
   }
 
   /// PostHog takes only a github.com PR, so sbd never sends a GitLab merge request, on the timer or at the release.
@@ -1305,7 +1329,10 @@ private final class BackgroundCall: Sendable {
 
     try h.sbd.sb("rm", s.id)
     try h.sbd.waitFor("the failed release") { !h.fake.claimCalls(.release).isEmpty }
+    // The timer ticks every second. sbd's clock stands still here, so the retry's 30 s wait never ends.
+    Thread.sleep(forTimeInterval: 3)
 
+    #expect(h.fake.claimCalls(.release).count == 1, "sbd retried the release before its wait")
     #expect(try h.list().claimsToRelease == 1)
     #expect(h.fake.holder(of: reportId) != nil)
     h.fake.clearReleaseFailures()
@@ -1526,6 +1553,7 @@ private final class BackgroundCall: Sendable {
 
     let text = h.outcome("selfdriving-start", ["id": .string(reportId)])
 
+    #expect(text.contains("already works on this report"), "\(text)")
     #expect(text.contains(s.name), "\(text)")
     #expect(h.fake.claimCalls.count == 1)
     #expect(try h.sessions().count == 1)
@@ -1731,6 +1759,30 @@ private final class BackgroundCall: Sendable {
       ])
     #expect(h.fake.holder(of: reportId) == nil)
     #expect(try h.sessions().map(\.id) == [s.id])
+    #expect(try h.sbd.get(s.id).selfDrivingReport?.reportId == reportId)
+  }
+
+  @Test func aReleaseThatFailsAnswersTheErrorAndKeepsTheRecord() throws {
+    let h = try SelfDrivingHarness()
+    let s = try h.started()
+    h.fake.failReleases(status: 500, body: "Internal Server Error")
+
+    let text = h.outcome("selfdriving-release", ["session": .string(s.id)])
+
+    #expect(text.contains("tries again later"), "\(text)")
+    #expect(try h.list().claimsToRelease == 1)
+    #expect(try h.sessions().map(\.id) == [s.id])
+  }
+
+  @Test func aSecondReleaseIsRefused() throws {
+    let h = try SelfDrivingHarness()
+    let s = try h.started()
+    try h.sbd.sb("self-driving", "release", s.id)
+
+    let text = h.outcome("selfdriving-release", ["session": .string(s.id)])
+
+    #expect(text.contains("holds no PostHog claim"), "\(text)")
+    #expect(h.fake.claimCalls(.release).count == 1)
   }
 
   /// A released session has no claim left, so removing it later sends no second release.

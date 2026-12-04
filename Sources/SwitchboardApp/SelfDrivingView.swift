@@ -338,6 +338,14 @@ private struct ReportFooter: View {
       }
     }
     .announcesRefusal(action?.message)
+    .onChange(of: action) {
+      switch action {
+      case .sessionStarted(_, let name): AccessibilityNotification.Announcement("Started \(name)").post()
+      case .held(let holder):
+        AccessibilityNotification.Announcement(SelfDrivingView.holderLine(holder, now: nowMs())).post()
+      default: break
+      }
+    }
     .confirmationDialog(
       "Take over this report?",
       isPresented: Binding(

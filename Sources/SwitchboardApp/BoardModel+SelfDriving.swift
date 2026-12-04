@@ -111,8 +111,9 @@ extension BoardModel {
     }
   }
 
-  /// Whether the detail pane offers Run for the report: only when its detail has loaded and PostHog says that no one
-  /// has claimed it. A missing or unknown `work_state` hides Run.
+  /// Whether the report's detail has loaded and PostHog says that no one has claimed it. It answers false
+  /// when `work_state` is missing or unknown. `showsStart` adds the action checks and decides whether the footer
+  /// offers Start and Run.
   func showsRun(for id: String) -> Bool {
     guard case .success(let detail) = reportDetails[id] else { return false }
     return detail.workState == "unclaimed"
@@ -168,8 +169,7 @@ extension BoardModel {
   /// report's repository. A report without a usable slug has no default.
   func reportGroup(_ report: InboxReport) -> String? {
     reportGroupPicks[report.id]
-      ?? (reportNeedsFolder(report)
-        ? nil : report.repoSlug.flatMap { KnownRepos.preferredGroup(repository: $0, sessions: allSessions) })
+      ?? report.validRepoSlug.flatMap { KnownRepos.preferredGroup(repository: $0, sessions: allSessions) }
   }
 
   /// Whether the pane offers Take Over: sbd answered that another person holds the report, and PostHog named the
@@ -205,7 +205,7 @@ extension BoardModel {
   /// `reportGroup`.
   func cloneAndStartReport(_ report: InboxReport) {
     let id = report.id
-    guard let slug = report.repoSlug, !reportNeedsFolder(report), showsStart(for: id) else { return }
+    guard let slug = report.validRepoSlug, showsStart(for: id) else { return }
     begin(.start, on: report)
     perform(
       "issues-clone", ["repo": .string(slug)], on: selfDrivingWork,
@@ -236,7 +236,9 @@ extension BoardModel {
           self.reportActions[id] = .sessionStarted(id: session.id, name: session.name)
           self.refreshSelfDriving(olderThan: 0)
         } else if let holder = answer?.heldBy {
+          // sbd read the report after the cached detail, so the stale unclaimed detail must not offer Start or Run.
           self.reportActions[id] = .held(holder)
+          self.reportDetails[id] = nil
           self.reloadReport(id)
         } else {
           self.failStart(id, "sbd's answer to the start names no session and no holder. Check the report in PostHog")

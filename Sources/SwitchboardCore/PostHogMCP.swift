@@ -88,7 +88,9 @@ public enum PostHogMCP {
 
   /// The code of PostHog's text about a claim, or `other`.
   private static func claimCode(_ text: String) -> SelfDrivingError.Code {
-    if text.contains("is working on this report") || text.contains("The report's claim changed") {
+    if text.contains("already has an active claim") || text.contains("is working on this report")
+      || text.contains("The report's claim changed")
+    {
       return .claimConflict
     }
     if text.contains("This claim is no longer active") { return .claimGone }

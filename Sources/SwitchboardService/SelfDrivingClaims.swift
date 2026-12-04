@@ -171,14 +171,19 @@ final class SelfDrivingClaims: @unchecked Sendable {
     return SelfDrivingStart(started: started)
   }
 
-  /// The holder as `heldBy` answers it. `isYou` compares the holder with the key's owner, and a failed read of the
-  /// owner leaves it false.
+  /// The holder as `heldBy` answers it. `isYou` compares the holder's uuid with the uuid of the key's owner in the
+  /// organization's members, because PostHog's claim names a person by uuid and not by distinct id. A failed read of
+  /// the owner leaves it false.
   private func heldBy(_ holder: ReportClaim, _ client: PostHogClient, _ s: SelfDrivingSettings) -> ReportHolder {
     var isYou = false
-    if let person = holder.personDistinctId,
-      let rest = try? SelfDrivingPoller.restClient(appURL: s.appURL, key: client.key)
+    if let person = holder.personUUID,
+      let rest = try? SelfDrivingPoller.restClient(appURL: s.appURL, key: client.key),
+      let facts = try? rest.currentKey(), let found = facts.organization,
+      let organization = try? PostHogRESTClient.organizationPath(found),
+      let members = try? rest.members(organization: organization, owner: facts.userDistinctId),
+      let owner = members.rows.first(where: \.isKeyOwner)
     {
-      isYou = (try? rest.currentKey().userDistinctId) == person
+      isYou = owner.uuid.lowercased() == person.lowercased()
     }
     return ReportHolder(
       name: holder.person ?? "Someone", since: holder.claimedAt, claimId: holder.claimId, isYou: isYou)
@@ -227,8 +232,8 @@ final class SelfDrivingClaims: @unchecked Sendable {
     if let report = marked { queue.async { [self] in settle(report) } }
   }
 
-  /// How many claims sbd still has to release: each `releasing` record, and each `claiming` record that no start
-  /// holds. It runs on the state queue.
+  /// How many claims sbd still has to release: each `releasing` record, and each `claiming` record whose report's
+  /// action slot is free, so no start is still writing it. It runs on the state queue.
   func waiting() -> Int {
     let records = (try? service.store.selfDrivingClaims()) ?? []
     return records.filter {
@@ -302,8 +307,9 @@ final class SelfDrivingClaims: @unchecked Sendable {
     }
   }
 
-  /// Settles a `claiming` record that no start holds. sbd may have sent the claim, so it reads the report and
-  /// releases only an agent claim under sbd's client name, which must be the recorded claim when the record has one.
+  /// Settles a `claiming` record whose report's action slot is free, so no start is still writing it. sbd may have
+  /// sent the claim, so it reads the report and releases only an agent claim under sbd's client name, which must be
+  /// the recorded claim when the record has one.
   /// Any other holder isn't sbd's, so sbd drops the record without a release.
   private func reconcile(_ record: SelfDrivingClaim, _ key: Key) {
     do {

@@ -29,7 +29,7 @@ private func selfDrivingError(_ body: () throws -> Void) -> SelfDrivingError? {
 
 /// The header is absent on a request if and only if the operation's tool is exactly a member of WRITE_TOOLS.
 @Suite struct PostHogMCPReadOnlyTests {
-  @Test func theRunToolIsTheOnlyWrite() {
+  @Test func theRunToolIsAWrite() {
     #expect(!PostHogMCP.readOnly(tool: "inbox-report-actions-run"))
   }
 

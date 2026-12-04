@@ -159,24 +159,22 @@ final class FakePostHog: @unchecked Sendable {
   /// When every claim that the fake makes started.
   static let claimedAt = "2026-12-03T09:00:00Z"
 
-  /// PostHog's 409 texts for a claim, from products/signals/backend/report_claims.py.
-  static func heldText(_ holder: String, claimId: String) -> String {
-    "409 \(holder) is working on this report. Check with your user before you take it over, then send takeover=true with takeover_claim_id=\(claimId)."
-  }
+  /// PostHog's 409 texts for a claim, from products/signals/backend/report_assignments.py. A bare claim on a report
+  /// that someone else holds gets `activeClaimText`.
+  static let activeClaimText = "409 This report already has an active claim. Use takeover=true to take ownership."
   static let noLongerActive = "409 This claim is no longer active."
   static let claimChanged = "409 The report's claim changed."
 
-  /// A person as a claim's `user` or `responsible_user` holds one.
-  static func person(_ uuid: String, first: String, last: String, email: String, distinct: String? = nil) -> JSON {
+  /// A person as a claim's `user` or `responsible_user` holds one. PostHog's `_UserSerializer` sends no distinct id.
+  static func person(_ uuid: String, first: String, last: String, email: String) -> JSON {
     [
-      "id": 1, "uuid": .string(uuid), "distinct_id": .string(distinct ?? "distinct-\(uuid)"),
-      "first_name": .string(first), "last_name": .string(last), "email": .string(email),
+      "id": 1, "uuid": .string(uuid), "first_name": .string(first), "last_name": .string(last),
+      "email": .string(email),
     ]
   }
 
   /// Ada Lovelace, the key's owner.
-  static let ownerPerson = person(
-    ownerUUID, first: "Ada", last: "Lovelace", email: "ada@example.com", distinct: ownerDistinctId)
+  static let ownerPerson = person(ownerUUID, first: "Ada", last: "Lovelace", email: "ada@example.com")
   /// Grace Hopper, a teammate.
   static let memberPerson = person(memberUUID, first: "Grace", last: "Hopper", email: "grace@example.com")
 
@@ -584,22 +582,16 @@ final class FakePostHog: @unchecked Sendable {
       if let race = races.removeValue(forKey: reportId) {
         holders[reportId] = race.holder
         guard race.conflict else { return answer() }
-        return refuse(FakePostHog.heldText(Self.name(race.holder), claimId: race.holder["claim_id"]?.string ?? ""))
+        return refuse(FakePostHog.activeClaimText)
       }
       if let active {
         // PostHog resumes a claim that the same agent holds.
         if active["kind"]?.string == "agent", active["agent"]?.string == clientName(of: request) { return answer() }
-        return refuse(FakePostHog.heldText(Self.name(active), claimId: activeId ?? ""))
+        return refuse(FakePostHog.activeClaimText)
       }
       holders[reportId] = newClaim()
       return answer()
     }
-  }
-
-  /// The name of the person that a claim's `responsible_user` or `user` holds.
-  private static func name(_ claim: JSON) -> String {
-    let person = claim["responsible_user"]?.object != nil ? claim["responsible_user"]! : (claim["user"] ?? .null)
-    return [person["first_name"]?.string, person["last_name"]?.string].compactMap { $0 }.joined(separator: " ")
   }
 
   /// The REST answer. The caller holds the lock.

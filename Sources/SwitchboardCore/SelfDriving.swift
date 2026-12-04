@@ -139,20 +139,20 @@ public struct ReportClaim: Codable, Equatable, Sendable {
   public var agent: String?
   /// The name, else the email, of the person who holds the claim.
   public var person: String?
-  /// That person's PostHog distinct id.
-  public var personDistinctId: String?
+  /// That person's PostHog user uuid.
+  public var personUUID: String?
   /// An ISO 8601 time, as PostHog sends it.
   public var claimedAt: String?
 
   public init(
     claimId: String? = nil, kind: String? = nil, agent: String? = nil, person: String? = nil,
-    personDistinctId: String? = nil, claimedAt: String? = nil
+    personUUID: String? = nil, claimedAt: String? = nil
   ) {
     self.claimId = claimId
     self.kind = kind
     self.agent = agent
     self.person = person
-    self.personDistinctId = personDistinctId
+    self.personUUID = personUUID
     self.claimedAt = claimedAt
   }
 
@@ -173,7 +173,7 @@ public struct ReportClaim: Codable, Equatable, Sendable {
     let email = user["email"]?.string.flatMap { $0.isEmpty ? nil : $0 }
     let claim = ReportClaim(
       claimId: nonEmpty(value["claim_id"]), kind: nonEmpty(value["kind"]), agent: nonEmpty(value["agent"]),
-      person: name.isEmpty ? email : name, personDistinctId: nonEmpty(user["distinct_id"]),
+      person: name.isEmpty ? email : name, personUUID: nonEmpty(user["uuid"]),
       claimedAt: nonEmpty(value["claimed_at"]))
     return claim.claimId == nil && claim.person == nil ? nil : claim
   }

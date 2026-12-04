@@ -301,6 +301,7 @@ private let hostileTexts = [
     #expect(holder.kind == "user")
     #expect(holder.agent == nil)
     #expect(holder.person == "Ada Lovelace")
+    #expect(holder.personUUID == "01900000-0000-0000-0000-000000000001")
     #expect(holder.claimedAt == "2026-11-29T10:00:00Z")
   }
 
@@ -409,6 +410,7 @@ private let hostileTexts = [
 
 @Suite struct SelfDrivingClaimErrorTests {
   @Test(arguments: [
+    "409 This report already has an active claim. Use takeover=true to take ownership.",
     "409 Grace Hopper is working on this report. Check with your user before you take it over, then send takeover=true with takeover_claim_id=x.",
     "409 The report's claim changed.",
   ])

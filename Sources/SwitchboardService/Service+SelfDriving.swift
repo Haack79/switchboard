@@ -66,17 +66,18 @@ extension Service {
     }
   }
 
-  /// Throws unless the user sent the takeover: the app, or `sb` in a terminal outside every session pane and sbd's
-  /// tmux server, as `requestPlace` reads the process tree. PostHog tells the holder about a takeover, so neither a
-  /// session nor sbd's own code sends one. A request that names a `caller` comes from a scoped MCP server, not the
-  /// user.
+  /// Throws unless the user sent the takeover, as `requireUser` decides: the app, or `sb` in a terminal outside
+  /// every session pane. PostHog tells the holder about a takeover, so neither a session nor sbd's own code sends one.
+  /// The check leaves out `group`, because here it names the new session's project and not a project chat's scope.
   private func requireUserTakeover(_ args: JSON, origin: RequestOrigin, caller: Caller) throws {
+    var checked = args.object ?? [:]
+    checked["group"] = nil
     let fresh = buildSnapshot()
     try queue.sync {
       install(fresh)
-      guard args["caller"] == nil,
-        (try? requestPlace(origin: origin, ancestry: caller.ancestry(command: "sb self-driving start"))) == .outside
-      else {
+      do {
+        try requireUser(.object(checked), origin: origin, caller: caller)
+      } catch {
         throw APIError(
           "only you can take over a report's claim, from the app or from sb in a terminal outside Switchboard, so sbd took nothing over"
         )

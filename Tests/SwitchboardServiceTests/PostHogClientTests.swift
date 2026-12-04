@@ -136,7 +136,7 @@ private func texts(_ error: Error) -> [String] {
 
 // MARK: - The read-only header
 
-/// The header is absent on every request of an operation if and only if the operation's tool is exactly the
+/// The header is absent on every request of an operation if and only if the operation's tool is exactly a
 /// write tool. Each operation sends initialize, the notification, and one call.
 @Suite struct PostHogClientReadOnlyGuardTests {
   @Test func aListSaysReadOnlyOnAllThreeRequests() throws {
