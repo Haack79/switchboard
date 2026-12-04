@@ -392,8 +392,8 @@ extension MarkdownBlock {
     let last = min(Int(cmark_node_get_end_line(node)), lines.count) - 1
     guard first >= 0, first <= last else { return nil }
     let column = Int(cmark_node_get_start_column(node)) - 1
-    // cmark-gfm moves a footnote definition to the end of the document. A quote inside that definition then has no
-    // quote above it in the tree.
+    // Every line of a quote nested in another quote carries the outer quote's `>` before `column`. The check reads
+    // the line instead of the tree, because cmark-gfm moves a footnote definition out of the quote that holds it.
     guard !lines[first].utf8.prefix(column).contains(UInt8(ascii: ">")) else { return nil }
     return (first...last).map { quoteLine(lines[$0], column: column, opening: $0 == first) }.joined(separator: "\n")
   }
