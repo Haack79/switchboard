@@ -394,31 +394,55 @@ extension MarkdownBlock {
     let column = Int(cmark_node_get_start_column(node)) - 1
     // Every line of a quote nested in another quote carries the outer quote's `>` before `column`. The check reads
     // the line instead of the tree, because cmark-gfm moves a footnote definition out of the quote that holds it.
-    // A footnote label can hold `>`, so the check stops at the label's `[^`.
-    let prefix = Array(lines[first].utf8.prefix(column))
-    let label = prefix.indices.first {
+    // A footnote label can hold `>`, so the check skips the label.
+    var prefix = Array(lines[first].utf8.prefix(column))
+    if let open = prefix.indices.first(where: {
       prefix[$0] == UInt8(ascii: "[") && prefix.dropFirst($0 + 1).first == UInt8(ascii: "^")
+    }) {
+      prefix.removeSubrange(open...(prefix[open...].firstIndex(of: UInt8(ascii: "]")) ?? prefix.endIndex - 1))
     }
-    guard !prefix[..<(label ?? prefix.endIndex)].contains(UInt8(ascii: ">")) else { return nil }
-    return (first...last).map { quoteLine(lines[$0], column: column, opening: $0 == first) }.joined(separator: "\n")
+    guard !prefix.contains(UInt8(ascii: ">")) else { return nil }
+    let base = contentColumn(of: node, lines: lines)
+    return (first...last).map { quoteLine(lines[$0], column: column, base: base, opening: $0 == first) }
+      .joined(separator: "\n")
+  }
+
+  /// The column where the content of the quote's container starts. A list item's content starts where its first
+  /// block starts. A footnote definition's content is indented 4 columns.
+  private static func contentColumn(of quote: Node, lines: [Substring]) -> Int {
+    guard let parent = cmark_node_parent(quote) else { return 0 }
+    switch kind(parent) {
+    case "item":
+      guard let child = cmark_node_first_child(parent) else { return 0 }
+      let line = Int(cmark_node_get_start_line(child)) - 1
+      guard lines.indices.contains(line) else { return 0 }
+      return width(lines[line].utf8.prefix(Int(cmark_node_get_start_column(child)) - 1))
+    case "footnote_definition":
+      return 4
+    default:
+      return 0
+    }
+  }
+
+  /// The width of `bytes` in columns, as cmark-gfm counts them: one column for each byte, and a tab to the next
+  /// multiple of 4.
+  private static func width<Bytes: Sequence<UInt8>>(_ bytes: Bytes) -> Int {
+    bytes.reduce(0) { $1 == UInt8(ascii: "\t") ? $0 / 4 * 4 + 4 : $0 + 1 }
   }
 
   /// A quote's line without its container's prefix, its `>`, and the one space after that. On the quote's first
   /// line the prefix is the `column` UTF-8 bytes before the `>`, because cmark-gfm counts that column in bytes. On
   /// the other lines the prefix is the leading indent, and a `>` is the quote's marker only when the indent reaches
-  /// at most 3 columns past `column`. A tab advances the indent to the next multiple of 4 columns, as in cmark-gfm.
-  /// A line without the marker is a lazy continuation and keeps its text.
-  private static func quoteLine(_ line: Substring, column: Int, opening: Bool) -> String {
+  /// at most 3 columns past `base`, the column where the container's content starts. A line without the marker is a
+  /// lazy continuation and keeps its text.
+  private static func quoteLine(_ line: Substring, column: Int, base: Int, opening: Bool) -> String {
     let space = UInt8(ascii: " ")
     let tab = UInt8(ascii: "\t")
     var rest = line.utf8.dropFirst(opening ? column : 0)
-    var indent = 0
-    while let byte = rest.first, byte == space || byte == tab {
-      indent = byte == tab ? indent / 4 * 4 + 4 : indent + 1
-      rest = rest.dropFirst()
-    }
+    let indent = rest.prefix { $0 == space || $0 == tab }
+    rest = rest.dropFirst(indent.count)
     // The marker is compared as a byte, because a combining mark after it joins it into one Swift character.
-    if rest.first == UInt8(ascii: ">"), opening || indent - column <= 3 {
+    if rest.first == UInt8(ascii: ">"), opening || width(indent) - base <= 3 {
       rest = rest.dropFirst()
       if rest.first == space { rest = rest.dropFirst() }
     }

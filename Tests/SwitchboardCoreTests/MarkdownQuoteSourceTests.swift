@@ -155,6 +155,28 @@ struct NonBreakingNewline: CustomTestStringConvertible, Sendable {
     #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["\u{301}a"])
   }
 
+  @Test func aTabInTheListMarkerSetsTheContinuationIndent() {
+    let markdown = "-\t> one\n       > two"
+
+    #expect(terminalQuoteTexts(markdown) == ["one\ntwo"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["one\ntwo"])
+  }
+
+  /// The document's content starts at column 0, so a `>` indented 4 columns is text even when the quote is indented.
+  @Test func anIndentedQuotesLazyLineKeepsItsGreaterThanSign() {
+    let markdown = "  > one\n    > literal"
+
+    #expect(terminalQuoteTexts(markdown) == ["one\n> literal"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["one\n> literal"])
+  }
+
+  @Test func aQuoteNestedOnAFootnoteLabelsLineHasNoTextToCopy() {
+    let markdown = "Text[^1]\n\n[^1]: > > note"
+
+    #expect(terminalQuoteTexts(markdown) == ["> note"])
+    #expect(outermostQuoteSources(MarkdownBlock.parse(markdown)) == ["> note"])
+  }
+
   @Test func aByteOrderMarkBeforeTheQuoteIsNotCopied() {
     let markdown = "\u{FEFF}> first\n> second"
 

@@ -48,7 +48,8 @@ struct MarkdownView: View {
   /// The `source` of the quote that opens `text`, or nil when another block opens it.
   static func firstQuoteSource(_ text: String) -> String? {
     // Most summaries open with no quote. The check skips their parse.
-    guard text.first(where: { !$0.isWhitespace && $0 != "\u{FEFF}" }) == ">",
+    // The check reads scalars, because a combining mark after `>` joins it into one Swift character.
+    guard text.unicodeScalars.first(where: { !$0.properties.isWhitespace && $0 != "\u{FEFF}" }) == ">",
       case .quote(_, _, let source)? = rows(text).first?.block, !source.isEmpty
     else { return nil }
     return source
