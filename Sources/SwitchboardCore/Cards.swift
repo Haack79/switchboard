@@ -102,8 +102,9 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
   }
 
   /// Whether an allow can also apply the extra. Auto mode needs a permission
-  /// card from manual or acceptEdits mode whose hook still waits. Always needs
-  /// a permission card whose hook still waits and whose suggestions
+  /// card from manual or acceptEdits mode, or a plan approval from plan mode,
+  /// whose hook still waits. Always needs a permission card other than a plan
+  /// approval whose hook still waits and whose suggestions
   /// `AlwaysAllow.describe` can describe.
   public func offers(_ extra: AllowExtra) -> Bool { refusal(extra) == nil }
 
@@ -129,6 +130,7 @@ public struct Card: Codable, Equatable, Sendable, Identifiable {
       let named = sessionName.map { sessionMention(name: $0, id: session) } ?? session
       return mode == PermissionMode.auto ? "\(named) is already in auto mode" : "card \(id) came from \(mode) mode"
     case .always:
+      if isPlanApproval { return "card \(id) approves a plan, which has no always-allow rule" }
       if permissionSuggestions == nil || permissionSuggestions == [] {
         return "card \(id)'s request offered no always-allow rule"
       }
@@ -531,7 +533,10 @@ extension SessionFacts {
     case "sent" where event.data["by"]?.string == "sbd":
       sbdMessages.append(text)
     case "UserPromptSubmit" where !Attention.isSubagentResult(text) && !Attention.isPeerMessage(text):
-      guard let i = sbdMessages.firstIndex(of: PermissionMode.withoutPlanCommand(text)) else { return true }
+      guard
+        let i = sbdMessages.firstIndex(of: text)
+          ?? sbdMessages.firstIndex(of: PermissionMode.withoutPlanCommand(text))
+      else { return true }
       sbdMessages.remove(at: i)
     default:
       break

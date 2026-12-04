@@ -156,6 +156,19 @@ import Testing
     #expect(bash.allow(.autoMode, autoMode: false).mode == "auto")
   }
 
+  @Test func aPlanApprovalRefusesAlwaysEvenWithSuggestions() throws {
+    var card = try planApproval()
+    card.permissionSuggestions = [
+      [
+        "type": "addRules", "rules": [["toolName": "ExitPlanMode"]], "behavior": "allow",
+        "destination": "localSettings",
+      ]
+    ]
+
+    #expect(card.refusal(.always) != nil)
+    #expect(!card.offeredExtras.contains(.always))
+  }
+
   @Test func aPlanApprovalFromPlanModeOffersAutoMode() throws {
     let card = try planApproval()
 

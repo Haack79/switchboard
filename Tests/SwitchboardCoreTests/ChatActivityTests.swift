@@ -204,6 +204,18 @@ private func chatSummary(
     #expect(f.prompts == 0)
   }
 
+  @Test func anSbdMessageThatStartsWithPlanCountsAsSbds() {
+    let message = "/plan Review the cache"
+    let f = facts([
+      stopReply(1),
+      event("sent", 2, ["text": .string(message), "delivery": "resumed", "by": "sbd"]),
+      event("UserPromptSubmit", 3, ["prompt": .string(message)]),
+    ])
+
+    #expect(f.lastMessageAt == 1)
+    #expect(f.prompts == 0)
+  }
+
   @Test func aUsersPlanPromptThatMatchesNoSbdMessageCountsAsTheUsers() {
     let f = facts([stopReply(1), event("UserPromptSubmit", 3, ["prompt": "/plan Fix the cache"])])
 
