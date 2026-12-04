@@ -42,7 +42,9 @@ struct SelfDrivingSetupView: View {
           SelfDrivingReviewerPicker(
             rows: Self.reviewerRows(
               loaded: draft.loaded?.reviewers ?? [], selected: draft.fields.reviewers, members: setup?.members ?? []),
-            selected: $draft.reviewers)
+            selected: $draft.reviewers
+          )
+          .disabled(draft.loaded == nil)
           if let error = setup?.membersError { caption(error) }
           if setup?.membersLimited == true { caption(SelfDriving.membersLimitedHint) }
           TextField("Tags", text: $draft.fields.tags, prompt: Text("Tags, separated by commas"))
@@ -60,7 +62,7 @@ struct SelfDrivingSetupView: View {
         if let saveError { Text(saveError).font(.caption).foregroundStyle(.red) }
         Spacer()
         Button("Save") { save() }
-          .disabled(!draft.canSave)
+          .disabled(!draft.canSave(loading: model.selfDrivingSetupLoading))
           .keyboardShortcut(.defaultAction)
       }
       .announcesRefusal(saveError)
@@ -133,14 +135,14 @@ struct SelfDrivingSetupView: View {
       && !setup.missingScopes.contains("project:read") && !setup.projects.contains(where: { $0.id == id })
   }
 
-  private var ownerCandidates: [PostHogMember] {
+  private var ownerCandidates: [PostHogMember]? {
     Self.ownerCandidates(model.selfDrivingSetup, loading: model.selfDrivingSetupLoading)
   }
 
-  /// The members among whom the draft looks for the key's owner. A read of the setup can follow a key change, so the
-  /// members of the previous answer don't count while it runs.
-  static func ownerCandidates(_ setup: SelfDrivingSetup?, loading: Bool) -> [PostHogMember] {
-    loading ? [] : setup?.members ?? []
+  /// The members among whom the draft looks for the key's owner, or nil while a read of the setup runs. The read can
+  /// follow a key change, so the members of the previous answer are not news.
+  static func ownerCandidates(_ setup: SelfDrivingSetup?, loading: Bool) -> [PostHogMember]? {
+    loading ? nil : setup?.members ?? []
   }
 
   private func reload() {
@@ -168,14 +170,12 @@ struct SelfDrivingSetupDraft {
   typealias Fields = SelfDrivingSetupView.Fields
 
   /// The picker writes the reviewers through `reviewers`. That property records the user's edit.
-  var fields = Fields() { didSet { loadWaiting() } }
+  var fields = Fields()
   /// The values that the fields loaded, or nil before sbd's first answer. The pane can open before it.
   private(set) var loaded: Fields?
   private var reviewersEdited = false
   /// The latest members, so a later load or refusal selects the current key's owner.
   private var members: [PostHogMember] = []
-  /// The settings that arrived while the user had an edit. They load once the user undoes the edit.
-  private var waiting: SelfDrivingList?
 
   /// The reviewers as the picker sets them. A change through this property counts as the user's edit. The draft never
   /// selects the owner after such an edit.
@@ -187,60 +187,54 @@ struct SelfDrivingSetupDraft {
     }
   }
 
-  /// Whether Save sends anything: the fields differ from the loaded values, and a project is picked.
-  var canSave: Bool { fields != loaded && fields.projectId > 0 }
+  /// Whether the reviewers hold the draft's own selection of the owner.
+  var selectsOwner: Bool { !reviewersEdited && loaded?.reviewers.isEmpty == true && !fields.reviewers.isEmpty }
 
-  /// Whether the fields hold the loaded values. While no reviewer is stored and the user hasn't edited the reviewers,
-  /// only `offerOwner` writes them. The comparison leaves them out in that state.
-  private var untouched: Bool {
-    guard let loaded else { return true }
-    var compared = fields
-    if !reviewersEdited, loaded.reviewers.isEmpty { compared.reviewers = [] }
-    return compared == loaded
+  /// Whether Save sends anything: the fields differ from the loaded values, and a project is picked. While the setup
+  /// loads, the selected owner can belong to the previous key, so Save waits for the setup.
+  func canSave(loading: Bool) -> Bool {
+    fields != loaded && fields.projectId > 0 && !(loading && selectsOwner)
   }
 
-  /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save. Then it
-  /// selects the owner among `members`. Reviewers that the user picked before the first load stay picked.
-  mutating func load(_ list: SelfDrivingList, members: [PostHogMember]) {
-    self.members = members
-    guard untouched else {
-      waiting = list
-      return
+  /// Takes sbd's value for each field that the user hasn't changed since the last load or save. A field that the user
+  /// changed keeps the user's value. Then it selects the owner among `members`, or among the draft's last members when
+  /// `members` is nil.
+  mutating func load(_ list: SelfDrivingList, members: [PostHogMember]?) {
+    let stored = Fields(list)
+    var merged = stored
+    if let loaded {
+      if fields.enabled != loaded.enabled { merged.enabled = fields.enabled }
+      if fields.projectId != loaded.projectId { merged.projectId = fields.projectId }
+      if fields.tags != loaded.tags { merged.tags = fields.tags }
+      if reviewersEdited, fields.reviewers != loaded.reviewers { merged.reviewers = fields.reviewers }
     }
-    waiting = nil
-    let picked = loaded == nil && reviewersEdited ? fields.reviewers : nil
-    loaded = Fields(list)
-    fields = Fields(list)
-    if let picked { fields.reviewers = picked }
+    loaded = stored
+    fields = merged
     offerOwner(members)
   }
 
-  private mutating func loadWaiting() {
-    guard let waiting, untouched else { return }
-    load(waiting, members: members)
-  }
-
   /// Makes the owner among `members` the only reviewer, while no reviewer is stored and the user hasn't edited the
-  /// reviewers. A replaced key can belong to another person. A new member list makes its owner the only reviewer. A
-  /// list without an owner, such as a project-limited key's empty list, leaves no reviewer.
-  mutating func offerOwner(_ members: [PostHogMember]) {
-    self.members = members
+  /// reviewers. A nil `members` uses the draft's last members. A replaced key can belong to another person. A new member
+  /// list makes its owner the only reviewer. A list without an owner, such as a project-limited key's empty list,
+  /// leaves no reviewer.
+  mutating func offerOwner(_ members: [PostHogMember]?) {
+    if let members { self.members = members }
     guard let loaded, loaded.reviewers.isEmpty, !reviewersEdited else { return }
-    fields.reviewers = members.first(where: \.isKeyOwner).map { [$0.uuid] } ?? []
+    fields.reviewers = self.members.first(where: \.isKeyOwner).map { [$0.uuid] } ?? []
   }
 
   /// The fields to send, which become the loaded values, or nil when no project is picked.
   mutating func save() -> Fields? {
     guard fields.projectId > 0 else { return nil }
-    waiting = nil
     loaded = fields
     return fields
   }
 
-  /// A refusal leaves config.json as it was, so the loaded values go back to sbd's, and Save works again.
+  /// A refusal leaves config.json as it was, so the loaded values go back to sbd's, and Save works again. Members that
+  /// arrived during the save then count.
   mutating func refused(_ list: SelfDrivingList?) {
     loaded = list.map(Fields.init)
-    offerOwner(members)
+    offerOwner(nil)
   }
 }
 
