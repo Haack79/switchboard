@@ -165,6 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
     // Notifications need a bundle identifier, which only the app bundle has.
     if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
+    // The search for a font with the Powerline symbols takes about half a second. It runs here, before a terminal
+    // needs it.
+    DispatchQueue.global(qos: .utility).async { _ = TerminalGlyphFallback.installed }
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

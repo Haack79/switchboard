@@ -30,6 +30,7 @@ struct TerminalPane: NSViewRepresentable {
     let padded = PaddedTerminalView(frame: .zero)
     let view = padded.terminal
     view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    view.glyphFallbackProvider = TerminalGlyphFallback.installed
     view.optionAsMetaKey = true
     view.processDelegate = context.coordinator
     let env = ProcessInfo.processInfo.environment
