@@ -14,8 +14,8 @@ struct InboxAdvance: Equatable {
 
 extension BoardModel {
   /// The focused Inbox session while it exists, else the first item. A session
-  /// that the user just answered leaves the list while it works, and the
-  /// right pane stays on it to show its next reply.
+  /// that leaves the list on its own, such as one that starts a turn, stays
+  /// shown. An action that the user takes on the item moves the Inbox on.
   var currentInboxItem: String? {
     sessions.contains { $0.id == inboxFocus } ? inboxFocus : triage.first?.id
   }
@@ -45,6 +45,7 @@ extension BoardModel {
       show(.inbox)
       inboxFocus = id
     }
+    inboxOpenedFromBoard = id
     inboxJumps += 1
   }
 
@@ -73,6 +74,20 @@ extension BoardModel {
     }
   }
 
+  /// The advance for an action on `id`, saved at the click, or nil when the action doesn't move the Inbox on. It
+  /// moves on only when the Inbox shows `id` as its current item, `id` is in the list, no multi-selection replaces
+  /// the Inbox, a Board double-click didn't open `id`, and `finishes` says the action leaves nothing open on it.
+  /// `cards` names the session's other cards that the action's batch answers.
+  func inboxAdvance(
+    for id: String, finishes: @autoclosure () -> Bool = true, cards: @autoclosure () -> Set<Int64> = []
+  ) -> InboxAdvance? {
+    // `triage` sorts every session, so the cheap checks run first.
+    guard visibleView == .inbox, !showsMultiSelectionPane, inboxOpenedFromBoard != id else { return nil }
+    let order = triage.map(\.id)
+    guard order.contains(id), currentInboxItem == id, finishes() else { return nil }
+    return InboxAdvance(item: id, order: order, focus: inboxFocus, cards: cards())
+  }
+
   /// Moves to the successor of the acted item when the user is still where they acted: the Inbox shows, no
   /// multi-selection replaces it, the focus has not moved, and no card that the action answered was refused.
   /// A nil advance does nothing.
@@ -84,11 +99,10 @@ extension BoardModel {
   }
 
   /// Focuses the item after `advance.item` in the order the user saw, scrolls to it, and takes the keyboard
-  /// focus from a field that the Inbox reuses for the next item.
+  /// focus from a field that the Inbox reuses for the next item. With no other item, the focus clears, so the
+  /// Inbox shows its empty state once the acted item leaves the list.
   func advanceInbox(_ advance: InboxAdvance, record: NavRecord) {
-    guard let next = ListStep.successor(of: advance.item, in: advance.order, remaining: triage.map(\.id)) else {
-      return
-    }
+    let next = ListStep.successor(of: advance.item, in: advance.order, remaining: triage.map(\.id))
     navigate(record) { inboxFocus = next }
     inboxJumps += 1
     // A field in the item that scrolls away would keep the keystrokes. A

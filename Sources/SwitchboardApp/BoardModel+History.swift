@@ -107,6 +107,7 @@ extension BoardModel {
     case .replace: updated.replace(location)
     }
     if updated != history { history = updated }
+    if let opened = inboxOpenedFromBoard, location.place != .inbox(opened) { inboxOpenedFromBoard = nil }
     noteNavigation(mode)
   }
 

@@ -188,6 +188,9 @@ final class BoardModel: ObservableObject {
   /// Counts ⌘J presses in the Inbox. Each one scrolls to the current item,
   /// even when ⌘J lands on the item it reached last time.
   @Published var inboxJumps = 0
+  /// The Inbox item that a Board double-click opened, until the window shows another place. An action on it
+  /// doesn't move the Inbox on, because the user came from the Board.
+  var inboxOpenedFromBoard: String?
   /// The Board card that a click, the arrow keys, or Next and Previous Session last moved to.
   @Published var boardFocus: String?
   /// Counts the focus moves that scroll the Board to the focused card: the arrow keys and Next and Previous
@@ -1228,7 +1231,11 @@ final class BoardModel: ObservableObject {
     perform("shell", ["session": .string(id), "open": .bool(open)])
   }
   func stop(_ id: String) { perform("stop", ["session": .string(id)]) }
-  func resume(_ id: String) { perform("resume", ["session": .string(id)]) }
+  /// Resuming a pause whose reminder is due answers its Inbox item. A Resume of a stopped session doesn't.
+  func resume(_ id: String) {
+    let due = sessions.first { $0.id == id }?.pauseDue != nil
+    perform("resume", ["session": .string(id)], advance: inboxAdvance(for: id, finishes: due))
+  }
   /// Starts claude in a stopped session after a key or a click in its terminal. It sends `open`, not `resume`.
   /// sbd launches on `open` only while claude is stopped, so the keys that arrive before the summary shows
   /// claude starting do nothing. A second `resume` would fail with "already running".
@@ -1455,7 +1462,10 @@ final class BoardModel: ObservableObject {
     var args: [String: JSON] = ["session": .string(id), "text": .string(text), "via": "field"]
     if let ref { args["ref"] = .string(ref) }
     if !images.isEmpty { args["images"] = .array(images.map { Attachments.json(name: $0.name, data: $0.data) }) }
-    performOnce(id, in: \.sending, "send", args, then: { _ in sent?() })
+    // A slash command runs a Claude Code command, such as /compact, and doesn't answer the item.
+    let answers = ref != nil && text.drop(while: \.isWhitespace).first != "/"
+    performOnce(
+      id, in: \.sending, "send", args, then: { _ in sent?() }, advance: inboxAdvance(for: id, finishes: answers))
   }
 
   /// Opens the window when the user has closed it. The always-present menu bar item sets this.
@@ -1613,6 +1623,9 @@ final class BoardModel: ObservableObject {
     guard answering.insert(card.id).inserted else { return }
     // A second refusal with the same text then still announces itself.
     cardErrors[card.id] = nil
+    // A batch that answers every card moves the Inbox on once, from the click that answers the last open card.
+    let others = Set((sessions.first { $0.id == card.session }?.cards ?? []).map(\.id)).subtracting([card.id])
+    let advance = inboxAdvance(for: card.session, finishes: others.isSubset(of: answering), cards: others)
     var args: [String: JSON] = ["session": .string(card.session), "card": .number(Double(card.id))]
     if let behavior { args["behavior"] = .string(behavior) }
     if let extra { args[extra.argument] = true }
@@ -1624,6 +1637,8 @@ final class BoardModel: ObservableObject {
       "answer", args,
       then: { result in
         self.actionError = nil
+        // sbd lists an answered card until the next refresh. A listed card keeps the next card's answer from moving on.
+        self.update(card.session) { $0.cards.removeAll { $0.id == card.id } }
         guard card.kind == .send, let sent = try? JSONCoding.convert(result, to: GroupSend.self) else { return }
         let failed = (sent.deliveries ?? []).compactMap { d in
           d.error.map { "\(self.sessionNames.name(d.session)): \($0)" }
@@ -1631,11 +1646,11 @@ final class BoardModel: ObservableObject {
         if !failed.isEmpty { self.actionError = "send: \(failed.joined(separator: "; "))" }
       },
       failed: { self.cardErrors[card.id] = "\($0)" },
-      finally: { self.answering.remove(card.id) })
+      finally: { self.answering.remove(card.id) }, advance: advance)
   }
 
   func merge(_ id: String) {
-    performOnce(id, in: \.merging, "merge", ["session": .string(id)], on: merges)
+    performOnce(id, in: \.merging, "merge", ["session": .string(id)], on: merges, advance: inboxAdvance(for: id))
   }
 
   /// Takes the session's item out of the Inbox, or with `undo` puts it back.
@@ -1684,7 +1699,7 @@ final class BoardModel: ObservableObject {
       finally: {
         self.choosing.remove(key)
         if merge { self.merging.remove(session) }
-      })
+      }, advance: inboxAdvance(for: session))
   }
 
   /// The reviewers that sbd suggests for the session's PR. sbd asks GitHub
@@ -1709,7 +1724,7 @@ final class BoardModel: ObservableObject {
     let args: [String: JSON] = [
       "session": .string(session), "options": .array(picks.map(JSON.string)), "ref": .string(ref),
     ]
-    performOnce(key, in: \.choosing, "choose", args)
+    performOnce(key, in: \.choosing, "choose", args, advance: inboxAdvance(for: session))
   }
 
   /// The step set for the list with `ref`. A list with another ref has no step, so a new list starts on its first
@@ -1744,12 +1759,14 @@ final class BoardModel: ObservableObject {
   func submitDecisions(_ session: String, stale: Bool = false) {
     var args: [String: JSON] = ["session": .string(session)]
     if stale { args["stale"] = true }
-    decide(session, "decision-submit", args, key: "\(session)/submit")
+    decide(session, "decision-submit", args, key: "\(session)/submit", advance: inboxAdvance(for: session))
   }
 
   /// Sends the submitted answers again, which sbd allows only while it can't tell whether they arrived.
   func resendDecisions(_ session: String) {
-    decide(session, "decision-resend", ["session": .string(session)], key: "\(session)/resend")
+    decide(
+      session, "decision-resend", ["session": .string(session)], key: "\(session)/resend",
+      advance: inboxAdvance(for: session))
   }
 
   func discardDecisions(_ session: String) {
@@ -1957,9 +1974,11 @@ final class BoardModel: ObservableObject {
   func clearWait(_ session: String, wait: String) {
     let key = Self.clearingWaitKey(session, wait)
     guard clearingWaits.insert(key).inserted else { return }
+    let overdue = sessions.first { $0.id == session }?.triage?.details.overdueWaits ?? []
     performWaitRequest(
       "clear-wait", ["session": .string(session), "wait": .string(wait)], session: session,
-      finally: { self.clearingWaits.remove(key) })
+      finally: { self.clearingWaits.remove(key) }, advance: inboxAdvance(for: session, finishes: Set(overdue) == [wait])
+    )
   }
 
   /// Asks sbd to read a reply wait's thread first at its next Slack poll. A refusal shows in the wait panel, not in
@@ -2048,6 +2067,8 @@ final class BoardModel: ObservableObject {
     let args: [String: JSON] = [
       "session": .string(session), "ref": .string(ref), "draft": .number(Double(number)), "text": .string(text),
     ]
+    let drafts = sessions.first { $0.id == session }?.triage?.drafts ?? []
+    let otherPostable = drafts.contains { $0.number != number && $0.post.postable != nil }
     performOnce(
       key, in: \.postingDrafts, "draft-post", args, on: merges,
       then: { _ in
@@ -2055,7 +2076,7 @@ final class BoardModel: ObservableObject {
         let field = self.replyField(session: session, ref: ref, number: number)
         if field.text == text { field.text = "" }
       },
-      failed: { self.draftErrors[key] = "\($0)" })
+      failed: { self.draftErrors[key] = "\($0)" }, advance: inboxAdvance(for: session, finishes: !otherPostable))
   }
 
   /// Asks sbd to read the draft's GitHub comment again, or to look for the reply of a post whose outcome it
@@ -2206,7 +2227,7 @@ final class BoardModel: ObservableObject {
   func startFollowup(_ id: String, path: String? = nil) {
     var args: [String: JSON] = ["session": .string(id)]
     if let path { args["path"] = .string(path) }
-    performOnce(id, in: \.starting, "followup-start", args)
+    performOnce(id, in: \.starting, "followup-start", args, advance: inboxAdvance(for: id))
   }
 
   /// Puts the session's repository first in `knownRepos` at once. A New Session sheet opened before `new`
