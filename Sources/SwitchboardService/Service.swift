@@ -1273,11 +1273,9 @@ public final class Service {
   }
 
   /// Whether `branch` exists in the repo at `path`, or the folder for a worktree on it does. It throws when git
-  /// can't say whether the branch exists.
+  /// can't say whether the branch exists or where the worktree goes.
   func branchOrFolderTaken(_ path: String, _ branch: String, at site: any SessionSite) throws -> Bool {
-    if try branchExists(path, branch, at: site) { return true }
-    guard let location = try? worktreeLocation(path, branch, at: site) else { return false }
-    return site.machine.exists(location.dir)
+    try branchExists(path, branch, at: site) || site.machine.exists(try worktreeLocation(path, branch, at: site).dir)
   }
 
   /// The folder a new session runs in, its branch, and its repo. With a branch, the
@@ -1471,9 +1469,7 @@ public final class Service {
     switch r.status {
     case 0: return true
     case 1: return false
-    default:
-      let reason = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-      throw APIError("git can't tell whether \(branch) exists: \(reason.isEmpty ? "exit status \(r.status)" : reason)")
+    default: throw APIError("git can't tell whether \(branch) exists: \(r.problem)")
     }
   }
 
@@ -1620,8 +1616,7 @@ public final class Service {
   /// It throws when git can't say whether a branch exists.
   private func branch(of args: NewSession, repo: String, at site: any SessionSite) throws -> String? {
     guard args.worktree == true, (args.branch ?? "").isEmpty else { return args.branch }
-    // `prepareFolder` refuses a missing folder with its own message.
-    guard site.machine.isFolder(repo) else { return args.branch }
+    guard site.machine.isFolder(repo) else { throw APIError("no folder \(repo)") }
     return try NewSession.freeAutoBranch(
       prefix: config.branchPrefix, name: args.name, exists: { try branchOrFolderTaken(repo, $0, at: site) })
   }

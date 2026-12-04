@@ -105,11 +105,7 @@ struct ContentView: View {
         }
         // A stall's elapsed time grows with the clock alone, while `pollHealth` stays the same.
         TimelineView(.everyMinute) { _ in
-          VStack(spacing: 0) {
-            ForEach(Array(model.pollHealth.lines(now: nowMs()).enumerated()), id: \.offset) {
-              WarningBanner($0.element)
-            }
-          }
+          VStack(spacing: 0) { ForEach(model.pollHealth.lines(), id: \.self) { WarningBanner($0) } }
         }
         switch column {
         case .multiSelection: MultiSelectionView()
