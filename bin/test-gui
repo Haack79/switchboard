@@ -1830,7 +1830,8 @@ check_inboxadvance() {
   app menu View "Show Board" >/dev/null
   wait_for 10 shows board || fail "Show Board did not show the Board: $(app where)"
   wait_for 10 posted board-click "$a" 2 || fail "the app could not double-click the card of $a: $result"
-  wait_for 5 shows "inbox(Optional(\"$a\"))" || fail "a double click did not open $a: $(app where)"
+  wait_for 5 shows "inbox(Optional(\"$a\"))" ||
+    fail "a double click did not open $a: $(app where), Board selection $(app board-selection)"
   result=$(app submit 'Message Claude…|from the board')
   [ "$result" = submitted ] || fail "the app could not send from the Inbox field of $a: $result"
   wait_for 20 got "$a" '["from the board"]' || fail "$a did not get the message: $(sent_texts "$a")"

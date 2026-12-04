@@ -396,19 +396,25 @@ enum ShellSelfTest {
 
   /// Clicks `count` times at `point` through the window. `TerminalSelfTest.click` queues each mouse-up and sends
   /// the mouse-down at once. Each later click therefore waits, for up to half a second, until the queue holds no
-  /// mouse-up. Without the wait, the app can see both mouse-downs before the first mouse-up. A double click then
-  /// acts as a single click. The run loop handles an event in the same pass that takes it from the queue. A
-  /// mouse-up that has left the queue has therefore been handled.
+  /// mouse-up. If the half second runs out, it writes a line to standard error and clicks anyway. Without the
+  /// wait, the app can see both mouse-downs before the first mouse-up. A double click then acts as a single click.
+  /// The run loop handles an event in the same pass that takes it from the queue. A mouse-up that has left the
+  /// queue has therefore been handled.
   private static func press(at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = []) -> String {
     guard let window, let view = hitView(at: point) else { return "nothing at \(Int(point.x)),\(Int(point.y))" }
     acceptFirstMouse(view)
     Task { @MainActor in
       for n in 1...max(count, 1) {
-        for _ in 0..<50
-        where n > 1
-          && NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) != nil
-        {
-          try? await Task.sleep(for: .milliseconds(10))
+        if n > 1 {
+          var polls = 0
+          while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) != nil {
+            guard polls < 50 else {
+              FileHandle.standardError.write(Data("press: a mouse-up was still queued before click \(n)\n".utf8))
+              break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+            polls += 1
+          }
         }
         TerminalSelfTest.click(at: point, in: window, count: n, flags: flags)
       }
