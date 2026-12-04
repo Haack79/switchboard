@@ -363,14 +363,18 @@ import Testing
 
   @Test func sbdKeepsTheDescriptionInTheChatGuideAtEachStart() throws {
     let sbd = try Instance()
-    _ = try add(sbd, "Flags", description: "Ship the cache.")
+    let g = try add(sbd, "Flags", description: "Ship the cache.")
     let c = try chat(sbd, "Flags")
     let path = "\(c.cwd)/CLAUDE.md"
     try "stale".write(toFile: path, atomically: true, encoding: .utf8)
 
     try sbd.restart(setting: "tickSeconds", to: 0.2)
 
-    #expect(try String(contentsOfFile: path, encoding: .utf8) == Chat.guide(description: "Ship the cache."))
+    #expect(
+      try String(contentsOfFile: path, encoding: .utf8)
+        == Chat.guide(
+          group: SessionGroup(
+            id: g.id, name: g.name, description: "Ship the cache.", descriptionBy: .you, created: 0)))
   }
 
   @Test func movingSessionsInAndOutKeepsTheDescription() throws {
@@ -480,10 +484,8 @@ import Testing
 
   @Test func aMergeOfTwoGroupsWithoutDescriptionsNamesBoth() throws {
     let l = try GroupTests().linkedGroups()
-    let c = try liveChat(l.sbd, "Flags")
 
     _ = try shared.accept(l.sbd, shared.mergeId(l.flags, l.docs))
-    try waitForMessage(l.sbd, c, holding: "Merged from")
 
     let description = try #require(try listed(l.sbd, l.flags.id).description)
     #expect(description.hasPrefix("Merged from"))

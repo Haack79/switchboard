@@ -210,11 +210,11 @@ extension Service {
   private func startInPlace(of ended: Session, name: String?) throws -> SessionSummary {
     let name = name.flatMap { $0.isEmpty ? nil : $0 }
     if let group = ended.chat {
-      let description = try queue.sync { () throws -> String? in
+      let found = try queue.sync { () throws -> SessionGroup in
         guard let found = groups[group] else { throw APIError("the project \(group) was removed") }
-        return found.description
+        return found
       }
-      try ensureChatFolder(group, description: description)
+      try ensureChatFolder(found)
     } else {
       try ensureManagerFolder()
     }

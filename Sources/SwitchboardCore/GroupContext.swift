@@ -19,8 +19,9 @@ public enum GroupContext {
     link.by == .you
   }
 
-  /// The group's description when `trustsDescription(of:)` holds.
-  static func userDescription(_ group: SessionGroup) -> String? {
+  /// The group's description when `trustsDescription(of:)` holds. Session prompts and the project chat's guide quote
+  /// only this description.
+  public static func userDescription(_ group: SessionGroup) -> String? {
     trustsDescription(of: group) ? group.description : nil
   }
 

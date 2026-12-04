@@ -179,15 +179,17 @@ extension Service {
     return group
   }
 
-  /// A changed description also rewrites the group chat's guide and tells the
-  /// chat. A failure there is logged, because the group is already saved and a
-  /// merge still has to move its plans and delete the absorbed group.
+  /// A change to the description that `GroupContext.userDescription` returns also rewrites the group chat's guide
+  /// and tells the chat. A change to a description that it doesn't trust tells the chat nothing. A change of author
+  /// alone can change what it returns. A failure there is logged, because the group is already saved and a merge
+  /// still has to move its plans and delete the absorbed group.
   private func saveGroup(_ group: SessionGroup) throws {
-    let described = groups[group.id].map { $0.description != group.description } ?? false
+    let described =
+      groups[group.id].map { GroupContext.userDescription($0) != GroupContext.userDescription(group) } ?? false
     try store.save(group: group)
     groups[group.id] = group
     guard described else { return }
-    logFailure("groups: can't update the chat of \(group.id) with its description") { try groupDescribed(group.id) }
+    logFailure("groups: can't update the chat of \(group.id) with its description") { try groupDescribed(group) }
   }
 
   /// Applies `change` to the request's group, saves the group, and answers with its summary. A throw from `change`

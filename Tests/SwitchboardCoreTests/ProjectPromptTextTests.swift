@@ -128,9 +128,10 @@ private let oldProjectToolNames = MCPProjectToolSchemaTests.groupTools
 @Suite struct ProjectChatTextTests {
   static let description = "Ship the flag cache."
 
-  /// What `Chat.guide(description:)` adds after the guide that every chat gets.
+  /// What `Chat.guide(group:)` adds after the guide that every chat gets, for a project whose description the user
+  /// wrote.
   static var descriptionBlock: String {
-    String(Chat.guide(description: description).dropFirst(Chat.guide.count))
+    String(Chat.guide(group: ProjectContextTextTests.project(description: description)).dropFirst(Chat.guide.count))
   }
 
   @Test func theDescriptionBlockIsHeadedThisProjectAndEndsWithTheQuotedDescription() {
@@ -141,7 +142,7 @@ private let oldProjectToolNames = MCPProjectToolSchemaTests.groupTools
   }
 
   @Test func aChatWithoutADescriptionGetsTheGuideAlone() {
-    #expect(Chat.guide(description: nil) == Chat.guide)
+    #expect(Chat.guide(group: ProjectContextTextTests.project()) == Chat.guide)
   }
 
   @Test func theChangedNoticeSaysTheUserChangedThisProjectsDescriptionAndQuotesIt() {
