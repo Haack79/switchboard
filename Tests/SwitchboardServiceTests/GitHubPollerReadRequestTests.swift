@@ -62,7 +62,8 @@ private final class RequestedReads {
   func request(_ ids: [String], after: Int64, trigger: ReadTrigger = .event) {
     poller.queue.sync { poller.requestRead(ids, after: after, trigger: trigger) }
   }
-  func wake() { poller.queue.sync { poller.readWake() } }
+  /// Runs the wake on a large stack, as the poller's read timer does, because the wake can run a cycle.
+  func wake() { LargeStackThread.run { [poller] in poller.queue.sync { poller.readWake() } } }
 
   /// What a poll at `now` would take from the requests, with each one's trigger.
   func pendingReads(now: Int64 = .max) -> [String: ReadTrigger] {
@@ -130,10 +131,11 @@ private final class RequestedReads {
   /// Without the test's wakes, the poller's own timer runs the poll.
   @Test func theTimerRunsThePollOfARequest() throws {
     let r = try RequestedReads(fakeWakes: false)
+    // The cycle holds `queue` until it ends. It reads the service, which the harness frees when the test returns.
+    defer { r.poller.queue.sync {} }
     r.request(["PR_7"], after: 0)
     let deadline = Date().addingTimeInterval(30)
     while r.count == 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-    r.poller.queue.sync {}
     #expect(r.count == 1)
   }
 }
@@ -328,12 +330,21 @@ private final class RequestedReads {
 
   @Test func aReadWakeRunsTheCycleOnALargeStackThread() throws {
     let r = try RequestedReads(fakeWakes: false)
+    // The cycle holds `queue` until it ends. It reads the service, which the harness frees when the test returns.
+    defer { r.poller.queue.sync {} }
 
     r.request(["PR_7"], after: 0)
 
     try #require(r.statusRead.wait(timeout: .now() + 10) == .success, "the wake sent no status read")
-    // The cycle holds `queue` until it ends. It reads the service, which the harness frees when the test returns.
-    r.poller.queue.sync {}
+    try expectLargeStacks(r)
+  }
+
+  @Test func aTestsWakeRunsTheCycleOnALargeStackThread() throws {
+    let r = try RequestedReads()
+    r.request(["PR_7"], after: 0)
+
+    r.wake()
+
     try expectLargeStacks(r)
   }
 
