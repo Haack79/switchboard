@@ -94,6 +94,8 @@ public final class Service {
     var mergeBriefAttempt: String?
     /// Whether the budget skipped the brief of `mergeBriefAttempt`.
     var mergeBriefSkipped = false
+    /// The card whose plan brief this sbd last started or skipped. A card gets one call per run of sbd.
+    var planBriefAttempt: Int64?
     /// When a start of claude queued behind the live cap.
     var queuedSince: Int64?
     /// What caused the queued start. It is set and cleared with `queuedSince`.
@@ -1233,6 +1235,7 @@ public final class Service {
     recordDoneSince(id, verdict)
     summarizeTurn(id, verdict)
     summarizeMerge(id, verdict)
+    summarizePlan(id, verdict)
     resolveDraftTargets(id, verdict)
     clearHighlightOnDone(id, verdict)
   }

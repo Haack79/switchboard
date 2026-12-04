@@ -8,13 +8,37 @@ public struct TriageDetails: Codable, Equatable, Sendable {
   public struct ToolInput: Codable, Equatable, Sendable {
     public var tool: String
     public var text: String
+    /// Whether the session was in plan mode when it asked. The JSON has the key only when it is true.
+    public var planMode: Bool
 
-    /// The part of the call that the app draws as Markdown, from `text`. It is
-    /// computed, so the JSON that `sb` and the Manager read stays the same.
-    /// Only a tool with a Markdown field parses `text`, which can be a large file's contents.
+    public init(tool: String, text: String, planMode: Bool = false) {
+      self.tool = tool
+      self.text = text
+      self.planMode = planMode
+    }
+
+    private enum CodingKeys: String, CodingKey { case tool, text, planMode }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      tool = try c.decode(String.self, forKey: .tool)
+      text = try c.decode(String.self, forKey: .text)
+      planMode = try c.decodeIfPresent(Bool.self, forKey: .planMode) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encode(tool, forKey: .tool)
+      try c.encode(text, forKey: .text)
+      if planMode { try c.encode(true, forKey: .planMode) }
+    }
+
+    /// The plan that the app draws as Markdown, from `text`. It is computed, so the JSON that `sb` and the
+    /// Manager read doesn't repeat the plan. Only a call that can hold a plan parses `text`, which can be a large
+    /// file's contents.
     public var markdown: String? {
-      guard Card.markdownField(tool) != nil else { return nil }
-      return JSON.parse(text).flatMap { Card.markdown(tool: tool, input: $0) }
+      guard Card.markdownField(tool, planMode: planMode) != nil else { return nil }
+      return JSON.parse(text).flatMap { Card.markdown(tool: tool, input: $0, planMode: planMode) }
     }
   }
 

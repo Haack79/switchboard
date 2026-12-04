@@ -378,6 +378,43 @@ extension Service {
     }
   }
 
+  /// Starts the model's TL;DR of the plan that the session's first plan card asks the user to approve, when the
+  /// session is in the Inbox and no brief exists for that card. The result is a `planBrief` event keyed by the
+  /// card's id. The model reads only the plan.
+  func summarizePlan(_ id: String, _ verdict: Verdict) {
+    guard config.triage.enabled, !loading, AttentionState.inbox.contains(verdict.state), let e = entries[id],
+      let card = e.facts.cards.first(where: { $0.markdown != nil }), let plan = card.markdown,
+      e.facts.planBrief(for: card) == nil, e.planBriefAttempt != card.id
+    else { return }
+    // A skip records an event, which calls this again.
+    entries[id]?.planBriefAttempt = card.id
+    let triage = triageAccount(for: id)
+    let key: [String: JSON] = ["card": .number(Double(card.id))]
+    if let skip = budgetSkip(e.facts, account: triage.key) {
+      record(id, PlanBrief.event, .object(key.merging(["skipped": .string(skip)]) { $1 }))
+      return
+    }
+    let input = PlanBrief.input(plan)
+    let env = headlessEnv(session: id, account: triage.account)
+    triageJobs.addOperation { [self] in
+      let call = headlessCall(
+        .planBrief, session: id, arguments: PlanBrief.arguments(model: config.triage.model), input: input, env: env,
+        folder: home.path, timeout: config.triage.timeoutSeconds
+      ) { try PlanBrief.parse($0) }
+      queue.async {
+        guard self.entries[id] != nil else { return }
+        var data = key.merging(call.reply?.eventFields ?? [:]) { $1 }
+        switch call.result {
+        case .success(let text): data["text"] = .string(text)
+        case .failure(let error):
+          logLine("can't summarize the plan of \(id): \(error)")
+          data["error"] = .string("\(error)")
+        }
+        self.record(id, PlanBrief.event, .object(data))
+      }
+    }
+  }
+
   /// Why a model call does not run: the account has no quota left, or the
   /// session had its calls for the hour.
   private func budgetSkip(_ facts: SessionFacts, account: String) -> String? {

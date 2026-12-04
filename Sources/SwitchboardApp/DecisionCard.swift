@@ -507,7 +507,8 @@ struct CardDetails: View {
           case .toolInput:
             if let input = details.toolInput {
               CaptionedSection(caption: details.targets.isEmpty ? "Tool call: \(input.tool)" : "Message") {
-                ToolInputBox(text: input.text, markdown: input.markdown, maxHeight: 200)
+                let markdown = input.markdown
+                ToolInputBox(text: input.text, markdown: markdown, maxHeight: markdown == nil ? 200 : 480)
               }
             }
           case .targets:
