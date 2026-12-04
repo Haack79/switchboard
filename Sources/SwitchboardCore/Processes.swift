@@ -141,24 +141,24 @@ func runCommand(
 /// The exit of a program that `runCommand` started. It keeps the `Process` of a program that `runCommand` stopped
 /// waiting for until the program exits.
 private final class ExitWait: @unchecked Sendable {
-  private let done = DispatchSemaphore(value: 0)
+  private let done = DispatchGroup()
   private let lock = NSLock()
   private var finished = false
   private var kept: Process?
+
+  init() { done.enter() }
 
   func exited() {
     lock.withLock {
       finished = true
       kept = nil
     }
-    done.signal()
+    done.leave()
   }
 
-  /// Whether the program exited by `deadline`. Once it returns true, every later call returns true.
+  /// Whether the program exited by `deadline`.
   func wait(until deadline: DispatchTime) -> Bool {
-    guard done.wait(timeout: deadline) == .success else { return false }
-    done.signal()
-    return true
+    done.wait(timeout: deadline) == .success
   }
 
   /// Keeps `process` until the program exits, unless it already did.

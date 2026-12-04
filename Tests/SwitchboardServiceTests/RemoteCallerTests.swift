@@ -134,8 +134,14 @@ private func withBench(scripts: Bool = true, _ body: (SiteBench) throws -> Void)
       try FileManager.default.removeItem(atPath: "\(b.home)/\(shape.hasPrefix("git") ? "git-status" : "script-status")")
       refresh(p, s)
 
-      #expect(p.tracked["s1"]?.branch.name == "other")
-      #expect(p.tracked["s1"]?.branch.key != before.branch.key)
+      if shape.hasPrefix("git") {
+        // A git that ran past its timeout stalls the repo, so the poller starts no git there until the stall ends.
+        #expect(p.tracked["s1"]?.branch.name == "feature")
+        #expect(p.service.gitStalls.list(now: nowMs()).count == 1)
+      } else {
+        #expect(p.tracked["s1"]?.branch.name == "other")
+        #expect(p.tracked["s1"]?.branch.key != before.branch.key)
+      }
     }
   }
 

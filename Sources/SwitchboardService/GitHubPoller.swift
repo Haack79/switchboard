@@ -659,44 +659,39 @@ final class GitHubPoller {
     let read = machine.text
     var head = b.gitDir.flatMap { read("\($0)/HEAD") }
     // A git that didn't answer keeps the last folders, and the next poll asks again.
-    if head == nil && (all || GitHub.elapsed(since: b.gitDirRead, settings.idleMs, now: now)),
-      case .some(let output) = answered(
-        cwd, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], at: site)
-    {
-      let dirs = output?.split(separator: "\n").map(String.init)
-      b.gitDir = dirs?.first
-      b.commonDir = dirs?.last
-      b.gitDirRead = now
-      head = b.gitDir.flatMap { read("\($0)/HEAD") }
+    if head == nil && (all || GitHub.elapsed(since: b.gitDirRead, settings.idleMs, now: now)) {
+      do {
+        let dirs = try git(cwd, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], at: site)?
+          .split(separator: "\n").map(String.init)
+        b.gitDir = dirs?.first
+        b.commonDir = dirs?.last
+        b.gitDirRead = now
+        head = b.gitDir.flatMap { read("\($0)/HEAD") }
+      } catch {}
     }
     let stamp = b.commonDir.flatMap { machine.modified("\($0)/config") }
     let reflogMoved = watchReflog && b.gitDir.flatMap { machine.size("\($0)/logs/HEAD") } != b.reflogSize
     guard all || head != b.head || stamp != b.configStamp || reflogMoved else { return }
-    let before = b
+    let branch = head.flatMap { GitHub.branch(head: $0) }
+    // The worktrees of a repo share its config, so git reads it once per poll.
+    let repo = b.commonDir.map { SitePath($0, at: site) }
+    if branch != nil, let repo, configs[repo] == nil {
+      // git exits 1 when no key matches. A read that fails in another way keeps the last known remotes.
+      do {
+        let r = try runGit(cwd, ["config", "--get-regexp", Self.branchKeyConfig], at: site)
+        if r.status <= 1 { configs[repo] = GitHub.gitConfig(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) }
+      } catch is GitUnanswered {
+        // Without the remotes, the branch would lose its PR. The branch stays as it was, and the next poll reads again.
+        return
+      } catch {}
+    }
     b.head = head
     b.configStamp = stamp
     // A rebase or a bisect detaches HEAD for a while, and the session keeps
     // its branch's PR meanwhile.
     var key = head != nil ? b.key : nil
-    let branch = head.flatMap { GitHub.branch(head: $0) }
     if let branch { b.name = branch }
-    if let branch, let common = b.commonDir {
-      // The worktrees of a repo share its config, so git reads it once per poll.
-      let repo = SitePath(common, at: site)
-      // git exits 1 when no key matches. A read that fails in another way keeps the last known remotes.
-      if configs[repo] == nil {
-        do {
-          let r = try service.runGit(
-            cwd, ["config", "--get-regexp", Self.branchKeyConfig], at: site, limit: .seconds(gitSeconds))
-          if r.status <= 1 {
-            configs[repo] = GitHub.gitConfig(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
-          }
-        } catch is GitUnanswered {
-          // Without the remotes, the branch would lose its PR. The branch stays as it was, and the next poll reads again.
-          b = before
-          return
-        } catch {}
-      }
+    if let branch, let common = b.commonDir, let repo {
       let config = configs[repo] ?? [:]
       b.prRemote = GitHub.prRemote(branch: branch, config: config)
       b.pushRemote = GitHub.pushRemote(branch: branch, config: config)
@@ -764,11 +759,13 @@ final class GitHubPoller {
     all: Bool, now: Int64, _ counted: (BranchDivergence) -> Counted
   ) {
     guard all || stamp != d.stamp || GitHub.elapsed(since: d.at, settings.idleMs, now: now) else { return }
-    // A git that didn't answer keeps the last count, and the next poll counts again.
-    guard
-      case .some(let output) = answered(
-        s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site)
-    else { return }
+    let output: String?
+    do {
+      output = try git(s.cwd, ["rev-list", "--left-right", "--count", "\(ref)...HEAD", "--"], at: site)
+    } catch {
+      // A git that didn't answer keeps the last count, and the next poll counts again.
+      return
+    }
     d.stamp = stamp
     d.at = now
     d.counted = output.flatMap { BranchDivergence(base: base, revListCount: $0).map(counted) }
@@ -838,34 +835,36 @@ final class GitHubPoller {
 
   /// `Service.cleanupBlocker`, which `health` names while it runs.
   private func cleanupBlocker(_ s: Watched, pr: PullRequest) -> String? {
-    progress.withLock { $0.step = "the cleanup checks of \(s.id) in \(s.cwd)" }
-    defer { progress.withLock { $0.step = nil } }
-    return service.cleanupBlocker(s.id, pr: pr, gitSeconds: gitSeconds)
-  }
-
-  /// How long the poll waits for a git command: `Config.gitTimeoutSeconds`, and at most 30 s.
-  private var gitSeconds: Double { min(30, service.config.gitTimeoutSeconds) }
-
-  /// git's trimmed output, or nil when git failed. It throws `GitUnanswered` when git didn't answer in time, so the
-  /// caller can keep what it read before. `health` names the command while it runs.
-  private func git(_ cwd: String, _ args: [String], at site: any SessionSite) throws -> String? {
-    progress.withLock { $0.step = "git \(args.joined(separator: " ")) in \(cwd)" }
-    defer { progress.withLock { $0.step = nil } }
-    do {
-      return try service.gitOutput(cwd, args, at: site, limit: .seconds(gitSeconds))
-    } catch let unanswered as GitUnanswered {
-      throw unanswered
-    } catch {
-      return nil
+    waiting(on: "the cleanup checks of \(s.id) in \(s.cwd)") {
+      service.cleanupBlocker(s.id, pr: pr, gitSeconds: Self.gitSeconds)
     }
   }
 
-  /// What `git` returns, or nil when git didn't answer.
-  private func answered(_ cwd: String, _ args: [String], at site: any SessionSite) -> String?? {
+  /// The longest the poll waits for a git command, unless `Config.gitTimeoutSeconds` is shorter.
+  private static let gitSeconds: Double = 30
+
+  /// Runs `body` while `health` names `step` as what the poll waits on.
+  private func waiting<T>(on step: String, _ body: () throws -> T) rethrows -> T {
+    progress.withLock { $0.step = step }
+    defer { progress.withLock { $0.step = nil } }
+    return try body()
+  }
+
+  /// `Service.runGit` with the poll's limit.
+  private func runGit(_ cwd: String, _ args: [String], at site: any SessionSite) throws -> CommandResult {
+    try waiting(on: "git \(args.joined(separator: " ")) in \(cwd)") {
+      try service.runGit(cwd, args, at: CheckedSite(site, machine: site.machine, gitSeconds: Self.gitSeconds))
+    }
+  }
+
+  /// git's trimmed output, or nil when git failed. It throws `GitUnanswered` when git didn't answer in time, so the
+  /// caller can keep what it read before.
+  private func git(_ cwd: String, _ args: [String], at site: any SessionSite) throws -> String? {
     do {
-      return .some(try git(cwd, args, at: site))
-    } catch {
-      return .none
+      let r = try runGit(cwd, args, at: site)
+      return r.status == 0 ? r.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    } catch  where !(error is GitUnanswered) {
+      return nil
     }
   }
 

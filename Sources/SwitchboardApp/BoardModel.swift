@@ -551,6 +551,13 @@ final class BoardModel: ObservableObject {
   private var usageRead = Date.distantPast
   private var pollHealthRead = Date.distantPast
 
+  /// Whether `seconds` have passed since `last`. When they have, `last` becomes now.
+  private static func due(_ last: inout Date, every seconds: TimeInterval) -> Bool {
+    guard Date().timeIntervalSince(last) >= seconds else { return false }
+    last = Date()
+    return true
+  }
+
   static let orgFilterKey = "orgFilter"
   static let groupFilterKey = "groupFilter"
   static let hidesBacklogKey = "issuesHideBacklog"
@@ -899,10 +906,8 @@ final class BoardModel: ObservableObject {
     let client = client
     let readFollowups = followups || followupsDue
     if readFollowups { followupsRead = Date() }
-    let readUsage = Date().timeIntervalSince(usageRead) >= 60
-    if readUsage { usageRead = Date() }
-    let readPollHealth = Date().timeIntervalSince(pollHealthRead) >= 10
-    if readPollHealth { pollHealthRead = Date() }
+    let readUsage = Self.due(&usageRead, every: 60)
+    let readPollHealth = Self.due(&pollHealthRead, every: 10)
     let readNotices = readFollowups || !removalNotices.isEmpty || allSessions.contains(where: \.isBeingRemoved)
     let readRemoved = takeRemovedRead()
     poller.async {

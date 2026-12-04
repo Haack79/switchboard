@@ -1272,9 +1272,10 @@ public final class Service {
     return (main, "\(try site.worktreeRoot())/\((main as NSString).lastPathComponent)/\(branch)")
   }
 
-  /// Whether `branch` exists in the repo at `path`, or the folder for a worktree on it does.
+  /// Whether `branch` exists in the repo at `path`, or the folder for a worktree on it does. A branch that git
+  /// can't confirm is gone counts as taken.
   func branchOrFolderTaken(_ path: String, _ branch: String, at site: any SessionSite) -> Bool {
-    if branchExists(path, branch, at: site) { return true }
+    if (try? branchExists(path, branch, at: site)) != false { return true }
     guard let location = try? worktreeLocation(path, branch, at: site) else { return false }
     return site.machine.exists(location.dir)
   }
@@ -1311,7 +1312,7 @@ public final class Service {
       if let reason = refusal(dir) { throw APIError(reason) }
       return (dir, branch, repo)
     }
-    let exists = branchExists(path, branch, at: site)
+    let exists = try branchExists(path, branch, at: site)
     try site.machine.createFolder((dir as NSString).deletingLastPathComponent)
     _ = try gitOutput(
       path, exists ? ["worktree", "add", dir, branch] : ["worktree", "add", "-b", branch, dir, args.base ?? "HEAD"],
@@ -1462,10 +1463,10 @@ public final class Service {
     APIError("\(path) is a locked worktree, so git won't remove it. Unlock it with `git worktree unlock` first.")
   }
 
-  /// Whether git answered that the branch exists. A git that did not answer reads as no branch.
-  func branchExists(_ repo: String, _ branch: String, at site: any SessionSite, limit: GitLimit = .read) -> Bool {
-    (try? runGit(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], at: site, limit: limit))?
-      .status == 0
+  /// Whether git answers that the branch exists. It throws when git gives neither answer.
+  func branchExists(_ repo: String, _ branch: String, at site: any SessionSite, limit: GitLimit = .read) throws -> Bool
+  {
+    try !branchIsGone(repo, branch, at: site, limit: limit)
   }
 
   /// Whether `commit` is in origin/main of the repo that `dir` belongs to.
@@ -2782,7 +2783,7 @@ public final class Service {
   private func checkGoneBranchIsMerged(
     _ repo: String, _ session: Session, pr: PullRequest?, at site: any SessionSite
   ) throws -> (name: String, tip: String)? {
-    guard let name = session.branch, branchExists(repo, name, at: site) else { return nil }
+    guard let name = session.branch, try branchExists(repo, name, at: site) else { return nil }
     let branch = (name: name, tip: try gitOutput(repo, ["rev-parse", "refs/heads/\(name)"], at: site))
     try recheckBranch(repo, branch.name, pr: pr, ignoring: session.cwd, at: site)
     return branch
@@ -2864,7 +2865,7 @@ public final class Service {
     at site: any SessionSite
   ) throws {
     let pr = try requireMergedPR(pr, of: branch)
-    guard branchExists(repo, branch, at: site) else { throw APIError("\(branch) no longer exists.") }
+    guard try branchExists(repo, branch, at: site) else { throw APIError("\(branch) no longer exists.") }
     try requireTip(
       try gitOutput(repo, ["rev-parse", "refs/heads/\(branch)"], at: site), of: branch, inMerged: pr)
     try requireNotCheckedOut(repo, branch, ignoring: path, at: site)

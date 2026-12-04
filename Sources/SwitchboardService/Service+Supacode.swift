@@ -56,9 +56,9 @@ extension Service {
       throw APIError(
         "supacode couldn't delete the worktree \(entry.path): \(output.isEmpty ? "exit \(result.status)" : output)")
     }
-    // The branch comes back before the check below, which can fail. This read waits without a limit, so a stall in
-    // the repo can't leave the branch deleted.
-    if let kept, !branchExists(repo, kept.name, at: site, limit: .unlimited) {
+    // sbd restores the branch before the check below, which can fail. This read waits without a limit, so a stall
+    // in the repo can't leave the branch deleted.
+    if let kept, try !branchExists(repo, kept.name, at: site, limit: .unlimited) {
       // The empty old value makes git refuse when the ref exists.
       _ = try gitOutput(repo, ["update-ref", "refs/heads/\(kept.name)", kept.tip, ""], at: site, limit: .unlimited)
       for (key, value) in kept.config {
@@ -109,7 +109,7 @@ extension Service {
   func deleteBranchInMain(
     _ repo: String, _ branch: (name: String, tip: String), at site: any SessionSite
   ) throws -> Bool {
-    guard branchExists(repo, branch.name, at: site) else { throw APIError("\(branch.name) no longer exists.") }
+    guard try branchExists(repo, branch.name, at: site) else { throw APIError("\(branch.name) no longer exists.") }
     guard isInMain(repo, branch.tip, at: site) else { return false }
     try requireNotCheckedOut(repo, branch.name, at: site)
     try deleteBranchRef(repo, branch, at: site)
