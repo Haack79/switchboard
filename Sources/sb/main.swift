@@ -1141,6 +1141,13 @@ func service(_ a: Args) {
       try data.write(to: URL(fileURLWithPath: plistPath))
     } catch { die("can't write \(plistPath): \(error)") }
     launch(["bootout", "gui/\(uid)/\(label)"])
+    // bootout returns while the old sbd still handles SIGTERM. launchd keeps the service loaded until the
+    // process exits. A bootstrap before then fails with "5: Input/output error". launchd kills the process
+    // after a system-defined exit timeout. SB_SERVICE_STOP_WAIT lets a test shorten the wait.
+    let stopWait = ProcessInfo.processInfo.environment["SB_SERVICE_STOP_WAIT"].flatMap(TimeInterval.init) ?? 30
+    func loaded() -> Bool { (try? runCommand(launchctl, ["print", "gui/\(uid)/\(label)"], timeout: 5))?.status == 0 }
+    let stopping = Date()
+    while Date().timeIntervalSince(stopping) < stopWait, loaded() { usleep(100_000) }
     let bootstrap: CommandResult
     do { bootstrap = try runCommand(launchctl, ["bootstrap", "gui/\(uid)", plistPath]) } catch {
       die("can't run \(launchctl): \(error)")
