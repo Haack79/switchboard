@@ -52,4 +52,34 @@ import Testing
       #expect(real(stalls.repo(of: main, at: service.mac)) == real(SitePath("\(main)/.git", at: service.mac)))
     }
   }
+
+  /// A poll is late from the start of the poll that runs, else from the last finish. With the timer off, none is.
+  @Test func thePollIsLateFromTheStartOfThePollThatRuns() throws {
+    try withService { service, _ in
+      func poller(pollSeconds: Double) -> GitHubPoller {
+        var settings = service.config.github
+        settings.pollSeconds = pollSeconds
+        return GitHubPoller(
+          service: service, settings: settings, depot: service.config.depot, trunk: service.config.trunk)
+      }
+      let late = PollHealth.stalledAfterMs(pollSeconds: 30)
+      let p = poller(pollSeconds: 30)
+      p.progress.withLock { $0 = .init(started: 1000, finished: 500, step: "git status in /w") }
+
+      let onTime = p.health(now: 1000 + late)
+      #expect(onTime.stalledSince == nil)
+      #expect(onTime.step == nil, "a poll that isn't late names no step")
+      let stalled = p.health(now: 1001 + late)
+      #expect(stalled.stalledSince == 1000)
+      #expect(stalled.step == "git status in /w")
+      #expect(stalled.lastPoll == 500)
+
+      p.progress.withLock { $0 = .init(started: nil, finished: 500, step: nil) }
+      #expect(p.health(now: 501 + late).stalledSince == 500)
+
+      let off = poller(pollSeconds: 0)
+      off.progress.withLock { $0 = .init(started: 1000, finished: nil, step: nil) }
+      #expect(off.health(now: 1001 + late).stalledSince == nil)
+    }
+  }
 }

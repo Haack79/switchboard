@@ -137,7 +137,9 @@ private func withBench(scripts: Bool = true, _ body: (SiteBench) throws -> Void)
       if shape.hasPrefix("git") {
         // A git that ran past its timeout stalls the repo, so the poller starts no git there until the stall ends.
         #expect(p.tracked["s1"]?.branch.name == "feature")
-        #expect(p.service.gitStalls.list(now: nowMs()).count == 1)
+        let stalls = p.service.gitStalls.list(now: nowMs())
+        #expect(stalls.count == 1)
+        #expect(stalls.first?.seconds == 30, "the poll's limit, not the 120 s default of gitTimeoutSeconds")
       } else {
         #expect(p.tracked["s1"]?.branch.name == "other")
         #expect(p.tracked["s1"]?.branch.key != before.branch.key)

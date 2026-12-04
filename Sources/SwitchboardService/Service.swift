@@ -1272,10 +1272,10 @@ public final class Service {
     return (main, "\(try site.worktreeRoot())/\((main as NSString).lastPathComponent)/\(branch)")
   }
 
-  /// Whether `branch` exists in the repo at `path`, or the folder for a worktree on it does. A branch that git
-  /// can't confirm is gone counts as taken.
-  func branchOrFolderTaken(_ path: String, _ branch: String, at site: any SessionSite) -> Bool {
-    if (try? branchExists(path, branch, at: site)) != false { return true }
+  /// Whether `branch` exists in the repo at `path`, or the folder for a worktree on it does. It throws when git
+  /// can't say whether the branch exists.
+  func branchOrFolderTaken(_ path: String, _ branch: String, at site: any SessionSite) throws -> Bool {
+    if try branchExists(path, branch, at: site) { return true }
     guard let location = try? worktreeLocation(path, branch, at: site) else { return false }
     return site.machine.exists(location.dir)
   }
@@ -1463,10 +1463,18 @@ public final class Service {
     APIError("\(path) is a locked worktree, so git won't remove it. Unlock it with `git worktree unlock` first.")
   }
 
-  /// Whether git answers that the branch exists. It throws when git gives neither answer.
+  /// Whether git answers that the branch exists. Any status but git's yes or no throws, so a check that got no
+  /// answer never reads as either.
   func branchExists(_ repo: String, _ branch: String, at site: any SessionSite, limit: GitLimit = .read) throws -> Bool
   {
-    try !branchIsGone(repo, branch, at: site, limit: limit)
+    let r = try runGit(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], at: site, limit: limit)
+    switch r.status {
+    case 0: return true
+    case 1: return false
+    default:
+      let reason = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+      throw APIError("git can't tell whether \(branch) exists: \(reason.isEmpty ? "exit status \(r.status)" : reason)")
+    }
   }
 
   /// Whether `commit` is in origin/main of the repo that `dir` belongs to.
@@ -1505,7 +1513,7 @@ public final class Service {
       return try startSession(args, onHost: host, origin: origin, namingPrompt: namingPrompt, configure: configure)
     }
     var args = args
-    args.branch = branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
+    args.branch = try branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
     // An unknown group, an unknown account, an account that differs from the group's, the operator's name, or a
     // Codex account or a Codex config outside the project that refuses the repo fails here, before prepareFolder makes
     // a worktree.
@@ -1560,13 +1568,13 @@ public final class Service {
     guard args.path.hasPrefix("/") else {
       throw APIError("a folder on \(host) is an absolute path or starts with ~, and \(args.path) is neither")
     }
-    args.branch = branch(of: args, repo: args.path, at: site)
-    try refuseReservedName(args.name ?? args.branch)
     let folder: (cwd: String, branch: String?, repo: String?)
     do {
+      args.branch = try branch(of: args, repo: args.path, at: site)
+      try refuseReservedName(args.name ?? args.branch)
       folder = try prepareFolder(args, at: site)
     } catch {
-      // A check that got no answer reads as a missing folder. The host's own reason replaces that.
+      // A check that got no answer reads as a missing folder or a git failure. The host's own reason replaces that.
       try site.requireReady()
       throw error
     }
@@ -1609,10 +1617,13 @@ public final class Service {
 
   /// The branch of a new session: a free branch at the site for a worktree that names none, else the one it names.
   /// `repo` is the repo's path at the site.
-  private func branch(of args: NewSession, repo: String, at site: any SessionSite) -> String? {
+  /// It throws when git can't say whether a branch exists.
+  private func branch(of args: NewSession, repo: String, at site: any SessionSite) throws -> String? {
     guard args.worktree == true, (args.branch ?? "").isEmpty else { return args.branch }
-    return NewSession.freeAutoBranch(
-      prefix: config.branchPrefix, name: args.name, exists: { branchOrFolderTaken(repo, $0, at: site) })
+    // `prepareFolder` refuses a missing folder with its own message.
+    guard site.machine.isFolder(repo) else { return args.branch }
+    return try NewSession.freeAutoBranch(
+      prefix: config.branchPrefix, name: args.name, exists: { try branchOrFolderTaken(repo, $0, at: site) })
   }
 
   /// A session id that no live session has and no removed session had, so an old mention of a removed
@@ -2621,7 +2632,7 @@ public final class Service {
     }
     if let target = remoteTarget, released.keptBranch == nil, let merged = mergedPR(pr, of: target.branch) {
       do {
-        if try branchIsGone(target.repo, target.branch, at: site) {
+        if try !branchExists(target.repo, target.branch, at: site) {
           released.remoteBranch = try deleteRemoteBranch(
             target.repo, target.remote, target.branch, pr: merged, at: site)
         }

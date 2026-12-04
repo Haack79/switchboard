@@ -103,7 +103,14 @@ struct ContentView: View {
         if let error = model.actionError {
           WarningBanner(error) { Button("Dismiss") { model.actionError = nil } }
         }
-        ForEach(model.pollHealth.lines(), id: \.self) { WarningBanner($0) }
+        // A stall's elapsed time grows with the clock alone, while `pollHealth` stays the same.
+        TimelineView(.everyMinute) { _ in
+          VStack(spacing: 0) {
+            ForEach(Array(model.pollHealth.lines(now: nowMs()).enumerated()), id: \.offset) {
+              WarningBanner($0.element)
+            }
+          }
+        }
         switch column {
         case .multiSelection: MultiSelectionView()
         case .followup(let s, let f): FollowupView(session: s, followup: f).id(s.id)

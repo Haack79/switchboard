@@ -301,16 +301,4 @@ extension Service {
     else { return nil }
     return pr
   }
-
-  /// Whether git at the site answers that the branch does not exist. Any status but git's yes or no throws, so a
-  /// check that got no answer never reads as gone.
-  func branchIsGone(_ repo: String, _ branch: String, at site: any SessionSite, limit: GitLimit = .read) throws -> Bool
-  {
-    let r = try runGit(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], at: site, limit: limit)
-    switch r.status {
-    case 0: return false
-    case 1: return true
-    default: throw APIError("git can't tell whether \(branch) exists: exit status \(r.status)")
-    }
-  }
 }
