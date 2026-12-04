@@ -259,7 +259,7 @@ private struct ReportFooter: View {
   let report: InboxReport
 
   var body: some View {
-    let run = model.reportRuns[report.id]
+    let run = model.reportActions[report.id]
     VStack(alignment: .trailing, spacing: 6) {
       HStack(spacing: Spacing.small) {
         if let url = URL(string: report.posthogURL) {
@@ -267,7 +267,7 @@ private struct ReportFooter: View {
         }
         Spacer()
         switch run {
-        case .started(let started):
+        case .ran(let started):
           if let url = URL(string: started.taskURL) {
             Button("Open Run") { NSWorkspace.shared.open(url) }
               .buttonStyle(.borderedProminent)

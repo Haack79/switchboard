@@ -196,23 +196,31 @@ extension Service {
   func startIssueSession(
     _ issue: InboxIssue, prompt: String, group: String?, path: String?, manualMode: Bool
   ) throws -> SessionSummary {
-    let repo: String
-    if let path {
-      repo = (path.expandingTilde as NSString).standardizingPath
-      guard hasRemote(repo, for: issue.repo, at: mac) else {
-        throw APIError("\(repo) has no remote on github.com for \(issue.repo)")
-      }
-    } else {
-      repo = try checkout(of: issue.repo, hint: "Clone it or choose its folder")
-    }
     let branch = issue.branch(prefix: config.branchPrefix)
-    guard !branchOrFolderTaken(repo, branch, at: mac) else {
-      throw APIError("branch \(branch) or its worktree exists in \(repo)")
-    }
+    let repo = try worktreeCheckout(of: issue.repo, path: path, branch: branch)
     return try newSession(
       NewSession(
         path: repo, branch: branch, name: issueSessionName(issue),
         worktree: true, prompt: prompt, group: group, manualMode: manualMode ? true : nil, issue: issue.issueRef))
+  }
+
+  /// The checkout that a new worktree on `branch` starts from: `path` when it has a remote on github.com for
+  /// `repository`, else the repository's checkout. It refuses a branch or worktree folder that exists. It runs off
+  /// the state queue.
+  func worktreeCheckout(of repository: String, path: String?, branch: String) throws -> String {
+    let repo: String
+    if let path {
+      repo = (path.expandingTilde as NSString).standardizingPath
+      guard hasRemote(repo, for: repository, at: mac) else {
+        throw APIError("\(repo) has no remote on github.com for \(repository)")
+      }
+    } else {
+      repo = try checkout(of: repository, hint: "Clone it or choose its folder")
+    }
+    guard !branchOrFolderTaken(repo, branch, at: mac) else {
+      throw APIError("branch \(branch) or its worktree exists in \(repo)")
+    }
+    return repo
   }
 
   /// A slug of the title, or `issue-<N>` for a title with no ASCII letters or digits.

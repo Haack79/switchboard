@@ -377,7 +377,7 @@ final class BoardModel: ObservableObject {
   private(set) var shownReports: [InboxReport] = []
   /// The report that the user last moved to in the Self-driving view, by id.
   @Published var reportFocus: String? {
-    didSet { if let oldValue, oldValue != reportFocus { startedReports[oldValue] = nil } }
+    didSet { if let oldValue, oldValue != reportFocus { keptReports[oldValue] = nil } }
   }
   /// Counts moves in the Self-driving view. Each one scrolls to the current report.
   @Published var reportJumps = 0
@@ -385,11 +385,12 @@ final class BoardModel: ObservableObject {
   @Published var reportDetails: [String: Result<InboxReportDetail, APIError>] = [:]
   /// The reports whose detail read is on its way to sbd.
   var loadingReports: Set<String> = []
-  /// Each report's Run in PostHog, by report id. A report with no entry has not run since the app started.
-  @Published var reportRuns: [String: ReportRunState] = [:]
-  /// The report of each Run that is on its way, started, or failed, by report id. The detail pane keeps showing it
+  /// Each report's action, by report id. A report with no entry has had no action since the app started. An entry
+  /// outlives the focus, so focusing the report again keeps its action.
+  @Published var reportActions: [String: ReportAction] = [:]
+  /// The report of each action that is on its way, done, or failed, by report id. The detail pane keeps showing it
   /// after a list refresh drops it, until the user focuses another report.
-  var startedReports: [String: InboxReport] = [:]
+  var keptReports: [String: InboxReport] = [:]
   /// The issues whose Start is on its way to sbd.
   @Published var startingIssues: Set<String> = []
   /// sbd's refusal of the last Start, by issue id. The issue's pane shows it.

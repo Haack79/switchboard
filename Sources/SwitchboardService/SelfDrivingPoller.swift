@@ -15,8 +15,8 @@ final class SelfDrivingPoller: @unchecked Sendable {
   /// Counts the settings changes that change which reports the list holds. A read that started under an earlier
   /// count drops its result.
   private var generation = 0
-  /// The lowercased ids of the reports whose run is in flight.
-  private var runs: Set<String> = []
+  /// The lowercased ids of the reports that an action is in flight on. A report takes one action at a time.
+  private var actionSlots: Set<String> = []
   private var timer: DispatchSourceTimer?
 
   init(settings: SelfDrivingSettings) {
@@ -88,10 +88,10 @@ final class SelfDrivingPoller: @unchecked Sendable {
     try Self.requireReportId(id)
     let s = try shownSettings()
     let slot = id.lowercased()
-    guard lock.withLock({ runs.insert(slot).inserted }) else {
+    guard lock.withLock({ actionSlots.insert(slot).inserted }) else {
       throw APIError("a run of this report is already starting")
     }
-    defer { lock.withLock { _ = runs.remove(slot) } }
+    defer { lock.withLock { _ = actionSlots.remove(slot) } }
     let client = try Self.client(s)
     let state = try Self.detail(client, id: id, s).workState
     guard state == "unclaimed" else {

@@ -1,12 +1,12 @@
 import AppKit
 import SwitchboardCore
 
-/// A report's Run in PostHog as the detail pane's footer shows it.
-enum ReportRunState: Equatable {
+/// The action on a report, Run in PostHog, as the detail pane's footer shows it.
+enum ReportAction: Equatable {
   /// The run is on its way to PostHog. Run ignores clicks until sbd answers.
   case starting
   /// PostHog made the task. A set `runError` means its run did not start.
-  case started(SelfDrivingRun)
+  case ran(SelfDrivingRun)
   /// sbd or PostHog refused the run, with the reason. The run may still have made a task, so the app never sends it
   /// again on its own. Run shows again only after a fresh read of the report says that no one has claimed it.
   case failed(String)
@@ -15,7 +15,7 @@ enum ReportRunState: Equatable {
   var message: String? {
     switch self {
     case .starting: nil
-    case .started(let run): run.runError.map { "The task exists but its run did not start: \($0)" }
+    case .ran(let run): run.runError.map { "The task exists but its run did not start: \($0)" }
     case .failed(let reason): reason
     }
   }
@@ -25,12 +25,12 @@ extension BoardModel {
   /// The shown P0 and P1 reports, which the list header counts in red.
   var urgentReportCount: Int { shownReports.filter { $0.priority == "P0" || $0.priority == "P1" }.count }
 
-  /// The focused report while the list shows it, else the first row. A report whose Run started or failed stays
+  /// The focused report while the list shows it, else the first row. A report whose action started or failed stays
   /// current while it keeps the focus, even after a list refresh drops it.
   var currentReport: InboxReport? {
     if let id = reportFocus {
       if let report = shownReports.first(where: { $0.id == id }) { return report }
-      if let kept = startedReports[id] { return kept }
+      if let kept = keptReports[id] { return kept }
     }
     return shownReports.first
   }
@@ -107,13 +107,13 @@ extension BoardModel {
   func runReport(_ report: InboxReport) {
     let id = report.id
     guard showsRun(for: id) else { return }
-    switch reportRuns[id] {
-    case .starting, .started: return
+    switch reportActions[id] {
+    case .starting, .ran: return
     case .failed, nil: break
     }
     reportFocus = id
-    startedReports[id] = report
-    reportRuns[id] = .starting
+    keptReports[id] = report
+    reportActions[id] = .starting
     perform(
       "selfdriving-run", ["id": .string(id)], on: selfDrivingWork,
       then: { reply in
@@ -122,17 +122,17 @@ extension BoardModel {
             id, "sbd's answer to the run isn't a run, so the run may have started. Check the report in PostHog")
           return
         }
-        self.reportRuns[id] = .started(run)
+        self.reportActions[id] = .ran(run)
         self.refreshSelfDriving(olderThan: 0)
       },
       failed: { self.failRun(id, "\($0)") })
   }
 
-  /// The report of a failed run stays in `startedReports`, so the detail pane shows the failure until the user focuses
+  /// The report of a failed run stays in `keptReports`, so the detail pane shows the failure until the user focuses
   /// another report. A run that timed out may have made a task, so the report's detail is read again, and Run stays hidden
   /// until that read says unclaimed.
   private func failRun(_ id: String, _ reason: String) {
-    reportRuns[id] = .failed(reason)
+    reportActions[id] = .failed(reason)
     reportDetails[id] = nil
     reloadReport(id)
   }

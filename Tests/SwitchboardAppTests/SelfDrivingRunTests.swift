@@ -49,7 +49,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
   @Test func aReportWithNoRunIsIdle() async throws {
     let model = try await runnable(FakeSelfDrivingSbd())
 
-    #expect(model.reportRuns[first.id] == nil)
+    #expect(model.reportActions[first.id] == nil)
   }
 
   @Test func runSendsOneRunRequestWithTheReportsId() async throws {
@@ -58,7 +58,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     let model = try await runnable(sbd)
 
     model.runReport(first)
-    await settle { model.reportRuns[first.id] == .started(started) }
+    await settle { model.reportActions[first.id] == .ran(started) }
     await grace()
 
     #expect(sbd.count("selfdriving-run") == 1)
@@ -74,16 +74,16 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
 
     model.runReport(first)
     await sbd.sent.wait(for: "selfdriving-run")
-    #expect(model.reportRuns[first.id] == .starting)
+    #expect(model.reportActions[first.id] == .starting)
     model.runReport(first)
     model.runReport(first)
     await grace()
     sbd.runGate?.signal()
-    await settle { model.reportRuns[first.id] == .started(started) }
+    await settle { model.reportActions[first.id] == .ran(started) }
     await grace()
 
     #expect(sbd.count("selfdriving-run") == 1)
-    #expect(model.reportRuns[first.id] == .started(started))
+    #expect(model.reportActions[first.id] == .ran(started))
   }
 
   @Test func aSuccessHoldsTheTaskURLAndRefreshesTheList() async throws {
@@ -94,10 +94,10 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
 
     model.runReport(first)
     await sbd.sent.wait(for: "selfdriving-refresh")
-    await settle { model.reportRuns[first.id] == .started(started) }
+    await settle { model.reportActions[first.id] == .ran(started) }
 
-    #expect(model.reportRuns[first.id] == .started(started))
-    #expect(model.reportRuns[first.id]?.message == nil)
+    #expect(model.reportActions[first.id] == .ran(started))
+    #expect(model.reportActions[first.id]?.message == nil)
     #expect(sbd.count("selfdriving-run") == 1)
   }
 
@@ -107,9 +107,9 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     let model = try await runnable(sbd)
 
     model.runReport(first)
-    await settle { model.reportRuns[first.id]?.message != nil }
+    await settle { model.reportActions[first.id]?.message != nil }
 
-    let message = try #require(model.reportRuns[first.id]?.message)
+    let message = try #require(model.reportActions[first.id]?.message)
     #expect(message.contains("Task: Write"), "\(message)")
     #expect(message.contains("Inbox: Write") || message.contains(SelfDriving.keyScopes), "\(message)")
   }
@@ -121,9 +121,9 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     let model = try await runnable(sbd)
 
     model.runReport(first)
-    await settle { model.reportRuns[first.id]?.message != nil }
+    await settle { model.reportActions[first.id]?.message != nil }
 
-    #expect(model.reportRuns[first.id]?.message?.contains("report_action_run_active") == true)
+    #expect(model.reportActions[first.id]?.message?.contains("report_action_run_active") == true)
     #expect(model.actionError == nil)
   }
 
@@ -138,7 +138,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     let model = try await runnable(sbd)
 
     model.runReport(first)
-    await settle { model.reportRuns[first.id]?.message != nil }
+    await settle { model.reportActions[first.id]?.message != nil }
     await grace()
 
     #expect(sbd.count("selfdriving-run") == 1)
@@ -151,10 +151,10 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     let model = try await runnable(sbd)
 
     model.runReport(first)
-    await settle { model.reportRuns[first.id] == .started(failedRun) }
+    await settle { model.reportActions[first.id] == .ran(failedRun) }
 
-    #expect(model.reportRuns[first.id] == .started(failedRun))
-    let message = try #require(model.reportRuns[first.id]?.message)
+    #expect(model.reportActions[first.id] == .ran(failedRun))
+    let message = try #require(model.reportActions[first.id]?.message)
     #expect(message.lowercased().contains("the task exists but its run did not start"), "\(message)")
   }
 
@@ -171,7 +171,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     await grace()
 
     #expect(sbd.count("selfdriving-run") == 0)
-    #expect(model.reportRuns[first.id] == nil)
+    #expect(model.reportActions[first.id] == nil)
   }
 
   /// A run that timed out may have made a task. Run stays hidden until a fresh read of the report says unclaimed.
@@ -187,7 +187,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     await settle { sbd.count("selfdriving-report") > loads && model.reportDetails[first.id] != nil }
     await grace()
 
-    #expect(model.reportRuns[first.id]?.message != nil)
+    #expect(model.reportActions[first.id]?.message != nil)
     #expect(!model.showsRun(for: first.id))
     model.runReport(first)
     await grace()
@@ -200,7 +200,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     sbd.reply("selfdriving-run", try JSON(encoding: started))
     let model = try await runnable(sbd)
     model.runReport(first)
-    await settle { model.reportRuns[first.id] == .started(started) }
+    await settle { model.reportActions[first.id] == .ran(started) }
 
     model.runReport(first)
     await grace()
@@ -232,7 +232,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     model.runReport(first)
     await sbd.sent.wait(for: "selfdriving-refresh")
     await settle {
-      model.reportRuns[first.id] == .started(started)
+      model.reportActions[first.id] == .ran(started)
         && model.selfDrivingList?.reports.contains { $0.id == first.id } == false
     }
     try #require(model.selfDrivingList?.reports.map(\.id) == [second.id])
@@ -243,7 +243,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     let (model, _) = try await ranAndDropped()
 
     #expect(model.currentReport?.id == first.id)
-    #expect(model.reportRuns[first.id] == .started(started))
+    #expect(model.reportActions[first.id] == .ran(started))
   }
 
   /// A plain refresh of the list must not take the report out of the detail pane either.
@@ -263,7 +263,7 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     try await load(model, sbd, first, workState: workState, again: true)
 
     #expect(!model.showsRun(for: first.id))
-    #expect(model.reportRuns[first.id] == .started(started))
+    #expect(model.reportActions[first.id] == .ran(started))
     #expect(model.currentReport?.id == first.id)
   }
 
@@ -283,13 +283,13 @@ private func runnable(_ sbd: FakeSelfDrivingSbd) async throws -> BoardModel {
     await sbd.sent.wait(for: "selfdriving-run")
     model.apply(selfDrivingList: selfDrivingListFixture([second]))
     sbd.runGate?.signal()
-    await settle { model.reportRuns[first.id] == .failed(reason) }
+    await settle { model.reportActions[first.id] == .failed(reason) }
 
     #expect(model.currentReport?.id == first.id)
-    #expect(model.reportRuns[first.id] == .failed(reason))
+    #expect(model.reportActions[first.id] == .failed(reason))
     model.reportFocus = second.id
     model.reportFocus = first.id
-    #expect(model.startedReports[first.id] == nil)
+    #expect(model.keptReports[first.id] == nil)
     #expect(model.currentReport?.id == second.id)
   }
 
