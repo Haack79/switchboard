@@ -32,6 +32,10 @@ import Testing
     #expect(TerminalGlyphFallback(candidates: [PowerlineFontFixture.proportional.font]) == nil)
   }
 
+  @Test func aFontWithAWideCoreSymbolDoesNotQualify() {
+    #expect(TerminalGlyphFallback(candidates: [PowerlineFontFixture.wideSymbol.font]) == nil)
+  }
+
   /// STIX Two Math ships with macOS and puts math glyphs at the Powerline code points.
   @Test func stixTwoMathDoesNotQualify() throws {
     let stix = CTFontCreateWithName("STIXTwoMath-Regular" as CFString, 12, nil)
@@ -47,6 +51,7 @@ import Testing
     let fallback = try #require(TerminalGlyphFallback(candidates: fixtures.map(\.font)))
     #expect(CTFontCopyPostScriptName(fallback.font) as String == "SBFixtureFull-Regular")
     #expect(fallback.placementPolicy(for: "\u{E0A3}")?.placement == .icon)
+    #expect(fallback.placementPolicy(for: "\u{E0BF}")?.placement == .stretch)
   }
 
   @Test(arguments: [
@@ -89,6 +94,8 @@ enum PowerlineFontFixture: CaseIterable {
   case proportional
   /// Only U+E0A0 and U+E0A1.
   case partial
+  /// The core Powerline symbols, with a 1200-unit U+E0B1.
+  case wideSymbol
 
   var font: CTFont {
     let data = Data(base64Encoded: base64.joined())! as CFData
@@ -186,6 +193,24 @@ enum PowerlineFontFixture: CaseIterable {
         "VQYXJ0aWFsUmVndWxhclNCRml4dHVyZVBhcnRpYWwtUmVndWxhcgBTAEIARgBpAHgAdAB1AHIAZQBQAGEAcgB0AGkAYQBsAFIAZQBnAHUAbABh",
         "AHIAUwBCAEYAaQB4AHQAdQByAGUAUABhAHIAdABpAGEAbAAtAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "AABgAAAQIBAwEEAQUBBgV1MDAzMAV1MDA0RAV1MDA2OQV1RTBBMAV1RTBBMQ==",
+      ]
+    case .wideSymbol:
+      [
+        "AAEAAAAKAIAAAwAgT1MvMkURNR4AAAEoAAAAYGNtYXDhD+HOAAABtAAAAFRnbHlmNP+n5wAAAiAAAAEeaGVhZDI3tdQAAACsAAAANmhoZWEH0g",
+        "QlAAAA5AAAACRobXR4GfoB9AAAAYgAAAAqbG9jYQGGAdQAAAIIAAAAGG1heHAADQAGAAABCAAAACBuYW1lC5elwgAAA0AAAADtcG9zdJRii2YA",
+        "AAQwAAAAdAABAAAAAQAABDU7JF8PPPUAAwPoAAAAAOc4uRwAAAAA5zi5HAAyAAAEfgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAASwADIAMgR+AA",
+        "EAAAAAAAAAAAAAAAAAAAAKAAEAAAALAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwKPAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAAAAAAAAAAAABEAAAAAAAAAAAAAAAPz8/PwBAADDgswMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAACWAAyAlgAMgJYADICWAAyAlgAMg",
+        "JYADICWAAyAlgAMgSwADICWAAyADIAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAQAAAAAwACAACAAQAMABNAGngouCz//8AAAAwAE0AaeCg4LD/",
+        "///R/7X/mh9kH1cAAQAAAAAAAAAAAAAAAAAAAA0AGgAnADQAQQBOAFsAaAB1AIIAjwABADIAAAImArwAAwAAMxEhETIB9AK8/UQAAAEAMgAAAi",
+        "YCvAADAAAzESERMgH0Arz9RAAAAQAyAAACJgK8AAMAADMRIREyAfQCvP1EAAABADIAAAImArwAAwAAMxEhETIB9AK8/UQAAAEAMgAAAiYCvAAD",
+        "AAAzESERMgH0Arz9RAAAAQAyAAACJgK8AAMAADMRIREyAfQCvP1EAAABADIAAAImArwAAwAAMxEhETIB9AK8/UQAAAEAMgAAAiYCvAADAAAzES",
+        "ERMgH0Arz9RAAAAQAyAAAEfgK8AAMAADMRIREyBEwCvP1EAAABADIAAAImArwAAwAAMxEhETIB9AK8/UQAAAEAMgAAAiYCvAADAAAzESERMgH0",
+        "Arz9RAAAAAAAAAYATgABAAAAAAABABMAAAABAAAAAAACAAcAEwABAAAAAAAGABsAGgADAAEECQABACYANQADAAEECQACAA4AWwADAAEECQAGAD",
+        "YAaVNCRml4dHVyZVdpZGVTeW1ib2xSZWd1bGFyU0JGaXh0dXJlV2lkZVN5bWJvbC1SZWd1bGFyAFMAQgBGAGkAeAB0AHUAcgBlAFcAaQBkAGUA",
+        "UwB5AG0AYgBvAGwAUgBlAGcAdQBsAGEAcgBTAEIARgBpAHgAdAB1AHIAZQBXAGkAZABlAFMAeQBtAGIAbwBsAC0AUgBlAGcAdQBsAGEAcgAAAA",
+        "ACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsAAAECAQMBBAEFAQYBBwEIAQkBCgELBXUwMDMwBXUwMDREBXUwMDY5BXVFMEEwBXVF",
+        "MEExBXVFMEEyBXVFMEIwBXVFMEIxBXVFMEIyBXVFMEIz",
       ]
     }
   }

@@ -9,21 +9,19 @@ final class TerminalGlyphFallback: TerminalGlyphFallbackProvider, @unchecked Sen
   /// The symbols that every Powerline font has. A font qualifies only when it has all of them.
   static let powerlineCore: [UInt32] = [0xE0A0, 0xE0A1, 0xE0A2, 0xE0B0, 0xE0B1, 0xE0B2, 0xE0B3]
 
-  /// How SwiftTerm places `value`, or nil when the fallback never draws it. SwiftTerm draws U+E0B0, U+E0B2, U+E0B4,
-  /// and U+E0B6 itself and never asks about them.
-  static func policy(for value: UInt32) -> TerminalGlyphPlacementPolicy? {
-    switch value {
-    case 0xE0A0...0xE0A3: TerminalGlyphPlacementPolicy(placement: .icon)
-    case 0xE0B0...0xE0BF: TerminalGlyphPlacementPolicy(placement: .stretch)
-    default: nil
-    }
-  }
+  /// The code points the fallback draws, and how SwiftTerm places each. SwiftTerm draws U+E0B0, U+E0B2, U+E0B4, and
+  /// U+E0B6 itself and never asks about them.
+  static let claimed: [(range: ClosedRange<UInt32>, placement: TerminalGlyphPlacementPolicy.Placement)] = [
+    (0xE0A0...0xE0A3, .icon), (0xE0B0...0xE0BF, .stretch),
+  ]
 
-  /// The placement of each symbol that `font` has.
+  /// The placement of each claimed symbol that `font` has.
   static func policies(in font: CTFont) -> [UInt32: TerminalGlyphPlacementPolicy] {
     var policies: [UInt32: TerminalGlyphPlacementPolicy] = [:]
-    for value in UInt32(0xE0A0)...0xE0BF where advance(of: value, in: font) != nil {
-      policies[value] = policy(for: value)
+    for (range, placement) in claimed {
+      for value in range where advance(of: value, in: font) != nil {
+        policies[value] = TerminalGlyphPlacementPolicy(placement: placement)
+      }
     }
     return policies
   }
@@ -61,8 +59,8 @@ final class TerminalGlyphFallback: TerminalGlyphFallbackProvider, @unchecked Sen
   }
 
   /// Whether `font` is a terminal font with the Powerline symbols. It must have every core symbol, and "0", "M",
-  /// "i", and each core symbol must have one advance. The advance check rejects a proportional font that puts other
-  /// glyphs at these private-use code points, as STIX Two Math does.
+  /// "i", and every core symbol must have the same advance. The advance check rejects a proportional font that puts
+  /// other glyphs at these private-use code points, as STIX Two Math does.
   static func qualifies(_ font: CTFont) -> Bool {
     let advances = ([0x30, 0x4D, 0x69] + powerlineCore).map { advance(of: $0, in: font) }
     guard let first = advances[0] else { return false }
