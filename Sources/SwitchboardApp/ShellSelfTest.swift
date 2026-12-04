@@ -451,8 +451,9 @@ enum ShellSelfTest {
     root.layoutSubtreeIfNeeded()
     let frame = anchor.convert(anchor.bounds, to: nil)
     let point = NSPoint(x: frame.minX + clickInset, y: frame.midY)
-    guard let hit = (root.superview ?? root).hitTest(point) else {
-      let frameView = root.superview ?? root
+    let frameView = root.superview ?? root
+    removeMenuHighlights(in: frameView)
+    guard let hit = frameView.hitTest(point) else {
       throw Miss(
         reason: "nothing at \(name) (\(Int(point.x)),\(Int(point.y)) in a window of \(size(frameView.frame)), content "
           + "\(size(root.frame)) at \(Int(root.frame.minX)),\(Int(root.frame.minY)))")
@@ -463,6 +464,17 @@ enum ShellSelfTest {
       throw Miss(reason: "\(type(of: hit)) covers \(name)")
     }
     return (window, point, hit)
+  }
+
+  /// Removes the highlight views that a table adds over the row of a context menu. The `context-menu` command takes
+  /// the menu from `menu(for:)` and never shows it, so AppKit never runs the close that removes the highlight. On
+  /// macOS 26 the highlight stays in the table. Once the rows change, it can lie over another row, and the window's hit
+  /// test returns the highlight instead of that row. The removal runs before each hit test, so it also removes a
+  /// highlight that the table adds after the command returns.
+  private static func removeMenuHighlights(in view: NSView) {
+    while let highlight = view.firstDescendant(NSView.self, where: { "\(type(of: $0))" == "NSMenuHighlightView" }) {
+      highlight.removeFromSuperview()
+    }
   }
 
   /// Clicks `clickInset` pt into the leading edge of the view whose `clickAnchor` is `name`, at its vertical

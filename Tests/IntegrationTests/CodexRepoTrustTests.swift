@@ -41,6 +41,12 @@ import Testing
     try text.write(toFile: "\(sbd.codexHome)/config.toml", atomically: true, encoding: .utf8)
   }
 
+  /// `sb new` returns before the codex stub starts in its pane. The stub writes its launch record later.
+  func waitForLaunch(_ sbd: Instance, sourceLocation: SourceLocation = #_sourceLocation) throws {
+    try sbd.waitFor("the codex launch", timeout: 30) { !sbd.codexLaunches().isEmpty }
+    #expect(sbd.codexLaunches().count == 1, "\(sbd.codexLaunches())", sourceLocation: sourceLocation)
+  }
+
   func expectRefused(_ sbd: Instance, _ r: CommandResult, sourceLocation: SourceLocation = #_sourceLocation) {
     #expect(r.status != 0, "sb new succeeded: \(r.stdout)", sourceLocation: sourceLocation)
     #expect(r.stderr.contains("untrusted"), "\(r.stderr)", sourceLocation: sourceLocation)
@@ -163,7 +169,7 @@ import Testing
 
     if config == .sandbox && name == "config.toml" {
       #expect(r.status == 0, "\(r.stderr)")
-      #expect(sbd.codexLaunches().count == 1, "\(sbd.codexLaunches())")
+      try waitForLaunch(sbd)
       return
     }
     #expect(r.status != 0, "sb new succeeded: \(r.stdout)")
@@ -188,7 +194,11 @@ import Testing
     let r = try sbd.run(["new", "--account", Instance.codexName, "--prompt", "hello", sub])
 
     #expect((r.status == 0) == none, "\(r.stderr)")
-    #expect(sbd.codexLaunches().count == (none ? 1 : 0), "\(sbd.codexLaunches())")
+    if none {
+      try waitForLaunch(sbd)
+    } else {
+      #expect(sbd.codexLaunches().isEmpty, "\(sbd.codexLaunches())")
+    }
   }
 
   /// Commits a `.codex/config.toml` that defines the `sb` profile on a new branch, then checks out the branch from

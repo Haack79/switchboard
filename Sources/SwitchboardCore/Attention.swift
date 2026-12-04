@@ -72,6 +72,10 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   public var trustLaunch: Int64?
   /// Whether claude exited at the workspace trust dialog since its last launch.
   public var exitedAtTrust = false
+  /// The last launch whose claude refused to resume for Code Mode. sbd reads a launch's refusal once.
+  public var codeModeRefusedLaunch: Int64?
+  /// Where claude found Code Mode off when it refused a resume that already had Code Mode on, since the last launch.
+  public var codeModeRefusal: CodeModeRefusal?
   /// Whether the last launch's agent took a prompt and reported no SessionStart, so it runs none of sbd's hooks, as
   /// `hooks-missing` records. The next launch and the next SessionStart clear it.
   public var hooksMissing = false
@@ -186,6 +190,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// The model's summary of the PR for the merge card, from the last
   /// `mergeBrief` event that has one. The box keeps `SessionFacts` small enough for the server threads' stacks.
   public var mergeBrief: Box<MergeBrief>?
+  /// The model's TL;DR of a card's plan, from the last `planBrief` event that has one. The box keeps
+  /// `SessionFacts` small enough for the server threads' stacks.
+  public var planBrief: Box<PlanBrief>?
   /// When sbd called the model for a summary, within the last hour.
   public var summaryCalls: [Int64] = []
   /// When the user last sent the session a prompt or answered its card, or 0.
@@ -353,7 +360,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       live = true
     case "account-moved":
       transcriptPath = nil
-    case OperatorReset.event:
+    case ConversationReset.event:
       transcriptPath = nil
       turnsSinceReset = 0
       conversationStarted = event.t
@@ -368,6 +375,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       lastLaunchPrompt = d["prompt"]?.string
       lastResumeTrigger = event.kind == "resumed" ? d["trigger"]?.string.flatMap(LaunchTrigger.init) : nil
       exitedAtTrust = false
+      codeModeRefusal = nil
       hookSinceLaunch = false
       promptOnItsWaySince =
         lastLaunchPrompt.map { !$0.isEmpty && !SlashCommand.isBuiltIn(prompt: $0) } == true ? event.t : nil
@@ -380,6 +388,9 @@ public struct SessionFacts: Codable, Equatable, Sendable {
       userPromptSinceReply = nil
       // A reply means that the user sent a prompt before it.
       if d["hasReplies"]?.bool == true { prompts = max(prompts, 1) }
+    case "code_mode_refused":
+      codeModeRefusedLaunch = d["launch"]?.int.map(Int64.init)
+      if d["retry"]?.bool == false { codeModeRefusal = d["cause"]?.string.flatMap { CodeModeRefusal(rawValue: $0) } }
     case "job":
       let count = d["count"]?.int ?? 0
       if count == 0, jobs > 0 { jobsEndedAt = event.t }
@@ -549,6 +560,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     applyCards(event, userPrompt: userPrompt)
     applyTriage(event)
     applyMergeBrief(event)
+    applyPlanBrief(event)
     let turnEnded = turnWasRunning && !turnRunning
     applyDecisions(event, turnEnded: turnEnded)
     applyDraftReplies(event)
@@ -802,6 +814,7 @@ public enum Attention {
       return Verdict(state: .needsYou, reason: oneLine(card.reason))
     }
     if facts.exitedAtTrust { return trustExitVerdict }
+    if let v = codeModeRefusalVerdict(session, facts) { return v }
     if let v = openPromptVerdict(facts) { return v }
     if facts.threadAmbiguous {
       return Verdict(state: .needsYou, reason: "can't tell which Codex thread is this session's")
@@ -842,6 +855,16 @@ public enum Attention {
   ) -> Verdict {
     holds(session, facts, now: now, stateOf: stateOf).lazy.compactMap(\.verdict).first
       ?? replyVerdict(facts.lastReply ?? "")
+  }
+
+  /// Needs you with the reason when claude refused a resume that already had Code Mode on. A host session's claude
+  /// uses `~/.claude` there.
+  static func codeModeRefusalVerdict(_ session: Session, _ facts: SessionFacts) -> Verdict? {
+    guard let refusal = facts.codeModeRefusal else { return nil }
+    let folder = (session.host == nil ? session.claudeConfigDir : nil) ?? ClaudeAccount.defaultFolder
+    let reason = refusal.reason(account: ClaudeAccount(folder: folder))
+    // The Inbox item shows only a short title of the reason above the last reply, so the summary carries all of it.
+    return Verdict(state: .needsYou, reason: reason, summary: reason + ".")
   }
 
   static let trustExitVerdict = Verdict(
