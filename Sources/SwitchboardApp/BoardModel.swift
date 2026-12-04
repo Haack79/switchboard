@@ -1475,7 +1475,7 @@ final class BoardModel: ObservableObject {
     let answers = ref != nil && text.drop(while: \.isWhitespace).first != "/"
     performOnce(
       id, in: \.sending, "send", args, then: { _ in sent?() },
-      advance: inboxAdvance(for: id, finishes: answers && inboxItemFinishes(id)))
+      advance: inboxAdvance(for: id, finishes: answers && inboxItemFinishes(id, message: true)))
   }
 
   /// Opens the window when the user has closed it. The always-present menu bar item sets this.
@@ -1628,7 +1628,8 @@ final class BoardModel: ObservableObject {
   /// Answers a card: allow, deny with an optional message, or one answer per
   /// question. `extra` with allow also applies that extra, such as auto mode.
   func answer(
-    _ card: Card, behavior: String? = nil, message: String = "", answers: [String]? = nil, extra: AllowExtra? = nil
+    _ card: Card, behavior: String? = nil, message: String = "", answers: [String]? = nil, extra: AllowExtra? = nil,
+    batch: [Int64] = []
   ) {
     guard answering.insert(card.id).inserted else { return }
     // A second refusal with the same text then still announces itself.
@@ -1637,10 +1638,13 @@ final class BoardModel: ObservableObject {
     let shown = currentInboxItem.flatMap { id in sessions.first { $0.id == id } }
     let item = shown.flatMap { s in Card.inbox(s, all: sessions).contains { $0.id == card.id } ? s.id : nil }
     let owner = item ?? card.session
-    // A batch that answers every card moves the Inbox on once, from the click that answers the last open card.
-    let others = Set((sessions.first { $0.id == owner }.map { Card.inbox($0, all: sessions) } ?? []).map(\.id))
-      .subtracting([card.id])
-    let advance = inboxAdvance(for: owner, finishes: inboxItemFinishes(owner), cards: others)
+    // A batch moves the Inbox on once, from its last card. sbd answers in order, so a refusal of an earlier card
+    // lands first and keeps the Inbox on the item.
+    let own = (sessions.first { $0.id == owner }?.cards ?? []).map(\.id)
+    let advance =
+      batch.last.map { $0 == card.id } ?? true
+      ? inboxAdvance(for: owner, finishes: inboxItemFinishes(owner), cards: Set(own + batch).subtracting([card.id]))
+      : nil
     var args: [String: JSON] = ["session": .string(card.session), "card": .number(Double(card.id))]
     if let behavior { args["behavior"] = .string(behavior) }
     if let extra { args[extra.argument] = true }
@@ -2087,6 +2091,10 @@ final class BoardModel: ObservableObject {
     let args: [String: JSON] = [
       "session": .string(session), "ref": .string(ref), "draft": .number(Double(number)), "text": .string(text),
     ]
+    let drafts = sessions.first { $0.id == session }?.triage?.drafts ?? []
+    let posting = Set(drafts.map { MessageDrafts.replyKey(session: session, ref: ref, number: $0.number) })
+      .subtracting([key]).intersection(postingDrafts)
+    let advance = inboxAdvance(for: session, finishes: inboxItemFinishes(session, posting: number), drafts: posting)
     performOnce(
       key, in: \.postingDrafts, "draft-post", args, on: merges,
       then: { _ in
@@ -2095,14 +2103,14 @@ final class BoardModel: ObservableObject {
         if field.text == text { field.text = "" }
         // sbd lists the draft as ready until the next refresh. A ready draft keeps the next post from moving on.
         self.update(session) { s in
-          guard let i = s.triage?.drafts.firstIndex(where: { $0.number == number }),
+          guard s.triage?.ref == ref, let i = s.triage?.drafts.firstIndex(where: { $0.number == number }),
             let target = s.triage?.drafts[i].post.target
           else { return }
           s.triage?.drafts[i].post = .posting(target)
         }
       },
       failed: { self.draftErrors[key] = "\($0)" },
-      advance: inboxAdvance(for: session, finishes: inboxItemFinishes(session, posting: number)))
+      advance: advance)
   }
 
   /// Asks sbd to read the draft's GitHub comment again, or to look for the reply of a post whose outcome it

@@ -10,6 +10,8 @@ struct InboxAdvance: Equatable {
   let focus: String?
   /// For a card answer, the session's other cards that were in `answering` at the click. Empty otherwise.
   var cards: Set<Int64> = []
+  /// For a draft's post, the keys of the item's other drafts whose posts were in flight at the click.
+  var drafts: Set<String> = []
 }
 
 extension BoardModel {
@@ -76,23 +78,27 @@ extension BoardModel {
   /// The advance for an action on `id`, saved at the click, or nil when the action doesn't move the Inbox on. It
   /// moves on only when the Inbox shows `id` as its current item, `id` is in the list, no multi-selection replaces
   /// the Inbox, a Board double-click didn't open `id`, and `finishes` says the action leaves nothing open on it.
-  /// `cards` names the session's other cards that the action's batch answers.
-  func inboxAdvance(for id: String, finishes: Bool = true, cards: Set<Int64> = []) -> InboxAdvance? {
+  /// `cards` and `drafts` name the other requests in flight that the advance counts on.
+  func inboxAdvance(
+    for id: String, finishes: Bool = true, cards: Set<Int64> = [], drafts: Set<String> = []
+  ) -> InboxAdvance? {
     // `triage` sorts every session, so the cheap checks run first.
     guard finishes, inboxShows(id) else { return nil }
     let order = inboxOrder
     guard order.contains(id), currentInboxItem == id else { return nil }
-    // The pane stays on the item when a refresh drops it before sbd answers, so Back still finds it.
-    if inboxFocus == nil { navigate(.replace) { inboxFocus = id } }
-    return InboxAdvance(item: id, order: order, focus: inboxFocus, cards: cards)
+    // The pane stays on the item when a refresh drops it before sbd answers, so Back still finds it. A focus on a
+    // session that the filter hides doesn't pin the item that the pane shows.
+    if inboxFocus != id { navigate(.replace) { inboxFocus = id } }
+    return InboxAdvance(item: id, order: order, focus: inboxFocus, cards: cards, drafts: drafts)
   }
 
   /// Whether the Inbox item of `id` has nothing open once the requests in flight finish: each card that the item
   /// shows is being answered, each draft that can post is posting, and each overdue wait is being cleared. `posting`
-  /// names the draft of an action whose request has not started yet.
-  func inboxItemFinishes(_ id: String, posting: Int? = nil) -> Bool {
+  /// names the draft of an action whose request has not started yet. A `message` answers a deferred card.
+  func inboxItemFinishes(_ id: String, posting: Int? = nil, message: Bool = false) -> Bool {
     guard let session = sessions.first(where: { $0.id == id }), let item = session.triage else { return true }
-    let cards = item.source == .card ? Card.inbox(session, all: sessions) : []
+    // Other sessions' group messages leave the pane once the session's own cards close.
+    let cards = item.source == .card ? session.cards.filter { !(message && $0.deferred) } : []
     let drafts = item.drafts.filter { draft in
       draft.post.postable != nil && draft.number != posting
         && !postingDrafts.contains(MessageDrafts.replyKey(session: id, ref: item.ref, number: draft.number))
@@ -106,21 +112,23 @@ extension BoardModel {
   /// The Inbox's ids in the order that the list draws them: the highlighted items, then one section per state.
   var inboxOrder: [String] { Triage.sections(triage).flatMap { $0.sessions.map(\.id) } }
 
-  /// Moves to the successor of the acted item when the user is still where they acted: the Inbox shows, no
-  /// multi-selection replaces it, the focus has not moved, the pane still shows the item, a Board double-click didn't
-  /// reopen the item, and no
-  /// card that the action answered was refused.
-  /// A nil advance does nothing.
+  /// Moves to the successor of the acted item when `inboxAdvanceHolds` says the user is still where they acted. A
+  /// nil advance does nothing.
   func completeInboxAdvance(_ advance: InboxAdvance?) {
     guard let advance, inboxAdvanceHolds(advance) else { return }
     advanceInbox(advance, record: .push)
   }
 
-  /// Whether the user is still where they acted. `perform` reads it before the action's own success closure,
-  /// which can take the item out of the list, as a Retry of a failed removal does.
+  /// Whether the user is still where they acted: the Inbox shows, no multi-selection replaces it, the focus has not
+  /// moved, the pane still shows the item, a Board double-click didn't reopen it, and no other request that the
+  /// advance counted on was refused. `perform` reads it before the action's own success closure, which can take
+  /// the item out of the list, as a Retry of a failed removal does.
   func inboxAdvanceHolds(_ advance: InboxAdvance) -> Bool {
-    inboxShows(advance.item) && inboxFocus == advance.focus && currentInboxItem == advance.item
+    // A removal that sbd queued hides the session, so the pane falls back to another item without a move.
+    let shown = currentInboxItem == advance.item || allSessions.first { $0.id == advance.item }?.isBeingRemoved == true
+    return inboxShows(advance.item) && inboxFocus == advance.focus && shown
       && !advance.cards.contains(where: { cardErrors[$0] != nil })
+      && !advance.drafts.contains(where: { draftErrors[$0] != nil })
   }
 
   /// Focuses the item after `advance.item` in the order the user saw, scrolls to it, and takes the keyboard

@@ -27,10 +27,12 @@ private func cardedSession(_ id: String, cards: [Int64]? = nil) throws -> Sessio
 }
 
 /// A session whose decision item holds one draft per state in `posts`, numbered from 1.
-private func draftedSession(_ id: String, _ posts: [DraftPost] = [.ready(replyTarget)]) -> SessionSummary {
+private func draftedSession(
+  _ id: String, _ posts: [DraftPost] = [.ready(replyTarget)], ref: String = itemRef
+) -> SessionSummary {
   var s = needsItem(id)
   let drafts = posts.enumerated().map { i, post in targetedDraft(post, number: i + 1, text: "Draft \(i + 1)") }
-  s.triage = TriageItem(title: "Reply", kind: .decision, summary: "", drafts: drafts, source: .summary, ref: itemRef)
+  s.triage = TriageItem(title: "Reply", kind: .decision, summary: "", drafts: drafts, source: .summary, ref: ref)
   return s
 }
 
@@ -895,17 +897,18 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     let shown = try #require(model.sessions.first { $0.id == "a" })
     let batch = Card.inbox(shown, all: model.sessions)
     try #require(batch.map(\.id) == [1, 3])
-    for card in batch { model.answer(card, behavior: "allow") }
+    for card in batch { model.answer(card, behavior: "allow", batch: batch.map(\.id)) }
     return (model, sent)
   }
 
-  @Test func sendAllWithAnotherSessionsGroupMessageRefusedStaysOnTheItem() async throws {
-    let (model, sent) = try groupMessages(refusing: 3)
+  @Test(arguments: [1, 3] as [Int64])
+  func sendAllWithOneGroupMessageRefusedStaysOnTheItem(_ refused: Int64) async throws {
+    let (model, sent) = try groupMessages(refusing: refused)
 
     await answered(sent, count: 2)
     await settle { model.answering.isEmpty }
 
-    #expect(model.cardErrors[3] != nil)
+    #expect(model.cardErrors[refused] != nil)
     #expect(model.inboxFocus == "a")
   }
 
@@ -1009,6 +1012,111 @@ private func inboxState(_ model: BoardModel) -> InboxState {
 
     model.clearWait("b", wait: "w2", item: "b")
     await settle { model.inboxFocus != "b" }
+
+    #expect(model.inboxFocus == "c")
+  }
+
+  // MARK: Second review fixes
+
+  /// Both posts start before sbd answers either. The first is refused, so the item still holds a draft to post.
+  @Test func aSecondPostStaysOnTheItemWhenTheFirstPostInFlightIsRefused() async throws {
+    let two: [DraftPost] = [.ready(replyTarget), .ready(replyTarget)]
+    let (model, _) = try inbox(["a", "b", "c"].map { draftedSession($0, two) }, focus: "b")
+    let first = MessageDrafts.replyKey(session: "b", ref: itemRef, number: 1)
+    let release = DispatchSemaphore(value: 0)
+    model.send = { _, args in
+      if args["draft"] == .number(1) { throw Boom() }
+      release.wait()
+      return .null
+    }
+
+    model.postDraft("b", ref: itemRef, number: 1, text: "First.")
+    model.postDraft("b", ref: itemRef, number: 2, text: "Second.")
+    await settle { model.draftErrors[first] != nil }
+    release.signal()
+    await settle { model.postingDrafts.isEmpty }
+
+    #expect(model.draftErrors[first] != nil)
+    #expect(model.inboxFocus == "b")
+  }
+
+  /// A deferred card waits for the user's own prompt, which the message is.
+  @Test func aMessageToAnItemWhoseOnlyCardIsDeferredMovesOn() async throws {
+    var b = try cardedSession("b")
+    b.cards[0].deferred = true
+    let (model, _) = try inbox([cardedSession("a"), b, cardedSession("c")], focus: "b")
+    let ref = try #require(model.sessions.first { $0.id == "b" }?.triage?.ref)
+
+    model.send("b", "go on", ref: ref)
+    await settle { model.inboxFocus != "b" }
+
+    #expect(model.inboxFocus == "c")
+  }
+
+  /// b's item also shows c's group message. That message stays on c's own item, so it does not hold b.
+  @Test func cancellingTheSessionsOwnGroupMessageMovesOnPastAnotherSessionsMessage() async throws {
+    let list = [try carded(needsItem("b"), kind: .send, card: 2), try carded(needsItem("c"), kind: .send, card: 3)]
+    let (model, _) = try inbox(list, focus: "b")
+    let own = try #require(cards(of: model, "b").first)
+
+    model.answer(own, behavior: "deny")
+    await settle { model.inboxFocus != "b" }
+
+    #expect(model.inboxFocus == "c")
+  }
+
+  /// A refresh replaced b's item with a new one under another ref before sbd answered the post. The new item's draft
+  /// 1 is another draft.
+  @Test func aPostsSuccessLeavesTheDraftOfANewerItemReady() async throws {
+    let (model, release, requests) = heldModel(["a", "b", "c"].map { draftedSession($0) })
+    model.show(.inbox)
+    model.inboxFocus = "b"
+    model.postDraft("b", ref: itemRef, number: 1, text: "Thanks.")
+    await settle { requests.value == 1 }
+
+    model.apply(
+      .success([draftedSession("a"), draftedSession("b", ref: "summary:2"), draftedSession("c")]), followups: nil)
+    release.signal()
+    await settle { model.postingDrafts.isEmpty }
+
+    let draft = model.sessions.first { $0.id == "b" }?.triage?.drafts.first
+    #expect(draft?.post == .ready(replyTarget))
+  }
+
+  /// The focus names a session that the app no longer lists, so the pane shows the first item, a. Before sbd
+  /// answers, a refresh drops a's item and puts the highlighted d first.
+  @Test func anActionOnTheFallbackItemMovesOnAndBackReturnsToIt() async throws {
+    let (model, release, requests) = try heldInbox(focus: "gone")
+    try #require(model.currentInboxItem == "a")
+    model.send("a", "go on", ref: itemRef)
+    await settle { requests.value == 1 }
+    var d = needsItem("d")
+    d.highlighted = true
+    model.apply(.success([working("a"), needsItem("b"), needsItem("c"), d]), followups: nil)
+    try #require(model.inboxOrder.first == "d")
+
+    release.signal()
+    await settle { model.sending.isEmpty }
+    try #require(model.inboxFocus == "b")
+    model.goBack()
+
+    #expect(model.currentInboxItem == "a")
+  }
+
+  /// A refresh lists b's removal as queued before sbd answers the Retry, so b leaves the app's sessions.
+  @Test func aRetryMovesOnWhenARefreshQueuedTheRemovalFirst() async throws {
+    let (model, release, requests) = heldModel(["a", "b", "c"].map { removalSession($0, .failed) })
+    model.show(.inbox)
+    model.inboxFocus = "b"
+    try #require(model.inboxOrder == ["a", "b", "c"])
+    model.retryRemoval("b")
+    await settle { requests.value == 1 }
+
+    model.apply(
+      .success([removalSession("a", .failed), removalSession("b", .queued), removalSession("c", .failed)]),
+      followups: nil)
+    release.signal()
+    await settle { model.answeringRemovals.isEmpty }
 
     #expect(model.inboxFocus == "c")
   }
