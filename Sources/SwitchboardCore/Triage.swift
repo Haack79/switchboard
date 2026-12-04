@@ -521,7 +521,7 @@ public enum Triage {
   static func promptItem(_ facts: SessionFacts, _ verdict: Verdict) -> TriageItem? {
     guard AttentionState.inbox.contains(verdict.state) else { return nil }
     if let card = facts.cards.first(where: { blocks($0.kind) }) {
-      return cardItem(card)
+      return cardItem(card, brief: facts.planBrief(for: card))
     }
     guard let open = Attention.openPromptVerdict(facts) else { return nil }
     return ruleItem(open)
@@ -595,7 +595,7 @@ public enum Triage {
         item.callouts.insert(callout, at: at ?? 0)
       }
     } else if let card = facts.cards.first {
-      item = cardItem(card)
+      item = cardItem(card, brief: facts.planBrief(for: card))
     } else if let own = facts.sessionSummary?.value, let ref = sessionSummaryRef(facts) {
       item = TriageItem(own, source: .session, ref: ref)
       addPRChange(to: &item, pr: facts.pr)
@@ -766,13 +766,14 @@ public enum Triage {
       && !verdict.fromOperator && verdict.pauseDue == nil
   }
 
-  static func cardItem(_ card: Card) -> TriageItem {
+  /// `brief` is the model's TL;DR of the card's plan, from `SessionFacts.planBrief(for:)`.
+  static func cardItem(_ card: Card, brief: PlanBrief? = nil) -> TriageItem {
     func approval(
-      _ summary: String, allow: String = "Allow", deny: String = "Deny", recommended: Bool,
-      extra: [TriageOption] = [], details: TriageDetails = TriageDetails()
+      _ summary: String, title itemTitle: String? = nil, allow: String = "Allow", deny: String = "Deny",
+      recommended: Bool, extra: [TriageOption] = [], details: TriageDetails = TriageDetails()
     ) -> TriageItem {
       TriageItem(
-        title: title(card.reason), kind: .approval, summary: summary,
+        title: itemTitle ?? title(card.reason), kind: .approval, summary: summary,
         options: [
           TriageOption(label: allow, action: .allow, recommended: recommended),
           TriageOption(label: deny, action: .deny),
@@ -804,13 +805,16 @@ public enum Triage {
           openByDefault: true, toolInput: .init(tool: card.tool, text: proposal?.command ?? ""),
           notes: proposal.map(scriptNotes) ?? []))
     case .permission:
+      let plan = card.markdown
       return approval(
-        permissionSummary(card), recommended: true,
+        plan.map { planSummary(card, plan: $0, brief: brief) } ?? permissionSummary(card),
+        title: plan.map { _ in planTitle(card) }, recommended: true,
         extra: card.offeredExtras.compactMap { extra in
           extra.triageAction.map { TriageOption(label: extra.label, action: $0) }
         },
         details: TriageDetails(
-          openByDefault: !summaryShowsCall(card), toolInput: .init(tool: card.tool, text: card.details)))
+          openByDefault: !summaryShowsCall(card),
+          toolInput: .init(tool: card.tool, text: card.details, planMode: card.planMode)))
     case .question:
       // Several questions take more than a click or a set of ticks.
       let only = card.questions.count == 1 ? card.questions.first : nil
@@ -822,6 +826,29 @@ public enum Triage {
         summary: card.questions.map(\.question).joined(separator: " "), options: options,
         multiSelect: only?.multiSelect ?? false, source: .card, ref: card.ref)
     }
+  }
+
+  /// The title of a plan's approval, which names the plan's file when the call writes one.
+  static func planTitle(_ card: Card) -> String {
+    title(planFile(card).map { "approve the plan in \($0)" } ?? "approve the plan")
+  }
+
+  /// The Summary of a plan's approval: the model's TL;DR of the plan, else the plan's first heading or line.
+  /// The plan is the session's text and the Summary is drawn as Markdown, so both are escaped.
+  static func planSummary(_ card: Card, plan: String, brief: PlanBrief?) -> String {
+    if let brief {
+      let cut = PlanBrief.isCut(plan) ? " \(PlanBrief.cutSummary)" : ""
+      return MarkdownText.escaped(brief.text) + cut
+    }
+    let file = planFile(card).map { " in \(codeSpan($0))" } ?? ""
+    let first = PlanBrief.firstLine(plan).map { ": \(MarkdownText.escaped($0))" } ?? ""
+    return "Claude asks you to approve its plan\(file)\(first)"
+  }
+
+  /// The name of the file that a plan's call writes, or nil when the call writes none.
+  private static func planFile(_ card: Card) -> String? {
+    guard card.tool == "Write", let path = card.input["file_path"]?.string else { return nil }
+    return (path as NSString).lastPathComponent
   }
 
   /// What a script proposal's item says it does: where and how often the command runs.
