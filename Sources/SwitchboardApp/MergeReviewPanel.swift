@@ -81,24 +81,36 @@ struct MergeReviewPanel: View {
     VStack(alignment: .leading, spacing: 10) {
       switch line.row {
       case .approval:
-        if let text = review.approvalNote { note(text) }
+        if let text = review.approvalNote { Self.note(text) }
         ForEach(Array(review.approvals.enumerated()), id: \.offset) { ApprovalRow(approval: $1) }
       case .threads:
-        if let text = review.threadsNote { note(text) }
-        ForEach(Array((review.threads?.shown ?? []).enumerated()), id: \.offset) { _, thread in
-          ThreadRow(session: session, item: item, thread: thread, drafts: Self.drafts(thread, in: item))
-        }
+        ThreadsSection(session: session, item: item, review: review)
       case .reviewers, .testPlan:
-        ForEach(Array(line.details.enumerated()), id: \.offset) { note($1) }
+        ForEach(Array(line.details.enumerated()), id: \.offset) { Self.note($1) }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func note(_ text: String) -> some View {
+  static func note(_ text: String) -> some View {
     InlineText(plain: text, links: false).font(.callout).foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
       .textSelection(.enabled)
+  }
+}
+
+/// The threads row's content: the note on threads that GitHub has and the
+/// panel doesn't show, then one row per shown thread.
+struct ThreadsSection: View {
+  let session: SessionSummary
+  let item: TriageItem
+  let review: MergeReview
+
+  var body: some View {
+    if let text = review.threadsNote { MergeReviewPanel.note(text) }
+    ForEach(Array((review.threads?.shown ?? []).enumerated()), id: \.offset) { _, thread in
+      ThreadRow(session: session, item: item, thread: thread, drafts: MergeReviewPanel.drafts(thread, in: item))
+    }
   }
 }
 
