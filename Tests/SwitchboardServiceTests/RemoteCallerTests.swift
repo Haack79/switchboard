@@ -759,24 +759,6 @@ func withReadyService(
   }
 }
 
-extension Service {
-  /// Handles `request` on a new thread with `LargeStackThread.stackSize` of stack and waits for the answer. sbd's
-  /// `Server` handles each request on its connection's thread the same way. A test's own thread has 512 KB of stack.
-  /// A debug build of a request that starts a session on a host needs more.
-  func handleOnLargeStack(_ request: Request, origin: RequestOrigin = .mac) -> Response {
-    nonisolated(unsafe) let service = self
-    return LargeStackThread.run { service.handle(request, origin: origin) }
-  }
-}
-
-/// Runs `body` on a new thread with `LargeStackThread.stackSize` of stack and waits for it. A test wraps a direct call
-/// of an op such as `spawn` in it. `body` must record no issue, because Swift Testing does not see an issue that
-/// another thread records.
-func onLargeStack<T: Sendable>(_ body: @escaping () throws -> T) throws -> T {
-  nonisolated(unsafe) let body = body
-  return try LargeStackThread.run { Result(catching: body) }.get()
-}
-
 /// `--session-id` on a conversation that exists starts it again. The launch picks it only when the host
 /// answered that the conversation has no transcript.
 @Suite struct RemoteTranscriptLookupTests {

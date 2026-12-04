@@ -709,8 +709,8 @@ private func ids(_ answer: Response) -> [String] {
   }
 
   /// sbd handles each host request on a connection thread with `LargeStackThread.stackSize` of stack. The tests send
-  /// theirs through `handleOnLargeStack`, because a request that starts a session on mini overflows the 512 KB of a
-  /// test's own thread.
+  /// theirs through `handleOnLargeStack` and `onLargeStack`, because a request that starts a session on mini
+  /// overflows the 512 KB of a test's own thread.
   @Test(.timeLimit(.minutes(1)))
   func aTestsRequestFromTheHostRunsOnALargeStack() throws {
     try withSessions { service in
@@ -722,6 +722,8 @@ private func ids(_ answer: Response) -> [String] {
       #expect(answer.ok, "\(answer.error ?? "")")
       let size = try #require(stack.withLock { $0 }, "the request never reached the op")
       #expect(size >= LargeStackThread.stackSize, "the request ran on \(size / 1024) KB of stack")
+      let called = try onLargeStack { pthread_get_stacksize_np(pthread_self()) }
+      #expect(called >= LargeStackThread.stackSize, "onLargeStack ran on \(called / 1024) KB of stack")
     }
   }
 
