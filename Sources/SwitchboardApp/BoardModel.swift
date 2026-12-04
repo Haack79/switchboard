@@ -1080,8 +1080,9 @@ final class BoardModel: ObservableObject {
         switch result {
         case .success(let value):
           if failed == nil { self.actionError = nil }
+          let advance = advance.flatMap { self.inboxAdvanceHolds($0) ? $0 : nil }
           then?(value)
-          self.completeInboxAdvance(advance)
+          if let advance { self.advanceInbox(advance, record: .push) }
         case .failure(let error):
           self.recordError(op, error)
           if let failed { failed(error) } else { self.actionError = "\(op): \(error)" }
@@ -1473,7 +1474,8 @@ final class BoardModel: ObservableObject {
     // A slash command runs a Claude Code command, such as /compact, and doesn't answer the item.
     let answers = ref != nil && text.drop(while: \.isWhitespace).first != "/"
     performOnce(
-      id, in: \.sending, "send", args, then: { _ in sent?() }, advance: inboxAdvance(for: id, finishes: answers))
+      id, in: \.sending, "send", args, then: { _ in sent?() },
+      advance: inboxAdvance(for: id, finishes: answers && inboxItemFinishes(id)))
   }
 
   /// Opens the window when the user has closed it. The always-present menu bar item sets this.
@@ -1631,9 +1633,14 @@ final class BoardModel: ObservableObject {
     guard answering.insert(card.id).inserted else { return }
     // A second refusal with the same text then still announces itself.
     cardErrors[card.id] = nil
+    // A group message shows on the item of each session that has one, so the item can be another session's.
+    let shown = currentInboxItem.flatMap { id in sessions.first { $0.id == id } }
+    let item = shown.flatMap { s in Card.inbox(s, all: sessions).contains { $0.id == card.id } ? s.id : nil }
+    let owner = item ?? card.session
     // A batch that answers every card moves the Inbox on once, from the click that answers the last open card.
-    let others = Set((sessions.first { $0.id == card.session }?.cards ?? []).map(\.id)).subtracting([card.id])
-    let advance = inboxAdvance(for: card.session, finishes: others.isSubset(of: answering), cards: others)
+    let others = Set((sessions.first { $0.id == owner }.map { Card.inbox($0, all: sessions) } ?? []).map(\.id))
+      .subtracting([card.id])
+    let advance = inboxAdvance(for: owner, finishes: inboxItemFinishes(owner), cards: others)
     var args: [String: JSON] = ["session": .string(card.session), "card": .number(Double(card.id))]
     if let behavior { args["behavior"] = .string(behavior) }
     if let extra { args[extra.argument] = true }
@@ -1984,11 +1991,11 @@ final class BoardModel: ObservableObject {
   func clearWait(_ session: String, wait: String, item: String) {
     let key = Self.clearingWaitKey(session, wait)
     guard clearingWaits.insert(key).inserted else { return }
-    let overdue = sessions.first { $0.id == item }?.triage?.details.overdueWaits ?? []
     performWaitRequest(
       "clear-wait", ["session": .string(session), "wait": .string(wait)], session: session,
-      finally: { self.clearingWaits.remove(key) }, advance: inboxAdvance(for: item, finishes: Set(overdue) == [wait])
-    )
+      // sbd lists the wait as overdue until the next refresh. A listed wait keeps the next Clear wait from moving on.
+      cleared: { self.update(item) { $0.triage?.details.overdueWaits.removeAll { $0 == wait } } },
+      finally: { self.clearingWaits.remove(key) }, advance: inboxAdvance(for: item, finishes: inboxItemFinishes(item)))
   }
 
   /// Asks sbd to read a reply wait's thread first at its next Slack poll. A refusal shows in the wait panel, not in
@@ -2001,12 +2008,15 @@ final class BoardModel: ObservableObject {
 
   /// Sends a request about one of the session's waits. Its refusal goes to the session's wait panel.
   private func performWaitRequest(
-    _ op: String, _ args: [String: JSON], session: String, finally: (() -> Void)? = nil,
-    advance: InboxAdvance? = nil
+    _ op: String, _ args: [String: JSON], session: String, cleared: (() -> Void)? = nil,
+    finally: (() -> Void)? = nil, advance: InboxAdvance? = nil
   ) {
     perform(
-      op, args, then: { _ in self.waitErrors[session] = nil }, failed: { self.waitErrors[session] = "\($0)" },
-      finally: finally, advance: advance)
+      op, args,
+      then: { _ in
+        self.waitErrors[session] = nil
+        cleared?()
+      }, failed: { self.waitErrors[session] = "\($0)" }, finally: finally, advance: advance)
   }
 
   /// Whether sbd has not yet answered the Clear wait of this wait.
@@ -2077,16 +2087,22 @@ final class BoardModel: ObservableObject {
     let args: [String: JSON] = [
       "session": .string(session), "ref": .string(ref), "draft": .number(Double(number)), "text": .string(text),
     ]
-    let drafts = sessions.first { $0.id == session }?.triage?.drafts ?? []
-    let otherPostable = drafts.contains { $0.number != number && $0.post.postable != nil }
     performOnce(
       key, in: \.postingDrafts, "draft-post", args, on: merges,
       then: { _ in
         self.draftErrors[key] = nil
         let field = self.replyField(session: session, ref: ref, number: number)
         if field.text == text { field.text = "" }
+        // sbd lists the draft as ready until the next refresh. A ready draft keeps the next post from moving on.
+        self.update(session) { s in
+          guard let i = s.triage?.drafts.firstIndex(where: { $0.number == number }),
+            let target = s.triage?.drafts[i].post.target
+          else { return }
+          s.triage?.drafts[i].post = .posting(target)
+        }
       },
-      failed: { self.draftErrors[key] = "\($0)" }, advance: inboxAdvance(for: session, finishes: !otherPostable))
+      failed: { self.draftErrors[key] = "\($0)" },
+      advance: inboxAdvance(for: session, finishes: inboxItemFinishes(session, posting: number)))
   }
 
   /// Asks sbd to read the draft's GitHub comment again, or to look for the reply of a post whose outcome it

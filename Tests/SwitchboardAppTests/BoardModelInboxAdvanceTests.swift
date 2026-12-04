@@ -47,6 +47,20 @@ private func overdueSession(_ id: String, _ waits: [String] = ["w1"]) -> Session
   return s
 }
 
+/// A session that Claude works on, which has no Inbox item.
+private func working(_ id: String) -> SessionSummary {
+  var s = needsItem(id, state: .working)
+  s.triage = nil
+  return s
+}
+
+/// A session whose item holds one ready draft and names one overdue wait.
+private func draftAndWaitSession(_ id: String) -> SessionSummary {
+  var s = draftedSession(id)
+  s.triage?.details = TriageDetails(overdueWaits: ["w1"])
+  return s
+}
+
 @MainActor
 private func cards(of model: BoardModel, _ id: String) -> [Card] {
   model.sessions.first { $0.id == id }?.cards ?? []
@@ -127,7 +141,7 @@ private func inbox(_ action: InboxAdvanceAction, ids: [String] = ["a", "b", "c"]
 
 /// The sessions a, b, and c with plain items, in the Inbox on b. Their requests wait for the semaphore.
 @MainActor
-private func heldInbox(focus: String = "b") throws -> (BoardModel, DispatchSemaphore, Counter) {
+private func heldInbox(focus: String? = "b") throws -> (BoardModel, DispatchSemaphore, Counter) {
   let held = heldModel(["a", "b", "c"].map { needsItem($0) })
   held.0.show(.inbox)
   held.0.inboxFocus = focus
@@ -267,7 +281,7 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     try #require(model.currentInboxItem == "a")
 
     model.send("a", "go on", ref: itemRef)
-    await settle { model.inboxFocus != nil }
+    await settle { model.sending.isEmpty }
 
     #expect(model.inboxFocus == "b")
   }
@@ -470,10 +484,12 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     #expect(model.inboxAdvance(for: "b") == InboxAdvance(item: "b", order: Self.abc, focus: "b"))
   }
 
-  @Test func theAdvanceOfTheDefaultFirstItemSavesNoFocus() throws {
+  /// The click pins the focus on the default first item, so a refresh that drops it keeps the pane on it.
+  @Test func theAdvanceOfTheDefaultFirstItemPinsTheFocusOnIt() throws {
     let (model, _) = try plainInbox(focus: nil)
 
-    #expect(model.inboxAdvance(for: "a") == InboxAdvance(item: "a", order: Self.abc, focus: nil))
+    #expect(model.inboxAdvance(for: "a") == InboxAdvance(item: "a", order: Self.abc, focus: "a"))
+    #expect(model.inboxFocus == "a")
   }
 
   @Test func anActionThatDoesNotFinishTheItemHasNoAdvance() throws {
@@ -662,13 +678,14 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     #expect(inboxState(model) == moved)
   }
 
-  /// A timer refresh can drop the item before the answer of sbd reaches the app.
+  /// A timer refresh can drop the item before the answer of sbd reaches the app, as when Claude starts working on
+  /// the answer. The session stays listed, so the pane stays on it.
   @Test func aRefreshThatDroppedTheItemBeforeTheSuccessStillMovesToTheNextItem() async throws {
     let (model, release, requests) = try heldInbox()
     model.send("b", "go on", ref: itemRef)
     await settle { requests.value == 1 }
 
-    model.apply(.success([needsItem("a"), needsItem("c")]), followups: nil)
+    model.apply(.success([needsItem("a"), working("b"), needsItem("c")]), followups: nil)
     release.signal()
     await settle { model.sending.isEmpty }
 
@@ -678,7 +695,8 @@ private func inboxState(_ model: BoardModel) -> InboxState {
   @Test func aRefreshThatDroppedTheItemAndTheNextOneMovesPastBoth() throws {
     let (model, _) = try plainInbox()
     let advance = try #require(model.inboxAdvance(for: "b"))
-    model.apply(.success([needsItem("a")]), followups: nil)
+    model.apply(.success([needsItem("a"), working("b"), working("c")]), followups: nil)
+    try #require(model.currentInboxItem == "b")
 
     model.completeInboxAdvance(advance)
 
@@ -843,5 +861,155 @@ private func inboxState(_ model: BoardModel) -> InboxState {
 
     #expect(model.inboxFocus == "c")
     #expect(model.inboxJumps == jumps + 1)
+  }
+
+  // MARK: Review fixes
+
+  /// b's card item ranks first and c's info item ranks last, but the list draws the Needs you section before the
+  /// Ready to merge one: b, c, m.
+  @Test func theNextItemIsTheNextOneThatTheListDraws() async throws {
+    let b = needsItem("b", card: true)
+    let m = needsItem("m", state: .readyToMerge)
+    var c = needsItem("c")
+    c.triage = TriageItem(title: "Done", kind: .info, summary: "", source: .summary, ref: itemRef)
+    let (model, _) = try inbox([b, m, c], focus: "b")
+    try #require(model.inboxOrder == ["b", "c", "m"])
+
+    model.choose("b", ref: itemRef, option: 1, action: .send)
+    await settle { model.inboxFocus != "b" }
+
+    #expect(model.inboxFocus == "c")
+  }
+
+  /// a's item shows its own group message and c's. Send All answers both from a's item.
+  @MainActor
+  private func groupMessages(refusing refused: Int64?) throws -> (BoardModel, Counter) {
+    let list = [try carded(needsItem("a"), kind: .send, card: 1), try carded(needsItem("c"), kind: .send, card: 3)]
+    let (model, _) = try inbox(list, focus: "a")
+    let sent = Counter()
+    model.send = { _, args in
+      sent.increment()
+      if let refused, args["card"] == .number(Double(refused)) { throw Boom() }
+      return .null
+    }
+    let shown = try #require(model.sessions.first { $0.id == "a" })
+    let batch = Card.inbox(shown, all: model.sessions)
+    try #require(batch.map(\.id) == [1, 3])
+    for card in batch { model.answer(card, behavior: "allow") }
+    return (model, sent)
+  }
+
+  @Test func sendAllWithAnotherSessionsGroupMessageRefusedStaysOnTheItem() async throws {
+    let (model, sent) = try groupMessages(refusing: 3)
+
+    await answered(sent, count: 2)
+    await settle { model.answering.isEmpty }
+
+    #expect(model.cardErrors[3] != nil)
+    #expect(model.inboxFocus == "a")
+  }
+
+  @Test func sendAllOverGroupMessagesOfTwoSessionsMovesOnOnce() async throws {
+    let (model, sent) = try groupMessages(refusing: nil)
+    let jumps = model.inboxJumps
+
+    await settle { model.inboxFocus != "a" }
+    await answered(sent, count: 2)
+
+    #expect(model.inboxFocus == "c")
+    #expect(model.inboxJumps == jumps + 1)
+  }
+
+  /// The default first item leaves the list before sbd answers. Back still finds it.
+  @Test func backReturnsToTheDefaultFirstItemThatARefreshDroppedBeforeTheSuccess() async throws {
+    let (model, release, requests) = try heldInbox(focus: nil)
+    try #require(model.currentInboxItem == "a")
+    model.send("a", "go on", ref: itemRef)
+    await settle { requests.value == 1 }
+    model.apply(.success([working("a"), needsItem("b"), needsItem("c")]), followups: nil)
+    release.signal()
+    await settle { model.sending.isEmpty }
+    try #require(model.inboxFocus == "b")
+
+    model.goBack()
+
+    #expect(model.currentInboxItem == "a")
+  }
+
+  /// b leaves the app's sessions before sbd answers, so the pane already shows another item.
+  @Test func aSuccessAfterTheItemLeftTheSessionsLeavesThePaneWhereItIs() async throws {
+    let (model, release, requests) = try heldInbox()
+    model.send("b", "go on", ref: itemRef)
+    await settle { requests.value == 1 }
+    model.apply(.success([needsItem("a"), needsItem("c")]), followups: nil)
+    try #require(model.currentInboxItem == "a")
+    let jumps = model.inboxJumps
+
+    release.signal()
+    await settle { model.sending.isEmpty }
+
+    #expect(model.currentInboxItem == "a")
+    #expect(model.inboxJumps == jumps)
+  }
+
+  /// The card still waits for an answer, so a message to the session does not finish the item.
+  @Test func aMessageToAnItemWithAnOpenCardStaysOnTheItem() async throws {
+    let (model, sent) = try inbox([cardedSession("a"), cardedSession("b"), cardedSession("c")], focus: "b")
+    let ref = try #require(model.sessions.first { $0.id == "b" }?.triage?.ref)
+
+    model.send("b", "go on", ref: ref)
+    await answered(sent)
+    await settle { model.sending.isEmpty }
+
+    #expect(model.inboxFocus == "b")
+  }
+
+  @Test func postingTheDraftOfAnItemWithAnOverdueWaitStaysOnTheItem() async throws {
+    let (model, sent) = try inbox(["a", "b", "c"].map(draftAndWaitSession), focus: "b")
+
+    model.postDraft("b", ref: itemRef, number: 1, text: "Thanks.")
+    await answered(sent)
+    await settle { model.postingDrafts.isEmpty }
+
+    #expect(model.inboxFocus == "b")
+  }
+
+  @Test func clearingTheWaitOfAnItemWithAReadyDraftStaysOnTheItem() async throws {
+    let (model, sent) = try inbox(["a", "b", "c"].map(draftAndWaitSession), focus: "b")
+
+    model.clearWait("b", wait: "w1", item: "b")
+    await answered(sent)
+    await settle { model.clearingWaits.isEmpty }
+
+    #expect(model.inboxFocus == "b")
+  }
+
+  /// sbd accepted the first post, and no refresh has listed the draft as posted yet.
+  @Test func postingTheSecondOfTwoReadyDraftsAfterTheFirstPostedMovesOn() async throws {
+    let two: [DraftPost] = [.ready(replyTarget), .ready(replyTarget)]
+    let (model, sent) = try inbox(["a", "b", "c"].map { draftedSession($0, two) }, focus: "b")
+    model.postDraft("b", ref: itemRef, number: 1, text: "First.")
+    await answered(sent)
+    await settle { model.postingDrafts.isEmpty }
+    try #require(model.inboxFocus == "b")
+
+    model.postDraft("b", ref: itemRef, number: 2, text: "Second.")
+    await settle { model.inboxFocus != "b" }
+
+    #expect(model.inboxFocus == "c")
+  }
+
+  /// sbd accepted the first Clear wait, and no refresh has dropped the wait yet.
+  @Test func clearingTheSecondOfTwoOverdueWaitsAfterTheFirstClearedMovesOn() async throws {
+    let (model, sent) = try inbox(["a", "b", "c"].map { overdueSession($0, ["w1", "w2"]) }, focus: "b")
+    model.clearWait("b", wait: "w1", item: "b")
+    await answered(sent)
+    await settle { model.clearingWaits.isEmpty }
+    try #require(model.inboxFocus == "b")
+
+    model.clearWait("b", wait: "w2", item: "b")
+    await settle { model.inboxFocus != "b" }
+
+    #expect(model.inboxFocus == "c")
   }
 }

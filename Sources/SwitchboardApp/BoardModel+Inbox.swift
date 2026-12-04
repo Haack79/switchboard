@@ -24,7 +24,7 @@ extension BoardModel {
   /// because the user set that item aside.
   func stepInboxPast(_ id: String) {
     guard currentInboxItem == id else { return }
-    advanceInbox(InboxAdvance(item: id, order: triage.map(\.id), focus: inboxFocus), record: .replace)
+    advanceInbox(InboxAdvance(item: id, order: inboxOrder, focus: inboxFocus), record: .replace)
   }
 
   /// The session that the Session menu's Acknowledge acts on: the current
@@ -52,7 +52,7 @@ extension BoardModel {
   /// Focuses the Inbox item `step` places after the current one. With `wrap`,
   /// the step goes around the end of the list, else it stops there.
   func moveInbox(by step: Int, wrap: Bool = true) {
-    guard let next = ListStep.step(triage.map(\.id), from: currentInboxItem, by: step, wrap: wrap) else { return }
+    guard let next = ListStep.step(inboxOrder, from: currentInboxItem, by: step, wrap: wrap) else { return }
     inboxFocus = next
     inboxJumps += 1
   }
@@ -80,27 +80,54 @@ extension BoardModel {
   func inboxAdvance(for id: String, finishes: Bool = true, cards: Set<Int64> = []) -> InboxAdvance? {
     // `triage` sorts every session, so the cheap checks run first.
     guard finishes, inboxShows(id) else { return nil }
-    let order = triage.map(\.id)
+    let order = inboxOrder
     guard order.contains(id), currentInboxItem == id else { return nil }
+    // The pane stays on the item when a refresh drops it before sbd answers, so Back still finds it.
+    if inboxFocus == nil { navigate(.replace) { inboxFocus = id } }
     return InboxAdvance(item: id, order: order, focus: inboxFocus, cards: cards)
   }
 
+  /// Whether the Inbox item of `id` has nothing open once the requests in flight finish: each card that the item
+  /// shows is being answered, each draft that can post is posting, and each overdue wait is being cleared. `posting`
+  /// names the draft of an action whose request has not started yet.
+  func inboxItemFinishes(_ id: String, posting: Int? = nil) -> Bool {
+    guard let session = sessions.first(where: { $0.id == id }), let item = session.triage else { return true }
+    let cards = item.source == .card ? Card.inbox(session, all: sessions) : []
+    let drafts = item.drafts.filter { draft in
+      draft.post.postable != nil && draft.number != posting
+        && !postingDrafts.contains(MessageDrafts.replyKey(session: id, ref: item.ref, number: draft.number))
+    }
+    // A held wait's key starts with the Operator's id, not the item's, and a session id holds no "/".
+    let clearing = Set(clearingWaits.map { String($0.drop { $0 != "/" }.dropFirst()) })
+    return cards.allSatisfy { answering.contains($0.id) } && drafts.isEmpty
+      && item.details.overdueWaits.allSatisfy(clearing.contains)
+  }
+
+  /// The Inbox's ids in the order that the list draws them: the highlighted items, then one section per state.
+  var inboxOrder: [String] { Triage.sections(triage).flatMap { $0.sessions.map(\.id) } }
+
   /// Moves to the successor of the acted item when the user is still where they acted: the Inbox shows, no
-  /// multi-selection replaces it, the focus has not moved, a Board double-click didn't reopen the item, and no
+  /// multi-selection replaces it, the focus has not moved, the pane still shows the item, a Board double-click didn't
+  /// reopen the item, and no
   /// card that the action answered was refused.
   /// A nil advance does nothing.
   func completeInboxAdvance(_ advance: InboxAdvance?) {
-    guard let advance, inboxShows(advance.item), inboxFocus == advance.focus,
-      !advance.cards.contains(where: { cardErrors[$0] != nil })
-    else { return }
+    guard let advance, inboxAdvanceHolds(advance) else { return }
     advanceInbox(advance, record: .push)
+  }
+
+  /// Whether the user is still where they acted. `perform` reads it before the action's own success closure,
+  /// which can take the item out of the list, as a Retry of a failed removal does.
+  func inboxAdvanceHolds(_ advance: InboxAdvance) -> Bool {
+    inboxShows(advance.item) && inboxFocus == advance.focus && currentInboxItem == advance.item
+      && !advance.cards.contains(where: { cardErrors[$0] != nil })
   }
 
   /// Focuses the item after `advance.item` in the order the user saw, scrolls to it, and takes the keyboard
   /// focus from a field that the Inbox reuses for the next item. With no other item, the focus clears, so the
   /// Inbox shows its empty state once the acted item leaves the list.
   func advanceInbox(_ advance: InboxAdvance, record: NavRecord) {
-    let next = ListStep.successor(of: advance.item, in: advance.order, remaining: triage.map(\.id))
+    let next = ListStep.successor(of: advance.item, in: advance.order, remaining: inboxOrder)
     navigate(record) { inboxFocus = next }
     // The Inbox still shows the item as its first one, so this navigation added no history entry for it.
     if next == nil, record == .push, location.place == .inbox(advance.item) { inboxAnsweredLast = advance.item }
