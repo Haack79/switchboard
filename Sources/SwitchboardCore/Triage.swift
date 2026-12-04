@@ -1077,6 +1077,7 @@ public enum Triage {
     case .chat: groupName.map { Chat.title(group: $0, name: s.name) } ?? s.name
     case .manager: s.name == Manager.name ? s.name : "Manager: \(s.name)"
     case .operator: "Background follow-through"
+    case .operatorChat: s.name
     }
   }
 

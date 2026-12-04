@@ -121,15 +121,20 @@ let usage = """
                                   snapshot of its state. The answer comes from
                                   claude with no tools, so it changes nothing.
                                   Ctrl-C ends it
-    operator [<text>]             open the operator, the one background Manager
-                                  session that follows through on the waits that
+    operator [<text>]             open the Operator chat, which starts and
+                                  manages sessions for you, creating it the first
+                                  time. With text, send it a message. Only you
+                                  write to it: a session's message is refused
+    operator --log                the last messages of the Operator chat
+    operator background [<text>]  open Follow-through, the background session
+                                  that follows through on the waits that
                                   conversations hand it, creating it the first
                                   time. With text, send it a message. The app
                                   doesn't show a sidebar row for it. Its work
                                   shows in the Loops tab's Background Activity
                                   list, whose Transcript button opens its
                                   transcript
-    operator --log                the last messages of the operator's current
+    operator background --log     the last messages of Follow-through's current
                                   conversation. sbd starts a fresh one after
                                   operator.maxTurns turns (20) or
                                   operator.resetEverySeconds (1 day)
@@ -276,7 +281,8 @@ let usage = """
                                   it sends the prompt with the status, the
                                   rubric, and the template. Without a prompt
                                   sbd writes one. Only a Manager conversation,
-                                  the Operator, or you can add or edit one
+                                  Follow-through, the Operator chat, or you
+                                  can add or edit one
     schedule <session> --every <interval> [--timeout <duration>] --script
       <command>                   run the shell command in the session's
                                   folder on the interval, with your login
@@ -285,10 +291,10 @@ let usage = """
                                   and no longer than the interval (default 10m
                                   or the interval). Only a Manager conversation
                                   or you can add one or change its command or
-                                  timeout. In another session, but not the
-                                  Operator, it opens a card that waits for you
-                                  to allow or deny it, with --reason R as why.
-                                  A command that runs a file in the worktree
+                                  timeout. In another session, but not
+                                  Follow-through, it opens a card that waits
+                                  for you to allow or deny it, with --reason R
+                                  as why. A command that runs a file in the worktree
                                   runs code that the session's Claude can edit
     schedule --pending <card> [--timeout S]
                                   wait up to S seconds (default 60) for the
@@ -305,8 +311,9 @@ let usage = """
                                   The reply goes to the run's log, not to the
                                   session. Each run ends after the timeout
                                   (default 30m or the interval). Only a Manager
-                                  conversation, the Operator, or you can add
-                                  one to a Manager conversation or the Operator
+                                  conversation, Follow-through, the Operator
+                                  chat, or you can add one to a Manager
+                                  conversation or Follow-through
     schedule ls [<session>]       list the schedules, the next due first
     schedule rm <id>              remove a schedule
     schedule pause|resume <id>    pause a schedule, or resume it one interval
@@ -734,8 +741,8 @@ let usage = """
   (a session wait for done, or a merge wait on owner/name#N), rm (a session
   wait for done), and report (any kind but manual, with --note, and
   --needs-you for an Inbox item) arm an action that sbd runs when the wait is
-  met. Only a Manager conversation, the Operator, or you in a terminal can arm
-  one, and merge needs the PR's repository in operator.mergeRepos in
+  met. Only a Manager conversation, Follow-through, the Operator chat, or you in
+  a terminal can arm one, and merge needs the PR's repository in operator.mergeRepos in
   config.json. review, bot-review, and queue take --since WHEN, a past time
   after which a review or a change in Trunk's queue counts, instead of the
   time the wait was set. A wait still open past its recheck time

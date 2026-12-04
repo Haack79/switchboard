@@ -200,9 +200,10 @@ public final class Service {
   /// The schedules whose run in flight sbd cancels. The lock guards it, because each run reads it on
   /// `scheduleRunQueue`.
   let cancelledRuns = OSAllocatedUnfairLock(initialState: Set<String>())
-  /// The operator settings that `operatorSettings` last read, with config.json's modification date at that read.
+  /// config.json as `currentConfig` last decoded it, with its modification date at that read. The config is nil when
+  /// config.json didn't decode.
   /// The lock guards it, because the follow-through and top-up queues read the settings too.
-  let operatorSettingsRead = OSAllocatedUnfairLock<(stamp: Date?, settings: OperatorSettings)?>(initialState: nil)
+  let configRead = OSAllocatedUnfairLock<(stamp: Date?, config: Config?)?>(initialState: nil)
   /// Runs the CI reader, one read at a time, off the state queue. A judge call there never delays a due merge on
   /// `followThroughQueue`.
   let ciReaderQueue = DispatchQueue(label: "sbd.ci-reader")
@@ -495,6 +496,7 @@ public final class Service {
     // parent again about an ask that it already heard about.
     syncOperatorItems()
     seedParentMarks(now: nowMs())
+    migrateOperatorName()
     migrateReadState()
     try? refreshManagerGuide()
     try? refreshChatGuides()
@@ -600,7 +602,9 @@ public final class Service {
     case "manager":
       return managerRequest(request.args)
     case "operator":
-      return operatorRequest(request.args)
+      return keptSessionRequest(request.args, .operator)
+    case "operator-chat":
+      return keptSessionRequest(request.args, .operatorChat)
     case "chat":
       return chatRequest(request.args)
     case "chat-log":
@@ -895,6 +899,7 @@ public final class Service {
     case "done":
       let id = try lookup(args)
       let done = args["done"]?.bool ?? true
+      if done { try refuseOnOperatorChat(id, Self.operatorChatDoneRefusal) }
       // sbd skips a done session's waits, so the operator's waits would stop without a message.
       if done, entries[id]?.session.kind == .operator {
         throw APIError(
@@ -1054,6 +1059,12 @@ public final class Service {
   /// Finds a session by id, by unique id prefix, or by unique name.
   func lookup(_ args: JSON) throws -> String {
     guard let key = args["session"]?.string, !key.isEmpty else { throw APIError("name a session") }
+    // An older sbd let any session take a name that is now reserved. The name finds only the reserved kind's session,
+    // so a retried `sb rm` can't reach the other session.
+    if let kind = Manager.reservedKind(named: key) {
+      guard let id = keptSessionID(kind, quiet: true) else { throw APIError("no session \(key)") }
+      return id
+    }
     return try resolveRef(key, "session", entries.values.map { ($0.session.id, $0.session.name) })
   }
 
@@ -1488,7 +1499,7 @@ public final class Service {
     // An unknown group, an unknown account, an account that differs from the group's, the operator's name, or a
     // Codex account or a Codex config outside the project that refuses the repo fails here, before prepareFolder makes
     // a worktree.
-    try refuseOperatorName(args.name ?? args.branch)
+    try refuseReservedName(args.name ?? args.branch)
     let path = (args.path as NSString).standardizingPath
     let codexFolder: String? = try queue.sync {
       var probe = try probeSession(parent: args.parent, group: args.group)
@@ -1540,7 +1551,7 @@ public final class Service {
       throw APIError("a folder on \(host) is an absolute path or starts with ~, and \(args.path) is neither")
     }
     args.branch = branch(of: args, repo: args.path, at: site)
-    try refuseOperatorName(args.name ?? args.branch)
+    try refuseReservedName(args.name ?? args.branch)
     let folder: (cwd: String, branch: String?, repo: String?)
     do {
       folder = try prepareFolder(args, at: site)
@@ -1631,7 +1642,7 @@ public final class Service {
     if session.kind.isConversation { session.shellClosed = true }
     applyOpenShellSetting(to: &session)
     session.model = startModel(of: session, requested: session.model)
-    if session.kind != .operator { try refuseOperatorName(session.name) }
+    try refuseReservedName(session.name, for: session.kind)
     if let host = session.host {
       guard session.kind == .work else { throw APIError("the Manager and a chat run on this Mac, not on \(host)") }
       try refuseGroup(of: session, onHost: host)
@@ -1735,15 +1746,10 @@ public final class Service {
   }
 
   /// The text of a launch's `--append-system-prompt`, or nil to pass none. The triage prompt is written for work
-  /// sessions, so a Manager conversation and the operator get their own prompt instead. A work session in a group
-  /// also gets the group's block.
+  /// sessions, so each kind that `Manager.systemPrompt(for:)` names gets its own prompt instead. A work session in a
+  /// group also gets the group's block.
   func appendedSystemPrompt(for session: Session) -> String? {
-    let text =
-      switch session.kind {
-      case .manager: Manager.conversationPrompt
-      case .operator: Manager.operatorPrompt
-      case .work, .chat: config.triage.systemPrompt(for: session.runningAgent)
-      }
+    let text = Manager.systemPrompt(for: session.kind) ?? config.triage.systemPrompt(for: session.runningAgent)
     let parts = [text.isEmpty ? nil : text, groupPromptBlock(for: session)].compactMap { $0 }
     return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
   }
@@ -1783,7 +1789,8 @@ public final class Service {
     }
     let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
     let model = SessionModel.launch(
-      kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model)
+      kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model,
+      operatorChatModel: operatorChatSettings.model)
     let site = self.site(for: session)
     let terminals = try site.terminals()
     let spec = try adapter.launch(
@@ -1916,8 +1923,16 @@ public final class Service {
   /// request from its `from` and `insideClaude`. sbd's own callers pass `sbd`, which no request field can set. It runs
   /// on the state queue.
   func sendRequest(_ args: JSON, by author: MessageAuthor) throws -> JSON {
-    let id = try lookup(args)
     guard let text = args["text"]?.string, !text.isEmpty else { throw APIError("send needs text") }
+    // sbd checks `reports` before it finds the target, so a refused send never creates a reserved session.
+    let reports = try args["reports"].map { value -> [JSON] in
+      // A dropped `reports` would make the `sent` event close every open report.
+      guard let list = value.array, list.allSatisfy({ $0.int != nil }) else {
+        throw APIError("send's reports must be an array of integer report ids")
+      }
+      return list
+    }
+    let id = try messageTarget(args, by: author)
     let runHere = args["runHere"]?.bool == true
     if runHere { try refuseRunHere(id, args) }
     // The `sent` event names a session that messages itself as the sender. Its launch trigger stays `send`.
@@ -1931,15 +1946,19 @@ public final class Service {
     let trigger: LaunchTrigger = sender == nil || sender == id ? .send : .session
     // Only the user's message closes the operator's reports, so `reports` from a Claude Code is dropped.
     var extra: [String: JSON] = [:]
-    if let reports = args["reports"] {
-      // A dropped `reports` would make the `sent` event close every open report.
-      guard let list = reports.array, list.allSatisfy({ $0.int != nil }) else {
-        throw APIError("send's reports must be an array of integer report ids")
-      }
-      if author == .you, id == operatorID() { extra["reports"] = .array(list) }
+    if let reports, author == .you, id == operatorID() { extra["reports"] = .array(reports) }
+    // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
+    let jumps = author == .you && entries[id]?.session.kind == .operatorChat && claudeState(id) == .stopped
+    let jumpedAt = entries[id]?.jumpedAt
+    if jumps { entries[id]?.jumpedAt = nowMs() }
+    let delivery: Delivery
+    do {
+      delivery = try deliver(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
+        .delivery
+    } catch {
+      if jumps { entries[id]?.jumpedAt = jumpedAt }
+      throw error
     }
-    let delivery = try deliver(id, text, by: author, trigger: trigger, from: sender, runHere: runHere, extra: extra)
-      .delivery
     if author == .you { recordSendActivity(id, typed, via: Self.sendVia(args["via"]?.string), delivery) }
     if let request { record(id, InboxRequest.event, try JSON(encoding: request)) }
     var reply: [String: JSON] = ["delivery": .string(delivery.rawValue)]
@@ -1970,6 +1989,7 @@ public final class Service {
     from: String? = nil, runHere: Bool = false, extra: [String: JSON] = [:]
   ) throws -> SentMessage {
     guard let e = entries[id] else { throw APIError("no session \(id)") }
+    if by == .claude { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
     if let refusal = removalRefusal(id) { throw refusal }
     var extra = extra
     if runHere { extra["runHere"] = true }

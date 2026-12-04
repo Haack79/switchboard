@@ -153,7 +153,13 @@ extension Service {
               + "Only the user ends a conversation. Run it from a terminal outside the sessions.")
         }
       }
-      let id = try args["group"] == nil ? userConversation(ref) : groupChat(ref, of: lookupGroup(args))
+      let id =
+        try args["group"] == nil
+        ? resolveSession(ref, noun: "Manager conversation") { $0.kind.isUserConversation || $0.kind == .operatorChat }
+        : groupChat(ref, of: lookupGroup(args))
+      try refuseOnOperatorChat(id, Self.operatorChatRemovalRefusal)
+      // sbd checks the replacement's name before the removal, so a refused name never ends the conversation.
+      if args["new"]?.bool == true { try refuseReservedName(args["name"]?.string) }
       let e = entries[id]!
       if e.facts.inTurnOrJob {
         throw APIError(
