@@ -387,8 +387,9 @@ extension MarkdownBlock {
 
   /// The lines of `markdown`, in the order cmark-gfm numbers them from 1.
   private static func sourceLines(_ markdown: String) -> [Substring] {
-    // Swift reads "\r\n" as one character. cmark-gfm counts it as one line break.
-    markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    // cmark-gfm breaks lines only at LF, CR, and CRLF, not at other newlines such as U+2028 or a form feed. Swift
+    // reads CRLF as one character.
+    markdown.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
   }
 
   /// A quote node's Markdown without one level of `>`, read from `lines`, the lines of the parsed text. Nil when
