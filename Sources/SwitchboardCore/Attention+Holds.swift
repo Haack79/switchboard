@@ -74,14 +74,10 @@ extension Attention {
     if let v = finishedWithoutPR(kind: kind, facts, now: now) { out.append(Hold(kind: .finished, verdict: v)) }
     if let v = blockedPR(facts, stateOf: stateOf) { out.append(Hold(kind: .dependency, verdict: v)) }
     if var v = openPR(facts) {
-      // A request of the user's on the rule decides instead, and its own end says why the rule came back.
-      let requested = facts.request?.covers(v, facts) == true
-      if onlySends(v), !reply.isQuestion || facts.promptSinceReply {
-        if !requested, let busy = busyHold(beside: v, facts, now: now, requestedMs: requestedMs) {
-          out.append(busy)
-        } else if facts.lastTurnEnd != nil, facts.jobsRunning(now: now) || facts.subagentsRunning(now: now) {
-          v.busyHold = .ended
-        }
+      if onlySends(v), !reply.isQuestion || facts.promptSinceReply,
+        let busy = busyHold(beside: &v, facts, now: now, requestedMs: requestedMs)
+      {
+        out.append(busy)
       }
       out.append(Hold(kind: .pr, verdict: v))
     }
@@ -150,10 +146,14 @@ extension Attention {
   }
 
   /// The Waiting hold of a background job or a subagent that runs beside `rule`, until `requestedMs` after the
-  /// turn ended. A session whose turn end sbd didn't record gets none, so the rule leads. The hold has no Board line,
-  /// because the job's own hold gives it.
-  private static func busyHold(beside rule: Verdict, _ facts: SessionFacts, now: Int64, requestedMs: Int64) -> Hold? {
-    guard let ended = facts.lastTurnEnd, now < ended + requestedMs else { return nil }
+  /// turn ended. A session whose turn end sbd didn't record gets none, so the rule leads. While the work runs past
+  /// that limit, or while a request of the user's covers the rule, the rule leads with `busyHold` set to `.ended`.
+  /// The request's own end then says why the rule came back. The hold has no Board line, because the job's own hold
+  /// gives it.
+  private static func busyHold(beside rule: inout Verdict, _ facts: SessionFacts, now: Int64, requestedMs: Int64)
+    -> Hold?
+  {
+    guard let ended = facts.lastTurnEnd else { return nil }
     let kind: Hold.Kind
     let work: String
     if facts.jobsRunning(now: now) {
@@ -166,6 +166,10 @@ extension Attention {
       kind = .subagent
       work = "\(facts.subagents.count) subagent\(facts.subagents.count == 1 ? "" : "s") running"
     } else {
+      return nil
+    }
+    guard now < ended + requestedMs, facts.request?.covers(rule, facts) != true else {
+      rule.busyHold = .ended
       return nil
     }
     var v = Verdict(state: .waiting, reason: oneLine("\(rule.reason); \(work)", max: 200))

@@ -705,7 +705,8 @@ public struct Verdict: Equatable, Sendable {
   /// The kinds of the holds that the item shows: the lead's, then those in `also`. nil for a verdict that no hold
   /// gave. An acknowledgment matches them in place of the reason.
   public var holdKinds: [Hold.Kind]?
-  /// How a running background job or subagent holds back the PR rule of this verdict, or nil when none does.
+  /// Whether a running background job or subagent holds back the PR rule of this verdict or runs past its hold. Nil
+  /// when no job or subagent runs beside a rule that only sends.
   public var busyHold: BusyHold?
 
   public static func == (a: Verdict, b: Verdict) -> Bool { a.state == b.state && a.reason == b.reason }
