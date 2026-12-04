@@ -101,7 +101,7 @@ enum HostScope {
       "import", "importable", "accounts", "account-use", "account-move", "account-add", "usage", "mcp", "hosts",
       "host-connect",
       "slash-commands", "removed-ls", "manager-pin", "manager-model", "operator-model", "operator-judge",
-      "item-context", "manager-mcp-request", "operator",
+      "item-context", "manager-mcp-request", "operator", "operator-chat",
       "operator-report", "operator-reports", "wait-approve", "wait-check", "quick-ask", "ref-details", "pause",
       "pause-reminder", "pause-keep-waiting", "snooze", "unsnooze",
       "highlight",

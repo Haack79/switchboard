@@ -146,6 +146,9 @@ public struct Session: Codable, Equatable, Sendable {
   /// True for the operator, the one background Manager session. It also has
   /// `manager` set, so an older sbd treats it as a conversation.
   public var isOperator: Bool?
+  /// True for the Operator chat, the one conversation that the user always has. It also has `manager` set, so an
+  /// older sbd treats it as a conversation.
+  public var operatorChat: Bool?
   /// config.json's `env` and `claudeArgs` when the session's conversation started. Every launch uses them with
   /// `LaunchSettings.merged(env:)` and `args(current:)`, so a key deleted from config.json stays with the sessions
   /// that started with it. Nil for a host session, whose panes get neither, and until a local session first starts.
@@ -158,7 +161,9 @@ public struct Session: Codable, Equatable, Sendable {
   public var agent: Agent?
   public var runningAgent: Agent { agent ?? .claude }
 
-  public var kind: SessionKind { SessionKind(isOperator: isOperator, manager: manager, chat: chat) }
+  public var kind: SessionKind {
+    SessionKind(isOperator: isOperator, operatorChat: operatorChat, manager: manager, chat: chat)
+  }
 
   public init(
     id: String, name: String, cwd: String, repo: String? = nil, branch: String? = nil,
@@ -180,16 +185,21 @@ public struct Session: Codable, Equatable, Sendable {
 
 /// What a session is for. Only a work session belongs to a group, gets a
 /// triage item for each turn, or has a worktree and a PR.
-public enum SessionKind: String, Codable, Sendable {
+public enum SessionKind: String, Codable, Sendable, CaseIterable {
   case work
   case manager
   case chat
   /// The background Manager session that follows through on the waits that
   /// conversations hand it. Only one exists.
   case `operator`
+  /// The Operator chat, which the user asks to start and manage sessions. Only one exists. sbd never removes it.
+  case operatorChat = "operator-chat"
 
-  public init(isOperator: Bool? = nil, manager: Bool?, chat: String?) {
-    self = isOperator == true ? .operator : manager == true ? .manager : chat != nil ? .chat : .work
+  public init(isOperator: Bool? = nil, operatorChat: Bool? = nil, manager: Bool?, chat: String?) {
+    self =
+      isOperator == true
+      ? .operator
+      : operatorChat == true ? .operatorChat : manager == true ? .manager : chat != nil ? .chat : .work
   }
 
   /// Whether sbd counts the session's unread replies, starts it with its shell
@@ -199,24 +209,26 @@ public enum SessionKind: String, Codable, Sendable {
   public var isConversation: Bool {
     switch self {
     case .work: false
-    case .manager, .chat, .operator: true
+    case .manager, .chat, .operator, .operatorChat: true
     }
   }
 
   /// Whether the session is a conversation that the user starts and talks to: a Manager conversation or a group
-  /// chat. The operator is not one, because it runs in the background.
+  /// chat. The operator is not one, because it runs in the background. The Operator chat is not one, because the user
+  /// can't start, rename, end, or remove it.
   public var isUserConversation: Bool {
     switch self {
-    case .work, .operator: false
+    case .work, .operator, .operatorChat: false
     case .manager, .chat: true
     }
   }
 
-  /// Whether sbd starts a session of this kind in the Manager folder: a Manager conversation or the operator.
+  /// Whether sbd starts a session of this kind in the Manager folder: a Manager conversation, the operator, or the
+  /// Operator chat.
   public var runsInManagerFolder: Bool {
     switch self {
     case .work, .chat: false
-    case .manager, .operator: true
+    case .manager, .operator, .operatorChat: true
     }
   }
 
@@ -227,6 +239,7 @@ public enum SessionKind: String, Codable, Sendable {
     case .manager: "the Manager"
     case .chat: "a project chat"
     case .operator: "the operator"
+    case .operatorChat: "the Operator"
     }
   }
 
@@ -236,8 +249,103 @@ public enum SessionKind: String, Codable, Sendable {
   public var inboxItems: InboxItems {
     switch self {
     case .work: .all
-    case .manager, .chat: .blockingPrompts
+    case .manager, .chat, .operatorChat: .blockingPrompts
     case .operator: .operatorItems
+    }
+  }
+
+  /// Whether sbd stores a resuming wait that the session sets on the operator instead, so that the wait survives the
+  /// end of the conversation.
+  public var handsWaitsToOperator: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager, .operatorChat: true
+    }
+  }
+
+  /// Whether the session may arm a wait's action, such as a merge or a cleanup, or add a headless schedule.
+  public var mayArmActions: Bool {
+    switch self {
+    case .work, .chat: false
+    case .manager, .operator, .operatorChat: true
+    }
+  }
+
+  /// Whether the session's prompts carry a digest of the children that changed. The operator's turns come from
+  /// schedules and waits that carry their own status. The sessions that the Operator chat started over weeks are not
+  /// its current task.
+  public var getsChildDigest: Bool {
+    switch self {
+    case .work, .manager, .chat: true
+    case .operator, .operatorChat: false
+    }
+  }
+
+  /// Whether sbd records the size of the session's context after each turn, for the hint to start fresh.
+  public var tracksContextSize: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager, .operatorChat: true
+    }
+  }
+
+  /// Whether sbd records a `child` event on the session when it starts a session.
+  public var recordsSpawnedChildren: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager, .operatorChat: true
+    }
+  }
+
+  /// Whether the session's summary carries the conversation fields: pinned, context size, end hint, handed waits,
+  /// and archived. A kind can carry these fields without being a conversation that the user starts and ends, so this
+  /// is separate from `isUserConversation`.
+  public var hasConversationFields: Bool {
+    switch self {
+    case .work, .operator: false
+    case .manager, .chat, .operatorChat: true
+    }
+  }
+
+  /// Whether a script schedule that the session adds outside a project takes effect without the user's approval.
+  public var addsScriptSchedulesDirectly: Bool {
+    switch self {
+    case .work, .chat, .operator, .operatorChat: false
+    case .manager: true
+    }
+  }
+
+  /// Whether the session can be the fallback owner of the operator's asks and overdue waits that no other session
+  /// shows.
+  public var receivesOperatorItems: Bool {
+    switch self {
+    case .work, .chat, .operator, .operatorChat: false
+    case .manager: true
+    }
+  }
+
+  /// Whether the session may ask the user for an MCP server and lists the tool that asks.
+  public var mayRequestMCPServers: Bool {
+    switch self {
+    case .work, .chat, .operator: false
+    case .manager, .operatorChat: true
+    }
+  }
+
+  /// Whether the session shows under every project filter.
+  public var spansAllProjects: Bool {
+    switch self {
+    case .work, .chat: false
+    case .manager, .operator, .operatorChat: true
+    }
+  }
+
+  /// Whether the text forms of `sb ls` list the session. They leave out the operator and the Operator chat,
+  /// because neither is work or a conversation that the user lists. The JSON lists every kind for scripts.
+  public var listedBySbLs: Bool {
+    switch self {
+    case .work, .manager, .chat: true
+    case .operator, .operatorChat: false
     }
   }
 }

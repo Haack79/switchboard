@@ -265,7 +265,7 @@ extension Service {
     switch session.kind {
     case .work: session.group
     case .chat: session.chat
-    case .manager, .operator: nil
+    case .manager, .operator, .operatorChat: nil
     }
   }
 
