@@ -1,0 +1,55 @@
+import Foundation
+import SwitchboardCore
+import Testing
+
+@testable import SwitchboardService
+
+@Suite struct GitStallsTests {
+  @Test func aStallRefusesAReadWithNoMoreTimeUntilItsRetry() throws {
+    try withService { service, home in
+      let stalls = GitStalls()
+      let repo = SitePath("\(home.path)/r/.git", at: service.mac)
+      stalls.record(repo, command: "rev-list", seconds: 30, now: 0)
+
+      #expect(stalls.stall(repo, seconds: 30, now: 1)?.command == "rev-list")
+      #expect(stalls.stall(repo, seconds: 5, now: 1) != nil)
+      #expect(stalls.stall(repo, seconds: 120, now: 1) == nil, "a read with more time still runs")
+      #expect(stalls.stall(repo, seconds: 30, now: GitStalls.retryMs) == nil)
+      #expect(stalls.list(now: GitStalls.retryMs).isEmpty)
+    }
+  }
+
+  @Test func aShorterStallKeepsTheLongerLimit() throws {
+    try withService { service, home in
+      let stalls = GitStalls()
+      let repo = SitePath("\(home.path)/r/.git", at: service.mac)
+      stalls.record(repo, command: "status", seconds: 120, now: 0)
+      stalls.record(repo, command: "rev-list", seconds: 30, now: 10)
+
+      #expect(stalls.stall(repo, seconds: 120, now: 20)?.command == "rev-list")
+      #expect(stalls.list(now: 20).map(\.seconds) == [120])
+    }
+  }
+
+  /// Every worktree of a repo shares its packs, so a stall in one worktree is a stall in all of them.
+  @Test func aWorktreeAndItsMainCheckoutShareOneRepo() throws {
+    try withService { service, home in
+      let main = "\(home.path)/main"
+      let linked = "\(home.path)/linked"
+      func git(_ args: String...) throws {
+        let r = try runCommand("/usr/bin/git", args)
+        if r.status != 0 { throw APIError("git \(args.joined(separator: " ")): \(r.stderr)") }
+      }
+      try git("init", "-q", main)
+      try git(
+        "-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q",
+        "--allow-empty", "-m", "one")
+      try git("-C", main, "worktree", "add", "-q", linked)
+      let stalls = GitStalls()
+
+      let real = { (p: SitePath) in URL(fileURLWithPath: p.path).resolvingSymlinksInPath().path }
+      #expect(real(stalls.repo(of: linked, at: service.mac)) == real(SitePath("\(main)/.git", at: service.mac)))
+      #expect(real(stalls.repo(of: main, at: service.mac)) == real(SitePath("\(main)/.git", at: service.mac)))
+    }
+  }
+}

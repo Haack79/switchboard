@@ -1315,10 +1315,10 @@ public final class Service {
     try site.machine.createFolder((dir as NSString).deletingLastPathComponent)
     _ = try gitOutput(
       path, exists ? ["worktree", "add", dir, branch] : ["worktree", "add", "-b", branch, dir, args.base ?? "HEAD"],
-      at: site, limit: .write)
+      at: site, limit: .unlimited)
     if let reason = refusal(dir) {
-      _ = try? gitOutput(path, ["worktree", "remove", "--force", dir], at: site, limit: .write)
-      if !exists { _ = try? gitOutput(path, ["branch", "-D", branch], at: site, limit: .write) }
+      _ = try? gitOutput(path, ["worktree", "remove", "--force", dir], at: site, limit: .unlimited)
+      if !exists { _ = try? gitOutput(path, ["branch", "-D", branch], at: site, limit: .unlimited) }
       throw APIError(reason)
     }
     return (dir, branch, repo)
@@ -1463,8 +1463,8 @@ public final class Service {
   }
 
   /// Whether git answered that the branch exists. A git that did not answer reads as no branch.
-  func branchExists(_ repo: String, _ branch: String, at site: any SessionSite) -> Bool {
-    (try? runGit(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], at: site))?
+  func branchExists(_ repo: String, _ branch: String, at site: any SessionSite, limit: GitLimit = .read) -> Bool {
+    (try? runGit(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], at: site, limit: limit))?
       .status == 0
   }
 
@@ -2800,7 +2800,8 @@ public final class Service {
   private func deleteRemoteBranch(
     _ repo: String, _ remote: String, _ branch: String, pr: PullRequest, at site: any SessionSite
   ) throws -> Bool {
-    let listed = try gitOutput(repo, ["ls-remote", "--heads", remote, "refs/heads/\(branch)"], at: site)
+    let listed = try gitOutput(
+      repo, ["ls-remote", "--heads", remote, "refs/heads/\(branch)"], at: site, limit: .unlimited)
     guard let tip = listed.split(whereSeparator: \.isWhitespace).first.map(String.init) else { return false }
     guard tip == pr.headSha else {
       throw APIError(
@@ -2809,7 +2810,7 @@ public final class Service {
     }
     _ = try gitOutput(
       repo, ["push", remote, "--delete", "--force-with-lease=refs/heads/\(branch):\(tip)", branch], at: site,
-      limit: .write)
+      limit: .unlimited)
     return true
   }
 
@@ -2893,9 +2894,9 @@ public final class Service {
 
   /// Deletes the branch's ref at the checked tip, so git refuses when a commit landed after the check.
   func deleteBranchRef(_ repo: String, _ branch: (name: String, tip: String), at site: any SessionSite) throws {
-    _ = try gitOutput(repo, ["update-ref", "-d", "refs/heads/\(branch.name)", branch.tip], at: site, limit: .write)
+    _ = try gitOutput(repo, ["update-ref", "-d", "refs/heads/\(branch.name)", branch.tip], at: site, limit: .unlimited)
     // `update-ref` leaves the upstream settings that `branch -D` removes. A later branch of the same name would track the old one.
-    _ = try? gitOutput(repo, ["config", "--remove-section", "branch.\(branch.name)"], at: site, limit: .write)
+    _ = try? gitOutput(repo, ["config", "--remove-section", "branch.\(branch.name)"], at: site, limit: .unlimited)
   }
 
   /// Another session that runs in the session's folder at the session's site.

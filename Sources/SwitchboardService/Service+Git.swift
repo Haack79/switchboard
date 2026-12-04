@@ -7,9 +7,10 @@ struct GitUnanswered: Error, CustomStringConvertible {
   var description: String
 }
 
-/// The repos where a git read ran past its timeout. sbd starts no git read in such a repo for `retryMs`. A git
-/// process that waits on a slow disk can outlive SIGKILL, so a new read there would add another stuck process, and
-/// each poll would wait out one more timeout.
+/// The repos where a git read ran past its timeout. For `retryMs`, sbd starts no git read in such a repo that has no
+/// more time than the read that ran past it. A git process that waits on a slow disk can outlive SIGKILL, so a new
+/// read there would add another stuck process, and each poll would wait out one more timeout. A read with more time,
+/// such as a removal's check after the poll's 30 s ran out, still runs.
 final class GitStalls: Sendable {
   static let retryMs: Int64 = 600_000
 
@@ -21,22 +22,25 @@ final class GitStalls: Sendable {
 
   private let state = OSAllocatedUnfairLock(initialState: State())
 
-  /// The stall that keeps git from running in `repo` at `now`, if any.
-  func stall(_ repo: SitePath, now: Int64) -> GitStall? {
+  /// The stall that keeps a read with `seconds` from running in `repo` at `now`, if any.
+  func stall(_ repo: SitePath, seconds: Double, now: Int64) -> GitStall? {
     state.withLock { s in
       guard let stall = s.stalls[repo] else { return nil }
       guard now < stall.retryAt else {
         s.stalls[repo] = nil
         return nil
       }
-      return stall
+      return seconds <= stall.seconds ? stall : nil
     }
   }
 
+  /// Records that a read with `seconds` ran past them. A stall that still lasts keeps the longer of the two limits.
   func record(_ repo: SitePath, command: String, seconds: Double, now: Int64) {
-    let stall = GitStall(
-      repo: repo.path, host: repo.host, command: command, seconds: seconds, at: now, retryAt: now + Self.retryMs)
-    state.withLock { $0.stalls[repo] = stall }
+    state.withLock { s in
+      let longest = max(seconds, s.stalls[repo].flatMap { now < $0.retryAt ? $0.seconds : nil } ?? 0)
+      s.stalls[repo] = GitStall(
+        repo: repo.path, host: repo.host, command: command, seconds: longest, at: now, retryAt: now + Self.retryMs)
+    }
   }
 
   /// The stalls that still keep git from running at `now`.
@@ -78,10 +82,11 @@ final class GitStalls: Sendable {
 
 /// How long sbd waits for a git command.
 enum GitLimit {
-  /// `Config.gitTimeoutSeconds`, for a command that only reads.
+  /// `Config.gitTimeoutSeconds`, or the site's `gitSeconds` when that is shorter, for a command that only reads.
   case read
-  /// No limit, for a command that writes, because stopping it midway can leave a half-done change.
-  case write
+  /// No limit and no stall, for a command that writes, because stopping it midway can leave a half-done change, and
+  /// for one that waits on the network, whose wait says nothing about the local repo.
+  case unlimited
   case seconds(Double)
 }
 
@@ -94,12 +99,14 @@ extension Service {
   {
     let timeout: Double
     switch limit {
-    case .write: return try site.machine.run(site.git(), ["-C", cwd] + args)
-    case .read: timeout = config.gitTimeoutSeconds
+    case .unlimited: return try site.machine.run(site.git(), ["-C", cwd] + args)
+    case .read: timeout = min(config.gitTimeoutSeconds, site.gitSeconds ?? .infinity)
     case .seconds(let seconds): timeout = seconds
     }
     let repo = gitStalls.repo(of: cwd, at: site)
-    if let stall = gitStalls.stall(repo, now: nowMs()) { throw GitUnanswered(description: stall.line(now: nowMs())) }
+    if let stall = gitStalls.stall(repo, seconds: timeout, now: nowMs()) {
+      throw GitUnanswered(description: stall.line(now: nowMs()))
+    }
     let r = try site.machine.run(site.git(), ["-C", cwd] + args, env: nil, input: nil, timeout: timeout)
     guard r.timedOut else { return r }
     let command = args.joined(separator: " ")

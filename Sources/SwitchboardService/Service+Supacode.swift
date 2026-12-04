@@ -39,7 +39,7 @@ extension Service {
   /// deleted comes back at the tip and with the config that it had.
   func removeWorktree(_ repo: String, _ path: String, at site: any SessionSite) throws {
     guard let entry = try worktreeEntry(repo, holding: path, at: site), entry.lockedBySupacode else {
-      _ = try gitOutput(repo, ["worktree", "remove", path], at: site, limit: .write)
+      _ = try gitOutput(repo, ["worktree", "remove", path], at: site, limit: .unlimited)
       return
     }
     try requireSupacode(for: entry.path, at: site)
@@ -56,15 +56,17 @@ extension Service {
       throw APIError(
         "supacode couldn't delete the worktree \(entry.path): \(output.isEmpty ? "exit \(result.status)" : output)")
     }
+    // The branch comes back before the check below, which can fail. This read waits without a limit, so a stall in
+    // the repo can't leave the branch deleted.
+    if let kept, !branchExists(repo, kept.name, at: site, limit: .unlimited) {
+      // The empty old value makes git refuse when the ref exists.
+      _ = try gitOutput(repo, ["update-ref", "refs/heads/\(kept.name)", kept.tip, ""], at: site, limit: .unlimited)
+      for (key, value) in kept.config {
+        _ = try? gitOutput(repo, ["config", "--local", "--add", key, value], at: site, limit: .unlimited)
+      }
+    }
     guard try worktreeEntry(repo, holding: path, at: site) == nil else {
       throw APIError("supacode reported that it deleted \(entry.path), but git still lists the worktree.")
-    }
-    if let kept, !branchExists(repo, kept.name, at: site) {
-      // The empty old value makes git refuse when the ref exists.
-      _ = try gitOutput(repo, ["update-ref", "refs/heads/\(kept.name)", kept.tip, ""], at: site, limit: .write)
-      for (key, value) in kept.config {
-        _ = try? gitOutput(repo, ["config", "--local", "--add", key, value], at: site, limit: .write)
-      }
     }
   }
 

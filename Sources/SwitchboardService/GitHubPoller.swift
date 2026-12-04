@@ -670,7 +670,8 @@ final class GitHubPoller {
       // git exits 1 when no key matches. A read that fails in another way keeps the last known remotes.
       if configs[repo] == nil {
         do {
-          let r = try service.runGit(cwd, ["config", "--get-regexp", Self.branchKeyConfig], at: site, limit: gitLimit)
+          let r = try service.runGit(
+            cwd, ["config", "--get-regexp", Self.branchKeyConfig], at: site, limit: .seconds(gitSeconds))
           if r.status <= 1 {
             configs[repo] = GitHub.gitConfig(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
           }
@@ -823,11 +824,11 @@ final class GitHubPoller {
   private func cleanupBlocker(_ s: Watched, pr: PullRequest) -> String? {
     progress.withLock { $0.step = "the cleanup checks of \(s.id) in \(s.cwd)" }
     defer { progress.withLock { $0.step = nil } }
-    return service.cleanupBlocker(s.id, pr: pr)
+    return service.cleanupBlocker(s.id, pr: pr, gitSeconds: gitSeconds)
   }
 
   /// How long the poll waits for a git command: `Config.gitTimeoutSeconds`, and at most 30 s.
-  private var gitLimit: GitLimit { .seconds(min(30, service.config.gitTimeoutSeconds)) }
+  private var gitSeconds: Double { min(30, service.config.gitTimeoutSeconds) }
 
   /// git's trimmed output, or nil when git failed. It throws `GitUnanswered` when git didn't answer in time, so the
   /// caller can keep what it read before. `health` names the command while it runs.
@@ -835,7 +836,7 @@ final class GitHubPoller {
     progress.withLock { $0.step = "git \(args.joined(separator: " ")) in \(cwd)" }
     defer { progress.withLock { $0.step = nil } }
     do {
-      return try service.gitOutput(cwd, args, at: site, limit: gitLimit)
+      return try service.gitOutput(cwd, args, at: site, limit: .seconds(gitSeconds))
     } catch let unanswered as GitUnanswered {
       throw unanswered
     } catch {
