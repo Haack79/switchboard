@@ -201,7 +201,8 @@ public final class Service {
   /// The schedules whose run in flight sbd cancels. The lock guards it, because each run reads it on
   /// `scheduleRunQueue`.
   let cancelledRuns = OSAllocatedUnfairLock(initialState: Set<String>())
-  /// The operator settings that `operatorSettings` last read, with config.json's modification date at that read.
+  /// config.json as `currentConfig` last decoded it, with its modification date at that read. The config is nil when
+  /// config.json didn't decode.
   /// The lock guards it, because the follow-through and top-up queues read the settings too.
   let configRead = OSAllocatedUnfairLock<(stamp: Date?, config: Config?)?>(initialState: nil)
   /// Runs the CI reader, one read at a time, off the state queue. A judge call there never delays a due merge on
@@ -899,8 +900,8 @@ public final class Service {
     case "done":
       let id = try lookup(args)
       let done = args["done"]?.bool ?? true
-      // sbd skips a done session's waits, so the operator's waits would stop without a message.
       if done { try refuseOnOperatorChat(id, Self.operatorChatDoneRefusal) }
+      // sbd skips a done session's waits, so the operator's waits would stop without a message.
       if done, entries[id]?.session.kind == .operator {
         throw APIError(
           "the operator can't be marked done, because its waits would stop without a message. "
@@ -1739,8 +1740,8 @@ public final class Service {
   }
 
   /// The text of a launch's `--append-system-prompt`, or nil to pass none. The triage prompt is written for work
-  /// sessions, so a Manager conversation and the operator get their own prompt instead. A work session in a group
-  /// also gets the group's block.
+  /// sessions, so each kind that `Manager.systemPrompt(for:)` names gets its own prompt instead. A work session in a
+  /// group also gets the group's block.
   func appendedSystemPrompt(for session: Session) -> String? {
     let text = Manager.systemPrompt(for: session.kind) ?? config.triage.systemPrompt(for: session.runningAgent)
     let parts = [text.isEmpty ? nil : text, groupPromptBlock(for: session)].compactMap { $0 }
@@ -1916,9 +1917,16 @@ public final class Service {
   /// request from its `from` and `insideClaude`. sbd's own callers pass `sbd`, which no request field can set. It runs
   /// on the state queue.
   func sendRequest(_ args: JSON, by author: MessageAuthor) throws -> JSON {
-    let id = try lookup(args)
     guard let text = args["text"]?.string, !text.isEmpty else { throw APIError("send needs text") }
-    if args["from"]?.string.map({ !$0.isEmpty }) == true { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
+    let id: String
+    do {
+      id = try lookup(args)
+    } catch  where args["session"]?.string == Manager.operatorName {
+      // The Manager guide and the Operator chat hand standing work to the operator by name, so a send creates it as
+      // `sb schedule` does. A host's request names an id by now, so it never reaches this fallback.
+      id = try ensureOperator()
+    }
+    if args["from"]?.string?.isEmpty == false { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
     // The user's message starts a stopped Operator chat ahead of the queued starts, as opening a session does.
     if author == .you, entries[id]?.session.kind == .operatorChat, claudeState(id) == .stopped {
       entries[id]?.jumpedAt = nowMs()

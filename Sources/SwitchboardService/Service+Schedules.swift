@@ -171,7 +171,7 @@ extension Service {
       throw APIError("\(Self.scriptRefusal), and the request runs inside \(inside), which sbd no longer has")
     }
     if kind == .operator {
-      throw APIError("the Operator can't add a script schedule or change a script's command or timeout")
+      throw APIError("\(Manager.operatorName) can't add a script schedule or change a script's command or timeout")
     }
     return kind.addsScriptSchedulesDirectly && args["group"] == nil ? .manager(inside) : .propose(inside)
   }

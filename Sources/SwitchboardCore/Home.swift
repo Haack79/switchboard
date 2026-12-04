@@ -359,7 +359,11 @@ public struct Config: Codable, Equatable, Sendable {
     managerSkills = try c.decodeIfPresent(ManagerSkillSettings.self, forKey: .managerSkills) ?? d.managerSkills
     sessionNames = try c.decodeIfPresent(SessionNameSettings.self, forKey: .sessionNames) ?? d.sessionNames
     manager = try c.decodeIfPresent(ManagerSettings.self, forKey: .manager) ?? d.manager
-    operatorChat = (try? c.decodeIfPresent(OperatorChatSettings.self, forKey: .operatorChat)) ?? d.operatorChat
+    do {
+      operatorChat = try c.decodeIfPresent(OperatorChatSettings.self, forKey: .operatorChat) ?? d.operatorChat
+    } catch {
+      logLine("skipping operatorChat: \(error)")
+    }
     recheck = try c.decodeIfPresent(RecheckSettings.self, forKey: .recheck) ?? d.recheck
     `operator` = try c.decodeIfPresent(OperatorSettings.self, forKey: .operator) ?? d.operator
     // sbd logs a bad `issues` section and keeps the defaults. Throwing would make sbd ignore all of config.json.

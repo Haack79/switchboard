@@ -588,7 +588,7 @@ import Testing
     let refused = try sbd.run(["rename", work.id, Manager.operatorName])
 
     #expect(refused.status != 0)
-    #expect(refused.stderr.contains(Manager.operatorName), "\(refused.stderr)")
+    #expect(refused.stderr.contains("\(Manager.operatorName) belongs to"), "\(refused.stderr)")
     #expect(try sbd.get(work.id).name == "work")
     try expectOperatorNameFinds(sbd, op)
   }
@@ -644,7 +644,7 @@ import Testing
     let refused = try sbd.run(["new", path] + shape.flags)
 
     #expect(refused.status != 0)
-    #expect(refused.stderr.contains(Manager.operatorName), "\(refused.stderr)")
+    #expect(refused.stderr.contains("\(Manager.operatorName) belongs to"), "\(refused.stderr)")
     try expectOnlyTheOperator(sbd, op)
     try expectNoWorktree(sbd, of: repo)
   }
@@ -664,7 +664,7 @@ import Testing
         "name": .string(Manager.operatorName),
       ])
 
-    #expect(error.contains(Manager.operatorName), Comment(rawValue: error))
+    #expect(error.contains("\(Manager.operatorName) belongs to"), Comment(rawValue: error))
     try expectOnlyTheOperator(sbd, op)
   }
 
@@ -679,7 +679,7 @@ import Testing
 
     let error = failure(sbd, "followup-import", ["file": .string(file)])
 
-    #expect(error.contains(Manager.operatorName), Comment(rawValue: error))
+    #expect(error.contains("\(Manager.operatorName) belongs to"), Comment(rawValue: error))
     try expectOnlyTheOperator(sbd, op)
   }
 
@@ -709,13 +709,13 @@ import Testing
         let result = try sbd.client.importSessions([id], name: Manager.operatorName)
         Issue.record("the import was not refused: \(result.imported.map(\.name))")
       } catch {
-        #expect("\(error)".contains(Manager.operatorName), "\(error)")
+        #expect("\(error)".contains("\(Manager.operatorName) belongs to"), "\(error)")
       }
     case .claudesName:
       let result = try sbd.client.importSessions([id], name: nil)
       #expect(result.imported.isEmpty, "\(result.imported.map(\.name))")
       #expect(result.refused.map(\.ref) == [id])
-      #expect(result.refused.allSatisfy { $0.reason.contains(Manager.operatorName) })
+      #expect(result.refused.allSatisfy { $0.reason.contains("\(Manager.operatorName) belongs to") })
     }
     try expectOnlyTheOperator(sbd, op)
   }
@@ -729,7 +729,7 @@ import Testing
     let refused = try sbd.run(["manager", "new", "--name", Manager.operatorName])
 
     #expect(refused.status != 0)
-    #expect(refused.stderr.contains(Manager.operatorName), "\(refused.stderr)")
+    #expect(refused.stderr.contains("\(Manager.operatorName) belongs to"), "\(refused.stderr)")
     try expectOnlyTheOperator(sbd, op)
   }
 

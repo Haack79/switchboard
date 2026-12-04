@@ -13,6 +13,7 @@ import Testing
   let waits = WaitActionTests()
   let proposals = ScriptProposalTests()
   let liveCap = LiveCapTests()
+  let models = ManagerModelTests()
 
   /// Runs `sb operator --json`, which opens the chat and creates it when none exists.
   func openChat(_ sbd: Instance) throws -> SessionSummary {
@@ -29,12 +30,6 @@ import Testing
 
   func chats(_ sbd: Instance) throws -> [SessionSummary] {
     try sbd.client.call("ls", as: [SessionSummary].self).filter { $0.kind == .operatorChat }
-  }
-
-  /// The value after `--model` in the arguments.
-  func modelArg(_ args: [String]) -> String? {
-    guard let i = args.firstIndex(of: "--model"), args.indices.contains(i + 1) else { return nil }
-    return args[i + 1]
   }
 
   // MARK: Creation and uniqueness
@@ -186,10 +181,8 @@ import Testing
 
   // MARK: Send and log
 
-  /// Whether the chat exists before `sb operator <text>` runs.
-  enum Before: CaseIterable { case exists, missing }
-
-  @Test(arguments: Before.allCases) func operatorWithTextDeliversItToTheChat(_ before: Before) throws {
+  @Test(arguments: OperatorTests.Before.allCases)
+  func operatorWithTextDeliversItToTheChat(_ before: OperatorTests.Before) throws {
     let sbd = try Instance()
     if before == .exists {
       let chat = try openChat(sbd)
@@ -231,7 +224,7 @@ import Testing
 
     let chat = try idleChat(sbd)
 
-    #expect(modelArg(try conversationHelpers.scriptArgs(sbd, chat.id)) == "sonnet")
+    #expect(try models.launchModel(sbd, chat.id) == "sonnet")
   }
 
   @Test func theChatLaunchesWithTheOperatorChatModel() throws {
@@ -239,7 +232,22 @@ import Testing
 
     let chat = try idleChat(sbd)
 
-    #expect(modelArg(try conversationHelpers.scriptArgs(sbd, chat.id)) == "haiku")
+    #expect(try models.launchModel(sbd, chat.id) == "haiku")
+  }
+
+  /// sbd reads config.json again at the chat's next start, so an edit while sbd runs reaches it.
+  @Test func anEditToTheChatsModelReachesItsNextStart() throws {
+    let sbd = try Instance()
+    let chat = try idleChat(sbd)
+    #expect(try models.launchModel(sbd, chat.id) == "sonnet")
+
+    try sbd.set("operatorChat", to: ["model": "haiku"])
+    try sbd.sb("stop", chat.id)
+    try sbd.waitFor(chat.id, "the stop") { !$0.live }
+    _ = try openChat(sbd)
+    try sbd.waitFor(chat.id, "the resume") { $0.live }
+
+    #expect(try models.launchModel(sbd, chat.id) == "haiku")
   }
 
   /// The prompts may arrive as one `--append-system-prompt` or as several, so the test reads them joined.
@@ -520,11 +528,11 @@ import Testing
     let chat = try idleChat(sbd)
     let worker = try sbd.idleSession(name: "worker")
 
-    _ = try proposals.proposeInPane(sbd, of: worker, for: chat)
-    if let card = try proposals.scriptCards(sbd, worker.id).first {
-      _ = try sbd.run(["allow", worker.id, "--card", String(card.id)])
-    }
+    let r = try proposals.proposeInPane(sbd, of: worker, for: chat)
 
+    #expect(r.status != 0, Comment(rawValue: r.stdout))
+    #expect(r.stderr.contains("sb schedule \(Manager.operatorName)"), Comment(rawValue: r.stderr))
+    #expect(try proposals.scriptCards(sbd, worker.id).isEmpty)
     #expect(try sbd.get(chat.id).allSchedules.isEmpty)
   }
 
@@ -735,6 +743,30 @@ import Testing
 
     #expect(try !sent(sbd, chat.id).contains("hi"))
     #expect(refusal?.contains("sb send \(Manager.operatorName)") == true, "\(refusal ?? "sbd accepted the message")")
+  }
+
+  /// The refusal runs before the lookup, so a refused message never creates the chat.
+  @Test func aSessionsSbOperatorCreatesNoChatWhenNoneExists() throws {
+    let sbd = try Instance()
+    let c = try idleConversation(sbd)
+
+    let r = try sbd.run(["operator", "hi"], env: inside(c.id))
+
+    #expect(r.status != 0, Comment(rawValue: r.stdout))
+    #expect(r.stderr.contains("sb send \(Manager.operatorName)"), Comment(rawValue: r.stderr))
+    #expect(try chats(sbd).isEmpty)
+  }
+
+  /// The chat's refusal and the Manager guide hand standing work to Follow-through by name, so the send creates it.
+  @Test func aConversationsSendToFollowThroughCreatesItWhenNoneExists() throws {
+    let sbd = try Instance()
+    let c = try idleConversation(sbd)
+
+    let r = try sbd.run(["send", Manager.operatorName, "keep the loop"], env: inside(c.id))
+
+    #expect(r.status == 0, Comment(rawValue: r.stderr))
+    let operators = try sbd.client.call("ls", as: [SessionSummary].self).filter { $0.kind == .operator }
+    #expect(operators.map(\.name) == [Manager.operatorName])
   }
 
   /// A shell pane has SB_SESSION_ID but no CLAUDECODE, so the user typed the message, and sb sends it without `from`.

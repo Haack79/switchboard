@@ -717,6 +717,6 @@ import Testing
     #expect(Manager.guide.contains("--here"), "\(Manager.guide)")
     #expect(Manager.guide.contains("`here`"), "\(Manager.guide)")
     #expect(Manager.guide.contains("session `\(Manager.operatorName)`"), "\(Manager.guide)")
-    #expect(!Manager.guide.contains("sb operator \""), "\(Manager.guide)")
+    #expect(!Manager.guide.contains("sb operator"), "\(Manager.guide)")
   }
 }

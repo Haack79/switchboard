@@ -956,7 +956,7 @@ import Testing
     #expect(try sbd.get(kid.id).reason == Self.askReason)
   }
 
-  /// Decision 51: the old report shows on its session and leaves the Operator out of the Inbox, but
+  /// Decision 51: the old report shows on its session and leaves Follow-through out of the Inbox, but
   /// `sb ack Follow-through` still closes it.
   @Test func sbAckOperatorClosesAnOpenReportWithNoRouting() throws {
     let sbd = try Instance()

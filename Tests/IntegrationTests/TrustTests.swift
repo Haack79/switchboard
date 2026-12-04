@@ -179,6 +179,17 @@ private func canonicalJSON(_ value: Any) throws -> String {
     #expect(try events(sbd, op.id, "folder-trusted").count == 1)
   }
 
+  @Test func theOperatorChatStartsWithoutTheTrustDialog() throws {
+    let sbd = try instance()
+
+    let chat = try decode(SessionSummary.self, sbd.sb("operator", "--json"))
+
+    let live = try sbd.waitFor(chat.id, "the chat's claude") { $0.live }
+    #expect(!live.cards.contains { $0.kind == .trust })
+    #expect(try canonicalConfig(sbd, "A") == seedPlus("A", keys: [real(sbd.home.managerFolder)]))
+    #expect(try events(sbd, chat.id, "folder-trusted").count == 1)
+  }
+
   /// The stub's dialog shows in a work session's folder, which also shows
   /// that the dialog is on for the chat and Manager tests.
   @Test func aWorkSessionGetsNoWrite() throws {

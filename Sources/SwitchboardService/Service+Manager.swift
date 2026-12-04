@@ -96,6 +96,10 @@ extension Service {
   func keptSessionRequest(_ args: JSON, _ kind: SessionKind) -> Response {
     do {
       let text = args["text"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+      // The refusal runs before the lookup, so a refused message never creates the chat.
+      if kind == .operatorChat, text != nil, args["from"]?.string?.isEmpty == false {
+        throw APIError(Self.operatorChatSendRefusal)
+      }
       let (id, created) = try queue.sync { () -> (String, SessionSummary?) in
         if let id = keptSessionID(kind) { return (id, nil) }
         let id = try ensureKept(kind)
@@ -125,7 +129,7 @@ extension Service {
   /// The id of the session of `kind`, or nil when none exists. When the store holds more than one, it is the oldest.
   /// sbd logs the others, unless `quiet`, and leaves them as they are.
   func keptSessionID(_ kind: SessionKind, quiet: Bool = false) -> String? {
-    let found = entries.values.lazy.map(\.session).filter { $0.kind == kind }
+    let found = entries.values.map(\.session).filter { $0.kind == kind }
       .sorted { ($0.created, $0.id) < ($1.created, $1.id) }
     guard let oldest = found.first else { return nil }
     if found.count > 1, !quiet {
@@ -193,7 +197,9 @@ extension Service {
   /// so `caller` must be the operator's id. `session` names the session that the report is about.
   func operatorReport(_ args: JSON) throws -> JSON {
     guard let caller = args["caller"]?.string, let id = operatorID(), caller == id else {
-      throw APIError("only the operator records reports. Send the operator a message with: sb operator <text>")
+      throw APIError(
+        "only \(Manager.operatorName) records reports. Send it a message with: "
+          + "sb send \(Manager.operatorName) \"<text>\"")
     }
     let text = oneLine(args["text"]?.string ?? "", max: TriageCard.lineLength)
     guard !text.isEmpty else { throw APIError("a report needs text") }
