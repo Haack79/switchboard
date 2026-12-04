@@ -324,10 +324,10 @@ private func threadsItem(
 }
 
 /// Three covered threads: 1001 legit, 1002 not legit, and 1003 without a call.
-private func threeThreadsItem(ref: String = "summary:1", drafted: [Int64] = [], extra: [Int64] = []) -> TriageItem {
+private func threeThreadsItem(drafted: [Int64] = [], extra: [Int64] = []) -> TriageItem {
   threadsItem(
     ([1001, 1002, 1003] + extra).map { reviewThread($0) },
-    calls: [reviewCall(1001, legit: true), reviewCall(1002, legit: false)], drafted: drafted, ref: ref)
+    calls: [reviewCall(1001, legit: true), reviewCall(1002, legit: false)], drafted: drafted)
 }
 
 private func coveredIDs(_ item: TriageItem) -> Set<Int64> {
@@ -372,18 +372,8 @@ private func coveredIDs(_ item: TriageItem) -> Set<Int64> {
     #expect(picks.on(item).ids.isEmpty)
   }
 
-  @Test func aNewRefResetsThePicksToTheLegitThreads() {
-    var picks = ThreadPicks().on(threeThreadsItem(ref: "summary:1"))
-    picks.toggle(1001)
-    picks.toggle(1003)
-
-    let next = picks.on(threeThreadsItem(ref: "summary:2"))
-
-    #expect(next.ids == [1001])
-  }
-
   /// A thread that takes a draft leaves the covered set without a new ref, because the draft can resolve later.
-  @Test func aThreadThatTakesADraftOnTheSameRefResetsThePicks() throws {
+  @Test func aThreadThatTakesADraftKeepsThePicksOnTheOtherThreads() throws {
     var picks = ThreadPicks().on(threeThreadsItem())
     picks.toggle(1003)
     let drafted = threeThreadsItem(drafted: [1002])
@@ -391,17 +381,22 @@ private func coveredIDs(_ item: TriageItem) -> Set<Int64> {
 
     let next = picks.on(drafted)
 
-    #expect(next.ids == (try #require(drafted.review)).defaultPicks)
+    #expect(next.ids == [1001, 1003])
   }
 
-  @Test func aNewCoveredThreadOnTheSameRefResetsThePicks() throws {
+  /// A poll can add a thread without a new ref. A legit thread that the user unchecked stays unchecked, and the new
+  /// thread starts checked when its call is legit.
+  @Test func aNewCoveredThreadKeepsTheUsersPicks() throws {
     var picks = ThreadPicks().on(threeThreadsItem())
     picks.toggle(1001)
-    let grown = threeThreadsItem(extra: [1004])
+    let grown = threadsItem(
+      [1001, 1002, 1003, 1004].map { reviewThread($0) },
+      calls: [reviewCall(1001, legit: true), reviewCall(1002, legit: false), reviewCall(1004, legit: true)])
+    try #require(coveredIDs(grown) == [1001, 1002, 1003, 1004])
 
     let next = picks.on(grown)
 
-    #expect(next.ids == (try #require(grown.review)).defaultPicks)
+    #expect(next.ids == [1004])
   }
 
   /// Address sends the picks to sbd. sbd refuses an id that is not covered.

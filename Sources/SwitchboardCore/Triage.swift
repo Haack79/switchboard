@@ -378,10 +378,13 @@ public struct TriageItem: Codable, Equatable, Sendable {
   }
 
   /// The option that the card's main button runs: the recommended one, or
-  /// the only one. An option with a caution is never the main one.
+  /// the only one. An option with a caution is never the main one. The
+  /// review thread options don't count, so a Ready to merge card that offers
+  /// only Acknowledge keeps it as the main option.
   public var primary: TriageOption? {
     // A lone option of a rule beside the reply's ask is not the main option, because the ask leads.
-    let main = options.first(where: \.recommended) ?? (options.count == 1 && !besideAsk ? options.first : nil)
+    let own = options.filter { !$0.action.isReviewThreads }
+    let main = options.first(where: \.recommended) ?? (own.count == 1 && !besideAsk ? own.first : nil)
     return main?.caution == nil ? main : nil
   }
 

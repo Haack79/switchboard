@@ -120,10 +120,11 @@ struct MergeReviewPanel: View {
 }
 
 /// The review threads that the user checked for Address to fix, by root id.
-/// The picks belong to the item on screen and its covered threads, so a new
-/// ref or a change to the covered threads resets them to the legit threads.
+/// The panel is rebuilt for each new ref, so the picks start at the legit
+/// threads. When a poll changes the covered threads, each thread that stays
+/// covered keeps the user's choice, and a newly covered thread starts checked
+/// when its call is legit.
 struct ThreadPicks: Equatable {
-  private var ref: String?
   private var covered: Set<Int64> = []
   private(set) var ids: Set<Int64> = []
 
@@ -131,11 +132,11 @@ struct ThreadPicks: Equatable {
 
   func on(_ item: TriageItem) -> ThreadPicks {
     let covered = item.review?.coveredIDs ?? []
-    guard item.ref != ref || covered != self.covered else { return self }
+    guard covered != self.covered else { return self }
+    let kept = self.covered.intersection(covered)
     var picks = ThreadPicks()
-    picks.ref = item.ref
     picks.covered = covered
-    picks.ids = item.review?.defaultPicks ?? []
+    picks.ids = ids.intersection(kept).union((item.review?.defaultPicks ?? []).subtracting(kept))
     return picks
   }
 
