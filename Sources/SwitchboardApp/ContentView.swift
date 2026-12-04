@@ -60,7 +60,7 @@ struct ContentView: View {
   static func viewLabel(_ name: String, _ count: Int) -> String { count > 0 ? "\(name) \(count)" : name }
 
   @EnvironmentObject var model: BoardModel
-  @State private var sidebar = SidebarFit(ruleHidLastRun: UserDefaults.standard.bool(forKey: SidebarFit.autoHiddenKey))
+  @State private var sidebar = SidebarFit(restoringFrom: .standard)
   @State private var windowWidth: CGFloat = 0
 
   private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
@@ -136,7 +136,7 @@ struct ContentView: View {
       fitSidebar()
     }
     .onChange(of: model.showsListDetail) { fitSidebar() }
-    .onChange(of: sidebar.autoHidden) { UserDefaults.standard.set($1, forKey: SidebarFit.autoHiddenKey) }
+    .onChange(of: sidebar.userHidden, initial: true) { sidebar.save(to: .standard) }
     .confirmationDialog(
       deleteConfirmation?.title ?? "Delete this session?", isPresented: model.isPresent(\.confirmingDelete),
       presenting: deleteConfirmation
