@@ -639,7 +639,8 @@ public enum Triage {
   static func addHolds(_ rules: [Verdict], to item: inout TriageItem) {
     guard !rules.isEmpty else { return }
     item.callouts.insert(contentsOf: rules.map(holdCallout), at: 0)
-    item.besideAsk = true
+    // A Waiting rule without options, such as an open wait, leaves the ask's lone option as the main one.
+    if rules.contains(where: { $0.state != .waiting }) { item.besideAsk = true }
     for rule in rules {
       if let review = rule.review { item.review = review }
       if !rule.overdueWaits.isEmpty { item.details.overdueWaits = rule.overdueWaits }
@@ -647,6 +648,7 @@ public enum Triage {
       for var option in rule.options where !item.offers(option) && !item.isTickable(option) {
         option.recommended = false
         item.options.append(option)
+        item.besideAsk = true
       }
     }
   }

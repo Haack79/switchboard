@@ -112,7 +112,7 @@ enum HostScope {
       "rm-cancel", "rm-keep", "rm-retry",
       "removal-notices", "removal-notice-dismiss",
       "host-disconnect", "live", "live-next", "auto-mode", "open-shell", "auto-remove", "autocontinue", "snapshots",
-      "poll", "sources",
+      "poll", "poll-health", "sources",
       "repos",
       "repo-add",
       "clock",
