@@ -97,7 +97,7 @@ struct GeneralSettings: View {
                 help: "Show the sessions that the last cleanup did not remove, and why",
                 accessibilityLabel: "Skipped \(skipped.count) by the last cleanup",
                 identifier: "settings-skipped-removals", link: false
-              ) { SkipList(title: "Skipped by the last cleanup", skips: skipped) }
+              ) { SkipList(title: "Skipped by the last cleanup", skips: skipped).inlineLinks(model) }
             }
             Picker("Remove Done sessions", selection: Binding(get: { days }, set: { model.setAutoRemoveDays($0) })) {
               ForEach(AutoRemoveStatus.choices(including: days), id: \.self) {
