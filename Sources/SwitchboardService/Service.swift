@@ -517,7 +517,7 @@ public final class Service {
       // A summary that was running when sbd stopped never finished. `summarizeTurn` builds the summary on the state
       // queue, so it starts after load's own changes.
       for (id, e) in entries {
-        afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
+        afterTrack(id, evaluate(e.session, e.facts, now: nowMs()))
       }
       for id in entries.keys {
         if case .running = claudeState(id) { deliverPending(id, after: 0) }
@@ -1227,7 +1227,7 @@ public final class Service {
     if var e = entries[id] {
       e.facts.apply(event)
       if e.skillBypass == .turn, Service.endsSkillBypass(event) { e.skillBypass = nil }
-      let verdict = Attention.track(e.session, &e.facts, now: event.t, stateOf: lastState)
+      let verdict = track(e.session, &e.facts, now: event.t)
       e.events += 1
       entries[id] = e
       // A reply can decide the state after its turn ended, as when a
@@ -3198,7 +3198,7 @@ public final class Service {
           break
         }
         if var e = entries[id] {
-          let verdict = Attention.track(e.session, &e.facts, now: now, stateOf: lastState)
+          let verdict = track(e.session, &e.facts, now: now)
           entries[id] = e
           afterTrack(id, verdict)
           checkUnknownPosts(id)
@@ -3271,7 +3271,7 @@ public final class Service {
     let e = entries[id]!
     let now = nowMs()
     let facts = shownFacts(id, for: origin)
-    let verdict = shown(id, Attention.evaluate(e.session, facts, now: now, stateOf: lastState), now: now, facts: facts)
+    let verdict = shown(id, evaluate(e.session, facts, now: now), now: now, facts: facts)
     let s = e.session
     var out = SessionSummary(
       id: id, name: s.name, cwd: s.cwd, repo: s.repo, branch: e.branch,
