@@ -172,7 +172,7 @@ extension Service {
     if kind == .operator {
       throw APIError("the Operator can't add a script schedule or change a script's command or timeout")
     }
-    return kind == .manager && args["group"] == nil ? .manager(inside) : .propose(inside)
+    return kind.addsScriptSchedulesDirectly && args["group"] == nil ? .manager(inside) : .propose(inside)
   }
 
   /// Refuses a request that adds a headless schedule to a Manager conversation or the Operator, or changes such a
@@ -180,7 +180,7 @@ extension Service {
   /// gets the coordinator's switchboard MCP server and its permission mode, so it can arm actions unattended. It runs
   /// on the state queue, after `install` of a fresh snapshot.
   private func checkHeadlessCaller(_ id: String, _ args: JSON, origin: RequestOrigin, caller: Caller) throws {
-    guard isKind(id, in: [.manager, .operator]) else { return }
+    guard entries[id]?.session.kind.mayArmActions == true else { return }
     try checkActionCaller(
       args, origin: origin, caller: caller, command: "sb schedule", option: "headless",
       arms: "a headless schedule on \(mention(id))", notFrom: nil)

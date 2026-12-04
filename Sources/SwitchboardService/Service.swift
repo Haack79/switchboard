@@ -1180,7 +1180,7 @@ public final class Service {
       answer = managerSkillToolGate(id, payload, stamp: stamp) ?? answer
     case "Stop", "StopFailure", "Interrupt":
       deliverPending(id, after: 0.5)
-      if session.kind == .manager { recordContext(id) }
+      if session.kind.tracksContextSize { recordContext(id) }
     case "Notification" where payload["notification_type"]?.string == "idle_prompt":
       deliverPending(id, after: 0.5)
     default:
@@ -1650,7 +1650,7 @@ public final class Service {
     entries[id] = Entry(session: session)
     try store.save(session)
     record(id, "created", ["cwd": .string(folder.cwd)])
-    if let parent = session.parent, entries[parent]?.session.kind == .manager {
+    if let parent = session.parent, entries[parent]?.session.kind.recordsSpawnedChildren == true {
       record(parent, "child", ["child": .string(id)])
     }
     if session.kind.isConversation { recordRead(id, 0) }
@@ -3370,7 +3370,7 @@ public final class Service {
         facts: facts, created: s.created, pause: s.pause, pauseDue: verdict.pauseDue)
       if s.runsClaude { out.issues = Issues.shown(set: s.issue, pr: facts.pr, branch: e.branch) }
     }
-    if s.kind.isUserConversation { addConversationFields(to: &out, e, facts) }
+    if s.kind.hasConversationFields { addConversationFields(to: &out, e, facts) }
     return out
   }
 

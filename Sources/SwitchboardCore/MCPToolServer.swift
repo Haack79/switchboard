@@ -113,7 +113,7 @@ public struct MCPToolServer: Sendable {
   /// only keeps it out of sight.
   var tools: [Tool] {
     let hidden = scope == nil ? [] : MCPToolServer.unscopedOnly
-    let manager = scope == nil && callerKind == .manager
+    let manager = scope == nil && callerKind?.mayRequestMCPServers == true
     return MCPToolServer.allTools.filter {
       !hidden.contains($0.name) && (manager || !MCPToolServer.managerOnly.contains($0.name))
     }
