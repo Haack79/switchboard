@@ -27,6 +27,13 @@ public enum PermissionMode {
     return session.autoMode == true ? auto : nil
   }
 
+  /// The mode and the first prompt of a launch of `session`'s claude. Its arguments are those of `forLaunch` and the
+  /// prompt that the caller wants claude to start with.
+  public static func launch(_ session: Session, resume: Bool, lastReported: String?, prompt: String?) -> LaunchMode {
+    let mode = forLaunch(session, resume: resume, lastReported: lastReported)
+    return LaunchMode(flag: mode, mode: mode, prompt: prompt)
+  }
+
   /// The mode as Claude Code's status line names it. Its payloads call manual mode `default`.
   public static func title(_ mode: String) -> String {
     switch mode {
@@ -37,6 +44,16 @@ public enum PermissionMode {
     default: mode
     }
   }
+}
+
+/// The permission mode and the first prompt of one launch of a session's claude.
+public struct LaunchMode: Equatable, Sendable {
+  /// The mode that `--permission-mode` passes, or nil for none.
+  public var flag: String?
+  /// The mode that the session runs in once claude starts. The `started` and `resumed` events record it.
+  public var mode: String?
+  /// The prompt that the launch passes to claude.
+  public var prompt: String?
 }
 
 extension Session {
