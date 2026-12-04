@@ -126,9 +126,9 @@ extension Attention {
       out.append(Hold(kind: reply.holdKind, verdict: replyVerdict(reply)))
       return
     }
-    // A hold with a verdict that the reply doesn't lead, such as a stack base whose turn runs, keeps the holds after
-    // it behind it.
-    let led = out[first...].prefix { leads($0) || $0.verdict == nil }.filter(leads)
+    // A Waiting hold that the reply doesn't lead, such as a stack base whose turn runs, keeps the holds after it
+    // behind it.
+    let led = out[first...].prefix { leads($0) || $0.verdict?.state != .waiting }.filter(leads)
     out.insert(replyHold(reply, beside: led), at: first)
   }
 

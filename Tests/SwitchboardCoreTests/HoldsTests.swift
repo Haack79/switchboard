@@ -365,6 +365,13 @@ private let conflictingPR = samplePR(mergeable: .conflicting)
     #expect(Attention.evaluate(session(), f, now: 70_000 + RecheckSettings().requestedMs).busyHold == .ended)
   }
 
+  @Test func aSubagentsStopDoesNotMoveTheEndOfTheHold() throws {
+    let subagentStop = event("Stop", 70_000, ["agent_id": "a1", "last_assistant_message": "Done."])
+    let f = try prFacts(conflictingPR, then: [jobEvent(3), subagentStop])
+
+    #expect(f.lastTurnEnd == 1)
+  }
+
   /// Claude Code reports the idle prompt 60 s after a Stop. The turn ended at the Stop.
   @Test func theIdlePromptDoesNotMoveTheEndOfTheHold() throws {
     let idle = event("Notification", 60_001, ["notification_type": "idle_prompt"])
@@ -475,6 +482,17 @@ private let waitingPRs: [PullRequest] = [inMergeQueue(), approvedPR(checks: "PEN
     #expect(v.source == .reply)
     #expect(v.also.count == 1)
     #expect(v.also.allSatisfy { $0.options.isEmpty })
+  }
+
+  /// A closed base needs the user, so the failed checks after it still join the question and its acknowledgment.
+  @Test func aQuestionAheadOfAWaitKeepsFailedChecksPastAClosedBase() throws {
+    let base = Dependency(via: .stack, repo: "acme/widgets", number: 41, state: .closed)
+    let f = try prFacts(approvedPR(checks: "FAILURE"), reply: proseQuestion, then: [dependenciesEvent(3, [base])])
+
+    let v = Attention.evaluate(dateWait(), f, now: 10)
+
+    #expect(v.source == .reply)
+    #expect(v.holdKinds == [.question, .pr])
   }
 
   /// The wait adds its callout and leaves the ask's lone option as the main one.

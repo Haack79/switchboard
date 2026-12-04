@@ -566,7 +566,7 @@ public struct SessionFacts: Codable, Equatable, Sendable {
     applyPlanBrief(event)
     let turnEnded = turnWasRunning && !turnRunning
     // A Stop hook can continue a turn that already ended, and its last Stop ends it again.
-    if turnEnded || event.kind == "Stop" { lastTurnEnd = event.t }
+    if turnEnded || (event.kind == "Stop" && !event.fromSubagent) { lastTurnEnd = event.t }
     applyDecisions(event, turnEnded: turnEnded)
     applyDraftReplies(event)
     applyAutoContinue(event, userPrompt: userPrompt)
