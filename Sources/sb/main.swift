@@ -1143,7 +1143,8 @@ func service(_ a: Args) {
     launch(["bootout", "gui/\(uid)/\(label)"])
     // bootout returns while the old sbd still handles SIGTERM. launchd keeps the service loaded until the
     // process exits. A bootstrap before then fails with "5: Input/output error". launchd kills the process
-    // after a system-defined exit timeout. SB_SERVICE_STOP_WAIT lets a test shorten the wait.
+    // after the job's exit timeout. The plist sets no ExitTimeOut, so the system default applies. The 30 s
+    // wait is meant to outlast that default. SB_SERVICE_STOP_WAIT lets a test shorten the wait.
     let stopWait = ProcessInfo.processInfo.environment["SB_SERVICE_STOP_WAIT"].flatMap(TimeInterval.init) ?? 30
     func loaded() -> Bool { (try? runCommand(launchctl, ["print", "gui/\(uid)/\(label)"], timeout: 5))?.status == 0 }
     let stopping = Date()

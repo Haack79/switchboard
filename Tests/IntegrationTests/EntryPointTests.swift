@@ -3,8 +3,8 @@ import SwitchboardCore
 import Testing
 
 @Suite(.blocking(timeLimit: .seconds(120))) struct EntryPointTests {
-  /// A launchctl stand-in that records its calls, prints `stderr`,
-  /// and exits with `status` on bootstrap and 0 otherwise. With `startingSbdAfter`, bootstrap also starts sbd on
+  /// A launchctl stand-in that records its calls and prints `stderr`. Bootstrap exits with `status`, and
+  /// commands other than print and bootstrap exit 0. With `startingSbdAfter`, bootstrap also starts sbd on
   /// the home in `dir` after that many seconds, as launchd starts an sbd that loads its sessions before it answers.
   /// Its first `loadedFor` prints report the old service as loaded. Like launchd, bootstrap fails with error 5
   /// until a print has reported the service gone.
@@ -101,6 +101,8 @@ import Testing
     #expect(r.status == 1, "\(r.stdout)")
     #expect(r.stderr.contains("launchctl bootstrap failed: Bootstrap failed: 5: Input/output error"), "\(r.stderr)")
     #expect(Date().timeIntervalSince(started) < 20)
+    let log = try String(contentsOfFile: "\(fakeHome)/launchctl.log", encoding: .utf8)
+    #expect(log.split(separator: "\n").filter { $0.hasPrefix("print ") }.count > 1, "\(log)")
   }
 
   /// The first start after an update replays every event before sbd opens its socket. That can take longer
