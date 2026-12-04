@@ -495,6 +495,14 @@ private final class KeyAnswer {
     #expect(rows.map(\.uuid) == members.map(\.uuid))
   }
 
+  /// The key's owner comes first among the members, so the owner that the draft selects is in view in a long list.
+  @Test func theKeyOwnerIsTheFirstMemberRow() {
+    let rows = SelfDrivingSetupView.reviewerRows(
+      loaded: [ada], selected: [ada], members: SelfDrivingSetupOwnerTests.otherKeyMembers)
+
+    #expect(rows.map(\.uuid) == [ada, hopper, gone])
+  }
+
   /// Checking a member whose UUID differs from a stored one only in case leaves one entry.
   @Test func checkingAStoredReviewerInOtherCaseAddsNoDuplicate() async {
     var fields = Fields(saved(reviewers: [hopper.uppercased()]))
@@ -605,9 +613,10 @@ private final class KeyAnswer {
 
     draft.reviewers = SelfDrivingReviewerPicker.toggled(draft.reviewers, ada, on: false)
     draft.offerOwner(try Self.members())
-    draft.load(saved(reviewers: []), members: try Self.members())
+    draft.load(saved(reviewers: [], tags: ["inbox"]), members: try Self.members())
 
     #expect(draft.fields.reviewers.isEmpty)
+    #expect(draft.fields.tags == "inbox")
   }
 
   @Test func editedReviewersStayWhenTheKeyChanges() throws {

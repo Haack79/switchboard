@@ -113,14 +113,16 @@ struct SelfDrivingSetupView: View {
     return lines
   }
 
-  /// The saved reviewers, then the members. A selected reviewer outside both keeps a row, so the user can see and
-  /// clear it after the member list changes.
+  /// The saved reviewers, then the key's owner, then the other members. A selected reviewer outside both keeps a row,
+  /// so the user can see and clear it after the member list changes. The owner's row comes first among the members, so
+  /// the owner that the draft selects stays in view in a long list.
   static func reviewerRows(loaded: [String], selected: [String], members: [PostHogMember]) -> [SelfDrivingSetup
     .ReviewerRow]
   {
     let known = Set(members.map { $0.uuid.lowercased() })
+    let ownerFirst = members.filter(\.isKeyOwner) + members.filter { !$0.isKeyOwner }
     return SelfDrivingSetup.reviewerRows(
-      stored: loaded + selected.filter { !known.contains($0.lowercased()) }, members: members)
+      stored: loaded + selected.filter { !known.contains($0.lowercased()) }, members: ownerFirst)
   }
 
   /// Whether PostHog listed the key's projects, even none, and the list leaves out `id`.
@@ -151,7 +153,7 @@ struct SelfDrivingSetupView: View {
 }
 
 /// The pane's fields and the stored values that they loaded. Save sends the fields. While no reviewer is stored, the
-/// draft checks the key's owner as the reviewer, until the user edits the reviewers.
+/// draft makes the key's owner the only reviewer, until the user edits the reviewers.
 struct SelfDrivingSetupDraft {
   typealias Fields = SelfDrivingSetupView.Fields
 
@@ -162,7 +164,7 @@ struct SelfDrivingSetupDraft {
   private var reviewersEdited = false
 
   /// The reviewers as the picker sets them. A change through this property counts as the user's edit. The draft never
-  /// checks the owner after such an edit.
+  /// selects the owner after such an edit.
   var reviewers: [String] {
     get { fields.reviewers }
     set {
@@ -184,7 +186,7 @@ struct SelfDrivingSetupDraft {
   }
 
   /// Takes sbd's settings into the fields, unless the user has edited a field since the last load or save. Then it
-  /// checks the owner among `members`.
+  /// selects the owner among `members`.
   mutating func load(_ list: SelfDrivingList, members: [PostHogMember]) {
     guard untouched else { return }
     loaded = Fields(list)
@@ -193,8 +195,8 @@ struct SelfDrivingSetupDraft {
   }
 
   /// Makes the owner among `members` the only reviewer, while no reviewer is stored and the user hasn't edited the
-  /// reviewers. A replaced key can belong to another person. A new member list moves the check to its owner. A list
-  /// without an owner, such as a project-limited key's empty list, clears the check.
+  /// reviewers. A replaced key can belong to another person. A new member list makes its owner the only reviewer. A
+  /// list without an owner, such as a project-limited key's empty list, leaves no reviewer.
   mutating func offerOwner(_ members: [PostHogMember]) {
     guard let loaded, loaded.reviewers.isEmpty, !reviewersEdited else { return }
     fields.reviewers = members.first(where: \.isKeyOwner).map { [$0.uuid] } ?? []
