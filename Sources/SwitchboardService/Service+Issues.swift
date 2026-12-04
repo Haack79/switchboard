@@ -79,12 +79,13 @@ extension Service {
 
   /// The cached issues with their buckets. It runs on the state queue.
   func issueList() -> IssueList {
-    let inbox = IssueInbox(viewer: issueCache.viewer, team: issueSettings.team)
+    let inbox = issueCache.inbox(team: issueSettings.team)
     let sessions = summaries().filter { !$0.waitsToStart }
     let issues = inbox.list(
       issueCache.issues, sessions: sessions, marks: issueCache.marks, dismissed: issueCache.dismissed)
     return IssueList(
-      viewer: issueCache.viewer, issues: issues, sources: issueSettings.sources, team: issueSettings.team,
+      viewer: issueCache.viewer, gitlabViewers: issueCache.gitlabViewers, issues: issues,
+      sources: issueSettings.sources, team: issueSettings.team,
       presets: issueSettings.allPresets, defaultPreset: issueSettings.defaultPreset,
       branchPrefix: config.branchPrefix, polledAt: issueCache.polledAt,
       error: issueCache.error, sourceErrors: issueCache.sourceErrors,
@@ -167,7 +168,8 @@ extension Service {
   private func cachedIssue(_ text: String) throws -> InboxIssue {
     let ref = try IssueRef.parse(text)
     guard let repo = ref.repo else { throw APIError("name the issue as owner/name#N or by its URL") }
-    guard let issue = issueCache.issues.first(where: { $0.id == InboxIssue.id(repo, ref.number) }) else {
+    guard let issue = issueCache.issues.first(where: { $0.id == InboxIssue.id(repo, ref.number, host: ref.host) })
+    else {
       throw APIError("\(repo)#\(ref.number) isn't among the open issues from the sources. sb poll --all reads them")
     }
     return issue
@@ -179,7 +181,7 @@ extension Service {
   private func startIssue(_ args: JSON) throws -> SessionSummary {
     let (issue, presets, defaultPreset, trusted) = try queue.sync {
       let issue = try cachedIssue(args["issue"]?.string ?? "")
-      let inbox = IssueInbox(viewer: issueCache.viewer, team: issueSettings.team)
+      let inbox = issueCache.inbox(team: issueSettings.team)
       return (issue, issueSettings.allPresets, issueSettings.defaultPreset, inbox.trusts(issue))
     }
     // `allPresets` falls back to the defaults, so `presets` is never empty.

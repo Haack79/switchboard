@@ -220,7 +220,7 @@ extension BoardModel {
   /// Whether the viewer or a teammate wrote the issue. Any other issue's session starts in manual mode. sbd's Start
   /// uses the same rule.
   func trustsIssue(_ row: ListedIssue) -> Bool {
-    IssueInbox(viewer: issueList?.viewer, team: issueList?.team ?? IssueTeam()).trusts(row.issue)
+    issueList?.inbox.trusts(row.issue) ?? false
   }
 
   /// Opens the New Session sheet filled in with the issue's checkout, branch, and the preset's prompt.

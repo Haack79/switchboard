@@ -114,6 +114,27 @@ public enum GitLab {
     "https://\(host)/\(project)/-/merge_requests/\(number)"
   }
 
+  /// The issue's page.
+  public static func issuePage(host: String, project: String, number: Int) -> String {
+    "https://\(host)/\(project)/-/issues/\(number)"
+  }
+
+  /// Whether `path` is a group or project path of at least `minParts` parts, such as `group/sub/name`, in the
+  /// characters that GitLab allows.
+  public static func validPath(_ path: String, minParts: Int = 2) -> Bool {
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+    return parts.count >= minParts
+      && parts.allSatisfy { part in
+        !part.isEmpty && part != "." && part != ".."
+          && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_.-".contains($0)) }
+      }
+  }
+
+  /// Whether `host` is a hostname, with an optional port, that a page URL can hold.
+  public static func validHost(_ host: String) -> Bool {
+    !host.isEmpty && host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || ".-:".contains($0)) }
+  }
+
   /// `projects/<id>` on the API, or `projects/<id>/merge_requests/<number>` when `number` is set.
   public static func apiPath(project: String, number: Int? = nil) -> String {
     var path = "projects/\(pathID(project))"

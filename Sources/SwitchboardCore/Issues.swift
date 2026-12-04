@@ -1,14 +1,18 @@
 import Foundation
 
-/// A GitHub issue as `owner/name` and a number. `repo` is nil when the text
+/// An issue as its repository and a number. `repo` is nil when the text
 /// named only a number.
 public struct IssueRef: Codable, Equatable, Hashable, Sendable {
+  /// owner/name on GitHub, or a project's full path on GitLab.
   public var repo: String?
   public var number: Int
+  /// The GitLab host of the issue, or nil for a GitHub issue.
+  public var host: String?
 
-  public init(repo: String? = nil, number: Int) {
+  public init(repo: String? = nil, number: Int, host: String? = nil) {
     self.repo = repo
     self.number = number
+    self.host = host
   }
 
   /// `init(parsing:)`, which throws an error that names the accepted forms.
@@ -52,18 +56,21 @@ public struct SessionIssue: Codable, Equatable, Sendable {
     }
   }
 
-  /// owner/name, or nil when sbd does not know the repo.
+  /// owner/name, a GitLab project's path, or nil when sbd does not know the repo.
   public var repo: String?
   public var number: Int
   public var via: Via
   /// The issue's page. nil when `repo` is nil.
   public var url: String?
+  /// The GitLab host of the issue, or nil for a GitHub issue.
+  public var host: String?
 
-  public init(repo: String?, number: Int, via: Via, url: String? = nil) {
+  public init(repo: String?, number: Int, via: Via, url: String? = nil, host: String? = nil) {
     self.repo = repo
     self.number = number
     self.via = via
     self.url = url
+    self.host = host
   }
 
   /// The issue's page, or nil unless `url` is https. The app opens this link.
@@ -192,7 +199,9 @@ public enum Issues {
   public static func shown(set: IssueRef?, pr: PullRequest?, branch: String?) -> [SessionIssue]? {
     // A merge request's project path is not a GitHub repository, so it cannot build a GitHub issue URL.
     let repo = pr.flatMap { GitLab.isMR($0.id) ? nil : $0.repo }
-    if let set { return [issue(repo: set.repo ?? repo, number: set.number, via: .set)] }
+    if let set {
+      return [issue(repo: set.repo ?? (set.host == nil ? repo : nil), number: set.number, via: .set, host: set.host)]
+    }
     if let refs = pr?.closesIssues, !refs.isEmpty {
       return refs.map { issue(repo: $0.repo, number: $0.number, via: .body) }
     }
@@ -202,9 +211,18 @@ public enum Issues {
 
   /// The url comes from a checked repo and a number, never from body text,
   /// because any local process can record a `pr` event.
-  static func issue(repo: String?, number: Int, via: SessionIssue.Via) -> SessionIssue {
-    guard let repo, validRepo(repo) else { return SessionIssue(repo: nil, number: number, via: via) }
-    return SessionIssue(repo: repo, number: number, via: via, url: "https://github.com/\(repo)/issues/\(number)")
+  static func issue(repo: String?, number: Int, via: SessionIssue.Via, host: String? = nil) -> SessionIssue {
+    guard let repo, let url = url(repo: repo, number: number, host: host) else {
+      return SessionIssue(repo: nil, number: number, via: via, host: host)
+    }
+    return SessionIssue(repo: repo, number: number, via: via, url: url, host: host)
+  }
+
+  /// The issue's page on GitHub, or on the GitLab `host`. nil when `repo` or `host` isn't valid for that forge.
+  public static func url(repo: String, number: Int, host: String? = nil) -> String? {
+    guard let host else { return validRepo(repo) ? "https://github.com/\(repo)/issues/\(number)" : nil }
+    guard GitLab.validHost(host), GitLab.validPath(repo) else { return nil }
+    return GitLab.issuePage(host: host, project: repo, number: number)
   }
 
   /// Whether `repo` is `owner/name` in the characters that GitHub allows.
