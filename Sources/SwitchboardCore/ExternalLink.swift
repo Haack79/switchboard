@@ -10,6 +10,9 @@ public struct ExternalLink: Codable, Equatable, Sendable, Identifiable {
   public var by: LinkAuthor
   /// Milliseconds since the epoch.
   public var t: Int64
+  /// False while a project link waits for the user's approval in the app. Nil on a session's link and on a project
+  /// link that an older sbd stored, which keeps the trust that its author gives it.
+  public var approved: Bool?
   /// What sbd read of a Slack link's thread. Only a session summary sets it, so stored links never carry it.
   public var status: SlackThreadStatus?
 
@@ -18,12 +21,13 @@ public struct ExternalLink: Codable, Equatable, Sendable, Identifiable {
   /// The longest URL, in characters.
   public static let urlLimit = 2000
 
-  public init(id: String, title: String, url: String, by: LinkAuthor, t: Int64) {
+  public init(id: String, title: String, url: String, by: LinkAuthor, t: Int64, approved: Bool? = nil) {
     self.id = id
     self.title = title
     self.url = url
     self.by = by
     self.t = t
+    self.approved = approved
   }
 
   /// The page that the URL names, or nil for a link of no known kind.
@@ -31,11 +35,11 @@ public struct ExternalLink: Codable, Equatable, Sendable, Identifiable {
   /// The kind of page that the URL names: the kind that `LinkTarget.parse(_:)` finds, else `web`.
   public var kind: LinkKind { linkTarget?.kind ?? .web }
 
-  private enum CodingKeys: String, CodingKey { case id, title, url, by, t, status }
+  private enum CodingKeys: String, CodingKey { case id, title, url, by, t, approved, status }
   private enum DerivedKeys: String, CodingKey { case kind, channel, thread }
 
   /// Writes the stored fields, a summary's `status`, and the fields that the URL gives. Decoding reads the stored
-  /// fields and `status`, so the URL stays the one source of the derived ones.
+  /// fields and `status`, so the URL stays the one source of the derived ones. `approved` is written only when set.
   public func encode(to encoder: any Encoder) throws {
     var stored = encoder.container(keyedBy: CodingKeys.self)
     try stored.encode(id, forKey: .id)
@@ -43,6 +47,7 @@ public struct ExternalLink: Codable, Equatable, Sendable, Identifiable {
     try stored.encode(url, forKey: .url)
     try stored.encode(by, forKey: .by)
     try stored.encode(t, forKey: .t)
+    try stored.encodeIfPresent(approved, forKey: .approved)
     try stored.encodeIfPresent(status, forKey: .status)
     let target = linkTarget
     var derived = encoder.container(keyedBy: DerivedKeys.self)

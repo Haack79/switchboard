@@ -203,10 +203,10 @@ extension Service {
   /// Rewrites the group's chat guide, and tells each chat of the group that is not done and whose claude runs. A
   /// chat whose claude is not live reads the new guide when it starts. The pane reads `starting` while a stopped
   /// claude exits, so the check reads `live` and not the pane. A failed send is logged, so the other chats still
-  /// get the notice.
-  func groupDescribed(_ group: SessionGroup) throws {
+  /// get the notice. `author` is who made the change.
+  func groupDescribed(_ group: SessionGroup, by author: Author) throws {
     try refreshChatGuide(group.id)
-    let notice = Chat.describedNotice(group: group)
+    let notice = Chat.describedNotice(group: group, by: author)
     for id in chats(of: group.id) {
       guard let e = entries[id], !e.session.done, e.facts.live else { continue }
       logFailure("groups: can't tell \(id) about the description of \(group.id)") {

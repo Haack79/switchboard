@@ -4,8 +4,9 @@ import Testing
 
 /// A project chat's CLAUDE.md and the notices that a running chat hears carry only the description that the chat
 /// guide trusts. sbd rewrites the guide and tells the chat when the trusted description changes, not when the raw
-/// text changes. So a description that Claude wrote never reaches the chat, and the user's acceptance of Claude's
-/// text puts it in the guide and sends one notice.
+/// text changes. So a description that Claude wrote, or one that waits for approval, never reaches the chat, and the
+/// user's acceptance of it in the app puts it in the guide and sends one notice. Each sbd runs beside the app, so a
+/// write by the user goes through `appCall`.
 @Suite(.blocking(timeLimit: .seconds(120))) struct ChatGuideTrustTests {
   let described = GroupDescriptionTests()
   let shared = GroupTests()
@@ -15,24 +16,28 @@ import Testing
   /// A phrase of each notice about the description: the user changed or cleared it, or it lost its trust.
   static let noticeMarks = ["this project's description", "a description that the user wrote or approved"]
 
+  /// Adds the project from the app when the user wrote the description, and as Claude from the test process
+  /// otherwise.
   @discardableResult
   func add(_ sbd: Instance, _ name: String, description: String, by author: Author) throws -> GroupSummary {
-    try sbd.client.call(
+    if author == .you { return try sbd.appAddGroup(name, description: description) }
+    return try sbd.client.call(
       "group-add", ["name": .string(name), "description": .string(description), "by": .string(author.rawValue)],
       as: GroupSummary.self)
   }
 
+  /// Saves the description from the app when the user wrote it, and as Claude from the test process otherwise.
   @discardableResult
   func describe(_ sbd: Instance, _ group: String, _ text: String, by author: Author) throws -> GroupSummary {
-    try sbd.client.call(
+    if author == .you { return try sbd.appDescribe(group, text) }
+    return try sbd.client.call(
       "group-describe", ["group": .string(group), "text": .string(text), "by": .string(author.rawValue)],
       as: GroupSummary.self)
   }
 
-  /// The request that the app's Accept button sends: the text it shows, with `by: you`. It stands in for the app
-  /// until sbd can tell the app from other clients.
+  /// The request that the app's Accept button sends from the app: the text it shows, with `by: you`.
   func accept(_ sbd: Instance, _ group: String, _ text: String) throws {
-    try describe(sbd, group, text, by: .you)
+    try sbd.appDescribe(group, text)
   }
 
   func guide(_ chat: SessionSummary) throws -> String {
@@ -54,7 +59,7 @@ import Testing
 
   @Test(arguments: ClaudeWrite.allCases)
   func aNewChatOfAProjectWithAClaudeDescriptionGetsTheGuideAlone(_ write: ClaudeWrite) throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     switch write {
     case .add: try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     case .describe:
@@ -68,7 +73,7 @@ import Testing
   }
 
   @Test func aClaudeDescribeOfAProjectWithoutADescriptionTellsTheChatNothing() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     _ = try addGroup(sbd, "Flags")
     let c = try described.liveChat(sbd, "Flags")
 
@@ -80,7 +85,7 @@ import Testing
   }
 
   @Test func aClaudeDescribeOverTheUsersDescriptionKeepsClaudesTextOutOfTheChat() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     try add(sbd, "Flags", description: Self.userText, by: .you)
     let c = try described.liveChat(sbd, "Flags")
 
@@ -98,7 +103,7 @@ import Testing
 
   /// Claude's rewrite of the user's text keeps the text and makes Claude its author, so the guide no longer trusts it.
   @Test func aClaudeRewriteOfTheSameTextTakesItOutOfTheChatGuide() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     try add(sbd, "Flags", description: Self.userText, by: .you)
     let c = try described.liveChat(sbd, "Flags")
     try #require(try guide(c).contains(Self.userText))
@@ -109,7 +114,7 @@ import Testing
   }
 
   @Test func sbdLeavesAClaudeDescriptionOutOfTheChatGuideAtEachStart() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try chat(sbd, "Flags")
     try "stale \(Self.claudeText)".write(toFile: "\(c.cwd)/CLAUDE.md", atomically: true, encoding: .utf8)
@@ -121,7 +126,7 @@ import Testing
 
   /// `sb manager end --new` on a project chat writes the guide for the chat that it starts in its place.
   @Test func aChatStartedInPlaceOfAnEndedOneLeavesAClaudeDescriptionOut() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
     try "stale \(Self.claudeText)".write(toFile: "\(c.cwd)/CLAUDE.md", atomically: true, encoding: .utf8)
@@ -135,7 +140,7 @@ import Testing
   /// A merge of two projects without a description writes "Merged from" as Claude's, so it stays out of the
   /// survivor's chat.
   @Test func aMergeDescriptionStaysOutOfTheSurvivorsChat() throws {
-    let l = try shared.linkedGroups()
+    let l = try shared.linkedGroups(besideApp: true)
     let c = try described.liveChat(l.sbd, "Flags")
 
     _ = try shared.accept(l.sbd, shared.mergeId(l.flags, l.docs))
@@ -151,7 +156,7 @@ import Testing
   // MARK: Accepting a Claude description
 
   @Test func acceptingAClaudeDescriptionPutsItInTheChatGuide() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
     try #require(try !guide(c).contains(Self.claudeText))
@@ -164,7 +169,7 @@ import Testing
   }
 
   @Test func acceptingAClaudeDescriptionTellsTheChatOnce() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
 
@@ -176,7 +181,7 @@ import Testing
   }
 
   @Test func acceptingTheSameDescriptionAgainSendsNoSecondNotice() throws {
-    let sbd = try Instance()
+    let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
 
@@ -185,5 +190,95 @@ import Testing
 
     let notices = try descriptionNotices(sbd, c)
     #expect(notices.count == 1, "\(notices)")
+  }
+
+  // MARK: A description that waits for approval
+
+  /// `sb project describe` from a terminal stores a description that waits for approval, so the chat hears nothing.
+  @Test func aTerminalDescribeStaysOutOfTheChat() throws {
+    let sbd = try Instance(besideApp: true)
+    _ = try addGroup(sbd, "Flags")
+    let c = try described.liveChat(sbd, "Flags")
+
+    try sbd.sb("group", "describe", "Flags", Self.userText)
+
+    #expect(try guide(c) == Chat.guide)
+    let notices = try descriptionNotices(sbd, c)
+    #expect(notices.isEmpty, "\(notices)")
+  }
+
+  @Test func approvingATerminalDescriptionInTheAppPutsItInTheChatGuideAndTellsTheChatOnce() throws {
+    let sbd = try Instance(besideApp: true)
+    let g = try addGroup(sbd, "Flags")
+    try sbd.sb("group", "describe", "Flags", Self.userText)
+    let c = try described.liveChat(sbd, "Flags")
+    try #require(try guide(c) == Chat.guide)
+
+    try accept(sbd, g.id, Self.userText)
+
+    let text = try guide(c)
+    #expect(text.hasSuffix("> \(Self.userText)"), "\(text)")
+    let notices = try descriptionNotices(sbd, c)
+    #expect(notices.count == 1, "\(notices)")
+  }
+
+  // MARK: Clears
+
+  /// Claude takes the user's description away. The chat hears that the project lost it, not that the user cleared it.
+  @Test func aClaudeClearOfTheUsersDescriptionDoesNotSayTheUserClearedIt() throws {
+    let sbd = try Instance(besideApp: true)
+    let g = try add(sbd, "Flags", description: Self.userText, by: .you)
+    let c = try described.liveChat(sbd, "Flags")
+    try #require(try guide(c).contains(Self.userText))
+
+    _ = try sbd.client.call("group-describe", ["group": .string(g.id), "clear": true, "by": "claude"])
+
+    #expect(try guide(c) == Chat.guide)
+    let notices = try descriptionNotices(sbd, c)
+    #expect(notices.count == 1, "\(notices)")
+    #expect(!notices.contains(Chat.describedNotice(nil)), "\(notices)")
+    let texts = try sent(sbd, c.id)
+    #expect(!texts.contains { $0.contains("the user cleared") }, "\(texts)")
+  }
+
+  /// The same clear from inside a session, as Claude runs it.
+  @Test func aClearInsideClaudeOfTheUsersDescriptionDoesNotSayTheUserClearedIt() throws {
+    let sbd = try Instance(besideApp: true)
+    _ = try add(sbd, "Flags", description: Self.userText, by: .you)
+    let c = try described.liveChat(sbd, "Flags")
+    let writer = try sbd.new(name: "writer")
+
+    try sbd.sb(["group", "describe", "Flags", "--clear"], env: inside(writer.id))
+
+    let notices = try descriptionNotices(sbd, c)
+    #expect(notices.count == 1, "\(notices)")
+    let texts = try sent(sbd, c.id)
+    #expect(!texts.contains { $0.contains("the user cleared") }, "\(texts)")
+  }
+
+  /// The user's own clear from a terminal is allowed, and the chat hears that the user cleared the description.
+  @Test func aTerminalClearOfTheUsersDescriptionSaysTheUserClearedIt() throws {
+    let sbd = try Instance(besideApp: true)
+    _ = try add(sbd, "Flags", description: Self.userText, by: .you)
+    let c = try described.liveChat(sbd, "Flags")
+
+    try sbd.sb("group", "describe", "Flags", "--clear")
+
+    #expect(try guide(c) == Chat.guide)
+    let notices = try descriptionNotices(sbd, c)
+    #expect(notices == [Chat.describedNotice(nil)], "\(notices)")
+  }
+
+  /// A clear of a description that waits for approval changes nothing that the chat trusts.
+  @Test func aClearOfADescriptionThatWaitsForApprovalTellsTheChatNothing() throws {
+    let sbd = try Instance(besideApp: true)
+    _ = try addGroup(sbd, "Flags")
+    try sbd.sb("group", "describe", "Flags", Self.userText)
+    let c = try described.liveChat(sbd, "Flags")
+
+    try sbd.sb("group", "describe", "Flags", "--clear")
+
+    let notices = try descriptionNotices(sbd, c)
+    #expect(notices.isEmpty, "\(notices)")
   }
 }

@@ -765,6 +765,11 @@ public final class Service {
     case "manager-skills":
       // A relabel scans the folders and the transcript, so it runs off the state queue.
       return .success(try managerSkills(request.args))
+    case "group-add", "group-describe", "group-link-add", "group-link-approve":
+      // `isApp` takes a snapshot, so it runs before the state queue block.
+      let fromApp = isApp(origin: origin, caller: caller)
+      return try .success(
+        prepared(request, origin: origin) { try groupRequest(request.op, request.args, fromApp: fromApp) })
     case "send" where request.args["images"] != nil:
       return try sendWithImages(request, hookGone: hookGone)
     case "account-use", "account-move", "group-account":
@@ -1041,8 +1046,7 @@ public final class Service {
       return try liveRequest(.object([:]))
     case "group-show":
       return try JSON(encoding: groupShow(args, origin: origin))
-    case "group-ls", "group-add", "group-rm", "group-move", "group-note", "group-describe", "group-link-add",
-      "group-link-rm", "group-account",
+    case "group-ls", "group-rm", "group-move", "group-note", "group-link-rm", "group-account",
       "group-suggest",
       "send-group",
       "send-pending":

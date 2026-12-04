@@ -7,16 +7,17 @@ public enum GroupContext {
   /// The event that records the context a session last heard. Its `context` is a `fingerprint`.
   public static let heardEvent = "group_context_heard"
 
-  /// Whether the group's description may reach session prompts: the user wrote it. A description without an author
-  /// reads as the user's.
+  /// Whether the group's description may reach session prompts: the user wrote it, and it does not wait for the
+  /// user's approval. A description without an author reads as the user's, and one without an approval state as
+  /// approved.
   public static func trustsDescription(of group: SessionGroup) -> Bool {
-    group.descriptionBy != .claude
+    group.descriptionBy != .claude && group.descriptionApproved != false
   }
 
-  /// Whether the link may reach session prompts: the user added it. Claude can add a claude.ai artifact link, which
-  /// counts as an artifact.
+  /// Whether the link may reach session prompts: the user added it, and it does not wait for the user's approval.
+  /// Claude can add a claude.ai artifact link, which counts as an artifact.
   public static func trusts(_ link: ExternalLink) -> Bool {
-    link.by == .you
+    link.by == .you && link.approved != false
   }
 
   /// The group's description when `trustsDescription(of:)` holds. Session prompts and the project chat's guide quote
