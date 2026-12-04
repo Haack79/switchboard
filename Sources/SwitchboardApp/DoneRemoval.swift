@@ -259,7 +259,7 @@ struct DoneRemovalSheet: View {
   }
 }
 
-private struct SkipList: View {
+struct SkipList: View {
   let title: String
   let skips: [RemovalPlan.Skip]
 
