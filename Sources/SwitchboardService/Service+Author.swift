@@ -21,7 +21,7 @@ extension Service {
   /// with `tmux send-keys`. It never changes `claude` to `you`. It runs off the state queue, because it takes a
   /// snapshot.
   func withCallerAuthor(_ request: Request, origin: RequestOrigin, caller: Caller) -> Request {
-    guard origin == .mac, Self.groupAuthorOps.contains(request.op), case .client(let pid) = caller,
+    guard origin == .mac, Self.groupAuthorOps.contains(request.op), case .client(let pid, _) = caller,
       var args = request.args.object, args["by"]?.string != Author.claude.rawValue
     else { return request }
     // A walk that stops before launchd (pid 1) read only part of the chain.

@@ -7,14 +7,26 @@ public enum GroupContext {
   /// The event that records the context a session last heard. Its `context` is a `fingerprint`.
   public static let heardEvent = "group_context_heard"
 
-  /// The group's description when the user wrote it. A description without an author reads as the user's.
-  static func userDescription(_ group: SessionGroup) -> String? {
-    group.descriptionBy == .claude ? nil : group.description
+  /// Whether the group's description may reach session prompts: the user wrote it. A description without an author
+  /// reads as the user's.
+  public static func trustsDescription(of group: SessionGroup) -> Bool {
+    group.descriptionBy != .claude
   }
 
-  /// The group's links that the user added. Claude can add a claude.ai artifact link, which counts as an artifact.
+  /// Whether the link may reach session prompts: the user added it. Claude can add a claude.ai artifact link, which
+  /// counts as an artifact.
+  public static func trusts(_ link: ExternalLink) -> Bool {
+    link.by == .you
+  }
+
+  /// The group's description when `trustsDescription(of:)` holds.
+  static func userDescription(_ group: SessionGroup) -> String? {
+    trustsDescription(of: group) ? group.description : nil
+  }
+
+  /// The group's links that `trusts(_:)` holds for.
   static func userLinks(_ group: SessionGroup) -> [ExternalLink] {
-    (group.links ?? []).filter { $0.by == .you }
+    (group.links ?? []).filter(trusts)
   }
 
   /// The block for the appended system prompt of a work session in `group`. It carries the group's name, the
