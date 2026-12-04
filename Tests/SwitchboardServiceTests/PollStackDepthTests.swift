@@ -40,11 +40,14 @@ private func peakStack(size: Int = 2 << 20, _ body: @escaping () -> Void) throws
 }
 
 @Suite struct PollStackDepthTests {
-  /// The poller's timer runs `cycle` on the `sbd.github` queue, whose GCD thread has a 512 KB stack that sbd can't
-  /// change. A `poll` request runs the same `cycle` under `handle`, so its peak bounds the timer's. The peak leaves
-  /// out the summary that `queue.async` runs later on a state-queue thread. Painting misses the part of the deepest
-  /// frame that it reserves but never writes, which for `Attention.openPR` is up to 17 KB in a debug build. 64 KB of
-  /// headroom covers that part and the GCD frames above `cycle`.
+  /// The poller runs `cycle` on a thread with `LargeStackThread.stackSize` of stack. A `pr` event that the cycle
+  /// records folds into the session's facts and evaluates the session. The state queue runs the same fold in
+  /// `queue.async` blocks, such as the one that records `delivered`, on GCD threads whose 512 KB stack sbd can't
+  /// change. The budget keeps the fold within that stack. The test measures the whole cycle, whose frames above the
+  /// fold count against the budget too. The peak leaves out the summary that `queue.async` runs later on a state-queue
+  /// thread. Painting misses the part of the deepest frame that it reserves but never writes, which for
+  /// `Attention.openPR` is up to 17 KB in a debug build. 64 KB of headroom covers that part and the GCD frames above
+  /// the block.
   static let budget = 448 * 1024
 
   /// A poll that clears a draft PR's conflict records a `pr` event. The request hold on the conflict then ends, and
@@ -92,17 +95,11 @@ private func peakStack(size: Int = 2 << 20, _ body: @escaping () -> Void) throws
     try #require(before?.1 == .waiting, "\(String(describing: before?.1))")
 
     github.mergeable = "MERGEABLE"
-    var answer: Response?
-    let peak = try peakStack {
-      service.handle(Request(op: "poll", args: ["all": true]), origin: .mac, caller: .inProcess, hookGone: { false }) {
-        answer = $0
-      }
-    }
+    let peak = try peakStack { poller.queue.sync { _ = poller.cycle(all: true) } }
     service.queue.sync {}
     service.triageJobs.waitUntilAllOperationsAreFinished()
     service.queue.sync {}
 
-    #expect(answer?.ok == true)
     let e = try #require(service.queue.sync { service.entries[sessionId] })
     try #require(
       e.summaryAttempt != 0 && e.summaryAttempt == e.facts.lastStop, "the poll must start the turn's summary")
