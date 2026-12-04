@@ -126,7 +126,10 @@ public enum MarkdownBlock: Equatable, Sendable {
   case list(number: Int?, items: [Item])
   case code(language: String?, text: String)
   /// `alert` is set for a GitHub alert. An alert's blocks leave out the `[!KIND]` line.
-  case quote([MarkdownBlock], alert: AlertKind? = nil)
+  /// `source` is the quote's Markdown without one level of `>`, as a copy button copies it. An alert's `source`
+  /// keeps its `[!KIND]` line. A quote inside another quote has an empty `source`, because its lines also carry
+  /// the outer quote's markers.
+  case quote([MarkdownBlock], alert: AlertKind? = nil, source: String)
   /// Every row has one cell for each header cell.
   case table(header: [MarkdownText], alignments: [Alignment], rows: [[MarkdownText]])
   case rule
@@ -137,7 +140,8 @@ public enum MarkdownBlock: Equatable, Sendable {
   case footnotes([Footnote])
 
   public static func parse(_ markdown: String) -> [MarkdownBlock] {
-    withDocument(markdown) { blocks(of: $0, depth: 0) } ?? []
+    let lines = sourceLines(markdown)
+    return withDocument(markdown, options: CMARK_OPT_SOURCEPOS) { blocks(of: $0, depth: 0, lines: lines) } ?? []
   }
 
   /// Parses `markdown` and passes the document to `body`, or returns nil when cmark-gfm fails.
@@ -172,7 +176,7 @@ public enum MarkdownBlock: Equatable, Sendable {
   /// A table has this many columns at most. A wider table loses the columns past it.
   static let maxColumns = 64
 
-  private static func blocks(of parent: Node, depth: Int) -> [MarkdownBlock] {
+  private static func blocks(of parent: Node, depth: Int, lines: [Substring]) -> [MarkdownBlock] {
     guard depth <= maxDepth else {
       let text = plainText(parent)
       return text.isEmpty ? [] : [.paragraph(MarkdownText(stringLiteral: text))]
@@ -184,9 +188,9 @@ public enum MarkdownBlock: Equatable, Sendable {
       case "html_block":
         builder.html(literal(node))
       case "footnote_definition":
-        footnotes.append(Footnote(number: footnotes.count + 1, blocks: blocks(of: node, depth: depth + 1)))
+        footnotes.append(Footnote(number: footnotes.count + 1, blocks: blocks(of: node, depth: depth + 1, lines: lines)))
       default:
-        if let block = block(node, depth: builder.depth) { builder.append(block) }
+        if let block = block(node, depth: builder.depth, lines: lines) { builder.append(block) }
       }
     }
     var blocks = builder.finish()
@@ -194,7 +198,7 @@ public enum MarkdownBlock: Equatable, Sendable {
     return blocks
   }
 
-  private static func block(_ node: Node, depth: Int) -> MarkdownBlock? {
+  private static func block(_ node: Node, depth: Int, lines: [Substring]) -> MarkdownBlock? {
     switch kind(node) {
     case "paragraph":
       return textBlock(inlines(node))
@@ -205,17 +209,18 @@ public enum MarkdownBlock: Equatable, Sendable {
       let items = children(node).map { item in
         Item(
           checked: kind(item) == "tasklist" ? cmark_gfm_extensions_get_tasklist_item_checked(item) : nil,
-          blocks: blocks(of: item, depth: depth + 1))
+          blocks: blocks(of: item, depth: depth + 1, lines: lines))
       }
       return .list(number: number, items: items)
     case "code_block":
       let info = string(cmark_node_get_fence_info(node)).split(whereSeparator: \.isWhitespace).first.map(String.init)
       return .code(language: info, text: codeText(node))
     case "block_quote":
-      let blocks = blocks(of: node, depth: depth + 1)
+      let blocks = blocks(of: node, depth: depth + 1, lines: lines)
+      let source = insideQuote(node) ? "" : quoteSource(node, lines: lines) ?? ""
       // GitHub reads an alert only at the top level of the document.
       return cmark_node_get_type(cmark_node_parent(node)) == CMARK_NODE_DOCUMENT && firstLineIsPlainText(node)
-        ? quote(alerting: blocks) : .quote(blocks)
+        ? quote(alerting: blocks, source: source) : .quote(blocks, source: source)
     case "thematic_break":
       return .rule
     case "table":
@@ -223,6 +228,16 @@ public enum MarkdownBlock: Equatable, Sendable {
     default:
       return nil
     }
+  }
+
+  /// Whether a quote encloses the node.
+  private static func insideQuote(_ node: Node) -> Bool {
+    var parent = cmark_node_parent(node)
+    while let node = parent {
+      if cmark_node_get_type(node) == CMARK_NODE_BLOCK_QUOTE { return true }
+      parent = cmark_node_parent(node)
+    }
+    return false
   }
 
   /// Whether the quote's first paragraph opens with a line of plain text, which a line break or the paragraph's end
@@ -237,17 +252,19 @@ public enum MarkdownBlock: Equatable, Sendable {
 
   /// A quote whose first line is a marker such as `[!WARNING]` is an alert, when some text follows the marker.
   /// The caller checks that the first line is plain text, as GitHub requires.
-  private static func quote(alerting blocks: [MarkdownBlock]) -> MarkdownBlock {
-    guard case .paragraph(let text)? = blocks.first, let first = text.runs.first else { return .quote(blocks) }
+  private static func quote(alerting blocks: [MarkdownBlock], source: String) -> MarkdownBlock {
+    guard case .paragraph(let text)? = blocks.first, let first = text.runs.first else {
+      return .quote(blocks, source: source)
+    }
     let line = first.text.prefix { $0 != "\n" }
     let marker = line.trimmingCharacters(in: .whitespaces)
     guard marker.hasPrefix("[!"), marker.hasSuffix("]"),
       let kind = AlertKind(rawValue: marker.dropFirst(2).dropLast().lowercased())
-    else { return .quote(blocks) }
+    else { return .quote(blocks, source: source) }
     var rest = text
     rest.runs[0].text.removeFirst(line.count)
     let body = [textBlock(rest)].compactMap { $0 } + blocks.dropFirst()
-    return body.isEmpty ? .quote(blocks) : .quote(body, alert: kind)
+    return body.isEmpty ? .quote(blocks, source: source) : .quote(body, alert: kind, source: source)
   }
 
   /// A paragraph of only images and whitespace becomes `.images`.
@@ -349,8 +366,7 @@ extension MarkdownBlock {
   /// The block quotes and code blocks of `markdown`, in order, as a copy button copies them. A code block inside
   /// a quote is part of the quote.
   public static func sourceBlocks(in markdown: String) -> [SourceBlock] {
-    // Swift reads "\r\n" as one character. cmark-gfm counts it as one line break.
-    let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    let lines = sourceLines(markdown)
     var found: [SourceBlock] = []
     func walk(_ parent: Node, depth: Int) {
       guard depth <= maxDepth else { return }
@@ -359,12 +375,7 @@ extension MarkdownBlock {
         case "code_block":
           found.append(SourceBlock(kind: .code, text: codeText(node)))
         case "block_quote":
-          let first = Int(cmark_node_get_start_line(node)) - 1
-          let last = min(Int(cmark_node_get_end_line(node)), lines.count) - 1
-          guard first >= 0, first <= last else { continue }
-          let column = Int(cmark_node_get_start_column(node)) - 1
-          let text = (first...last).map { quoteLine(lines[$0], column: column, opening: $0 == first) }
-          found.append(SourceBlock(kind: .quote, text: text.joined(separator: "\n")))
+          if let text = quoteSource(node, lines: lines) { found.append(SourceBlock(kind: .quote, text: text)) }
         default:
           walk(node, depth: depth + 1)
         }
@@ -372,6 +383,22 @@ extension MarkdownBlock {
     }
     withDocument(markdown, options: CMARK_OPT_SOURCEPOS) { walk($0, depth: 0) }
     return found
+  }
+
+  /// The lines of `markdown`, in the order cmark-gfm numbers them from 1.
+  private static func sourceLines(_ markdown: String) -> [Substring] {
+    // Swift reads "\r\n" as one character. cmark-gfm counts it as one line break.
+    markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+  }
+
+  /// A quote node's Markdown without one level of `>`, read from `lines`, the lines of the parsed text. Nil when
+  /// cmark-gfm gives the node no line range inside `lines`.
+  private static func quoteSource(_ node: Node, lines: [Substring]) -> String? {
+    let first = Int(cmark_node_get_start_line(node)) - 1
+    let last = min(Int(cmark_node_get_end_line(node)), lines.count) - 1
+    guard first >= 0, first <= last else { return nil }
+    let column = Int(cmark_node_get_start_column(node)) - 1
+    return (first...last).map { quoteLine(lines[$0], column: column, opening: $0 == first) }.joined(separator: "\n")
   }
 
   /// A quote's line without its container's prefix, its `>`, and the one space after that. The prefix is the
@@ -632,7 +659,7 @@ extension MarkdownBlock {
     switch self {
     case .paragraph(let text), .heading(_, let text): text.plain
     case .list(_, let items): items.flatMap(\.blocks).map(\.plainText).joined(separator: " ")
-    case .quote(let blocks, _): blocks.map(\.plainText).joined(separator: " ")
+    case .quote(let blocks, _, _): blocks.map(\.plainText).joined(separator: " ")
     default: ""
     }
   }

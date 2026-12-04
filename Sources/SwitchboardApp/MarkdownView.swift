@@ -92,7 +92,7 @@ private struct MarkdownBlocksView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary))
-    case .quote(let blocks, let alert):
+    case .quote(let blocks, let alert, _):
       HStack(spacing: 8) {
         QuoteBar(color: alert?.color)
         if let alert {
