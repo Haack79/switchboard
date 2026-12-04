@@ -47,9 +47,7 @@ extension BoardModel {
       finally: { self.answeringRemovals.subtract(ids) })
   }
 
-  func retryRemoval(_ id: String) {
-    answerRemoval(id, "rm-retry") { $0.removal?.state = .queued }
-  }
+  func retryRemoval(_ id: String) { answerRemoval(id, "rm-retry") { $0.removal?.state = .queued } }
 
   /// sbd clears the failed removal, and the session goes back to Done.
   func keepRemoval(_ id: String) { answerRemoval(id, "rm-keep") { $0.removal = nil } }

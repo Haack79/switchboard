@@ -191,6 +191,9 @@ final class BoardModel: ObservableObject {
   /// The Inbox item that a Board double-click opened, until the window shows another place. An action on it
   /// doesn't move the Inbox on, because the user came from the Board.
   var inboxOpenedFromBoard: String?
+  /// The Inbox item that an action answered when no other item was left, while the Inbox still shows it. The
+  /// refresh that moves the Inbox off it records a new history entry, so Back returns to the item.
+  var inboxAnsweredLast: String?
   /// The Board card that a click, the arrow keys, or Next and Previous Session last moved to.
   @Published var boardFocus: String?
   /// Counts the focus moves that scroll the Board to the focused card: the arrow keys and Next and Previous
@@ -572,12 +575,17 @@ final class BoardModel: ObservableObject {
   /// the Inbox's first item.
   private func clearHiddenSelectionAndUpdateBadge() {
     let listed = shownIDs
-    navigate(.replace) {
-      // Clearing `selection` ends the multi-selection and can show the Board, so both are read first.
-      let multi = multiSelection.intersection(listed)
-      let onBoard = visibleView == .board
-      if let id = selection, id != pendingSelection, !listed.contains(id) { selection = nil }
-      keepMultiSelection(multi, onBoard: onBoard)
+    // A refresh that moves the Inbox off the item that an action answered last adds an entry, so Back returns to
+    // the item. The app made the move, so activity logs it as its own.
+    let leftAnswered = inboxAnsweredLast.map { $0 != currentInboxItem } ?? false
+    withNavVia(leftAnswered ? "auto" : nil) {
+      navigate(leftAnswered ? .push : .replace) {
+        // Clearing `selection` ends the multi-selection and can show the Board, so both are read first.
+        let multi = multiSelection.intersection(listed)
+        let onBoard = visibleView == .board
+        if let id = selection, id != pendingSelection, !listed.contains(id) { selection = nil }
+        keepMultiSelection(multi, onBoard: onBoard)
+      }
     }
     hoverCard?.sessionsChanged(shown: listed)
     if NSApp != nil { NSApp.dockTile.badgeLabel = needsUser.isEmpty ? nil : "\(needsUser.count)" }
@@ -1637,7 +1645,8 @@ final class BoardModel: ObservableObject {
       "answer", args,
       then: { result in
         self.actionError = nil
-        // sbd lists an answered card until the next refresh. A listed card keeps the next card's answer from moving on.
+        // sbd lists an answered card until the next refresh. A listed card counts as open, so the answer to the
+        // session's last card would not move the Inbox to the next item.
         self.update(card.session) { $0.cards.removeAll { $0.id == card.id } }
         guard card.kind == .send, let sent = try? JSONCoding.convert(result, to: GroupSend.self) else { return }
         let failed = (sent.deliveries ?? []).compactMap { d in
@@ -1970,14 +1979,16 @@ final class BoardModel: ObservableObject {
     return read.text
   }
 
-  /// Asks sbd to drop one wait of the session. A refusal shows in the wait panel, not in the error banner.
-  func clearWait(_ session: String, wait: String) {
+  /// Asks sbd to drop one wait of the session. A refusal shows in the wait panel, not in the error banner. `item`
+  /// is the Inbox item's session when the Operator holds the wait for it.
+  func clearWait(_ session: String, wait: String, item: String? = nil) {
     let key = Self.clearingWaitKey(session, wait)
     guard clearingWaits.insert(key).inserted else { return }
-    let overdue = sessions.first { $0.id == session }?.triage?.details.overdueWaits ?? []
+    let item = item ?? session
+    let overdue = sessions.first { $0.id == item }?.triage?.details.overdueWaits ?? []
     performWaitRequest(
       "clear-wait", ["session": .string(session), "wait": .string(wait)], session: session,
-      finally: { self.clearingWaits.remove(key) }, advance: inboxAdvance(for: session, finishes: Set(overdue) == [wait])
+      finally: { self.clearingWaits.remove(key) }, advance: inboxAdvance(for: item, finishes: Set(overdue) == [wait])
     )
   }
 

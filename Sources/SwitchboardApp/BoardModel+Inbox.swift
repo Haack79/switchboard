@@ -78,22 +78,21 @@ extension BoardModel {
   /// moves on only when the Inbox shows `id` as its current item, `id` is in the list, no multi-selection replaces
   /// the Inbox, a Board double-click didn't open `id`, and `finishes` says the action leaves nothing open on it.
   /// `cards` names the session's other cards that the action's batch answers.
-  func inboxAdvance(
-    for id: String, finishes: @autoclosure () -> Bool = true, cards: @autoclosure () -> Set<Int64> = []
-  ) -> InboxAdvance? {
+  func inboxAdvance(for id: String, finishes: Bool = true, cards: Set<Int64> = []) -> InboxAdvance? {
     // `triage` sorts every session, so the cheap checks run first.
-    guard visibleView == .inbox, !showsMultiSelectionPane, inboxOpenedFromBoard != id else { return nil }
+    guard finishes, visibleView == .inbox, !showsMultiSelectionPane, inboxOpenedFromBoard != id else { return nil }
     let order = triage.map(\.id)
-    guard order.contains(id), currentInboxItem == id, finishes() else { return nil }
-    return InboxAdvance(item: id, order: order, focus: inboxFocus, cards: cards())
+    guard order.contains(id), currentInboxItem == id else { return nil }
+    return InboxAdvance(item: id, order: order, focus: inboxFocus, cards: cards)
   }
 
   /// Moves to the successor of the acted item when the user is still where they acted: the Inbox shows, no
-  /// multi-selection replaces it, the focus has not moved, and no card that the action answered was refused.
+  /// multi-selection replaces it, the focus has not moved, a Board double-click didn't reopen the item, and no
+  /// card that the action answered was refused.
   /// A nil advance does nothing.
   func completeInboxAdvance(_ advance: InboxAdvance?) {
     guard let advance, visibleView == .inbox, !showsMultiSelectionPane, inboxFocus == advance.focus,
-      !advance.cards.contains(where: { cardErrors[$0] != nil })
+      inboxOpenedFromBoard != advance.item, !advance.cards.contains(where: { cardErrors[$0] != nil })
     else { return }
     advanceInbox(advance, record: .push)
   }
@@ -104,10 +103,13 @@ extension BoardModel {
   func advanceInbox(_ advance: InboxAdvance, record: NavRecord) {
     let next = ListStep.successor(of: advance.item, in: advance.order, remaining: triage.map(\.id))
     navigate(record) { inboxFocus = next }
+    // The Inbox still shows the item as its first one, so this navigation added no history entry for it.
+    if next == nil, record == .push, location.place == .inbox(advance.item) { inboxAnsweredLast = advance.item }
     inboxJumps += 1
     // A field in the item that scrolls away would keep the keystrokes. A
-    // session's terminal outside the Inbox keeps them.
-    if visibleView == .inbox { NSApp.keyWindow?.makeFirstResponder(nil) }
+    // session's terminal outside the Inbox keeps them. A sheet or another
+    // window that is key keeps its own field.
+    if visibleView == .inbox { NSApp.switchboardWindow?.makeFirstResponder(nil) }
   }
 
   /// The shown Inbox session when it is not in the Inbox list, such as one Claude works on after an answer.

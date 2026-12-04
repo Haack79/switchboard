@@ -435,6 +435,19 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     #expect(model.inboxFocus == "b")
   }
 
+  /// The Operator holds the waits of a `held:` item, so the Clear wait request names the Operator, and the item
+  /// decides the advance.
+  @Test func clearingTheLastWaitThatTheOperatorHoldsForTheItemMovesOn() async throws {
+    var held = overdueSession("b")
+    held.triage?.ref = "held:w1"
+    let (model, _) = try inbox([overdueSession("a"), held, overdueSession("c")], focus: "b")
+
+    model.clearWait("op", wait: "w1", item: "b")
+    await settle { model.inboxFocus != "b" }
+
+    #expect(model.inboxFocus == "c")
+  }
+
   // MARK: Pauses
 
   @Test(arguments: [PauseDue.reminder, .answer])
@@ -622,7 +635,7 @@ private func inboxState(_ model: BoardModel) -> InboxState {
   }
 
   /// The user moves before sbd answers. The late success leaves them where they went.
-  @Test(arguments: ["previous", "next", "board", "sidebar", "multiSelection", "back"])
+  @Test(arguments: ["previous", "next", "board", "boardReopen", "sidebar", "multiSelection", "back"])
   func aSuccessAfterTheUserMovedLeavesThemThere(_ move: String) async throws {
     let (model, release, requests) = try heldInbox()
     try #require(move != "back" || model.canGoBack)
@@ -632,6 +645,9 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     case "previous": model.moveInbox(by: -1)
     case "next": model.moveInbox(by: 1)
     case "board": model.show(.board)
+    case "boardReopen":
+      model.show(.board)
+      model.openFromBoard("b")
     case "sidebar": model.selection = "a"
     case "multiSelection": model.multiSelection = ["a", "c"]
     default: model.goBack()
@@ -723,6 +739,23 @@ private func inboxState(_ model: BoardModel) -> InboxState {
     model.send("b", "go on", ref: itemRef)
     await settle { model.inboxFocus != "b" }
     try #require(model.inboxFocus == "c")
+
+    model.goBack()
+
+    #expect(model.currentInboxItem == "b")
+  }
+
+  /// The answered item stays the first item until a refresh drops it, so that refresh records the empty Inbox.
+  @Test func backAfterAnActionOnTheOnlyItemReturnsToItOnceTheItemLeavesTheList() async throws {
+    let (model, _) = try inbox([needsItem("b")], focus: "b")
+    model.send("b", "go on", ref: itemRef)
+    await settle { model.inboxFocus != "b" }
+    await pause()
+    try #require(model.inboxFocus == nil)
+    var working = needsItem("b", state: .working)
+    working.triage = nil
+    model.apply(.success([working]), followups: nil)
+    try #require(model.currentInboxItem == nil)
 
     model.goBack()
 
