@@ -7,8 +7,8 @@ import AppKit
 @MainActor
 enum BackgroundLaunch {
   /// A new hook that drives the app with no one watching belongs here. A hook that only chooses what to show, such
-  /// as SB_SELECT, does not.
-  /// The self-test hooks exist only in a debug build, so a release build reads none of them.
+  /// as SB_SELECT, does not. A hook that runs commands or clicks buttons goes inside `#if DEBUG`, so a release build
+  /// never reads it.
   static let hooks: [String] = {
     var names = ["SB_SNAPSHOT", "SB_QUIT_FILE"]
     #if DEBUG
