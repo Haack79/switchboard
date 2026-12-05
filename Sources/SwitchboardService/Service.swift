@@ -39,6 +39,7 @@ public final class Service {
   let removalQueue = DispatchQueue(label: "sbd.removal")
   /// The sweep of `removeDoneAfterDays` runs `rm`'s checks here, off the state queue.
   let autoRemovalQueue = DispatchQueue(label: "sbd.auto-remove")
+  let gitStalls = GitStalls()
   /// Deletes the trash folders, one at a time.
   let trashQueue = DispatchQueue(label: "sbd.trash", qos: .background)
 
@@ -519,7 +520,7 @@ public final class Service {
       // A summary that was running when sbd stopped never finished. `summarizeTurn` builds the summary on the state
       // queue, so it starts after load's own changes.
       for (id, e) in entries {
-        afterTrack(id, Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState))
+        afterTrack(id, evaluate(e.session, e.facts, now: nowMs()))
       }
       for id in entries.keys {
         if case .running = claudeState(id) { deliverPending(id, after: 0) }
@@ -745,9 +746,16 @@ public final class Service {
       // They wait on ArgoCD, the IdP, or the browser, so they run off the state queue.
       return .success(try argoCDRequest(request.op, request.args))
     case "poll":
-      if request.args["stats"]?.bool == true { return .success(github?.usageReport() ?? [:]) }
+      if request.args["stats"]?.bool == true {
+        var report = github?.usageReport().object ?? [:]
+        if let health = github?.health(now: nowMs()) { report["health"] = try JSON(encoding: health) }
+        return .success(.object(report))
+      }
       // A poll waits on GitHub, so it runs off the state queue.
       return .success(github?.poll(all: request.args["all"]?.bool ?? false) ?? [:])
+    case "poll-health":
+      // A stalled poll holds the poller's queue, so the health reads only locks.
+      return .success(try JSON(encoding: github?.health(now: nowMs()) ?? PollHealth()))
     case "sources":
       // The report waits for the poller's queue. A poll holds that queue while it waits for the state queue, so the
       // report runs off the state queue.
@@ -1235,7 +1243,7 @@ public final class Service {
     if var e = entries[id] {
       e.facts.apply(event)
       if e.skillBypass == .turn, Service.endsSkillBypass(event) { e.skillBypass = nil }
-      let verdict = Attention.track(e.session, &e.facts, now: event.t, stateOf: lastState)
+      let verdict = track(e.session, &e.facts, now: event.t)
       e.events += 1
       entries[id] = e
       // A reply can decide the state after its turn ended, as when a
@@ -1272,11 +1280,10 @@ public final class Service {
     return (main, "\(try site.worktreeRoot())/\((main as NSString).lastPathComponent)/\(branch)")
   }
 
-  /// Whether `branch` exists in the repo at `path`, or the folder for a worktree on it does.
-  func branchOrFolderTaken(_ path: String, _ branch: String, at site: any SessionSite) -> Bool {
-    if branchExists(path, branch, at: site) { return true }
-    guard let location = try? worktreeLocation(path, branch, at: site) else { return false }
-    return site.machine.exists(location.dir)
+  /// Whether `branch` exists in the repo at `path`, or the folder for a worktree on it does. It throws when git
+  /// can't say whether the branch exists or where the worktree goes.
+  func branchOrFolderTaken(_ path: String, _ branch: String, at site: any SessionSite) throws -> Bool {
+    try branchExists(path, branch, at: site) || site.machine.exists(try worktreeLocation(path, branch, at: site).dir)
   }
 
   /// The folder a new session runs in, its branch, and its repo. With a branch, the
@@ -1311,14 +1318,14 @@ public final class Service {
       if let reason = refusal(dir) { throw APIError(reason) }
       return (dir, branch, repo)
     }
-    let exists = branchExists(path, branch, at: site)
+    let exists = try branchExists(path, branch, at: site)
     try site.machine.createFolder((dir as NSString).deletingLastPathComponent)
     _ = try gitOutput(
       path, exists ? ["worktree", "add", dir, branch] : ["worktree", "add", "-b", branch, dir, args.base ?? "HEAD"],
-      at: site)
+      at: site, limit: .unlimited)
     if let reason = refusal(dir) {
-      _ = try? gitOutput(path, ["worktree", "remove", "--force", dir], at: site)
-      if !exists { _ = try? gitOutput(path, ["branch", "-D", branch], at: site) }
+      _ = try? gitOutput(path, ["worktree", "remove", "--force", dir], at: site, limit: .unlimited)
+      if !exists { _ = try? gitOutput(path, ["branch", "-D", branch], at: site, limit: .unlimited) }
       throw APIError(reason)
     }
     return (dir, branch, repo)
@@ -1421,7 +1428,7 @@ public final class Service {
     }
     if repositoryLookups.insert(key).inserted {
       DispatchQueue.global().async { [self] in
-        let result = try? site.machine.run(site.git(), ["-C", checkout, "remote", "get-url", "origin"])
+        let result = try? runGit(checkout, ["remote", "get-url", "origin"], at: site)
         let url = result?.status == 0 ? result?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let hosts = config.gitlab.hostSet
         let github = url.flatMap { GitHub.repo(remoteURL: $0) }
@@ -1462,24 +1469,27 @@ public final class Service {
     APIError("\(path) is a locked worktree, so git won't remove it. Unlock it with `git worktree unlock` first.")
   }
 
-  func branchExists(_ repo: String, _ branch: String, at site: any SessionSite) -> Bool {
-    (try? site.machine.run(site.git(), ["-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"]))?
-      .status == 0
-  }
-
-  /// Whether `commit` is in origin/main of the repo that `dir` belongs to.
-  func isInMain(_ dir: String, _ commit: String, at site: any SessionSite) -> Bool {
-    (try? site.machine.run(
-      site.git(), ["-C", dir, "merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"]))?.status == 0
-  }
-
-  /// The trimmed output of git in `cwd` at the site, or throws what git printed when it fails.
-  func gitOutput(_ cwd: String, _ args: [String], at site: any SessionSite) throws -> String {
-    let r = try site.machine.run(site.git(), ["-C", cwd] + args)
-    guard r.status == 0 else {
-      throw APIError("git \(args.joined(separator: " ")): \(r.stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+  /// Whether git answers that the branch exists. Any status but git's yes or no throws, so a check that got no
+  /// answer never reads as either.
+  func branchExists(_ repo: String, _ branch: String, at site: any SessionSite, limit: GitLimit = .read) throws -> Bool
+  {
+    let r = try runGit(repo, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], at: site, limit: limit)
+    switch r.status {
+    case 0: return true
+    case 1: return false
+    default: throw APIError("git can't tell whether \(branch) exists: \(r.problem)")
     }
-    return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Whether `commit` is in origin/main of the repo that `dir` belongs to. It throws when git didn't answer.
+  func isInMain(_ dir: String, _ commit: String, at site: any SessionSite) throws -> Bool {
+    do {
+      return try runGit(dir, ["merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"], at: site).status == 0
+    } catch let unanswered as GitUnanswered {
+      throw unanswered
+    } catch {
+      return false
+    }
   }
 
   /// Starts the session that a `new` request asks for, on the host that `SessionHost.choose` picks. A request
@@ -1512,7 +1522,7 @@ public final class Service {
       return try startSession(args, onHost: host, origin: origin, namingPrompt: namingPrompt, configure: configure)
     }
     var args = args
-    args.branch = branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
+    args.branch = try branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
     // An unknown group, an unknown account, an account that differs from the group's, the operator's name, or a
     // Codex account or a Codex config outside the project that refuses the repo fails here, before prepareFolder makes
     // a worktree.
@@ -1567,13 +1577,13 @@ public final class Service {
     guard args.path.hasPrefix("/") else {
       throw APIError("a folder on \(host) is an absolute path or starts with ~, and \(args.path) is neither")
     }
-    args.branch = branch(of: args, repo: args.path, at: site)
-    try refuseReservedName(args.name ?? args.branch)
     let folder: (cwd: String, branch: String?, repo: String?)
     do {
+      args.branch = try branch(of: args, repo: args.path, at: site)
+      try refuseReservedName(args.name ?? args.branch)
       folder = try prepareFolder(args, at: site)
     } catch {
-      // A check that got no answer reads as a missing folder. The host's own reason replaces that.
+      // A check that got no answer reads as a missing folder or a git failure. The host's own reason replaces that.
       try site.requireReady()
       throw error
     }
@@ -1616,10 +1626,12 @@ public final class Service {
 
   /// The branch of a new session: a free branch at the site for a worktree that names none, else the one it names.
   /// `repo` is the repo's path at the site.
-  private func branch(of args: NewSession, repo: String, at site: any SessionSite) -> String? {
+  /// It throws when git can't say whether a branch exists.
+  private func branch(of args: NewSession, repo: String, at site: any SessionSite) throws -> String? {
     guard args.worktree == true, (args.branch ?? "").isEmpty else { return args.branch }
-    return NewSession.freeAutoBranch(
-      prefix: config.branchPrefix, name: args.name, exists: { branchOrFolderTaken(repo, $0, at: site) })
+    guard site.machine.isFolder(repo) else { throw APIError("no folder \(repo)") }
+    return try NewSession.freeAutoBranch(
+      prefix: config.branchPrefix, name: args.name, exists: { try branchOrFolderTaken(repo, $0, at: site) })
   }
 
   /// A session id that no live session has and no removed session had, so an old mention of a removed
@@ -1804,7 +1816,10 @@ public final class Service {
       }
       session = entries[id]!.session
     }
-    let mode = PermissionMode.forLaunch(session, resume: resume, lastReported: entries[id]?.facts.permissionMode)
+    let claudeArgs = local ? session.launchSettings.args(current: config.claudeArgs) : []
+    let start = PermissionMode.launch(
+      session, resume: resume, lastReported: entries[id]?.facts.permissionMode, prompt: prompt,
+      slashCommands: !claudeArgs.contains("--disable-slash-commands"))
     let model = SessionModel.launch(
       kind: session.kind, stored: session.model, coordinatorModel: managerModel, operatorModel: operatorSettings.model,
       operatorChatModel: operatorChatSettings.model)
@@ -1813,8 +1828,8 @@ public final class Service {
     let spec = try adapter.launch(
       id, session,
       AgentLaunch(
-        resume: resume, permissionMode: mode, model: model,
-        appendedPrompt: appendedSystemPrompt(for: session), prompt: prompt, env: try newPaneEnv(id),
+        resume: resume, permissionMode: start.flag, model: model,
+        appendedPrompt: appendedSystemPrompt(for: session), prompt: start.prompt, env: try newPaneEnv(id),
         codexProject: codexProject),
       in: self)
     try writeLauncher(
@@ -1847,7 +1862,7 @@ public final class Service {
       id, resume ? "resumed" : "started",
       [
         "prompt": prompt.map(JSON.string) ?? .null, "mcp": local ? mcpListening : [],
-        "permission_mode": mode.map(JSON.string) ?? .null,
+        "permission_mode": start.mode.map(JSON.string) ?? .null,
         "trigger": .string(trigger.rawValue),
       ])
     // The block carries only the number of notes. A resumed conversation therefore hears a change it missed as a
@@ -2516,7 +2531,7 @@ public final class Service {
       branch: branch, at: site)
     // A local branch that is already gone still has its remote branch checked.
     if remoteBranch, let repo = checked.repo, let name = checked.branch?.name ?? session.branch {
-      check.remoteTarget = (repo, trackedRemote(repo, name, at: site), name)
+      check.remoteTarget = (repo, try trackedRemote(repo, name, at: site), name)
     }
     return check
   }
@@ -2628,7 +2643,7 @@ public final class Service {
     }
     if let target = remoteTarget, released.keptBranch == nil, let merged = mergedPR(pr, of: target.branch) {
       do {
-        if try branchIsGone(target.repo, target.branch, at: site) {
+        if try !branchExists(target.repo, target.branch, at: site) {
           released.remoteBranch = try deleteRemoteBranch(
             target.repo, target.remote, target.branch, pr: merged, at: site)
         }
@@ -2790,15 +2805,23 @@ public final class Service {
   private func checkGoneBranchIsMerged(
     _ repo: String, _ session: Session, pr: PullRequest?, at site: any SessionSite
   ) throws -> (name: String, tip: String)? {
-    guard let name = session.branch, branchExists(repo, name, at: site) else { return nil }
+    guard let name = session.branch, try branchExists(repo, name, at: site) else { return nil }
     let branch = (name: name, tip: try gitOutput(repo, ["rev-parse", "refs/heads/\(name)"], at: site))
     try recheckBranch(repo, branch.name, pr: pr, ignoring: session.cwd, at: site)
     return branch
   }
 
   /// The remote that the branch tracks, or origin.
-  private func trackedRemote(_ repo: String, _ branch: String, at site: any SessionSite) -> String {
-    let tracked = try? gitOutput(repo, ["config", "branch.\(branch).remote"], at: site)
+  /// The remote that the branch tracks, else origin. It throws when git didn't answer.
+  private func trackedRemote(_ repo: String, _ branch: String, at site: any SessionSite) throws -> String {
+    let tracked: String?
+    do {
+      tracked = try gitOutput(repo, ["config", "branch.\(branch).remote"], at: site)
+    } catch let unanswered as GitUnanswered {
+      throw unanswered
+    } catch {
+      tracked = nil
+    }
     return tracked.flatMap { $0.isEmpty ? nil : $0 } ?? "origin"
   }
 
@@ -2808,7 +2831,8 @@ public final class Service {
   private func deleteRemoteBranch(
     _ repo: String, _ remote: String, _ branch: String, pr: PullRequest, at site: any SessionSite
   ) throws -> Bool {
-    let listed = try gitOutput(repo, ["ls-remote", "--heads", remote, "refs/heads/\(branch)"], at: site)
+    let listed = try gitOutput(
+      repo, ["ls-remote", "--heads", remote, "refs/heads/\(branch)"], at: site, limit: .unlimited)
     guard let tip = listed.split(whereSeparator: \.isWhitespace).first.map(String.init) else { return false }
     guard tip == pr.headSha else {
       throw APIError(
@@ -2816,7 +2840,8 @@ public final class Service {
       )
     }
     _ = try gitOutput(
-      repo, ["push", remote, "--delete", "--force-with-lease=refs/heads/\(branch):\(tip)", branch], at: site)
+      repo, ["push", remote, "--delete", "--force-with-lease=refs/heads/\(branch):\(tip)", branch], at: site,
+      limit: .unlimited)
     return true
   }
 
@@ -2870,7 +2895,7 @@ public final class Service {
     at site: any SessionSite
   ) throws {
     let pr = try requireMergedPR(pr, of: branch)
-    guard branchExists(repo, branch, at: site) else { throw APIError("\(branch) no longer exists.") }
+    guard try branchExists(repo, branch, at: site) else { throw APIError("\(branch) no longer exists.") }
     try requireTip(
       try gitOutput(repo, ["rev-parse", "refs/heads/\(branch)"], at: site), of: branch, inMerged: pr)
     try requireNotCheckedOut(repo, branch, ignoring: path, at: site)
@@ -2900,9 +2925,9 @@ public final class Service {
 
   /// Deletes the branch's ref at the checked tip, so git refuses when a commit landed after the check.
   func deleteBranchRef(_ repo: String, _ branch: (name: String, tip: String), at site: any SessionSite) throws {
-    _ = try gitOutput(repo, ["update-ref", "-d", "refs/heads/\(branch.name)", branch.tip], at: site)
+    _ = try gitOutput(repo, ["update-ref", "-d", "refs/heads/\(branch.name)", branch.tip], at: site, limit: .unlimited)
     // `update-ref` leaves the upstream settings that `branch -D` removes. A later branch of the same name would track the old one.
-    _ = try? gitOutput(repo, ["config", "--remove-section", "branch.\(branch.name)"], at: site)
+    _ = try? gitOutput(repo, ["config", "--remove-section", "branch.\(branch.name)"], at: site, limit: .unlimited)
   }
 
   /// Another session that runs in the session's folder at the session's site.
@@ -3206,7 +3231,7 @@ public final class Service {
           break
         }
         if var e = entries[id] {
-          let verdict = Attention.track(e.session, &e.facts, now: now, stateOf: lastState)
+          let verdict = track(e.session, &e.facts, now: now)
           entries[id] = e
           afterTrack(id, verdict)
           checkUnknownPosts(id)
@@ -3279,7 +3304,7 @@ public final class Service {
     let e = entries[id]!
     let now = nowMs()
     let facts = shownFacts(id, for: origin)
-    let verdict = shown(id, Attention.evaluate(e.session, facts, now: now, stateOf: lastState), now: now, facts: facts)
+    let verdict = shown(id, evaluate(e.session, facts, now: now), now: now, facts: facts)
     let s = e.session
     var out = SessionSummary(
       id: id, name: s.name, cwd: s.cwd, repo: s.repo, branch: e.branch,
@@ -3372,6 +3397,7 @@ public final class Service {
     if verdict.acknowledged { out.acknowledged = true }
     if s.highlighted == true { out.highlighted = true }
     if verdict.requested { out.requested = true }
+    if verdict.busyHold == .ended { out.busyHoldEnded = true }
     out.snoozedUntil = facts.snooze.flatMap { $0.isActive(at: now) ? $0.until : nil }
     out.snoozeNote = verdict.snoozeNote
     out.permissionMode = facts.permissionMode
