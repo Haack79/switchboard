@@ -219,7 +219,7 @@ private final class NewMachine: StubMachine {
   /// sbd reads every PR with the token from gh auth token, so a gh without one is refused.
   @Test func aSignedOutGhIsRefused() throws {
     let machine = try StubMachine(tools: ["tmux", "claude"])
-    try machine.stub("gh", #"[ "$1 $2" = "auth token" ] && exit 1; exit 0"#)
+    try machine.stub("gh", #"[ "$1 $2" = "auth token" ] && exit 1; echo token"#)
 
     let r = try check(machine, "check_prerequisites || echo \"refused passed=${SB_PREREQUISITES_PASSED:-}\"")
 
@@ -227,15 +227,26 @@ private final class NewMachine: StubMachine {
     #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
   }
 
-  /// sbd refuses a token that is empty.
-  @Test func aGhThatPrintsNoTokenIsRefused() throws {
+  /// sbd trims the token and refuses a blank one.
+  @Test(arguments: ["exit 0", #"printf ' \t\n'"#]) func aGhThatPrintsNoTokenIsRefused(gh: String) throws {
     let machine = try StubMachine(tools: ["tmux", "claude"])
-    try machine.stub("gh", "exit 0")
+    try machine.stub("gh", gh)
 
     let r = try check(machine)
 
     #expect(r.status == 1)
     #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
+  }
+
+  @Test func bashTracingDoesNotPrintTheToken() throws {
+    let machine = try StubMachine(tools: ["tmux", "claude"])
+    try machine.stub("gh", "echo secret-token-value")
+
+    let r = try check(machine, "set -x\ncheck_prerequisites")
+
+    #expect(r.status == 0, "\(r.stderr)")
+    #expect(r.stderr.contains("auth token"), "the trace runs: \(r.stderr)")
+    #expect(!r.stderr.contains("secret-token-value"), "\(r.stderr)")
   }
 
   /// The bin/update that an update starts from can be older than this check. Its check set SB_PREREQUISITES_CHECKED

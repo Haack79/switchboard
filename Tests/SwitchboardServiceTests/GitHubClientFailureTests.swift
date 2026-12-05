@@ -118,6 +118,38 @@ import Testing
     #expect(c.failure?.fix == c.signIn)
   }
 
+  /// The retry of a GraphQL query with gh's new token also gets a 401.
+  @Test func aGraphQL401KeepsTheSignInCommand() throws {
+    let c = try signedIn { 401 }
+    var stats = GitHubPoller.Stats()
+
+    _ = try? c.request("query { viewer { login } }", [:], stats: &stats)
+
+    #expect(c.failure?.error == "GitHub answered 401 answer")
+    #expect(c.failure?.fix == c.signIn)
+  }
+
+  @Test func theSignInCommandQuotesAGhPathWithASpace() {
+    var settings = GitHubSettings()
+    settings.gh = "/Applications/GitHub Tools/gh"
+
+    #expect(GitHubClient(settings: settings).signIn == "Run `'/Applications/GitHub Tools/gh' auth login`.")
+  }
+
+  /// A REST read of a file named graphql is not a GraphQL query, so its answer clears the failure.
+  @Test func aRESTPathThatEndsInGraphQLClearsTheFailure() throws {
+    var answer = 502
+    let c = try signedIn { answer }
+    var stats = GitHubPoller.Stats()
+    send(c)
+    try #require(c.failure != nil)
+
+    answer = 200
+    _ = try? c.send(try c.apiRequest("repos/acme/widgets/contents/docs/graphql"), stats: &stats)
+
+    #expect(c.failure == nil)
+  }
+
   /// GitHub can answer a 429 without a retry time or a message that names the rate limit.
   @Test func aBare429IsAFailure() throws {
     let c = try signedIn { 429 }
@@ -137,6 +169,7 @@ import Testing
     var stats = GitHubPoller.Stats()
     _ = try? c.request("query { viewer { login } }", [:], stats: &stats)
     let first = try #require(c.failure)
+    Thread.sleep(forTimeInterval: 0.01)
 
     status = 200
     _ = try? c.request("query { viewer { login } }", [:], stats: &stats)

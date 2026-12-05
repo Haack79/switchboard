@@ -33,13 +33,12 @@ check_prerequisites() {
     printf '  %s\n' "${missing[@]}" >&2
     return 1
   fi
-  # sbd runs gh auth token for its GitHub token and refuses an empty one. gh
+  # sbd runs gh auth token for its GitHub token and refuses a blank one. gh
   # auth status would also fail for another signed-out account or host. It also
   # needs the network. sbd runs under launchd, which passes none of this shell's
   # variables, so the check runs gh with only HOME and PATH.
-  local token
-  token=$(env -i HOME="$HOME" PATH="$PATH" "$gh" auth token 2>/dev/null) || token=
-  if [ -z "$token" ]; then
+  # The token goes through a pipe, so bash -x never prints it.
+  if ! (set -o pipefail && env -i HOME="$HOME" PATH="$PATH" "$gh" auth token 2>/dev/null | grep '[^[:space:]]' >/dev/null); then
     echo "gh is not signed in, so Switchboard can't follow pull requests. Run $gh auth login." >&2
     return 1
   fi

@@ -60,7 +60,8 @@ final class GitHubClient {
     let (status, _, _, json) = try send(req, stats: &stats)
     guard status == 200, let json, let data = json["data"], data != .null else {
       let error = "GitHub answered \(status) \(GitHub.message(json))"
-      failed(error)
+      // `send` already recorded these, with the fix for a 401.
+      if !Self.isFailure(status) { failed(error) }
       throw APIError(error)
     }
     http.withLock { $0.failure = nil }
@@ -91,7 +92,7 @@ final class GitHubClient {
   func send(_ request: URLRequest, stats: inout some GitHubCost) throws -> (
     status: Int, headers: [String: String], body: Data, json: JSON?
   ) {
-    let graphQL = request.url?.lastPathComponent == "graphql"
+    let graphQL = request.url?.absoluteString == "\(settings.url)/graphql"
     func attempt() throws -> (Int, [String: String], Data) {
       let req = try authorized(request, graphQL: graphQL)
       stats.requests += 1
@@ -116,7 +117,7 @@ final class GitHubClient {
     }
     // A 403 or a 404 can refuse one repo while GitHub answers the others. Only a 401, a 429, and a 5xx count as
     // failures here. `request` decides whether a GraphQL answer clears the failure, because a 200 can carry no data.
-    if status == 401 || status == 429 || status >= 500 {
+    if Self.isFailure(status) {
       failed("GitHub answered \(status) \(GitHub.message(json))", fix: status == 401 ? signIn : nil)
     } else if !graphQL {
       http.withLock { $0.failure = nil }
@@ -184,8 +185,13 @@ final class GitHubClient {
     return limit.limited
   }
 
+  private static func isFailure(_ status: Int) -> Bool { status == 401 || status == 429 || status >= 500 }
+
   /// The command that signs in the gh that sbd runs.
-  var signIn: String { "Run `\(settings.gh) auth login`." }
+  var signIn: String {
+    let plain = settings.gh.allSatisfy { $0.isLetter || $0.isNumber || "/._-~".contains($0) }
+    return "Run `\(plain ? settings.gh : shellQuote(settings.gh)) auth login`."
+  }
 
   private func currentToken() throws -> String {
     if let token = http.withLock({ $0.token }) { return token }
