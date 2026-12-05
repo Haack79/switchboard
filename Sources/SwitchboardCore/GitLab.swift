@@ -142,13 +142,14 @@ public enum GitLab {
       }
   }
 
-  /// Whether `host` is a hostname, with an optional port of 1 to 5 digits, that a page URL can hold.
+  /// Whether `host` is a hostname, with an optional port from 1 to 65535, that a page URL can hold.
   public static func validHost(_ host: String) -> Bool {
     let parts = host.split(separator: ":", omittingEmptySubsequences: false)
     guard parts.count <= 2, let name = parts.first, !name.isEmpty,
       name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-".contains($0)) })
     else { return false }
-    return parts.count == 1 || ((1...5).contains(parts[1].count) && parts[1].allSatisfy { $0.isASCII && $0.isNumber })
+    guard parts.count == 2 else { return true }
+    return parts[1].allSatisfy { $0.isASCII && $0.isNumber } && Int(parts[1]).map { (1...65535).contains($0) } == true
   }
 
   /// `projects/<id>` on the API, or `projects/<id>/merge_requests/<number>` when `number` is set.

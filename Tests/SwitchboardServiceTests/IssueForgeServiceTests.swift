@@ -85,6 +85,32 @@ private func withIssueService(sources: [IssueSource], _ body: (Service) throws -
     }
   }
 
+  @Test func aNullHostAddsAGitHubSource() throws {
+    try withIssueService(sources: []) { service in
+      _ = try service.queue.sync {
+        try service.issuesRequest("issues-source-add", ["source": "acme/ledger", "host": .null])
+      }
+
+      #expect(service.queue.sync { service.issueSettings.sources } == [IssueSource(name: "acme/ledger")])
+    }
+  }
+
+  /// hostKey reads `gitlab.example/typo` as `gitlab.example`, so a malformed host must not reach the match.
+  @Test(arguments: ["gitlab.example/typo", "gitlab.example:abc"])
+  func removingWithAMalformedHostIsRefusedAndRemovesNothing(_ host: String) throws {
+    let gitlab = IssueSource(name: "acme/ledger", host: "gitlab.example")
+    try withIssueService(sources: [gitlab]) { service in
+      let error = #expect(throws: APIError.self) {
+        try service.queue.sync {
+          try service.issuesRequest("issues-source-rm", ["source": "acme/ledger", "host": .string(host)])
+        }
+      }
+
+      #expect(error?.description.contains("as a GitLab host") == true)
+      #expect(service.queue.sync { service.issueSettings.sources } == [gitlab])
+    }
+  }
+
   /// Start looks the checkout up on github.com, so it refuses a GitLab issue before it makes a worktree.
   @Test func startingAGitLabIssueIsRefused() throws {
     let gitlab = IssueSource(name: "acme/ledger", host: "gitlab.com")

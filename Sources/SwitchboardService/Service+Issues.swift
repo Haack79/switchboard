@@ -11,7 +11,7 @@ extension Service {
     case "issues-source-add":
       // `sources` adds several in one write. A refusal of any one adds none of them.
       let sources = try (args["sources"]?.array ?? [args]).map {
-        guard $0["host"] == nil else { throw APIError("sbd can't add a GitLab source yet") }
+        guard try Self.issueHost($0) == nil else { throw APIError("sbd can't add a GitLab source yet") }
         return try IssueSource.parse(
           $0["source"]?.string ?? "", label: $0["label"]?.string, person: $0["person"]?.string)
       }
@@ -129,7 +129,7 @@ extension Service {
     let name = args["source"]?.string ?? ""
     let label = args["label"]?.string
     let person = args["person"]?.string
-    let host = args["host"]?.string
+    let host = try Self.issueHost(args)
     if label != nil || person != nil {
       let key = IssueSource(name: name, label: label, person: person, host: host).key
       guard let source = issueSettings.sources.first(where: { $0.key == key }) else {
@@ -145,6 +145,16 @@ extension Service {
         named.isEmpty ? "no source \(name)" : "\(name) names \(named.count) sources. Pass --label or --person")
     }
     return named[0]
+  }
+
+  /// The GitLab host that a source request names, or nil when `host` is missing or null. It refuses a host that
+  /// `GitLab.validHost` rejects, because `GitLab.hostKey` could read it as another, valid host.
+  private static func issueHost(_ args: JSON) throws -> String? {
+    guard let value = args["host"], value != .null else { return nil }
+    guard let host = value.string, GitLab.validHost(host) else {
+      throw APIError("can't read \(value) as a GitLab host")
+    }
+    return host
   }
 
   /// Changes config.json's `issues` with one read and one write, then keeps the result as `issueSettings`. It starts

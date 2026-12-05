@@ -95,7 +95,8 @@ private func session(
   @Test(arguments: [
     ("acme", "gitlab.com"), ("acme/../x", "gitlab.com"), ("acme/ledger", "gitlab.com/x"), ("acme/ledger", ""),
     ("acme/ledger", "gitlab.com@evil.com"), ("acme/ledger", "gitlab.example.com:abc"), ("acme/ledger", "gitlab.com:"),
-    ("acme/ledger", "gitlab.com:1:2"), ("acme/ledger", ":8443"),
+    ("acme/ledger", "gitlab.com:1:2"), ("acme/ledger", ":8443"), ("acme/ledger", "gitlab.example:99999"),
+    ("acme/ledger", "gitlab.example:0"), ("acme/ledger", "gitlab.example:+443"),
   ])
   func aGitLabURLNeedsAProjectPathAndAHost(_ repo: String, _ host: String) {
     #expect(Issues.url(repo: repo, number: 3, host: host) == nil)
@@ -138,6 +139,8 @@ private func session(
       IssueSource(name: "acme/ledger", host: "GitLab.Example.com:443").key
         == IssueSource(name: "acme/ledger", host: "gitlab.example.com").key)
     #expect(inbox.bucket(of: cached) == .mine)
+    let fromDisk = IssueInbox(viewer: nil, gitlabViewers: ["GitLab.Example.com:443": "rkim"], team: IssueTeam())
+    #expect(fromDisk.bucket(of: cached) == .mine)
   }
 
   @Test func aGitLabIssueSetByNumberAloneDoesNotTakeAGitHubPRsRepo() {

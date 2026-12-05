@@ -432,7 +432,8 @@ public struct IssueInbox: Sendable {
 
   public init(viewer: String?, gitlabViewers: [String: String] = [:], team: IssueTeam) {
     self.viewer = viewer
-    self.gitlabViewers = gitlabViewers
+    // A list or cache read from disk can hold a host that `GitLab.hostKey` would write differently.
+    self.gitlabViewers = Dictionary(gitlabViewers.map { (GitLab.hostKey($0.key), $0.value) }) { $1 }
     self.team = team
     labels = Set(team.labels.map { $0.lowercased() })
     people = Set(team.people.map { $0.lowercased() })
