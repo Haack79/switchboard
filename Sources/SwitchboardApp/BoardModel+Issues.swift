@@ -157,14 +157,16 @@ extension BoardModel {
   /// Starts the issue with `preset`, or with `issuePreset`, in `issueGroup`, and remembers the preset for the next
   /// Start. The Start button and Return in the list both call it.
   func startIssue(_ row: ListedIssue, preset: IssuePreset? = nil, path: String? = nil) {
-    guard row.bucket != .workedOn, let preset = preset ?? issuePreset, beginStart(row.id) else { return }
+    guard row.bucket != .workedOn, let preset = preset ?? issuePreset, startsOnGitHub(row), beginStart(row.id) else {
+      return
+    }
     UserDefaults.standard.set(preset.name, forKey: Self.lastIssuePresetKey)
     sendStart(row, preset: preset.name, path: path)
   }
 
   /// Clones the issue's repository into the first repo root, then starts the issue there.
   func cloneAndStart(_ row: ListedIssue) {
-    guard let preset = issuePreset, beginStart(row.id) else { return }
+    guard let preset = issuePreset, startsOnGitHub(row), beginStart(row.id) else { return }
     perform(
       "issues-clone", ["repo": .string(row.issue.repo)], on: issueWork,
       then: { result in self.sendStart(row, preset: preset.name, path: result["path"]?.string) },
@@ -172,6 +174,14 @@ extension BoardModel {
         self.startingIssues.remove(row.id)
         self.issueErrors[row.id] = "\($0)"
       })
+  }
+
+  /// Whether the issue is on GitHub. A GitLab issue gets `Issues.gitlabStartRefusal` as its error instead, because a
+  /// session on it would start in the GitHub checkout of the same path.
+  private func startsOnGitHub(_ row: ListedIssue) -> Bool {
+    guard row.issue.host != nil else { return true }
+    issueErrors[row.id] = Issues.gitlabStartRefusal
+    return false
   }
 
   /// Marks the issue as starting and clears its last error, or returns false while a Start of it is on its way.
@@ -207,6 +217,7 @@ extension BoardModel {
   /// Queues the issue as a follow-up that hasn't started. Its branch carries the issue's number, so the issue moves to
   /// Being worked on once the follow-up starts.
   func followUpIssue(_ row: ListedIssue) {
+    guard startsOnGitHub(row) else { return }
     let issue = row.issue
     var args: [String: JSON] = [
       "prompt": .string(IssuePreset.followup.prompt(for: issue)),
@@ -225,6 +236,7 @@ extension BoardModel {
 
   /// Opens the New Session sheet filled in with the issue's checkout, branch, and the preset's prompt.
   func editIssuePrompt(_ row: ListedIssue, preset: IssuePreset) {
+    guard startsOnGitHub(row) else { return }
     newSession = NewSessionRequest(
       group: issueGroup(row), repo: row.issue.repo, branch: row.issue.branch(prefix: issueList?.branchPrefix ?? ""),
       prompt: preset.prompt(for: row.issue), issue: row.issue.issueRef,

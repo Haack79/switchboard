@@ -94,7 +94,8 @@ private func session(
 
   @Test(arguments: [
     ("acme", "gitlab.com"), ("acme/../x", "gitlab.com"), ("acme/ledger", "gitlab.com/x"), ("acme/ledger", ""),
-    ("acme/ledger", "gitlab.com@evil.com"),
+    ("acme/ledger", "gitlab.com@evil.com"), ("acme/ledger", "gitlab.example.com:abc"), ("acme/ledger", "gitlab.com:"),
+    ("acme/ledger", "gitlab.com:1:2"), ("acme/ledger", ":8443"),
   ])
   func aGitLabURLNeedsAProjectPathAndAHost(_ repo: String, _ host: String) {
     #expect(Issues.url(repo: repo, number: 3, host: host) == nil)
@@ -107,6 +108,36 @@ private func session(
 
     #expect(shown?.first?.url == "https://gitlab.com/acme/billing/ledger/-/issues/9")
     #expect(shown?.first?.host == "gitlab.com")
+  }
+
+  @Test func aPRsGitLabClosingRefLinksToGitLab() {
+    let pr = PullRequest(
+      id: "PR_1", number: 1, url: "https://github.com/acme/ledger/pull/1", repo: "acme/ledger", state: .open,
+      closesIssues: [IssueRef(repo: "acme/ledger", number: 7, host: "gitlab.com")])
+
+    let shown = Issues.shown(set: nil, pr: pr, branch: nil)
+
+    #expect(
+      shown == [
+        SessionIssue(
+          repo: "acme/ledger", number: 7, via: .body, url: "https://gitlab.com/acme/ledger/-/issues/7",
+          host: "gitlab.com")
+      ])
+  }
+
+  /// A host differs from the one a page URL names only by case or the default port, and still names the same issue,
+  /// source, and login.
+  @Test func aHostIsNormalizedInIdsKeysAndLogins() {
+    var cached = issue("acme/ledger", 7, host: "GitLab.Example.com:443")
+    cached.assignees = ["rkim"]
+    let inbox = IssueInbox(viewer: nil, gitlabViewers: ["gitlab.example.com": "rkim"], team: IssueTeam())
+
+    #expect(cached.id == "gitlab.example.com/acme/ledger#7")
+    #expect(IssueRef(parsing: cached.ref).map { InboxIssue.id($0.repo ?? "", $0.number, host: $0.host) } == cached.id)
+    #expect(
+      IssueSource(name: "acme/ledger", host: "GitLab.Example.com:443").key
+        == IssueSource(name: "acme/ledger", host: "gitlab.example.com").key)
+    #expect(inbox.bucket(of: cached) == .mine)
   }
 
   @Test func aGitLabIssueSetByNumberAloneDoesNotTakeAGitHubPRsRepo() {

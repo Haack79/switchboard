@@ -208,7 +208,7 @@ public enum Issues {
       return [issue(repo: set.repo ?? (set.host == nil ? repo : nil), number: set.number, via: .set, host: set.host)]
     }
     if let refs = pr?.closesIssues, !refs.isEmpty {
-      return refs.map { issue(repo: $0.repo, number: $0.number, via: .body) }
+      return refs.map { issue(repo: $0.repo, number: $0.number, via: .body, host: $0.host) }
     }
     if let n = branchNumber(branch, prNumber: pr?.number) { return [issue(repo: repo, number: n, via: .branch)] }
     return nil
@@ -222,6 +222,9 @@ public enum Issues {
     }
     return SessionIssue(repo: repo, number: number, via: via, url: url, host: host)
   }
+
+  /// Start, Edit Prompt, and Follow-up open a GitHub checkout, so they refuse a GitLab issue with this message.
+  public static let gitlabStartRefusal = "Switchboard can't start a session on a GitLab issue yet"
 
   /// The issue's page on GitHub, or on the GitLab `host`. nil when `repo` or `host` isn't valid for that forge.
   public static func url(repo: String, number: Int, host: String? = nil) -> String? {

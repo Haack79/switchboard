@@ -11,7 +11,9 @@ extension Service {
     case "issues-source-add":
       // `sources` adds several in one write. A refusal of any one adds none of them.
       let sources = try (args["sources"]?.array ?? [args]).map {
-        try IssueSource.parse($0["source"]?.string ?? "", label: $0["label"]?.string, person: $0["person"]?.string)
+        guard $0["host"] == nil else { throw APIError("sbd can't add a GitLab source yet") }
+        return try IssueSource.parse(
+          $0["source"]?.string ?? "", label: $0["label"]?.string, person: $0["person"]?.string)
       }
       try updateIssueSettings { settings in
         for source in sources {
@@ -136,7 +138,7 @@ extension Service {
       return source
     }
     let named = issueSettings.sources.filter {
-      $0.name.lowercased() == name.lowercased() && $0.host?.lowercased() == host?.lowercased()
+      $0.name.lowercased() == name.lowercased() && $0.host.map(GitLab.hostKey) == host.map(GitLab.hostKey)
     }
     guard named.count == 1 else {
       throw APIError(
@@ -198,6 +200,7 @@ extension Service {
   func startIssueSession(
     _ issue: InboxIssue, prompt: String, group: String?, path: String?, manualMode: Bool
   ) throws -> SessionSummary {
+    guard issue.host == nil else { throw APIError(Issues.gitlabStartRefusal) }
     let branch = issue.branch(prefix: config.branchPrefix)
     let repo = try worktreeCheckout(of: issue.repo, path: path, branch: branch)
     return try newSession(

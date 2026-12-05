@@ -69,6 +69,37 @@ private func withIssueService(sources: [IssueSource], _ body: (Service) throws -
     }
   }
 
+  @Test(
+    arguments: [
+      ["source": "acme/ledger", "host": "gitlab.com"],
+      ["sources": [["source": "robin-k/dotkit"], ["source": "acme/ledger", "host": "gitlab.com"]]],
+    ] as [JSON])
+  func addingAGitLabSourceIsRefusedAndAddsNothing(_ args: JSON) throws {
+    try withIssueService(sources: []) { service in
+      let error = #expect(throws: APIError.self) {
+        try service.queue.sync { try service.issuesRequest("issues-source-add", args) }
+      }
+
+      #expect(error?.description == "sbd can't add a GitLab source yet")
+      #expect(service.queue.sync { service.issueSettings.sources }.isEmpty)
+    }
+  }
+
+  /// Start looks the checkout up on github.com, so it refuses a GitLab issue before it makes a worktree.
+  @Test func startingAGitLabIssueIsRefused() throws {
+    let gitlab = IssueSource(name: "acme/ledger", host: "gitlab.com")
+    try withIssueService(sources: [gitlab]) { service in
+      service.queue.sync { service.issueCache.issues = [issue(7, host: "gitlab.com", source: gitlab)] }
+
+      // issueWorkRequest runs off the state queue and takes it itself.
+      let error = #expect(throws: APIError.self) {
+        try service.issueWorkRequest("issues-start", ["issue": "https://gitlab.com/acme/ledger/-/issues/7"])
+      }
+
+      #expect(error?.description == Issues.gitlabStartRefusal)
+    }
+  }
+
   @Test func anIssueMissingFromTheCacheIsNamedAsTheUserWroteIt() throws {
     try withIssueService(sources: []) { service in
       let url = "https://gitlab.com/acme/billing/ledger/-/issues/7"

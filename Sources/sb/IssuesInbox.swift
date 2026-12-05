@@ -79,7 +79,7 @@ private func printIssueSection(_ title: String, _ rows: [ListedIssue]) {
   print("\(title) (\(rows.count))")
   for row in IssueSort.updated.sorted(rows.map(\.issue)) {
     let assignees = row.assignees.isEmpty ? "" : "  @\(row.assignees.joined(separator: " @"))"
-    print("  \(row.repo)#\(row.number)  \(row.title)\(assignees)")
+    print("  \(row.ref)  \(row.title)\(assignees)")
   }
 }
 

@@ -23,7 +23,7 @@ public struct IssueSource: Codable, Equatable, Hashable, Sendable {
   /// source yet. A GitLab source's key joins its host with `:`, which a GitHub `owner/name` can't hold, so `acme` on
   /// host `gitlab` never shares a key with GitHub's `gitlab/acme`.
   public var key: String {
-    let place = host.map { "\($0.lowercased()):\(name.lowercased())" } ?? name.lowercased()
+    let place = host.map { "\(GitLab.hostKey($0)):\(name.lowercased())" } ?? name.lowercased()
     return ([place] + [label.map { "label:\($0)" }, person.map { "person:\($0)" }].compactMap { $0 })
       .joined(separator: " ")
   }
@@ -275,10 +275,11 @@ public struct InboxIssue: Codable, Equatable, Identifiable, Sendable {
 
   public var issueRef: IssueRef { IssueRef(repo: repo, number: number, host: host) }
 
-  /// The id of an issue on GitHub, `owner/name#N`, or on the GitLab `host`, where it starts with the host.
+  /// The id of an issue on GitHub, `owner/name#N`, or on the GitLab `host`, where it starts with the host as
+  /// `GitLab.hostKey` writes it.
   public static func id(_ repo: String, _ number: Int, host: String? = nil) -> String {
     let base = "\(repo.lowercased())#\(number)"
-    return host.map { "\($0.lowercased())/\(base)" } ?? base
+    return host.map { "\(GitLab.hostKey($0))/\(base)" } ?? base
   }
 
   /// The branch that Start makes. The number goes first, so `Issues.branchNumber` links a same-repo session to the
@@ -458,7 +459,7 @@ public struct IssueInbox: Sendable {
   /// The login that the issue's forge knows the user by: the GitHub login, or the username on the issue's GitLab host.
   public func viewer(for issue: InboxIssue) -> String? {
     guard let host = issue.host else { return viewer }
-    return gitlabViewers[host.lowercased()]
+    return gitlabViewers[GitLab.hostKey(host)]
   }
 
   /// The bucket of an issue that no session lists.
@@ -592,7 +593,7 @@ public struct IssueCache: Codable, Equatable, Sendable {
     if let viewer = poll.viewer { self.viewer = viewer }
     if !poll.gitlabViewers.isEmpty {
       var lowered: [String: String] = [:]
-      for (host, user) in poll.gitlabViewers { lowered[host.lowercased()] = user }
+      for (host, user) in poll.gitlabViewers { lowered[GitLab.hostKey(host)] = user }
       gitlabViewers = (gitlabViewers ?? [:]).merging(lowered) { $1 }
     }
     if poll.error == nil { polledAt = poll.ended }
