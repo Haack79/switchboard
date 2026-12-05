@@ -100,7 +100,7 @@ enum PlannedScope {
     "usage", "mcp",
     "hosts",
     "host-connect", "host-disconnect", "live", "auto-mode", "open-shell", "auto-remove", "autocontinue", "snapshots",
-    "poll",
+    "poll", "poll-health",
     "sources", "repos",
     "repo-add",
     "clock",
