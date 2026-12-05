@@ -24,5 +24,12 @@ func printPollStats(_ result: JSON) {
       health.lastPoll.map { "The last poll finished \(ago($0, now: now)) ago." }
         ?? "No poll has finished since sbd started.")
   }
-  for line in health.lines(now: now) { print(line) }
+  for line in health.lines(now: now) { print(line.printable) }
+}
+
+/// Prints a warning on stderr for each line of sbd's poll health, as the app shows a banner for each. A sbd that can't
+/// answer adds no warning, because the command already printed what sbd answered. sbd refuses `poll-health` to a host.
+func warnPollHealth() {
+  guard cliHost == nil, let health = try? client.call("poll-health", as: PollHealth.self, timeout: 5) else { return }
+  for line in health.lines() { warn(line) }
 }
