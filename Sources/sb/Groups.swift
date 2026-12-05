@@ -190,7 +190,7 @@ func sendGroup(_ a: Args, group: String) {
   if author == .claude {
     guard let from = ProcessInfo.processInfo.environment["SB_SESSION_ID"] else {
       die(
-        "SB_SESSION_ID is not set. Inside Claude, a message to a project waits for the user's decision in Switchboard. That works only in a session that Switchboard started. Ask the user to run sb send --project \(group) with the message in their own terminal."
+        "SB_SESSION_ID is not set. Inside Claude, a message to a project waits for the user's decision in Switchboard. That works only in a session that Switchboard started."
       )
     }
     args["from"] = .string(from)

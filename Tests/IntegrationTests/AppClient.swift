@@ -73,6 +73,52 @@ enum AppBeside {
   }
 }
 
+/// A folder that holds a copy of sbd and links to sb under its own name and as `Switchboard`. sbd trusts the
+/// `Switchboard` in its own folder as the app, so each `sb` that the test process runs outside every session counts
+/// as the app, and sbd takes it as the user. The test process's `Client` reaches sbd through `sb test-proxy` for
+/// the same reason. The copy of sbd is a real file, because sbd resolves symlinks when it
+/// looks for its own folder.
+enum SbAsApp {
+  /// The folder, made once per test process.
+  static let made: Result<String, any Error> = Result { try make() }
+
+  static func folder() throws -> String { try made.get() }
+
+  private static func make() throws -> String {
+    var template = Array("/tmp/sb-sbapp.XXXXXX".utf8CString)
+    guard let dir = mkdtemp(&template) else { throw TestError(description: "mkdtemp failed") }
+    let folder = String(cString: dir)
+    let fm = FileManager.default
+    try fm.copyItem(atPath: "\(Instance.bin)/sbd", toPath: "\(folder)/sbd")
+    try fm.createSymbolicLink(atPath: "\(folder)/sb", withDestinationPath: "\(Instance.bin)/sb")
+    try fm.createSymbolicLink(atPath: "\(folder)/Switchboard", withDestinationPath: "\(Instance.bin)/sb")
+    return folder
+  }
+
+  /// Starts `sb test-proxy` on `socket` for the home's sbd and waits until it listens. The test process's own
+  /// requests then reach sbd from sb, which this folder's sbd trusts as the app.
+  static func startProxy(at socket: String, home: Home) throws -> Process {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "\(Instance.bin)/sb")
+    p.arguments = ["test-proxy", socket]
+    var env = ProcessInfo.processInfo.environment
+    env["SB_HOME"] = home.path
+    env["CLAUDECODE"] = nil
+    env["SB_SESSION_ID"] = nil
+    p.environment = env
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    try p.run()
+    let deadline = Date().addingTimeInterval(10)
+    while !FileManager.default.fileExists(atPath: socket) {
+      guard Date() < deadline, p.isRunning else { throw TestError(description: "sb test-proxy did not listen") }
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+    return p
+  }
+}
+
 extension Instance {
   /// Part of the refusal that `isApp` gives a request that only the app may send. The implementation sets the
   /// exact words. A test needs them, because sbd refuses an unknown op too.

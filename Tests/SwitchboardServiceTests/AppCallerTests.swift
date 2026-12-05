@@ -29,6 +29,30 @@ func ownAuditToken() throws -> audit_token_t {
 
 func tokenBytes(_ token: audit_token_t) -> [UInt8] { withUnsafeBytes(of: token) { Array($0) } }
 
+extension Service {
+  /// Whether `sender` finds the app for a request of an op that it places.
+  func isApp(origin: RequestOrigin, caller: Caller) -> Bool {
+    sender(of: "group-add", origin: origin, caller: caller) == .app
+  }
+
+  /// The request's arguments as `attributed` sets them for the sender that `sender` finds for `caller`, or the
+  /// refusal that `attributed` gives. It runs off the state queue, as `route` runs them.
+  func attributedArgs(_ op: String, _ args: JSON, origin: RequestOrigin = .mac, caller: Caller) throws -> JSON {
+    try attributed(Request(op: op, args: args), by: sender(of: op, origin: origin, caller: caller)).args
+  }
+
+  /// Points the code lookup at a new folder whose `Switchboard` the test process's token names, so the test process
+  /// outside every pane is the app. It returns the folder for the caller to remove.
+  func trustTestProcessAsTheApp() throws -> AppFolder {
+    let folder = try AppFolder()
+    appCode = FakeAppCode(appPath: folder.app, paths: [(try ownAuditToken(), folder.app)])
+    return folder
+  }
+}
+
+/// The test process as the app connects: its pid and its audit token.
+var testProcessAsApp: Caller { .client(pid: Int(getpid()), auditToken: try? ownAuditToken()) }
+
 /// A code lookup that answers from a table keyed by the token's bytes. A token that the table lacks names no live
 /// process, as a token of a process that exited or exec'd does.
 struct FakeAppCode: AppCodeLookup {

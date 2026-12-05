@@ -4,6 +4,11 @@ import SwitchboardCore
 let usage = """
   Usage: sb <command> [arguments] [--json]
 
+  sbd takes a request that answers for you, such as allow, choose, merge,
+  ack, or note --resolve, only from the Switchboard app. sb in a session
+  sends as that session's Claude, and sb elsewhere sends as a Claude that
+  sbd can't place, so sbd refuses those requests from sb.
+
   Sessions:
     ls [--org O1,O2] [--local] [--project P1,P2] [--no-project] [--brief]
                                   list sessions by state, or only those in the
@@ -177,13 +182,15 @@ let usage = """
                                   send a message that starts with a work skill,
                                   such as /go, to a Manager conversation or the
                                   operator, past the block. The skills that its
-                                  turn calls run too. It refuses inside Claude Code
+                                  turn calls run too. sbd takes it only from the
+                                  Switchboard app
     send --project P [--yes] <text>
                                   send a message to every session in the project,
-                                  after listing them and asking. Without a terminal, it
-                                  needs --yes. Inside a Claude session, it sends
-                                  nothing and shows the message in Switchboard,
-                                  where the user sends or cancels it
+                                  after listing them and asking. Inside a Claude
+                                  session, it sends nothing and shows the message
+                                  in Switchboard, where the user sends or cancels
+                                  it. Outside a session, sbd lists the sessions
+                                  but refuses the send
     send --pending N [--timeout S] wait up to S seconds (default 60) for the user's
                                   decision on project message N
     open <session> [--terminals]  resume the session if its claude is stopped.
@@ -290,8 +297,8 @@ let usage = """
                                   Each run ends after the timeout, 10s to 2h
                                   and no longer than the interval (default 10m
                                   or the interval). Only a Manager conversation
-                                  or you can add one or change its command or
-                                  timeout. In another session, but not
+                                  or you, from the Switchboard app, can add one
+                                  or change its command or timeout. In another session, but not
                                   Follow-through, it opens a card that waits
                                   for you to allow or deny it, with --reason R
                                   as why. A command that runs a file in the worktree
@@ -335,17 +342,17 @@ let usage = """
                                   then plain notes, then resolved to-dos
     note <session> --todo <text>  add a to-do, a task for you that blocks
                                   removing the session until you resolve it
-    note <session> --resolve <id> resolve a to-do. It doesn't run inside Claude
+    note <session> --resolve <id> resolve a to-do. sbd takes it only from the
+                                  Switchboard app
     note <session> --rm <id>      remove a note. It refuses an open to-do
     note --resolved [--limit N]   list the resolved to-dos, newest first
                                   (default 50). The record outlives the session
     link add <session> <url> [--title T]
                                   add an http or https link; the title defaults
-                                  to the URL. Inside Claude, only on its own
-                                  session ($SB_SESSION_ID)
-    link rm <session> <link-id>   remove a link you or Claude added, or hide one
-                                  that Switchboard found. Inside Claude, only a
-                                  link that Claude added
+                                  to the URL. A session adds one only to itself
+    link rm <session> <link-id>   remove a link that Claude added. Only the
+                                  Switchboard app removes a link you added or
+                                  hides one that Switchboard found
     rename <session> <name>
     issue <session> <ref>|--clear set the GitHub issue that the session's tile
                                   shows: 123, #123, owner/name#123, or an issue
@@ -744,7 +751,7 @@ let usage = """
   wait for done), and report (any kind but manual, with --note, and
   --needs-you for an Inbox item) arm an action that sbd runs when the wait is
   met. Only a Manager conversation, Follow-through, the Operator chat, or you in
-  a terminal can arm one, and merge needs the PR's repository in operator.mergeRepos in
+  the Switchboard app can arm one, and merge needs the PR's repository in operator.mergeRepos in
   config.json. review, bot-review, and queue take --since WHEN, a past time
   after which a review or a change in Trunk's queue counts, instead of the
   time the wait was set. A wait still open past its recheck time
@@ -1243,6 +1250,11 @@ if ["schedule", "schedules"].contains(command), scheduleSubcommands.contains(a.p
 switch command {
 case "hook":
   hook()
+#if DEBUG
+  case "test-proxy":
+    guard let socket = a.positional.first else { die("test-proxy needs a socket path") }
+    testProxy(socket)
+#endif
 // A removed session has no org, so `--removed` ignores `--org` and `--local`.
 case "ls" where a.switches.contains("--removed"), "list" where a.switches.contains("--removed"):
   let result = call("removed-ls")

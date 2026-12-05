@@ -592,13 +592,12 @@ public final class Service {
   func route(_ request: Request, origin: RequestOrigin, caller: Caller, hookGone: @escaping @Sendable () -> Bool) throws
     -> Response
   {
-    // `isApp` and `withCallerAuthor` take a snapshot, so they run before the state queue block. A client that
-    // `isApp` accepts runs outside every session, so `withCallerAuthor` would leave its request as it is.
-    let fromApp = Self.appWriteOps.contains(request.op) ? isApp(origin: origin, caller: caller) : nil
-    let request = fromApp == true ? request : withCallerAuthor(request, origin: origin, caller: caller)
-    if let fromApp {
+    // `sender` takes a snapshot, so it runs before the state queue block.
+    let sender = sender(of: request.op, origin: origin, caller: caller)
+    let request = try attributed(request, by: sender)
+    if Self.appWriteOps.contains(request.op) {
       return try .success(
-        prepared(request, origin: origin) { try groupRequest(request.op, request.args, fromApp: fromApp) })
+        prepared(request, origin: origin) { try groupRequest(request.op, request.args, fromApp: sender == .app) })
     }
     switch request.op {
     case "hook":
@@ -641,7 +640,7 @@ public final class Service {
     case "review":
       return .success(try reviewRequest(request.args))
     case "draft-post":
-      return .success(try postDraft(request.args, caller: caller))
+      return .success(try postDraft(request.args))
     case "draft-check":
       return .success(try checkDraft(request.args))
     case "wait-approve":
@@ -658,28 +657,16 @@ public final class Service {
       return .success(try Self.scheduleLog(log))
     case "schedule", "schedules", "remove-schedule", "pause-schedule", "edit-schedule", "run-schedule",
       "schedule-pending":
-      // The caller checks of a top-up, a script, and a coordinator's headless schedule read the client's panes, so
-      // they take a new snapshot.
-      let checksCaller =
-        (request.op == "schedule"
-          && (request.args["gate"] != nil || ["script", "headless"].contains(request.args["runner"]?.string)))
-        || (request.op == "edit-schedule" && queue.sync { editChecksCaller(request.args) })
-      let fresh = checksCaller ? buildSnapshot() : nil
       return try .success(
         prepared(request, origin: origin) {
-          install(fresh)
-          return try scheduleRequest(request.op, request.args, origin: origin, caller: caller)
+          try scheduleRequest(request.op, request.args, origin: origin, caller: caller)
         })
     case "wait", "clear-wait", "resolve-wait":
       let wait = request.op == "wait" ? try? JSONCoding.convert(request.args, to: WaitRequest.self) : nil
       // A reply wait's Slack read can take minutes, so it runs before the state queue block.
       let probe = try probeSlackThread(for: request, wait: wait, clientGone: hookGone)
-      // An action's check reads the client's panes, so it takes a new snapshot.
-      let arms = wait?.actionKind != nil
-      let fresh = arms ? buildSnapshot() : nil
       return try .success(
         prepared(request, origin: origin) {
-          install(fresh)
           if let probe { applySlackProbe(probe) }
           return try waitRequest(request.op, request.args, origin: origin, caller: caller, probed: probe?.ref)
         })
@@ -1089,10 +1076,15 @@ public final class Service {
   }
 
   /// The session that `args` names, refused when it is the asking session
-  /// `caller`. The refusal says that the session can't do `action`.
+  /// `caller`. The refusal says that the session can't do `action`. A request
+  /// that the user didn't send and that names no `caller` is refused too,
+  /// because sbd can't tell that it doesn't come from the session it names.
   func lookupOther(_ args: JSON, refusing action: String) throws -> String {
     let id = try lookup(args)
     if isCaller(id, args) { throw APIError("\(entries[id]!.session.name) can't \(action)") }
+    if !Self.isUser(args), args["caller"]?.string == nil {
+      throw APIError("sbd can't tell which session sent the request, and a session can't \(action)")
+    }
     return id
   }
 

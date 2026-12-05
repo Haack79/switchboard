@@ -502,16 +502,17 @@ import Testing
     #expect(try status(sbd, card)["decision"]?.string == "denied")
   }
 
-  /// A deny stores nothing, so it follows the other cards' rules wherever it comes from.
-  @Test func aDenyFromInsideTheProposersPaneClosesTheCard() throws {
+  /// Only the app answers a card, so the proposer's own deny is refused and the card stays open.
+  @Test func aDenyFromInsideTheProposersPaneIsRefused() throws {
     let sbd = try Instance()
     let worker = try sbd.idleSession(name: "worker")
     let card = try propose(sbd, of: worker)
 
     let r = try unsetInPane(sbd, of: worker, ["deny", worker.id, "--card", String(card)], name: "deny-inside")
 
-    #expect(r.status == 0, Comment(rawValue: r.stderr))
-    #expect(try scriptCards(sbd, worker.id).isEmpty)
+    #expect(r.status != 0, Comment(rawValue: r.stdout))
+    #expect(r.stderr.contains("only you can answer a card"), Comment(rawValue: r.stderr))
+    #expect(try scriptCards(sbd, worker.id).map(\.id) == [card])
     #expect(try sbd.get(worker.id).schedules == nil)
   }
 

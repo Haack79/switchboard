@@ -8,7 +8,8 @@ extension Service {
   /// conversation, or without text opens it. With neither, it does the same
   /// for the most recent conversation, and starts one named "Manager" when
   /// none exists. The answer is the conversation's summary, with `delivery`
-  /// when it took text.
+  /// when it took text. `from` and `insideClaude` mark text that a Claude Code
+  /// sent. Only the user starts a conversation with a first prompt.
   func managerRequest(_ args: JSON) -> Response {
     do {
       try ensureManagerFolder()
@@ -19,19 +20,20 @@ extension Service {
           if let ref = args["session"]?.string, !ref.isEmpty { return try managerConversation(ref) }
           return mostRecentManager()
         }
-        if let id = found { return try openOrSend(id, text) }
+        if let id = found { return try openOrSend(id, text, sender: args) }
       }
       awaitMCPServers()
       // Another request can start a conversation while this one waits off the
       // queue, so the lookup runs again on it.
       let (id, created) = try queue.sync { () -> (String, SessionSummary?) in
         if !isNew, let id = mostRecentManager() { return (id, nil) }
+        if text != nil { try requireUser(args, Self.firstPromptRefusal) }
         let name = args["name"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let mcp = try newConversationServers(args["mcp"])
         let created = try createConversation(name: name ?? (isNew ? nil : Manager.name), prompt: text, mcp: mcp)
         return (created.id, created)
       }
-      guard let created else { return try openOrSend(id, text) }
+      guard let created else { return try openOrSend(id, text, sender: args) }
       return try createdAnswer(created, text: text, queued: queue.sync { entries[id]?.queuedSince != nil })
     } catch {
       return .failure("\(error)")
@@ -88,6 +90,10 @@ extension Service {
     syncOperatorItems()
     return summary(created.id)
   }
+
+  /// The refusal of a first prompt for a new conversation that the user didn't send.
+  static let firstPromptRefusal =
+    "only you can start a conversation with a first message, from the Switchboard app. Start it without one, then send it the message"
 
   /// The `operator` and `operator-chat` requests: sends `text` to the session of `kind`, the operator or the
   /// Operator chat, or without text opens it. It creates the session when none exists. The answer is the session's

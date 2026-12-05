@@ -71,7 +71,11 @@ final class Instance {
 
   let home: Home
   let idleStopSeconds: Int
+  /// The test process's client. Without `besideApp`, it connects through `sb test-proxy`, so sbd sees each of its
+  /// requests come from the app, as the user's. With `besideApp`, it connects directly, as a terminal's process does.
   let client: Client
+  /// The `sb test-proxy` that `client` connects through, or nil with `besideApp`.
+  private var appProxy: Process?
   /// The CLAUDE_CONFIG_DIR that sbd inherits, or nil for Claude's default
   /// account.
   let inheritedAccount: String?
@@ -158,13 +162,21 @@ final class Instance {
     ]
     try JSON.object(config.merging(extra) { $1 }).text.write(toFile: home.config, atomically: true, encoding: .utf8)
     FileManager.default.createFile(atPath: home.log, contents: nil)
-    client = Client(home: home)
+    if besideApp {
+      client = Client(home: Home(path: path))
+    } else {
+      let proxy = Home(path: "\(path)/app")
+      try FileManager.default.createDirectory(atPath: proxy.path, withIntermediateDirectories: true)
+      appProxy = try SbAsApp.startProxy(at: proxy.socket, home: Home(path: path))
+      client = Client(home: proxy)
+    }
     try FileManager.default.createDirectory(atPath: work, withIntermediateDirectories: true)
-    if besideApp { sbdFolder = try AppBeside.folder() }
+    sbdFolder = try besideApp ? AppBeside.folder() : SbAsApp.folder()
     if startingSbd { try startSbd() }
   }
 
   deinit {
+    appProxy?.terminate()
     _ = try? Instance.reapHome(home.path)
   }
 
@@ -185,8 +197,9 @@ final class Instance {
   /// Extra environment for the sbd that `startSbd` starts.
   var sbdEnvironment: [String: String] = [:]
 
-  /// The folder of the sbd that `startSbd` starts. sbd trusts the `Switchboard` in this folder as the app. With
-  /// `besideApp`, it is `AppBeside`'s folder, so `appCall` sends as the app.
+  /// The folder of the sbd that `startSbd` starts. sbd trusts the `Switchboard` in this folder as the app. It is
+  /// `SbAsApp`'s folder, so each `sb` that the test runs outside the sessions sends as the app. With `besideApp`, it
+  /// is `AppBeside`'s folder, so only `appCall` sends as the app, and `sb` sends as a terminal does.
   var sbdFolder = Instance.bin
 
   func startSbd() throws {
