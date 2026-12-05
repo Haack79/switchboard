@@ -73,9 +73,9 @@ extension Service {
     return prompt
   }
 
-  /// The session's `sent` event with the id `sent` and the text `text`, or nil when the log no longer holds it.
-  func sentEvent(_ id: String, eventId sent: Int64?, text: String) -> Event? {
-    guard let sent, let row = try? store.event(id: sent), row.session == id, row.kind == "sent",
+  /// The session's `sent` event with the id `eventId` and the text `text`, or nil when the log no longer holds it.
+  func sentEvent(_ id: String, eventId: Int64?, text: String) -> Event? {
+    guard let eventId, let row = try? store.event(id: eventId), row.session == id, row.kind == "sent",
       row.data["text"]?.string == text
     else { return nil }
     return row

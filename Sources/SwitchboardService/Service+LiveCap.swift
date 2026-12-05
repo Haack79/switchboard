@@ -86,11 +86,9 @@ extension Service {
     let host = entries[id]?.session.host
     if hasRoom(onHost: host) {
       // Queued messages arrive as pastes after SessionStart, so a launch prompt would go ahead of them.
-      guard let prompt, !prompt.isEmpty, entries[id]?.pending.isEmpty == false else {
-        return try startClaude(id, prompt: prompt, trigger: trigger)
-      }
-      try startClaude(id, prompt: nil, trigger: trigger)
-      try queueMessage(id, prompt, by: author)
+      let behind = prompt?.isEmpty == false && entries[id]?.pending.isEmpty == false
+      try startClaude(id, prompt: behind ? nil : prompt, trigger: trigger)
+      if behind, let prompt { try queueMessage(id, prompt, by: author) }
       return
     }
     _ = try requireStartable(id)
