@@ -486,6 +486,51 @@ private func coveredIDs(_ item: TriageItem) -> Set<Int64> {
     #expect(ThreadsSection.optionIndex(.addressThreads, in: item) == 2)
   }
 
+  /// sbd refuses Address when a covered thread is missing from `seen`, so a thread that a poll added after the panel
+  /// drew gets no decline draft that the user never saw.
+  @Test func addressPassesTheCheckedThreadsAndTheCoveredThreadsThatThePanelShows() throws {
+    let item = threadsItem(
+      [reviewThread(1001), reviewThread(1002), reviewThread(1003), reviewThread(1004, replied: true)],
+      calls: [reviewCall(1001, legit: true)])
+    var picks = ThreadPicks().on(item)
+    picks.toggle(1003)
+    let index = try #require(ThreadsSection.optionIndex(.addressThreads, in: item))
+
+    let choice = ThreadsSection.choice(index, in: item, review: try #require(item.review), picks: picks)
+
+    #expect(
+      choice
+        == ThreadsSection.Choice(
+          number: index + 1, action: .addressThreads, label: "Address review comments", threads: [1001, 1003],
+          seen: [1001, 1002, 1003]))
+  }
+
+  /// An empty pick is the user's choice to fix nothing, which differs from a missing one.
+  @Test func addressPassesAnEmptyPickWhenEveryThreadIsUnchecked() throws {
+    let item = threadsItem([reviewThread(1001)], calls: [reviewCall(1001, legit: true)])
+    var picks = ThreadPicks().on(item)
+    picks.toggle(1001)
+    let index = try #require(ThreadsSection.optionIndex(.addressThreads, in: item))
+
+    let choice = ThreadsSection.choice(index, in: item, review: try #require(item.review), picks: picks)
+
+    #expect(choice.threads == [])
+    #expect(choice.seen == [1001])
+  }
+
+  @Test func evaluatePassesNeitherThreadsNorTheShownThreads() throws {
+    let item = threeThreadsItem()
+    let index = try #require(ThreadsSection.optionIndex(.evaluateThreads, in: item))
+
+    let choice = ThreadsSection.choice(
+      index, in: item, review: try #require(item.review), picks: ThreadPicks().on(item))
+
+    #expect(
+      choice
+        == ThreadsSection.Choice(
+          number: index + 1, action: .evaluateThreads, label: "Evaluate review comments", threads: nil, seen: nil))
+  }
+
   @Test(arguments: [TriageAction.evaluateThreads, .addressThreads])
   func anItemWithoutCoveredThreadsShowsNoButton(_ action: TriageAction) {
     let item = threadsItem([reviewThread(1001, replied: true)])

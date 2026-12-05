@@ -489,10 +489,13 @@ extension Instance {
     try sbd.run(["choose", id, "Address review comments"] + (threads.map { ["--threads", $0] } ?? []))
   }
 
-  /// The app's click on Address: the picks go as id strings.
-  func clickAddress(_ sbd: Instance, _ id: String, picks: [Int64]?, ref: String? = nil) throws {
+  /// The app's click on Address: the picks and the covered threads that the app showed go as id strings.
+  func clickAddress(
+    _ sbd: Instance, _ id: String, picks: [Int64]?, ref: String? = nil, seen: [Int64]? = nil
+  ) throws {
     var args: [String: JSON] = ["session": .string(id), "option": "Address review comments"]
     if let picks { args["threads"] = .array(picks.map { .string(String($0)) }) }
+    if let seen { args["seen"] = .array(seen.map { .string(String($0)) }) }
     if let ref { args["ref"] = .string(ref) }
     _ = try sbd.client.call("choose", args)
   }
@@ -537,8 +540,30 @@ extension Instance {
     let result = try setSummaryJSON(sbd, s.id, callsCard([reviewCall(url, legit: true, reason: Self.legitReason)]))
 
     #expect(result["reviewCalls"]?.int == 0, "\(result)")
-    #expect(result["dropped"]?.array?.count == 1, "\(result)")
+    let dropped = try #require(result["dropped"]?.array).compactMap(\.string)
+    #expect(dropped.count == 1, "\(result)")
+    #expect(dropped.first?.hasSuffix(": it is not on the session's PR") == true, "\(dropped)")
+    #expect(dropped.first?.contains("#\(MergeTests.number)") == false, "\(dropped)")
     #expect((try shownThread(sbd, s.id, Self.legitRoot)["call"] ?? .null) == .null)
+  }
+
+  /// A call on another PR with the same comment id drops alone. The call on the session's PR stays on its thread.
+  @Test func aCallOnAnotherPRWithTheSameIdLeavesTheEarlierCall() throws {
+    let github = try FakeGitHub()
+    let (sbd, s) = try threadsSession(github)
+
+    let result = try setSummaryJSON(
+      sbd, s.id,
+      callsCard([
+        reviewCall(Self.threadURL(Self.legitRoot), legit: true, reason: Self.legitReason),
+        reviewCall(Self.threadURL(Self.legitRoot, number: 18304), legit: false, reason: Self.notLegitReason),
+      ]))
+
+    #expect(result["reviewCalls"]?.int == 1, "\(result)")
+    #expect(result["dropped"]?.array?.count == 1, "\(result)")
+    let call = try shownThread(sbd, s.id, Self.legitRoot)["call"]
+    #expect(call?["legit"]?.bool == true, "\(String(describing: call))")
+    #expect(call?["reason"]?.string == Self.legitReason)
   }
 
   /// The `/files#r` form and a repo that differs only in case name the session's own PR, so the call stays.
@@ -724,7 +749,9 @@ extension Instance {
       sbd, s.id, refused: String(Self.repliedRoot), naming: String(Self.repliedRoot))
   }
 
-  @Test func addressRefusesAThreadThatHoldsADraft() throws {
+  /// Address sends a prompt, which drops the card with its unposted draft and the user's edit of it. So a card with
+  /// an unposted draft offers neither option, even while another thread is covered.
+  @Test func aCardWithAnUnpostedDraftRefusesAddressForEveryThread() throws {
     let github = try FakeGitHub()
     let (sbd, s) = try threadsSession(github)
     try sbd.ghRoute(
@@ -732,8 +759,76 @@ extension Instance {
     try sbd.setSummary(s.id, replyCard(Self.threadURL(Self.otherRoot)))
     try sbd.waitForPost(s.id, "ready")
     try #require(try shownThread(sbd, s.id, Self.otherRoot)["drafts"] == [1])
+    try #require(try seen(sbd, s.id).review.coveredIDs == [Self.legitRoot])
+    let before = try sbd.sentTexts(s.id).count
 
-    try expectRefusedThenAccepted(sbd, s.id, refused: String(Self.otherRoot), naming: String(Self.otherRoot))
+    let actions = try #require(try sbd.get(s.id).triage?.options.map(\.action))
+    #expect(!actions.contains(.addressThreads), "\(actions)")
+    #expect(!actions.contains(.evaluateThreads), "\(actions)")
+    for threads in [String(Self.otherRoot), String(Self.legitRoot)] {
+      #expect(try chooseAddress(sbd, s.id, threads: threads).status != 0, "\(threads)")
+    }
+    #expect(try sentSince(sbd, s.id, before).isEmpty)
+  }
+
+  /// A card's own option can take the label of Address review comments. sbd refuses thread ids for it, so a command
+  /// that names threads never runs another action.
+  @Test func threadsForAnOptionThatDoesNotAddressThreadsAreRefused() throws {
+    let github = try FakeGitHub()
+    let (sbd, s) = try threadsSession(github, [Self.repliedThread])
+    try setCalls(sbd, s.id, [], options: [["label": "Address review comments", "action": "send", "message": "Go on."]])
+    let options = try #require(try sbd.get(s.id).triage?.options)
+    try #require(options.filter { $0.label == "Address review comments" }.map(\.action) == [.send], "\(options)")
+    let before = try sbd.sentTexts(s.id).count
+
+    let r = try chooseAddress(sbd, s.id, threads: String(Self.repliedRoot))
+
+    #expect(r.status != 0)
+    #expect(r.stderr.contains("doesn't address review threads"), "\(r.stderr)")
+    #expect(try sentSince(sbd, s.id, before).isEmpty)
+    let ok = try chooseAddress(sbd, s.id)
+    #expect(ok.status == 0, "\(ok.stderr)")
+    #expect(try sentSince(sbd, s.id, before) == ["Go on."])
+  }
+
+  @Test(arguments: ["threads", "seen"])
+  func evaluateRefusesThreadIds(_ key: String) throws {
+    let github = try FakeGitHub()
+    let (sbd, s) = try threadsSession(github)
+    let before = try sbd.sentTexts(s.id).count
+    func click(_ extra: [String: JSON]) throws {
+      let args: [String: JSON] = ["session": .string(s.id), "option": "Evaluate review comments"]
+      _ = try sbd.client.call("choose", args.merging(extra) { $1 })
+    }
+
+    let error = #expect(throws: APIError.self) { try click([key: [.string(String(Self.legitRoot))]]) }
+
+    #expect(error?.description.contains("doesn't address review threads") == true, "\(String(describing: error))")
+    #expect(try sentSince(sbd, s.id, before).isEmpty)
+    try click([:])
+    #expect(try sentSince(sbd, s.id, before).count == 1)
+  }
+
+  /// A poll can add a thread without a new ref. The app sends the covered threads that it showed. sbd refuses an
+  /// Address that would draft a decline on a thread that the user never saw.
+  @Test func addressRefusesAClickThatDidNotSeeACoveredThread() throws {
+    let github = try FakeGitHub()
+    let (sbd, s) = try threadsSession(github, [Self.twoThreads[0]])
+    let ref = try seen(sbd, s.id).ref
+    github.reviewThreads(MergeTests.number, details: Self.twoThreads)
+    try pollAgain(sbd)
+    try #require(try seen(sbd, s.id).review.coveredIDs == [Self.legitRoot, Self.otherRoot])
+    try #require(try seen(sbd, s.id).ref == ref, "the poll gave a new ref, so the click would fail on the ref")
+    let before = try sbd.sentTexts(s.id).count
+
+    let error = #expect(throws: APIError.self) {
+      try clickAddress(sbd, s.id, picks: [Self.legitRoot], ref: ref, seen: [Self.legitRoot])
+    }
+
+    #expect(error?.description.contains("haven't seen") == true, "\(String(describing: error))")
+    #expect(try sentSince(sbd, s.id, before).isEmpty)
+    try clickAddress(sbd, s.id, picks: [Self.legitRoot], ref: ref, seen: [Self.legitRoot, Self.otherRoot])
+    #expect(try sentSince(sbd, s.id, before).count == 1)
   }
 
   /// sbd refuses a `threads` that is there but is not a list of id strings. It never falls back to the legit threads.

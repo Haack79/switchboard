@@ -196,6 +196,143 @@ extension TriageCardTests {
       let result = try TriageCard.clean(["summary": "Did the work.", "reviewCalls": calls])
 
       #expect(result.card.reviewCalls.isEmpty)
+      #expect(result.dropped == ["review calls: it is not a list"])
+    }
+
+    /// Event JSON stores a number as a Double. An id above 2^53 would come back as another number, or fail to decode
+    /// and lose the whole card.
+    @Test(arguments: [Int64.max, (1 << 53) + 1])
+    func dropsACallWhoseIdIsAbove2To53(_ id: Int64) throws {
+      let result = try callsCleaned([callEntry(id), callEntry(1002)])
+
+      #expect(result.card.reviewCalls.map(\.id) == [1002])
+      #expect(result.dropped.count == 1, "\(result.dropped)")
+      #expect(result.dropped.first?.contains(String(id)) == true, "\(result.dropped)")
+    }
+
+    @Test func keepsACallWhoseIdIs2To53AndItSurvivesTheEventJSON() throws {
+      let id: Int64 = 1 << 53
+      var summary = sessionCard
+      summary.reviewCalls = try callsCleaned([callEntry(id)]).card.reviewCalls
+      try #require(summary.reviewCalls.map(\.id) == [id])
+
+      let decoded = try JSONCoding.convert(try JSON(encoding: summary), to: TriageSummary.self)
+
+      #expect(decoded.reviewCalls.map(\.id) == [id])
+    }
+
+    /// The same comment id on another PR is another comment. sbd drops the call on the other PR later, so it must not
+    /// replace the call on the session's PR.
+    @Test func aLaterCallWithTheSameIdOnAnotherPRKeepsBoth() throws {
+      let result = try callsCleaned([
+        callEntry(101, reason: "On 42."),
+        rawCall(.string("https://github.com/acme/widgets/pull/43#discussion_r101"), reason: "On 43."),
+      ])
+
+      #expect(result.card.reviewCalls.map(\.verdict.reason) == ["On 42.", "On 43."])
+      #expect(result.card.reviewCalls.map(\.target.pr) == [42, 43])
+    }
+
+    @Test func aLaterCallWithTheSameIdInAnotherRepoKeepsBoth() throws {
+      let result = try callsCleaned([
+        callEntry(101, reason: "In widgets."),
+        rawCall(.string("https://github.com/acme/gadgets/pull/42#discussion_r101"), reason: "In gadgets."),
+      ])
+
+      #expect(result.card.reviewCalls.map(\.verdict.reason) == ["In widgets.", "In gadgets."])
+    }
+
+    /// GitHub ignores a repo's case, so both URLs name one comment.
+    @Test func aLaterCallOnTheSamePRInAnotherCaseReplacesTheEarlierOne() throws {
+      let result = try callsCleaned([
+        callEntry(101, reason: "First call."),
+        rawCall(.string("https://github.com/Acme/Widgets/pull/42#discussion_r101"), reason: "Second call."),
+      ])
+
+      #expect(result.card.reviewCalls.map(\.verdict.reason) == ["Second call."])
+    }
+  }
+}
+
+/// Why `sb summary set` drops a call for the session's PR.
+extension TriageCardTests {
+  @Suite struct ReviewCallDropReason {
+    private func call(_ url: String) throws -> ReviewCall {
+      try #require(try callsCleaned([rawCall(.string(url))]).card.reviewCalls.first)
+    }
+
+    private var pr: PullRequest {
+      var pr = readyPR()
+      pr.repo = "acme/widgets"
+      pr.number = 42
+      return pr
+    }
+
+    @Test func aCallOnTheSessionsPRIsKept() throws {
+      #expect(ReviewCall.dropReason(try call(commentURL(101)), pr: pr) == nil)
+    }
+
+    /// A host that sets a session's card may not see the repository of the session's PR, so the reason names no PR.
+    @Test(arguments: [
+      "https://github.com/acme/widgets/pull/43#discussion_r101",
+      "https://github.com/acme/gadgets/pull/42#discussion_r101",
+    ])
+    func aCallOnAnotherPRSaysSoWithoutNamingTheSessionsPR(_ url: String) throws {
+      let reason = ReviewCall.dropReason(try call(url), pr: pr)
+
+      #expect(reason == "it is not on the session's PR")
+    }
+
+    @Test func aSessionWithoutAPRDropsEveryCall() throws {
+      #expect(ReviewCall.dropReason(try call(commentURL(101)), pr: nil) == "the session has no PR")
+    }
+
+    /// A merge request has no GitHub review threads, even one whose project path and number match the call's.
+    @Test func aGitLabMergeRequestDropsACallWithTheSamePathAndNumber() throws {
+      var mr = pr
+      mr.id = "https://gitlab.com/acme/widgets/-/merge_requests/42"
+      mr.url = mr.id
+      try #require(mr.gitlabHost != nil)
+
+      let reason = ReviewCall.dropReason(try call(commentURL(101)), pr: mr)
+
+      #expect(reason == "the session's PR is a GitLab merge request, which has no GitHub review threads")
+    }
+
+    /// `read` keeps both calls with one id. The drop removes only the call on another PR.
+    @Test func aCallOnAnotherPRWithTheSameIdLeavesTheSessionsCall() throws {
+      let calls = try callsCleaned([
+        callEntry(101), rawCall(.string("https://github.com/acme/widgets/pull/43#discussion_r101")),
+      ]).card.reviewCalls
+
+      #expect(calls.filter { ReviewCall.dropReason($0, pr: pr) == nil }.map(\.target.pr) == [42])
+    }
+  }
+}
+
+/// A card field that holds a list, given as another JSON value.
+extension TriageCardTests {
+  @Suite struct ListFields {
+    static let fields: [(key: String, name: String)] = [
+      ("options", "options"), ("callouts", "callouts"), ("decisions", "decisions"), ("drafts", "drafts"),
+      ("reviewCalls", "review calls"),
+    ]
+    static let values: [JSON] = [.object(["label": "Go"]), .string("Go"), .number(1), .bool(true)]
+
+    @Test(arguments: fields.map(\.key), values)
+    func aFieldThatIsNotAListSaysSo(_ key: String, _ value: JSON) throws {
+      let name = try #require(Self.fields.first { $0.key == key }?.name)
+
+      let result = try TriageCard.clean(["summary": "Did the work.", key: value])
+
+      #expect(result.dropped == ["\(name): it is not a list"])
+    }
+
+    @Test(arguments: fields.map(\.key))
+    func aNullFieldDropsNothing(_ key: String) throws {
+      let result = try TriageCard.clean(["summary": "Did the work.", key: .null])
+
+      #expect(result.dropped.isEmpty, "\(result.dropped)")
     }
   }
 }

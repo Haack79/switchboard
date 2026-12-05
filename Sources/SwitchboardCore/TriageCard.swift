@@ -68,10 +68,11 @@ public enum TriageCard {
   }
 
   /// The first `max` elements of `list` that `parse` reads. Each element that
-  /// fails or doesn't fit adds a line to `dropped`.
+  /// fails or doesn't fit adds a line to `dropped`. A `list` that is present, not null, and not an array adds one line.
   static func keep<T>(
     _ list: JSON?, _ name: String, max: Int, _ dropped: inout [String], _ parse: (JSON) throws -> T
   ) -> [T] {
+    if let list, list != .null, list.array == nil { dropped.append("\(name)s: it is not a list") }
     var kept: [T] = []
     for (i, value) in (list?.array ?? []).enumerated() {
       do {

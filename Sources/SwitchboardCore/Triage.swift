@@ -584,15 +584,22 @@ public enum Triage {
         item.review?.attach(calls: calls, repo: pr.repo, number: pr.number)
       }
     }
-    offerReviewThreadOptions(&item)
+    offerReviewThreadOptions(&item, held: verdict.savedAtAsk)
     return item
   }
 
   /// Offers the two review thread options after the item's other options while its review covers a thread, so every
-  /// other option keeps its number. Neither is the main option. A held ask's saved item can carry both options after
-  /// its threads are no longer covered, so the function removes them then.
-  static func offerReviewThreadOptions(_ item: inout TriageItem) {
-    guard item.review?.covered.isEmpty == false else {
+  /// other option keeps its number. Neither is the main option. Either option sends a prompt. A prompt drops the item
+  /// with its drafts and the user's edits of them. So an item with a draft that is not posted offers neither.
+  /// `held` is true while a decision's clarification holds the item that the user asked from. That item's review
+  /// is a saved copy whose threads can be stale, so it offers neither. The saved copy can carry both options. The
+  /// function removes them.
+  static func offerReviewThreadOptions(_ item: inout TriageItem, held: Bool = false) {
+    let unposted = item.drafts.contains { draft in
+      if case .posted = draft.post { return false }
+      return true
+    }
+    guard !held, !unposted, item.review?.covered.isEmpty == false else {
       item.options.removeAll { $0.action.isReviewThreads }
       return
     }

@@ -47,8 +47,7 @@ extension Service {
     // A call on another PR would show on no thread, so `dropped` names it.
     let pr = entries[id]!.facts.pr
     card.reviewCalls.removeAll { call in
-      if let pr, call.target.matches(pr) { return false }
-      let reason = pr.map { "it is not on \($0.repo)#\($0.number), the session's PR" } ?? "the session has no PR"
+      guard let reason = ReviewCall.dropReason(call, pr: pr) else { return false }
       dropped.append("review call \"\(oneLine(call.url, max: 80))\": \(reason)")
       return true
     }
@@ -111,6 +110,11 @@ extension Service {
         throw APIError("\(name) has a new item since you looked. Look again")
       }
     }
+    // Only Address reads the thread ids. Another option that ignored them would run without the user's picks.
+    if option.action != .addressThreads, let key = ["threads", "seen"].first(where: { args[$0] != nil }) {
+      throw APIError(
+        "the option \"\(oneLine(option.label, max: 80))\" doesn't address review threads, so it takes no \(key)")
+    }
     // Claude Code may not approve its own prompt, act on its own PR, or answer the operator's report for the user.
     if item.source == .card || item.source == .report || option.action.needsClick {
       try Service.refuseClaude(args, "choose answers a prompt, answers a report, or acts on a PR")
@@ -162,8 +166,15 @@ extension Service {
       return send(review.evaluateMessage(pr: pr), via: "option")
     case .addressThreads:
       let (review, pr) = try reviewed()
+      // The app sends the covered threads that it showed. A poll can add a thread without a new ref. Address would
+      // then draft a decline on a thread that the user never saw.
+      if let seen = try args["seen"].map({ try Service.threadIDs($0, "seen") }),
+        !review.coveredIDs.isSubset(of: seen)
+      {
+        throw APIError("\(name) has review threads that you haven't seen. Look again")
+      }
       // A missing list means the legit threads. An empty list means that the user unchecked every thread.
-      let fix = try args["threads"].map(Service.threadIDs) ?? review.defaultPicks
+      let fix = try args["threads"].map { try Service.threadIDs($0, "threads") } ?? review.defaultPicks
       return send(try review.addressMessage(pr: pr, fix: fix), via: "option")
     case .allow, .deny, .allowAutoMode, .answer:
       // A conversation's item can name a card behind a send card.
@@ -182,9 +193,9 @@ extension Service {
     }
   }
 
-  /// The root ids that a `choose` of Address review comments names, each as a string.
-  private static func threadIDs(_ threads: JSON) throws -> Set<Int64> {
-    guard let list = threads.array else { throw APIError("threads must be a list of review thread ids") }
+  /// The root ids that the `key` argument of a `choose` of Address review comments names, each as a string.
+  private static func threadIDs(_ threads: JSON, _ key: String) throws -> Set<Int64> {
+    guard let list = threads.array else { throw APIError("\(key) must be a list of review thread ids") }
     return Set(
       try list.map { value in
         guard let text = value.string, let id = Int64(text.trimmingCharacters(in: .whitespaces)) else {

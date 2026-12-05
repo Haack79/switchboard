@@ -292,8 +292,9 @@ public struct MergeReview: Codable, Equatable, Sendable {
   }
 
   /// The message that asks the session to judge each covered thread and change nothing. It names each thread by
-  /// URL, place, and author only, because anyone who can comment on the PR wrote the thread's text, and the message
-  /// reaches the session as the user's words. The session reads the text with gh, where it arrives as tool output.
+  /// URL and author only. Anyone who can comment on the PR wrote the thread's text. Anyone who can push to the PR
+  /// named its files. The message reaches the session as the user's words. The session reads the text with gh, where
+  /// it arrives as tool output.
   public func evaluateMessage(pr: PRSummary) -> String {
     message([
       "Evaluate the open review threads on \(pr.repo)#\(pr.number) (\(pr.url)). Read each thread below with `gh api`, "
@@ -350,12 +351,10 @@ public struct MergeReview: Codable, Equatable, Sendable {
     ]).joined(separator: "\n\n")
   }
 
-  /// One line per thread: its URL, place, and author. sbd cuts the place and the author to one line each, because
-  /// a file's path can hold a line break.
+  /// One line per thread: its URL and author. sbd cuts the author to one line.
   private func threadList(_ threads: [Thread]) -> String {
     threads.map { thread in
-      let author = Self.byline(oneLine(thread.author, max: 80), bot: thread.bot)
-      return "- \(thread.url) (\(oneLine(thread.place, max: TriageCard.lineLength)), by \(author))"
+      "- \(thread.url) (by \(Self.byline(oneLine(thread.author, max: 80), bot: thread.bot)))"
     }.joined(separator: "\n")
   }
 
@@ -363,10 +362,17 @@ public struct MergeReview: Codable, Equatable, Sendable {
     author + (bot == true ? " (bot)" : "")
   }
 
+  /// A read that didn't cover every thread says nothing of the unread threads, which may all be resolved.
   private var moreOpenNote: String? {
-    moreOpen
-      ? "The PR has more open review threads than the Inbox shows. Leave the others alone in this round."
-      : nil
+    guard let t = threads else { return nil }
+    if t.open > t.shown.count {
+      return "The PR has more open review threads than the Inbox shows. Leave the others alone in this round."
+    }
+    if t.read < t.total {
+      return "sbd hasn't read all of the PR's review threads, so the PR may have open threads that the Inbox "
+        + "doesn't show. Leave them alone in this round."
+    }
+    return nil
   }
 
   private static let notRead = "sbd hasn't read the review details yet."

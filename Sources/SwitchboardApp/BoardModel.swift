@@ -1711,10 +1711,12 @@ final class BoardModel: ObservableObject {
   /// Clicks the item's option. `text` is what the user typed for a reply
   /// option, or the reviewers, separated by commas, for a review request.
   /// `threads` are the root ids of the review threads to fix. sbd fixes the
-  /// legit threads when it is nil. `sent` runs once sbd accepts the choice.
+  /// legit threads when it is nil. `seen` are the root ids of the covered
+  /// threads that the card showed. sbd refuses Address when another thread is
+  /// covered now. `sent` runs once sbd accepts the choice.
   func choose(
     _ session: String, ref: String, option number: Int, action: TriageAction, label: String? = nil,
-    text: String? = nil, threads: Set<Int64>? = nil, sent: (() -> Void)? = nil
+    text: String? = nil, threads: Set<Int64>? = nil, seen: Set<Int64>? = nil, sent: (() -> Void)? = nil
   ) {
     let key = "\(session)/\(number)"
     // The Board's merge buttons read `merging`, so a merge from the card shows there too.
@@ -1727,7 +1729,8 @@ final class BoardModel: ObservableObject {
     ]
     if let label { args["label"] = .string(label) }
     if let text { args["text"] = .string(text) }
-    if let threads { args["threads"] = .array(threads.sorted().map { .string(String($0)) }) }
+    if let threads { args["threads"] = Self.threadIDs(threads) }
+    if let seen { args["seen"] = Self.threadIDs(seen) }
     if merge { merging.insert(session) }
     perform(
       "choose", args, on: action.waitsOnGh ? merges : nil, then: { _ in sent?() },
@@ -1736,6 +1739,9 @@ final class BoardModel: ObservableObject {
         if merge { self.merging.remove(session) }
       }, advance: inboxAdvance(for: session))
   }
+
+  /// Review thread root ids as sbd reads them: sorted strings, because event JSON can't hold every Int64 exactly.
+  private static func threadIDs(_ ids: Set<Int64>) -> JSON { .array(ids.sorted().map { .string(String($0)) }) }
 
   /// The reviewers that sbd suggests for the session's PR. sbd asks GitHub
   /// with gh, which can take seconds. The request runs off the action queue.

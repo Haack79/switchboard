@@ -159,8 +159,9 @@ struct ThreadPicks: Equatable {
 }
 
 /// The threads row's content: the note on threads that GitHub has and the
-/// panel doesn't show, one row per shown thread with a checkbox on each
-/// covered thread, then the Evaluate and Address buttons.
+/// panel doesn't show, one row per shown thread, then the Evaluate and
+/// Address buttons. Each covered thread has a checkbox while the item offers
+/// Address.
 struct ThreadsSection: View {
   @EnvironmentObject var model: BoardModel
   let session: SessionSummary
@@ -171,6 +172,25 @@ struct ThreadsSection: View {
   /// The index of the item's option that the button for `action` runs.
   static func optionIndex(_ action: TriageAction, in item: TriageItem) -> Int? {
     item.options.firstIndex { $0.action == action }
+  }
+
+  /// What a button passes to `BoardModel.choose`.
+  struct Choice: Equatable {
+    var number: Int
+    var action: TriageAction
+    var label: String
+    var threads: Set<Int64>?
+    var seen: Set<Int64>?
+  }
+
+  /// The choice that the button for the option at `index` makes. Address sends the checked threads and the covered
+  /// threads that the panel shows. Evaluate sends neither.
+  static func choice(_ index: Int, in item: TriageItem, review: MergeReview, picks: ThreadPicks) -> Choice {
+    let option = item.options[index]
+    let address = option.action == .addressThreads
+    return Choice(
+      number: index + 1, action: option.action, label: option.label, threads: address ? picks.ids : nil,
+      seen: address ? review.coveredIDs : nil)
   }
 
   static func badgeText(_ call: ReviewCall.Verdict?) -> String? {
@@ -186,19 +206,20 @@ struct ThreadsSection: View {
   var body: some View {
     if let text = review.threadsNote { MergeReviewPanel.note(text) }
     let current = picks.on(item)
-    let covered = review.coveredIDs
+    let evaluate = Self.optionIndex(.evaluateThreads, in: item)
+    let address = Self.optionIndex(.addressThreads, in: item)
+    // A checkbox picks a thread for Address, so it shows only beside the Address button.
+    let covered = address == nil ? [] : review.coveredIDs
     ForEach(Array((review.threads?.shown ?? []).enumerated()), id: \.offset) { _, thread in
       ThreadRow(
         session: session, item: item, thread: thread, drafts: MergeReviewPanel.drafts(thread, in: item),
         picked: thread.rootId.flatMap { covered.contains($0) ? picked($0, current) : nil })
     }
-    let evaluate = Self.optionIndex(.evaluateThreads, in: item)
-    let address = Self.optionIndex(.addressThreads, in: item)
     if evaluate != nil || address != nil {
       VStack(alignment: .leading, spacing: 4) {
         WrappingRow(spacing: 8) {
-          if let evaluate { optionButton(evaluate, threads: nil) }
-          if let address { optionButton(address, threads: current.ids) }
+          if let evaluate { optionButton(Self.choice(evaluate, in: item, review: review, picks: current)) }
+          if let address { optionButton(Self.choice(address, in: item, review: review, picks: current)) }
         }
         let preview = current.preview(in: review)
         if address != nil, !preview.isEmpty {
@@ -217,14 +238,13 @@ struct ThreadsSection: View {
       })
   }
 
-  private func optionButton(_ index: Int, threads: Set<Int64>?) -> some View {
-    let option = item.options[index]
-    let number = index + 1
-    return Button(option.label) {
+  private func optionButton(_ choice: Choice) -> some View {
+    Button(choice.label) {
       model.choose(
-        session.id, ref: item.ref, option: number, action: option.action, label: option.label, threads: threads)
+        session.id, ref: item.ref, option: choice.number, action: choice.action, label: choice.label,
+        threads: choice.threads, seen: choice.seen)
     }
-    .modifier(OptionControl(session: session, number: number, option: option))
+    .modifier(OptionControl(session: session, number: choice.number, option: item.options[choice.number - 1]))
   }
 }
 
