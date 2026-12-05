@@ -161,7 +161,9 @@ extension TopupCandidatesTests {
       var gitlab = issue(12)
       gitlab.host = "gitlab.com"
 
-      #expect(refs(build(issues: [gitlab])).isEmpty)
+      let result = build(issues: [gitlab])
+      #expect(refs(result).isEmpty)
+      #expect(result.skips.isEmpty)
     }
 
     /// An issue link without a repository names an issue in the session's repository.
