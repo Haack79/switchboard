@@ -13,18 +13,18 @@ import Testing
     settings.url = "https://github.invalid"
     settings.gh = "/nonexistent/gh"
     if let gh {
-      let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gh-\(UUID().uuidString)")
-      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      settings.gh = dir.appendingPathComponent("gh").path
+      settings.gh = "\(try makeShortTempFolder())/gh"
       try "#!/bin/bash\n\(gh)\n".write(toFile: settings.gh, atomically: true, encoding: .utf8)
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: settings.gh)
     }
     return GitHubClient(settings: settings)
   }
 
-  private func signedIn(answering status: @escaping () -> Int) throws -> GitHubClient {
+  private func signedIn(
+    headers: [String: String] = [:], message: String = "answer", answering status: @escaping () -> Int
+  ) throws -> GitHubClient {
     let c = try client(gh: "echo token")
-    c.transport = { _ in (status(), [:], Data(#"{"message":"answer"}"#.utf8)) }
+    c.transport = { _ in (status(), headers, Data(#"{"message":"\#(message)"}"#.utf8)) }
     return c
   }
 
@@ -62,8 +62,7 @@ import Testing
   }
 
   @Test func aRateLimitIsAFailure() throws {
-    let c = try client(gh: "echo token")
-    c.transport = { _ in (429, ["retry-after": "60"], Data(#"{"message":"slow down"}"#.utf8)) }
+    let c = try signedIn(headers: ["retry-after": "60"], message: "slow down") { 429 }
 
     send(c)
     let limited = try #require(c.failure)

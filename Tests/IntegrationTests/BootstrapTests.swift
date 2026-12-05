@@ -25,7 +25,8 @@ private class StubMachine {
   func stub(_ name: String, _ body: String = "exit 0") throws { try writeScript("\(stubs)/\(name)", body) }
 }
 
-private func writeScript(_ path: String, _ body: String) throws {
+/// Writes an executable bash script with `body` at `path`, and creates its folder.
+func writeScript(_ path: String, _ body: String) throws {
   try FileManager.default.createDirectory(
     atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
   try "#!/bin/bash\n\(body)\n".write(toFile: path, atomically: true, encoding: .utf8)
@@ -180,8 +181,6 @@ private final class NewMachine: StubMachine {
 @Suite(.blocking(timeLimit: .seconds(60))) struct PrerequisiteTests {
   static let tools = ["tmux", "gh", "claude"]
   static var helper: String { Instance.root.appendingPathComponent("bin/lib/prerequisites.sh").path }
-  /// The marker that lets a child process skip the check, as a shell expansion that set -u allows when it is unset.
-  static let checkedVariable = "$" + "{SB_PREREQUISITES_CHECKED:-}"
 
   private func check(
     _ machine: StubMachine, _ body: String = "check_prerequisites", env: [String: String]? = nil
@@ -222,7 +221,7 @@ private final class NewMachine: StubMachine {
     let machine = try StubMachine(tools: ["tmux", "claude"])
     try machine.stub("gh", #"[ "$1 $2" = "auth token" ] && exit 1; exit 0"#)
 
-    let r = try check(machine, "check_prerequisites || echo \"refused checked=\(Self.checkedVariable)\"")
+    let r = try check(machine, "check_prerequisites || echo \"refused checked=${SB_PREREQUISITES_CHECKED:-}\"")
 
     #expect(r.stdout.contains("refused checked=\n"), "\(r.stdout)")
     #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")

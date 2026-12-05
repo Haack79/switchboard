@@ -28,10 +28,8 @@ func printPollStats(_ result: JSON) {
 }
 
 /// Prints a warning on stderr for each line of sbd's poll health, as the app shows a banner for each. A sbd that can't
-/// answer adds no warning, because the command already printed what sbd answered.
+/// answer adds no warning, because the command already printed what sbd answered. sbd refuses `poll-health` to a host.
 func warnPollHealth() {
-  guard let answer = try? client.call("poll-health", [:], timeout: 5),
-    let health = try? JSONCoding.convert(answer, to: PollHealth.self)
-  else { return }
+  guard cliHost == nil, let health = try? client.call("poll-health", as: PollHealth.self, timeout: 5) else { return }
   for line in health.lines() { warn(line) }
 }

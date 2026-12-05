@@ -88,27 +88,25 @@ final class GitHubClient {
     func attempt() throws -> (Int, [String: String], Data) {
       let req = try authorized(request, graphQL: graphQL)
       stats.requests += 1
-      return try transport(req)
-    }
-    var answer: (status: Int, headers: [String: String], body: Data)
-    do {
-      answer = try attempt()
-      if answer.status == 401 {
-        dropToken()
-        answer = try attempt()
+      do {
+        return try transport(req)
+      } catch {
+        failed("\(error)")
+        throw error
       }
-    } catch {
-      failed("\(error)", fix: (error as? GitHubLoginError)?.fix)
-      throw error
     }
-    let (status, headers, body) = answer
+    var (status, headers, body) = try attempt()
+    if status == 401 {
+      dropToken()
+      (status, headers, body) = try attempt()
+    }
     let json = JSON.parse(String(decoding: body, as: UTF8.self))
     if pauses(after: status, headers: headers, json: json, graphQL: graphQL) {
       let error = "GitHub rate limit: \(GitHub.message(json))"
       failed(error)
       throw APIError(error)
     }
-    // A 403 or a 404 can refuse one repo while GitHub answers the others, so only a 401 and a 5xx count as failures.
+    // A 403 or a 404 can refuse one repo while GitHub answers the others. Only a 401 and a 5xx count as failures.
     if status == 401 || status >= 500 {
       failed("GitHub answered \(status) \(GitHub.message(json))", fix: status == 401 ? GitHubLoginError.signIn : nil)
     } else {
@@ -136,13 +134,18 @@ final class GitHubClient {
 
   /// The request with the token, counted in the usage. It throws while the request's quota is paused.
   private func authorized(_ request: URLRequest, graphQL: Bool) throws -> URLRequest {
-    if http.withLock({ graphQL ? $0.graphQLPausedUntil : $0.restPausedUntil }) > nowMs() {
-      throw APIError("paused after a GitHub \(graphQL ? "GraphQL" : "core") rate limit")
+    do {
+      if http.withLock({ graphQL ? $0.graphQLPausedUntil : $0.restPausedUntil }) > nowMs() {
+        throw APIError("paused after a GitHub \(graphQL ? "GraphQL" : "core") rate limit")
+      }
+      var req = request
+      req.setValue("bearer \(try currentToken())", forHTTPHeaderField: "Authorization")
+      usage.withLock { $0.requests += 1 }
+      return req
+    } catch {
+      failed("\(error)", fix: (error as? GitHubLoginError)?.fix)
+      throw error
     }
-    var req = request
-    req.setValue("bearer \(try currentToken())", forHTTPHeaderField: "Authorization")
-    usage.withLock { $0.requests += 1 }
-    return req
   }
 
   /// Takes a stream's answer that isn't 200. A 401 drops the token, so the next request gets a new one from gh. A
