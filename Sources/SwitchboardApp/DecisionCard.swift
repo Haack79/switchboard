@@ -133,6 +133,12 @@ struct DecisionCard: View {
     item.review != nil && !listOpen
   }
 
+  /// The indices of the options that the Action draws. It never draws a review thread option. Only the threads of
+  /// Before you merge offer those, because only their buttons send the checked and the shown threads.
+  static func actionOptionIndices(_ item: TriageItem) -> [Int] {
+    item.options.indices.filter { !item.options[$0].action.isReviewThreads }
+  }
+
   /// The numbers of the drafts that the threads of Before you merge show.
   /// None while the card hides the panel.
   static func heldDrafts(_ item: TriageItem, listOpen: Bool) -> Set<Int> {
@@ -197,7 +203,9 @@ struct DecisionCard: View {
           offersTerminal: true)
       }
     } else if !item.options.isEmpty {
-      OptionList(session: session, item: item, takesShortcut: !item.hasDecisionList)
+      OptionList(
+        session: session, item: item, indices: Self.actionOptionIndices(item),
+        takesShortcut: !item.hasDecisionList)
     } else if session.openPrompt {
       // A message would only queue behind the open dialog. The Summary says why the prompt has no card.
       OpenTerminalButton().disabled(!session.runsClaude)
