@@ -126,6 +126,15 @@ private func grace() async { try? await Task.sleep(nanoseconds: 300_000_000) }
     #expect(model.suggestedIssueSources.isEmpty)
   }
 
+  @Test func aGitLabSourceDoesNotHideTheGitHubRepoOfTheSamePath() {
+    let model = model(
+      known: [known("acme/ledger")],
+      sources: [IssueSource(name: "acme/ledger", host: "gitlab.com")])
+
+    #expect(model.offeredIssueRepos == ["acme/ledger"])
+    #expect(model.suggestedIssueSources == ["acme", "acme/ledger"])
+  }
+
   // MARK: - Adding sources
 
   @Test func addsEverySourceWithTheSharedFiltersInOneRequest() async {

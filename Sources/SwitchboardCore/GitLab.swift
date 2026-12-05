@@ -94,14 +94,21 @@ public enum GitLab {
   /// end in a further path such as `/diffs`, a query, or a fragment. The
   /// project path may hold subgroups. A host is accepted from the URL, so a
   /// self-hosted page doesn't need to be listed in `gitlab.hosts`.
-  public static func ref(_ text: String) -> Ref? {
+  public static func ref(_ text: String) -> Ref? { pageRef(text, kind: "merge_requests") }
+
+  /// Reads an `http` or `https` issue page the same way `ref(_:)` reads a merge request, with `/-/issues/N`
+  /// instead of `/-/merge_requests/N`.
+  public static func issue(_ text: String) -> Ref? { pageRef(text, kind: "issues") }
+
+  /// A GitLab project page under `/-/<kind>/<number>`, such as an issue or a merge request.
+  private static func pageRef(_ text: String, kind: String) -> Ref? {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
       let host = url.host?.lowercased(), !host.isEmpty
     else { return nil }
     let hostAndPort = url.port.flatMap { $0 == 443 ? nil : $0 }.map { "\(host):\($0)" } ?? host
     let parts = url.path.split(separator: "/").map(String.init)
-    guard let marker = parts.firstIndex(of: "-"), marker + 2 < parts.count, parts[marker + 1] == "merge_requests",
+    guard let marker = parts.firstIndex(of: "-"), marker + 2 < parts.count, parts[marker + 1] == kind,
       let number = Int(parts[marker + 2]), number > 0, String(number) == parts[marker + 2]
     else { return nil }
     let project = parts[..<marker]

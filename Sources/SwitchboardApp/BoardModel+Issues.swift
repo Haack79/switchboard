@@ -289,9 +289,10 @@ extension BoardModel {
 
   private var knownGitHubRepos: [String] { (knownRepos ?? []).map(\.name).filter(Issues.validRepo) }
 
-  /// `names` without the ones that are sources already and without later names that differ only in case.
+  /// `names` without the ones that are GitHub sources already and without later names that differ only in case.
+  /// A GitLab source keeps its host, so `acme/ledger` on gitlab.com does not hide the GitHub repo of the same path.
   private func newIssueSources(_ names: [String]) -> [String] {
-    var seen = Set((issueList?.sources ?? []).map { $0.name.lowercased() })
+    var seen = Set((issueList?.sources ?? []).filter { $0.host == nil }.map { $0.name.lowercased() })
     return names.filter { seen.insert($0.lowercased()).inserted }
   }
 }

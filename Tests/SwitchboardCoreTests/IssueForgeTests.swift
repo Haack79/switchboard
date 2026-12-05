@@ -138,6 +138,20 @@ private func session(
     #expect(!inbox.trusts(issue("acme/ledger", 2, host: "gitlab.com", author: "ana-m")))
   }
 
+  @Test func aGitLabAssigneeIsNotTeamJustBecauseTheTeamListsTheSameGitHubLogin() {
+    let inbox = IssueInbox(
+      viewer: "robin-k", gitlabViewers: ["gitlab.com": "rkim"], team: IssueTeam(people: ["ana-m"]))
+
+    #expect(inbox.bucket(of: issue("acme/ledger", 1, assignees: ["ana-m"])) == .teamAssigned)
+    #expect(inbox.bucket(of: issue("acme/ledger", 2, host: "gitlab.com", assignees: ["ana-m"])) == .other)
+  }
+
+  @Test func aGitLabIssueRefParsesBackToTheSameIssue() {
+    let gitlab = issue("acme/billing/ledger", 7, host: "gitlab.com")
+
+    #expect(IssueRef(parsing: gitlab.ref) == gitlab.issueRef)
+  }
+
   @Test func aSessionOnAGitLabIssueWorksOnTheGitLabIssueOnly() {
     let github = issue("acme/ledger", 7)
     let gitlab = issue("acme/ledger", 7, host: "gitlab.com")

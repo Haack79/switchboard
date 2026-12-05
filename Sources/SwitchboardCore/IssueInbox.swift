@@ -458,7 +458,9 @@ public struct IssueInbox: Sendable {
   public func bucket(of issue: InboxIssue) -> IssueBucket {
     let assignees = Set(issue.assignees.map { $0.lowercased() })
     if let viewer = viewer(for: issue), assignees.contains(viewer.lowercased()) { return .mine }
-    guard issue.labels.contains(where: { labels.contains($0.lowercased()) }) || !assignees.isDisjoint(with: people)
+    // team.people are GitHub logins, as in `trusts`. A GitLab assignee that happens to match one stays in Other.
+    let teamPeople = issue.host == nil ? people : []
+    guard issue.labels.contains(where: { labels.contains($0.lowercased()) }) || !assignees.isDisjoint(with: teamPeople)
     else { return .other }
     return assignees.isEmpty ? .teamUnassigned : .teamAssigned
   }

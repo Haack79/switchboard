@@ -23,12 +23,17 @@ public struct IssueRef: Codable, Equatable, Hashable, Sendable {
     return ref
   }
 
-  /// Reads `123`, `#123`, or what `GitHubRef(parsing:)` reads. A `/pull/` URL is not an issue.
+  /// Reads `123`, `#123`, what `GitHubRef(parsing:)` reads, or a GitLab issue page from `GitLab.issue(_:)`.
+  /// A GitHub `/pull/` URL or a GitLab merge request page is not an issue.
   public init?(parsing text: String) {
     let text = text.trimmingCharacters(in: .whitespaces)
     if let ref = GitHubRef(trimmed: text) {
       guard ref.form != .pullURL else { return nil }
       self.init(repo: ref.repo, number: ref.number)
+      return
+    }
+    if let gl = GitLab.issue(text) {
+      self.init(repo: gl.project, number: gl.number, host: gl.host)
       return
     }
     guard let number = Issues.number(text.hasPrefix("#") ? String(text.dropFirst()) : text) else { return nil }
