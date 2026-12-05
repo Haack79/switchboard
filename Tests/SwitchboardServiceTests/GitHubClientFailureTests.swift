@@ -4,8 +4,8 @@ import Testing
 @testable import SwitchboardCore
 @testable import SwitchboardService
 
-/// The client keeps the failure of GitHub's requests until GitHub answers one, for the app's banner, `sb ls`, and
-/// `sb triage`.
+/// The client keeps the failure of GitHub's requests until a request gets a status other than a 401, a 5xx, or a rate
+/// limit. The app's banner, `sb ls`, and `sb triage` show it.
 @Suite struct GitHubClientFailureTests {
   /// A client whose gh runs `gh` as a bash script, or a gh that doesn't exist when `gh` is nil.
   private func client(gh: String?) throws -> GitHubClient {
@@ -88,6 +88,23 @@ import Testing
     #expect(c.failure?.error == "GitHub answered 503 answer")
     #expect(c.failure?.since == first.since)
     status = 200
+    send(c)
+    #expect(c.failure == nil)
+  }
+
+  /// The Mac is offline, DNS fails, or the request times out.
+  @Test func aRequestThatDoesNotReachGitHubFailsUntilOneDoes() throws {
+    let c = try signedIn { 200 }
+    // URLSession's errors carry their sentence in the user info. A bare URLError has none.
+    let offline = "The Internet connection appears to be offline."
+    c.transport = { _ in throw URLError(.notConnectedToInternet, userInfo: [NSLocalizedDescriptionKey: offline]) }
+
+    send(c)
+
+    let failure = try #require(c.failure)
+    #expect(failure.error == offline)
+    #expect(failure.fix == nil)
+    c.transport = { _ in (200, [:], Data("{}".utf8)) }
     send(c)
     #expect(c.failure == nil)
   }

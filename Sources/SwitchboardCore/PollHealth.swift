@@ -29,12 +29,13 @@ public struct GitStall: Codable, Equatable, Sendable {
   }
 }
 
-/// The latest failure of sbd's GitHub requests since GitHub last answered one.
+/// The latest failure of sbd's GitHub requests: a transport error, a token error from gh, a rate limit, a 401, or a
+/// 5xx. A request that gets any other status clears it.
 public struct GitHubFailure: Codable, Equatable, Sendable {
   public var error: String
   /// What the user runs to fix it, when sbd knows.
   public var fix: String?
-  /// When the first failure since GitHub last answered happened.
+  /// When the first of the failures in a row happened.
   public var since: Int64
 
   public init(error: String, fix: String? = nil, since: Int64) {

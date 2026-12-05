@@ -32,8 +32,10 @@ check_prerequisites() {
     return 1
   fi
   # sbd runs gh auth token for its GitHub token. gh auth status would also fail
-  # for another signed-out account or host. It also needs the network.
-  if ! "$gh" auth token >/dev/null 2>&1; then
+  # for another signed-out account or host. It also needs the network. launchd
+  # gives sbd none of the variables that point gh at another token or login.
+  if ! env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN -u GH_HOST -u GH_CONFIG_DIR \
+    "$gh" auth token >/dev/null 2>&1; then
     echo "gh is not signed in, so Switchboard can't follow pull requests. Run $gh auth login." >&2
     return 1
   fi

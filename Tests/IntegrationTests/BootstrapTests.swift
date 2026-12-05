@@ -227,6 +227,20 @@ private final class NewMachine: StubMachine {
     #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
   }
 
+  /// sbd runs under launchd, whose environment lacks a token or a gh login that only this shell sets.
+  @Test(arguments: ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR"])
+  func aGhLoginThatOnlyThisShellsEnvironmentGivesIsRefused(variable: String) throws {
+    let machine = try StubMachine(tools: ["tmux", "claude"])
+    try machine.stub("gh", #"[ -n "$\#(variable)" ]"#)
+    var env = machine.env
+    env[variable] = "from-this-shell"
+
+    let r = try check(machine, env: env)
+
+    #expect(r.status == 1)
+    #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
+  }
+
   @Test func aToolOutsidePathInTheFoldersSbdSearchesPasses() throws {
     let machine = try StubMachine(tools: ["claude"])
     try writeScript("\(machine.fallback)/tmux", "exit 0")

@@ -36,7 +36,8 @@ final class GitHubClient {
 
   var graphQLPausedUntil: Int64 { http.withLock { $0.graphQLPausedUntil } }
 
-  /// The failure of the requests since the last one that GitHub answered, or nil after an answer.
+  /// The latest failure of the requests. A request that gets a status other than a 401, a 5xx, or a rate limit
+  /// clears it.
   var failure: GitHubFailure? { http.withLock { $0.failure } }
 
   /// The later of the GraphQL and REST pauses.
@@ -91,7 +92,8 @@ final class GitHubClient {
       do {
         return try transport(req)
       } catch {
-        failed("\(error)")
+        // A URLError's interpolation is the NSError dump with its UserInfo. APIError isn't a LocalizedError.
+        failed(error is URLError ? error.localizedDescription : "\(error)")
         throw error
       }
     }
@@ -106,7 +108,8 @@ final class GitHubClient {
       failed(error)
       throw APIError(error)
     }
-    // A 403 or a 404 can refuse one repo while GitHub answers the others. Only a 401 and a 5xx count as failures.
+    // A 403 or a 404 can refuse one repo while GitHub answers the others, so they clear the failure. Of the statuses
+    // that aren't a rate limit, only a 401 and a 5xx count as failures.
     if status == 401 || status >= 500 {
       failed("GitHub answered \(status) \(GitHub.message(json))", fix: status == 401 ? GitHubLoginError.signIn : nil)
     } else {
@@ -115,7 +118,7 @@ final class GitHubClient {
     return (status, headers, body, json)
   }
 
-  /// Records `error` as the latest failure and keeps the time of the first failure since GitHub last answered.
+  /// Records `error` as the latest failure. It keeps `since` from the failure it replaces.
   private func failed(_ error: String, fix: String? = nil) {
     let now = nowMs()
     http.withLock {
