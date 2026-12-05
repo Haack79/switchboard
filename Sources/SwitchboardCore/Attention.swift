@@ -100,6 +100,15 @@ public struct SessionFacts: Codable, Equatable, Sendable {
   /// reads Needs you again, so a claude that hangs before it takes the prompt does not hide.
   public static let launchPromptWindowMs: Int64 = 5 * 60_000
 
+  /// The trigger of the refused resume while sbd's retry with Code Mode on has not launched claude: the last launch is
+  /// the refused one, and the refusal left no reason for the user. The tick launches the retry while it is due, so a
+  /// retry whose launch failed runs again, also after sbd restarts. It reads only other facts, because each byte of
+  /// `SessionFacts` adds to the stack frames of `Attention`.
+  public var codeModeRetry: LaunchTrigger? {
+    guard let refused = codeModeRefusedLaunch, refused == lastLaunch, codeModeRefusal == nil else { return nil }
+    return lastResumeTrigger ?? .pending
+  }
+
   /// Whether a prompt that sbd passed at launch or pasted is still waiting for claude to take it. It stops
   /// waiting when claude ends after the prompt was sent, and when `launchPromptWindowMs` passes.
   public func launchPromptPending(now: Int64) -> Bool {

@@ -28,26 +28,47 @@ extension Service {
     queue.sync {
       for (s, screen) in screens {
         guard due(s.id)?.facts.lastLaunch == s.launch else { continue }
-        // A host that didn't answer may answer the next tick's read. Any other failure counts as a read.
-        if case .failure(let error) = screen, error is HostUnread { continue }
-        entries[s.id]?.codeModeChecked = s.launch
-        if let text = try? screen.get(),
-          let cause = CodeModeRefusal(screen: text, deadMessage: Service.stoppedPaneMessage)
-        {
-          recordCodeModeRefusal(s.id, cause, launchedAt: s.launch)
-        }
+        if let trigger = noteDeadScreen(s.id, launch: s.launch, screen) { retryCodeMode(s.id, trigger: trigger) }
       }
     }
   }
 
+  /// Reads the dead Claude pane of the session's last launch on the state queue, as `noteCodeModeRefusals` does,
+  /// and records the refusal that it finds. A send or a start calls it before it launches claude, because the launch
+  /// replaces the dead pane before the tick reads it. The caller's launch is the retry. A host that doesn't answer
+  /// the read leaves the pane unread.
+  func noteCodeModeRefusalBeforeLaunch(_ id: String) {
+    let now = nowMs()
+    guard let e = entries[id], let launch = e.facts.lastLaunch,
+      CodeModeRefusal.shouldRead(e.facts, session: e.session, checked: e.codeModeChecked, now: now),
+      claudeState(id) == .stopped, let site = try? site(of: id)
+    else { return }
+    noteDeadScreen(id, launch: launch, Result { try site.deadScreen(paneName(id, .claude)) })
+  }
+
+  /// Records the Code Mode refusal that the read of the launch's dead Claude pane found, and returns the trigger of
+  /// the retry that it calls for. A host that didn't answer may answer a later read. Any other failure counts as a
+  /// read.
+  @discardableResult
+  func noteDeadScreen(_ id: String, launch: Int64, _ screen: Result<String, any Error>) -> LaunchTrigger? {
+    if case .failure(let error) = screen, error is HostUnread { return nil }
+    entries[id]?.codeModeChecked = launch
+    guard let text = try? screen.get(),
+      let cause = CodeModeRefusal(screen: text, deadMessage: Service.stoppedPaneMessage)
+    else { return nil }
+    return recordCodeModeRefusal(id, cause, launchedAt: launch)
+  }
+
   /// Puts the refused launch's prompt back at the front of the queue and records `code_mode_refused`. A launch that
-  /// had Code Mode off makes later launches turn it on and resumes again. A launch that had it on already, or a
-  /// refusal that Code Mode on can't fix, leaves the session in Needs you with the reason.
-  func recordCodeModeRefusal(_ id: String, _ cause: CodeModeRefusal, launchedAt: Int64) {
-    guard let e = entries[id] else { return }
+  /// had Code Mode off makes later launches turn it on, and it returns the trigger of the retry that resumes again.
+  /// A launch that had it on already, or a refusal that Code Mode on can't fix, leaves the session in Needs you with
+  /// the reason and returns nil.
+  @discardableResult
+  func recordCodeModeRefusal(_ id: String, _ cause: CodeModeRefusal, launchedAt: Int64) -> LaunchTrigger? {
+    guard let e = entries[id] else { return nil }
     let first = e.session.codeMode != true
     var retry = first && cause.retryCanHelp
-    let prompt = requeueLaunchPrompt(id, e.facts.lastLaunchPrompt)
+    let prompt = requeueLaunchPrompt(id, e.facts.lastLaunchPrompt, sent: e.launchSent)
     // The conversation needs Code Mode on whatever the cause, so a resume after the organization allows it succeeds.
     if first {
       do {
@@ -63,14 +84,15 @@ extension Service {
         "cause": .string(cause.rawValue), "launch": .number(Double(launchedAt)), "retry": .bool(retry),
         "prompt": prompt.map(JSON.string) ?? .null,
       ]))
-    guard retry else { return }
-    let trigger = e.facts.lastResumeTrigger ?? .pending
+    return entries[id]?.facts.codeModeRetry
+  }
+
+  /// Launches the retry of a refused resume. A retry that fails keeps `codeModeRetry`, so the tick launches it again.
+  func retryCodeMode(_ id: String, trigger: LaunchTrigger) {
     do {
       try launch(id, prompt: nil, trigger: trigger)
     } catch {
       logLine("\(id): can't resume with Code Mode on: \(error)")
-      // The tick launches claude again for the queued message, although the refused claude never started.
-      entries[id]?.resumeLaunch = trigger
     }
   }
 }
