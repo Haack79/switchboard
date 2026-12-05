@@ -154,7 +154,9 @@ extension Service {
     guard case .client = caller, !Self.isUser(args) else { return }
     let refusal = "only \(Manager.actionArmers) can arm \(arms)"
     guard let claimed else {
-      throw APIError("\(refusal), and sbd can't tell which session ran `\(command)`. Arm it from the Switchboard app")
+      throw APIError(
+        "\(refusal), and sbd can't tell which session ran `\(command)`. The Switchboard app has no control for it, "
+          + "so ask a Manager conversation or the Operator chat to do it")
     }
     guard entries[claimed]?.session.kind.mayArmActions == true else {
       throw APIError("\(refusal), and the request comes from \(entries[claimed] == nil ? claimed : mention(claimed))")

@@ -37,7 +37,7 @@ extension Service {
   }
 
   /// The requests that wait on PostHog. They run off the state queue.
-  func selfDrivingWorkRequest(_ op: String, _ args: JSON, origin: RequestOrigin, caller: Caller) throws -> JSON {
+  func selfDrivingWorkRequest(_ op: String, _ args: JSON, caller: Caller) throws -> JSON {
     if op == "selfdriving-start", args["takeoverClaimId"]?.string != nil {
       try requireUserTakeover(args, caller: caller)
     }

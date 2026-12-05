@@ -2,7 +2,7 @@ import Foundation
 import SwitchboardCore
 import Testing
 
-/// The UserPromptSubmit block of D17 for a work skill typed in a conversation named `conversation`.
+/// The UserPromptSubmit block of D17 for a work skill.
 private func promptReason(_ skill: String) -> String {
   "Switchboard blocked /\(skill) in this Manager conversation. /\(skill) is a work skill, and a Manager rereads "
     + "everything it loads on every later turn. Start a session for it instead: run sb spawn --repo "

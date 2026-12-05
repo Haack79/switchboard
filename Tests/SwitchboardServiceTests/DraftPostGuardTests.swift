@@ -212,13 +212,14 @@ private func expectNothingDone(_ service: Service, _ home: Home) throws {
   }
 
   /// sbd can't show that such a caller runs outside every session, so it
-  /// refuses. `Int32.max` passes `Processes.isValidPid` and names no process.
+  /// refuses the app's token and asks for a retry. `Int32.max` passes
+  /// `Processes.isValidPid` and names no process.
   @Test(arguments: [nil, 0, Int(Int32.max)] as [Int?])
   func aCallerWhosePidCantBeReadIsRefused(_ pid: Int?) throws {
     try withSessions { service, home in
       let response = service.handle(postRequest(), caller: .client(pid: pid, auditToken: try ownAuditToken()))
 
-      #expect(response.error == refusal, "\(String(describing: response.error))")
+      #expect(response.error == Service.unreadPlaceRefusal, "\(String(describing: response.error))")
       try expectNothingDone(service, home)
     }
   }

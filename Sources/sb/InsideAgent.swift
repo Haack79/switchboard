@@ -9,3 +9,9 @@ func insideAgent() -> Bool {
   let env = ProcessInfo.processInfo.environment
   return env["CLAUDECODE"] != nil || env["CODEX_THREAD_ID"]?.isEmpty == false || env[ScheduleRun.marker] != nil
 }
+
+/// Whether a script schedule's run, and not an agent's command inside it, runs this `sb`.
+func insideScriptRunOnly() -> Bool {
+  let env = ProcessInfo.processInfo.environment
+  return env[ScheduleRun.marker] != nil && env["CLAUDECODE"] == nil
+}

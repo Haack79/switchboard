@@ -6,6 +6,8 @@
   /// sb as the client. IntegrationTests runs it beside a sbd that trusts sb as the app, so the test process's
   /// requests come from the app. A release build has no such command. It exits when its parent exits.
   func testProxy(_ path: String) -> Never {
+    // A client that closed before sbd answered must not end the proxy when the reply's write fails.
+    signal(SIGPIPE, SIG_IGN)
     let listener: Int32
     do { listener = try UnixSocket.listen(path: path) } catch { die("\(error)") }
     let parent = getppid()

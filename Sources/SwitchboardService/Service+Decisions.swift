@@ -2,7 +2,7 @@ import Foundation
 import SwitchboardCore
 
 extension Service {
-  /// Runs a `decisions` request. Each other op answers for the user, so only the user sends it, as `isUser` decides.
+  /// Runs a decision op. Every op but `decisions` acts for the user, so only the user sends it, as `isUser` decides.
   func decisionRequest(_ op: String, _ args: JSON) throws -> Response {
     if op != "decisions" {
       try requireUser(args, "only you can answer a session's decisions, from the Switchboard app")

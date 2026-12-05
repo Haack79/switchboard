@@ -29,6 +29,9 @@ extension Service {
         if !isNew, let id = mostRecentManager() { return (id, nil) }
         if text != nil { try requireUser(args, Self.firstPromptRefusal) }
         let name = args["name"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        if let value = args["mcp"], value != .null, value != .array([]) {
+          try requireUser(args, Self.pickServersRefusal)
+        }
         let mcp = try newConversationServers(args["mcp"])
         let created = try createConversation(name: name ?? (isNew ? nil : Manager.name), prompt: text, mcp: mcp)
         return (created.id, created)
@@ -371,10 +374,18 @@ extension Service {
     return out
   }
 
+  static let addServersRefusal =
+    "only you can add MCP servers to a conversation, from the Switchboard app. A conversation can call the request_mcp_server tool instead"
+  static let pickServersRefusal =
+    "only you can pick a new conversation's MCP servers, from the Switchboard app. A conversation can call the request_mcp_server tool instead"
+
   /// The `manager-mcp` request: shows the MCP servers of a conversation or the operator, or
   /// changes them with `add`, `rm`, `all`, or `none`.
   func managerMCP(_ args: JSON) throws -> JSON {
     guard let ref = args["session"]?.string, !ref.isEmpty else { throw APIError("name a Manager conversation") }
+    if !(args["add"]?.array ?? []).isEmpty || args["all"]?.bool == true {
+      try requireUser(args, Self.addServersRefusal)
+    }
     let id = try resolveRef(
       ref, "Manager conversation",
       entries.values.map(\.session).filter(\.kind.runsInManagerFolder).map { ($0.id, $0.name) })

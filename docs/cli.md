@@ -1,6 +1,6 @@
 # The sb command
 
-sbd takes a request that answers for you, such as `allow`, `choose`, `merge`, `ack`, or `note --resolve`, only from the Switchboard app. `sb` in a session sends as that session's Claude, and `sb` anywhere else sends as a Claude that sbd can't place, so sbd refuses those requests from `sb`. Most of what the app does also works from `sb`, and every command takes `--json`:
+sbd takes a request that answers for you, such as `allow`, `merge`, `note --resolve`, `rm --resolve`, or a `choose` that answers a card or a report, merges, or requests a review, only from the Switchboard app. `sb` in a session sends as that session's Claude. `sb` anywhere else, your terminal included, sends as a Claude whose session sbd can't tell, so sbd refuses those requests from `sb`. A session's `sb ack` can acknowledge another session's item but not its own, and sbd refuses `sb ack` from `sb` outside the sessions. Most of what the app does also works from `sb`, and every command takes `--json`:
 
 ```
 sb new ~/dev/myrepo --branch haacked/fix-thing --prompt "Fix the flaky test in foo_test.py"
@@ -38,8 +38,8 @@ sb note <session> Stacked on #1190
 sb note <session> --todo Tell Alex in #flags that the fix shipped
 sb note <session> --resolve <id>   # resolves a to-do; only you can
 sb note --resolved            # the resolved to-dos, newest first; --limit N (default 50)
-sb link add <session> https://example.com/rfc --title "Flag RFC"   # any http or https link; a session adds one only to itself
-sb link rm <session> <id>    # deletes a link that Claude added; only the app removes a link you added or hides one that sbd found
+sb link add <session> https://example.com/rfc --title "Flag RFC"   # any http or https link; only a session adds one, and only to itself
+sb link rm <session> <id>    # a session deletes a link that Claude added on itself; only the app removes a link you added or hides one that sbd found
 sb issue <session> 174       # sets the issue that the tile shows; also owner/name#174 or an issue URL
 sb issue <session> --clear
 sb done <session>

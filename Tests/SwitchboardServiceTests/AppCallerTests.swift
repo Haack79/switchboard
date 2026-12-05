@@ -32,13 +32,13 @@ func tokenBytes(_ token: audit_token_t) -> [UInt8] { withUnsafeBytes(of: token) 
 extension Service {
   /// Whether `sender` finds the app for a request of an op that it places.
   func isApp(origin: RequestOrigin, caller: Caller) -> Bool {
-    sender(of: "group-add", origin: origin, caller: caller) == .app
+    (try? sender(of: "group-add", origin: origin, caller: caller)) == .app
   }
 
   /// The request's arguments as `attributed` sets them for the sender that `sender` finds for `caller`, or the
   /// refusal that `attributed` gives. It runs off the state queue, as `route` runs them.
   func attributedArgs(_ op: String, _ args: JSON, origin: RequestOrigin = .mac, caller: Caller) throws -> JSON {
-    try attributed(Request(op: op, args: args), by: sender(of: op, origin: origin, caller: caller)).args
+    try attributed(Request(op: op, args: args), by: try sender(of: op, origin: origin, caller: caller)).args
   }
 
   /// Points the code lookup at a new folder whose `Switchboard` the test process's token names, so the test process
@@ -208,7 +208,29 @@ private func exitedPid() throws -> Int {
     service.appCode = FakeAppCode(appPath: folder.app, paths: [(token, folder.app)])
     try #require(service.buildSnapshot() == nil, "tmux lists the panes")
 
-    #expect(!service.isApp(origin: .mac, caller: me(token)))
+    let refusal = #expect(throws: APIError.self) {
+      try service.sender(of: "group-add", origin: .mac, caller: me(token))
+    }
+    #expect(refusal?.description == Service.unreadPlaceRefusal)
+    let terminal = Caller.client(pid: myPid, auditToken: nil)
+    #expect(try service.sender(of: "group-add", origin: .mac, caller: terminal) == .unverified)
+  }
+
+  /// sbd can read a pid's parents only while they run. A parent that exits between two reads ends the walk early,
+  /// and the client could then be below a pane that the walk never reached. The app is refused with a retry, and
+  /// any other client is unverified.
+  @Test func anAncestryThatStopsBeforeLaunchdIsNotTheApp() throws {
+    try withAppCaller { service, _, token in
+      let cut: Set<Int> = [myPid, Int(getppid())]
+      try #require(!cut.contains(1))
+
+      let refusal = #expect(throws: APIError.self) {
+        try service.sender(of: "group-add", origin: .mac, caller: me(token)) { _ in cut }
+      }
+      #expect(refusal?.description == Service.unreadPlaceRefusal)
+      let terminal = Caller.client(pid: myPid, auditToken: nil)
+      #expect(try service.sender(of: "group-add", origin: .mac, caller: terminal) { _ in cut } == .unverified)
+    }
   }
 
   // MARK: The audit token

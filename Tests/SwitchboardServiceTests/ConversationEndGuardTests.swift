@@ -709,13 +709,13 @@ private func refusal(_ body: () throws -> Void) -> String? {
     }
   }
 
-  /// `Int32.max` passes `Processes.isValidPid` and names no process.
+  /// sbd can't show that such a caller runs outside every session, so it refuses the app's token and asks for a
+  /// retry. `Int32.max` passes `Processes.isValidPid` and names no process.
   @Test(arguments: [nil, 0, Int(Int32.max)] as [Int?]) func aCallerWhosePidCantBeReadIsRefused(_ pid: Int?) throws {
     try withBusyConversation { service in
-      let error = end(service, caller: .client(pid: pid))
+      let error = end(service, caller: .client(pid: pid, auditToken: try ownAuditToken()))
 
-      let text = try #require(error)
-      #expect(text.contains("only you can end"), Comment(rawValue: text))
+      #expect(error == Service.unreadPlaceRefusal, "\(error ?? "nil")")
     }
   }
 

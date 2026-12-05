@@ -211,6 +211,12 @@ func sendGroup(_ a: Args, group: String) {
   args["confirmed"] = true
   args["targets"] = .array(preview.targets.map { .string($0.id) })
   guard let sent = resultUnlessJSON(a, "send-group", args, as: GroupSend.self) else { return }
+  if let pending = sent.pending {
+    print(
+      "Nothing was sent. sbd counts a command in a session's pane as that session's, so Switchboard shows this message in the app, where you send or cancel it."
+    )
+    return print("Wait for the decision with: sb send --pending \(pending)")
+  }
   printDeliveries(sent)
 }
 

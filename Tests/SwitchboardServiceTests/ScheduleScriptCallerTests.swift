@@ -257,7 +257,7 @@ private func classify(
   @Test(arguments: [nil, 0, Int(Int32.max)] as [Int?])
   func aClientWhosePidCantBeReadIsRefused(_ pid: Int?) throws {
     try withSessions { service in
-      let outcome = classify(service, args(), caller: .client(pid: pid))
+      let outcome = classify(service, args(), caller: .client(pid: pid, auditToken: try ownAuditToken()))
 
       #expect(outcome.refused, "\(outcome)")
     }
@@ -538,7 +538,8 @@ extension ScheduleScriptCallerTests {
       }
     }
 
-    /// A shell pane counts as its session, because Claude can type into it with `tmux send-keys`.
+    /// The session unset CLAUDECODE and SB_SESSION_ID, so only its pane places the client. A shell pane counts as its
+    /// session, because Claude can type into it with `tmux send-keys`.
     @Test(arguments: [work, manager, chat, theOperator], [Pane.claude, .shell])
     func anAllowFromAnySessionsPaneIsRefused(_ id: String, _ pane: Pane) throws {
       try withStoredSessions { service in
@@ -564,34 +565,13 @@ extension ScheduleScriptCallerTests {
       }
     }
 
-    /// The session unset CLAUDECODE and SB_SESSION_ID, so only its pane places the client.
-    @Test(arguments: [Pane.claude, .shell])
-    func anAllowFromTheProposersPaneIsRefused(_ pane: Pane) throws {
-      try withStoredSessions { service in
-        let card = openCard(service)
-        placeMe(service, in: work, pane: pane)
-
-        try expectRefused(answer(service, answerArgs(card), caller: me), service, card: card)
-      }
-    }
-
     /// Decision 29: a Manager conversation may add a script itself, but only the user approves a card.
-    @Test(arguments: [nil, manager] as [String?])
-    func anAllowFromAManagerConversationsPaneIsRefused(_ claimed: String?) throws {
+    @Test func anAllowFromAManagerConversationThatNamesItselfIsRefused() throws {
       try withStoredSessions { service in
         let card = openCard(service)
         placeMe(service, in: manager)
 
-        try expectRefused(answer(service, answerArgs(card, caller: claimed), caller: me), service, card: card)
-      }
-    }
-
-    @Test func anAllowFromAnotherSessionsPaneIsRefused() throws {
-      try withStoredSessions { service in
-        let card = openCard(service)
-        placeMe(service, in: theOperator)
-
-        try expectRefused(answer(service, answerArgs(card), caller: me), service, card: card)
+        try expectRefused(answer(service, answerArgs(card, caller: manager), caller: me), service, card: card)
       }
     }
 
@@ -599,7 +579,6 @@ extension ScheduleScriptCallerTests {
     @Test func anAllowWithAGroupScopeIsRefused() throws {
       try withStoredSessions { service in
         let card = openCard(service)
-        placeMe(service, in: chat)
 
         try expectRefused(answer(service, answerArgs(card, group: "Flags"), caller: me), service, card: card)
       }
@@ -629,7 +608,9 @@ extension ScheduleScriptCallerTests {
       try withStoredSessions { service in
         let card = openCard(service)
 
-        try expectRefused(answer(service, answerArgs(card), caller: .client(pid: pid)), service, card: card)
+        try expectRefused(
+          answer(service, answerArgs(card), caller: .client(pid: pid, auditToken: try ownAuditToken())), service,
+          card: card)
       }
     }
 

@@ -37,12 +37,7 @@ extension GroupLinkTests {
     let index = try #require(try sbd.groupLinks(group).firstIndex { $0.id == waiting.id })
     let path = "$.links[\(index)]"
     let title = sqlTitle.map { ", '\(path).title', \($0)" } ?? ""
-    sbd.stopSbd()
-    let r = try sbd.sqlite(
-      "UPDATE projects SET json = json_set(json, '\(path).approved', json('false')\(title)) "
-        + "WHERE json_extract(json, '$.id') = '\(group)'")
-    try #require(r.status == 0, "\(r.stderr)")
-    try sbd.startSbd()
+    try sbd.rewriteProject(group, json: "json_set(json, '\(path).approved', json('false')\(title))")
     try #require(try approved(sbd, group, waiting) == false)
     try #require(try storedLink(sbd, group, waiting.url).by == .you)
   }
@@ -353,12 +348,7 @@ extension GroupLinkTests {
     let sbd = try Instance()
     let g = try addGroup(sbd, "Flags")
     _ = try linkAdd(sbd, "Flags", Self.rfc, title: "RFC")
-    sbd.stopSbd()
-    let r = try sbd.sqlite(
-      "UPDATE projects SET json = json_remove(json, '$.links[0].approved') WHERE json_extract(json, '$.id') = '\(g.id)'"
-    )
-    try #require(r.status == 0, "\(r.stderr)")
-    try sbd.startSbd()
+    try sbd.rewriteProject(g.id, json: "json_remove(json, '$.links[0].approved')")
     let stored = try storedLink(sbd, g.id, Self.rfc)
     try #require(try approved(sbd, g.id, stored) == nil)
 

@@ -593,6 +593,8 @@ private func ids(_ answer: Response) -> [String] {
     }
   }
 
+  // MARK: Notes
+
   /// A host's request is never the user's, so its note records Claude whatever its `by` says.
   @Test(.timeLimit(.minutes(1)))
   func aNoteFromTheHostRecordsClaude() throws {

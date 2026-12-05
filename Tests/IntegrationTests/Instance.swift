@@ -384,6 +384,15 @@ final class Instance {
     try runCommand("/usr/bin/sqlite3", ["-cmd", ".timeout 5000"] + options + [home.database, sql])
   }
 
+  /// Stops sbd, replaces project `id`'s stored JSON with the SQL `expression`, and starts sbd again. `expression`
+  /// reads the stored JSON as `json`.
+  func rewriteProject(_ id: String, json expression: String) throws {
+    stopSbd()
+    let r = try sqlite("UPDATE projects SET json = \(expression) WHERE json_extract(json, '$.id') = '\(id)'")
+    guard r.status == 0 else { throw TestError(description: "sqlite3 UPDATE projects failed: \(r.stderr)") }
+    try startSbd()
+  }
+
   func new(prompt: String? = nil, name: String = "t") throws -> SessionSummary {
     var args: [String: JSON] = ["path": .string(work), "name": .string(name)]
     if let prompt { args["prompt"] = .string(prompt) }

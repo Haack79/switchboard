@@ -2,7 +2,7 @@ import Foundation
 import SwitchboardCore
 
 extension Service {
-  /// Runs a group request. `fromApp` is `isApp`'s answer for the request's client. A description or link that a
+  /// Runs a group request. `fromApp` is true when `sender` found the app. A description or link that a
   /// client other than the app writes waits for the user's approval in the app.
   func groupRequest(_ op: String, _ args: JSON, fromApp: Bool) throws -> JSON {
     switch op {

@@ -71,18 +71,20 @@
 # picker's place at both widths, after a session view, and in the Inbox. In the session view with the sidebar at two
 # widths, it checks that the toolbar's background starts at the session header's leading edge and ends at its top, and
 # in the Inbox, whose sidebar hides at 1024 pt, that the app draws no toolbar background of its own.
-# The group check shows the Board in project lanes in a window 1024 pt wide and drives a project's lane header through
-# the app's ShellSelfTest commands. It clicks Accept on a description that Claude wrote and checks through sb that
-# the description is the user's. It opens the Links popover, removes the seeded link, adds a link through the
-# popover's fields and Return, and checks both through sb. It adds a claude.ai artifact link through the same fields and
-# removes it from the Artifacts popover. It opens the Notes link and checks that the popover shows each note.
+# The group check gives a project a description and two notes through sb, which sbd stores as Claude's, so the
+# description waits for approval. It shows the Board in project lanes in a window 1024 pt wide and drives the project's
+# lane header through the app's ShellSelfTest commands. It clicks Approve on the description and checks through sb that
+# the description is the user's. It opens the Links popover, adds a link through the popover's fields and Return, and
+# checks it through sb. It adds a claude.ai artifact link through the same fields and removes it from the Artifacts
+# popover. It opens the Notes link and checks that the popover shows each note.
 # The scriptcard check proposes a script schedule from a work session's shell pane, which opens a script card on
 # the session. In a window 1024 pt wide, it checks through the app's ShellSelfTest commands that the session view
 # shows the card's command and its Allow button, clicks Allow, and checks through sb that the script is stored and
 # the card is closed.
 # The loops check opens New Loop… on the Loops view, picks Script in its Runs picker, and checks that the editor shows
-# the command and timeout fields and no account field. It then adds a script loop through sb, runs it once, clicks
-# the loop's Output… button, and checks that the Output sheet shows the run's log and its run picker.
+# the command and timeout fields and no account field. It then adds a script loop from the Manager's shell pane, runs
+# it once through sb, clicks the loop's Output… button, and checks that the Output sheet shows the run's log and its
+# run picker.
 # The stack check starts Tests/GUI/fake-github, a GitHub API that serves a stack of four PRs, and gives two of them a
 # session each. It polls through sb and checks that sbd reports the stack, then selects the session of the second PR
 # in a window 1024 pt wide. Through the app's ShellSelfTest commands it checks that the header shows the chip inside it
@@ -173,8 +175,9 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 export SB_HOME="$home"
-# sb takes a request as Claude's when CLAUDECODE is 1. The checks add links as the user, even when Claude Code runs
-# this script.
+# Claude Code sets CLAUDECODE and SB_SESSION_ID when it runs this script. With CLAUDECODE set, sb refuses some
+# commands itself. With SB_SESSION_ID set, sb names a session of the outer Switchboard as the caller. sbd takes every
+# request from this shell as Claude's either way.
 unset CLAUDECODE SB_SESSION_ID
 sb() { "$bin_dir/sb" "$@"; }
 

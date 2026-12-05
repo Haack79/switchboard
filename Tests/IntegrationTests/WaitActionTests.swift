@@ -188,8 +188,8 @@ import Testing
     #expect(wait.handedFrom == nil, "\(wait)")
   }
 
-  /// The user's terminal: no CLAUDECODE, no SB_SESSION_ID, and no session's pane above sb.
-  @Test func theUserArmsMergeFromATerminal() throws {
+  /// The app's sb: no CLAUDECODE, no SB_SESSION_ID, and no session's pane above sb.
+  @Test func theUserArmsMergeFromTheApp() throws {
     let github = try FakeGitHub()
     let sbd = try instance(github)
     let s = try notReadyTarget(github, sbd)

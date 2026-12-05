@@ -4,10 +4,13 @@ import SwitchboardCore
 let usage = """
   Usage: sb <command> [arguments] [--json]
 
-  sbd takes a request that answers for you, such as allow, choose, merge,
-  ack, or note --resolve, only from the Switchboard app. sb in a session
-  sends as that session's Claude, and sb elsewhere sends as a Claude that
-  sbd can't place, so sbd refuses those requests from sb.
+  sbd takes a request that answers for you, such as allow, merge, note
+  --resolve, or a choose that answers a card or a report, merges, or
+  requests a review, only from the Switchboard app. sb in a session sends
+  as that session's Claude, and sb elsewhere, your terminal included, sends
+  as a Claude whose session sbd can't tell, so sbd refuses those requests
+  from sb. A session's Claude can ack another session's item, but not its
+  own.
 
   Sessions:
     ls [--org O1,O2] [--local] [--project P1,P2] [--no-project] [--brief]
@@ -84,10 +87,12 @@ let usage = """
                                   start a conversation. Without --name, its first
                                   prompt names it. --mcp picks the MCP servers it
                                   loads besides switchboard, in place of
-                                  manager.mcp in config.json
+                                  manager.mcp in config.json. sbd takes --mcp
+                                  other than none only from the Switchboard app
     manager ls                    list the conversations, newest activity first
     manager <conv> --log          the conversation's last messages
-    manager <conv> --read         mark the conversation's replies read
+    manager <conv> --read         mark the conversation's replies read. sbd
+                                  takes it only from the Switchboard app
     manager pin|unpin <conv>      pin the conversation, or a project chat's
                                   conversation, to the top of its list in the
                                   app, or unpin it
@@ -109,10 +114,13 @@ let usage = """
                                   conversation loads manager.mcp from config.json,
                                   none by default. --all loads the full
                                   setup, which a claude.ai connector needs. A change
-                                  restarts its claude, after the turn when one runs
-    manager model [<name>]        show or set the model of each Manager conversation
-                                  and project chat, sonnet by default. It applies
-                                  from the next time their claude starts
+                                  restarts its claude, after the turn when one runs.
+                                  sbd takes add and --all only from the Switchboard
+                                  app
+    manager model                 show the model of each Manager conversation and
+                                  project chat, sonnet by default. To change it,
+                                  set manager.model in config.json and run sb
+                                  service install
     manager skills [<conv>]       list the skills that the Manager conversations
                                   and the operator can load, or only those of
                                   the conversation's account, each labeled work
@@ -154,10 +162,10 @@ let usage = """
                                   message asks about, after reading the
                                   session's last reply in it. Only the operator
                                   runs it, in its own pane
-    operator model [<name>]       show or set the model of the operator and of its
-                                  judges, sonnet by default. The operator switches
-                                  when its claude next starts, and a judge call
-                                  from the next call
+    operator model                show the model of the operator and of its judges,
+                                  sonnet by default. To change it, set
+                                  operator.model in config.json and run sb service
+                                  install
     operator judge --kind reply-gate|ci-failure|pick-issues --input <file> [--model M]
                                   run one judgment through the operator's judge
                                   path, for comparing models. The file is JSON
@@ -298,8 +306,9 @@ let usage = """
                                   and no longer than the interval (default 10m
                                   or the interval). Only a Manager conversation
                                   or you, from the Switchboard app, can add one
-                                  or change its command or timeout. In another session, but not
-                                  Follow-through, it opens a card that waits
+                                  or change its command or timeout. In another
+                                  session, but not Follow-through, it opens a
+                                  card that waits
                                   for you to allow or deny it, with --reason R
                                   as why. A command that runs a file in the worktree
                                   runs code that the session's Claude can edit
@@ -349,7 +358,9 @@ let usage = """
                                   (default 50). The record outlives the session
     link add <session> <url> [--title T]
                                   add an http or https link; the title defaults
-                                  to the URL. A session adds one only to itself
+                                  to the URL. sbd takes link add and link rm
+                                  only from inside a session, on that
+                                  session's own links
     link rm <session> <link-id>   remove a link that Claude added. Only the
                                   Switchboard app removes a link you added or
                                   hides one that Switchboard found
@@ -396,12 +407,12 @@ let usage = """
                                   the queue instead, and resume the session once it merges. A PR (#N,
                                   owner/name#N, or a URL) names the session by its open PR. --dismiss
                                   acknowledges the session's Ready to merge item, as sb ack does.
-                                  Refuses inside Claude Code
+                                  sbd takes it only from the Switchboard app
     review <session|PR> [<reviewer>...] [--dismiss]
                                   list the suggested reviewers of a session whose PR shows the
                                   review card, or request a review from each login, org/team,
                                   or @copilot with gh. --dismiss acknowledges the card, as ack
-                                  does. Refuses inside Claude Code
+                                  does. sbd takes it only from the Switchboard app
     ack <session> [--undo]        acknowledge the session's Inbox item: it moves to Waiting until its
                                   reason or its PR's head commit changes or a new turn starts. Nothing
                                   else about the session changes. --undo puts it back in the Inbox.
@@ -458,10 +469,12 @@ let usage = """
                                   commas (1,3) go as one reply. Request review requests
                                   the reviewers in T. Address review comments fixes the
                                   threads whose ids --threads lists, or else the legit
-                                  ones. Card, merge, and review options refuse inside
-                                  Claude Code
+                                  ones. sbd takes card, report, merge, and review
+                                  options only from the Switchboard app
     decide <session>              the decisions of the session's item, each with its
-                                  options and its answer so far
+                                  options and its answer so far. sbd takes an answer,
+                                  --submit, --discard, --resend, and --ask only from
+                                  the Switchboard app
     decide <session> <n> <option> | --text T | --skip
                                   answer decision n with an option by number or label,
                                   typed text, or a skip. On a pick-any decision, options
@@ -477,7 +490,7 @@ let usage = """
                                   ask the session about decision n and print its reply,
                                   waiting up to S seconds (600 by default). The session
                                   answers in a turn that keeps its Inbox item. --no-wait
-                                  prints the question's id. Refuses inside Claude Code
+                                  prints the question's id
     reply <session>               the session's last reply, as Markdown
     context <session> [--steps N] Claude's last steps up to the session's Inbox item, with
                                   N steps before it (5 by default)
@@ -486,7 +499,8 @@ let usage = """
     summary help                  the card's format, for a session to follow
     draft post <session> <n> [--text <text> | --text -]
                                   post the item's draft n to GitHub as you, with the draft's
-                                  text, the given text, or stdin. Not inside a session
+                                  text, the given text, or stdin. sbd takes it only from the
+                                  Switchboard app
     draft check <session> <n>     read the GitHub comment that the item's draft n replies to again,
                                   after gh couldn't read it, or look on GitHub for the reply
                                   of a post whose outcome sbd doesn't know
@@ -572,7 +586,8 @@ let usage = """
                                   the last messages of that conversation, or of
                                   the most recent one
     chat <project> --read [--session <conv>]
-                                  mark its replies read
+                                  mark its replies read. sbd takes it only from
+                                  the Switchboard app
 
   Plan documents:
     plan attach <doc> (--project <project> | --session S) [--path P]
@@ -689,14 +704,15 @@ let usage = """
                                   sheet offers, most recently used first
     repo add <path>               add the repository that holds the folder. A
                                   worktree adds its main checkout
-    auto-mode [on|off]            show or set whether new sessions start in
-                                  auto mode. Sessions that exist keep theirs
+    auto-mode                     show whether new sessions start in auto mode.
+                                  Settings in the Switchboard app changes it
     open-shell [on|off]           show or set whether new sessions open a shell
                                   beside Claude. Sessions that exist keep theirs
-    auto-remove [off|DAYS]        show or set how many days a work session
-                                  stays Done before sbd removes it, as rm
-                                  --done --worktree does, and the last sweep's
-                                  skips. Off by default
+    auto-remove                   show how many days a work session stays Done
+                                  before sbd removes it, as rm --done --worktree
+                                  does, and the last sweep's skips. Off by
+                                  default. Settings in the Switchboard app
+                                  changes it
     autocontinue [on|off|status]  send "Claude can continue" sessions their
                                   next step on their own, or show what holds
                                   each one back. Off by default
@@ -750,9 +766,10 @@ let usage = """
   (a session wait for done, or a merge wait on owner/name#N), rm (a session
   wait for done), and report (any kind but manual, with --note, and
   --needs-you for an Inbox item) arm an action that sbd runs when the wait is
-  met. Only a Manager conversation, Follow-through, the Operator chat, or you in
-  the Switchboard app can arm one, and merge needs the PR's repository in operator.mergeRepos in
-  config.json. review, bot-review, and queue take --since WHEN, a past time
+  met. Only a Manager conversation, Follow-through, or the Operator chat can
+  arm one. The Switchboard app has no control for it yet, so ask a Manager
+  conversation to arm it. merge needs the PR's repository in
+  operator.mergeRepos in config.json. review, bot-review, and queue take --since WHEN, a past time
   after which a review or a change in Trunk's queue counts, instead of the
   time the wait was set. A wait still open past its recheck time
   (recheckSeconds in config.json) moves the session to Needs you.
@@ -825,7 +842,11 @@ func warn(_ message: String) {
 }
 
 func refuseInsideAgent(_ message: String) {
-  if insideAgent() { die(message) }
+  guard insideAgent() else { return }
+  if insideScriptRunOnly() {
+    die(message.replacingOccurrences(of: "inside Claude Code", with: "in a script schedule's run"))
+  }
+  die(message)
 }
 
 func die(_ message: String) -> Never {

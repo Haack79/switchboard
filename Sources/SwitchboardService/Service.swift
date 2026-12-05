@@ -279,7 +279,7 @@ public final class Service {
   var afterHostAuthorize: (() -> Void)?
   /// Runs this Mac's `sb` for the hosts' `cli` requests. Only tests replace it.
   var hostCLIRunner: HostCLIRunner
-  /// Finds the program behind a client's audit token for `isApp`. Only tests replace it.
+  /// Finds the program behind a client's audit token for `runsApp`. Only tests replace it.
   var appCode: any AppCodeLookup = SecAppCodeLookup()
   /// How long a write of an answer on a host's socket may wait for the client to read before sbd drops the
   /// connection. Only tests change it.
@@ -593,7 +593,7 @@ public final class Service {
     -> Response
   {
     // `sender` takes a snapshot, so it runs before the state queue block.
-    let sender = sender(of: request.op, origin: origin, caller: caller)
+    let sender = try sender(of: request.op, origin: origin, caller: caller)
     let request = try attributed(request, by: sender)
     if Self.appWriteOps.contains(request.op) {
       return try .success(
@@ -708,8 +708,6 @@ public final class Service {
     case "triage", "choose", "reply", "summary-set", "item-context":
       return try triageRequest(request, origin: origin, caller: caller)
     case "answer":
-      // An allow of a `script` card checks who sent it. `prepared` takes a fresh snapshot for an answer, so the check
-      // reads the current panes.
       return try .success(
         prepared(request, origin: origin) { try answer(request.args, origin: origin, caller: caller) })
     case "decisions", "decision-answer", "decision-submit", "decision-resend", "decision-discard", "decision-ask":
@@ -728,7 +726,7 @@ public final class Service {
     case "selfdriving-refresh", "selfdriving-report", "selfdriving-run", "selfdriving-setup", "selfdriving-key",
       "selfdriving-start", "selfdriving-release":
       // They wait on PostHog, so they run off the state queue.
-      return .success(try selfDrivingWorkRequest(request.op, request.args, origin: origin, caller: caller))
+      return .success(try selfDrivingWorkRequest(request.op, request.args, caller: caller))
     case "argocd-login-start", "argocd-login-wait", "argocd-status":
       // They wait on ArgoCD, the IdP, or the browser, so they run off the state queue.
       return .success(try argoCDRequest(request.op, request.args))
@@ -956,13 +954,25 @@ public final class Service {
     case "manager-hint":
       return try managerHint(args)
     case "manager-model":
+      if args["model"] != nil {
+        try requireUser(
+          args, "only you can change the Manager's model. Set manager.model in config.json and run sb service install")
+      }
       return try modelRequest(args, "manager", example: "sonnet", who: "the Manager", current: { managerModel }) {
         managerModel = $0
       }
     case "operator-model":
+      if args["model"] != nil {
+        try requireUser(
+          args, "only you can change the operator's model. Set operator.model in config.json and run sb service install"
+        )
+      }
       return try modelRequest(
         args, "operator", example: "haiku", who: "the operator", current: { operatorSettings.model })
     case "auto-mode":
+      if args["autoMode"] != nil {
+        try requireUser(args, "only you can turn auto mode on or off, from the Switchboard app")
+      }
       return try onOffRequest(
         args, "autoMode", \.defaultAutoMode, refusal: "auto mode is on or off", on: "new sessions start in auto mode",
         off: "new sessions start without auto mode")
@@ -971,6 +981,9 @@ public final class Service {
         args, "openShell", \.openShellByDefault, refusal: "open shell is on or off", on: "new sessions open a shell",
         off: "new sessions open without a shell")
     case "auto-remove":
+      if args["days"] != nil {
+        try requireUser(args, "only you can change when Done sessions are removed, from the Switchboard app")
+      }
       return try autoRemoveRequest(args)
     case "rename":
       let id = try lookup(args)
@@ -1083,7 +1096,9 @@ public final class Service {
     let id = try lookup(args)
     if isCaller(id, args) { throw APIError("\(entries[id]!.session.name) can't \(action)") }
     if !Self.isUser(args), args["caller"]?.string == nil {
-      throw APIError("sbd can't tell which session sent the request, and a session can't \(action)")
+      throw APIError(
+        "sbd can't tell which session sent the request, and a session can't \(action). Do it from the Switchboard "
+          + "app, or from a session's Claude on another session")
     }
     return id
   }

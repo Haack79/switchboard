@@ -1,8 +1,7 @@
 import Foundation
 import SwitchboardCore
 
-/// Script schedules that a session proposed. sbd stores one only after the user allows its card from outside every
-/// session: in the app, or with `sb allow` in a terminal.
+/// Script schedules that a session proposed. sbd stores one only after the user allows its card in the app.
 extension Service {
   /// Opens a `script` card on `proposer` for `schedule`, which `addSchedule` or `editSchedule` checked as it would
   /// store it on `target`, and stores nothing. `before` is the schedule that an edit changes. A session has at most
@@ -51,7 +50,8 @@ extension Service {
       throw APIError("card \(card.id) has no script proposal")
     }
     guard allow else { return try closeScriptProposal(card, .denied) }
-    guard case .client = caller, Self.isUser(args) else {
+    // A request with `group` comes from a project chat's scoped MCP server, as the add path reads it.
+    guard case .client = caller, Self.isUser(args), args["group"] == nil else {
       throw APIError("only you can allow a script, from the Switchboard app")
     }
     guard nowMs() < proposal.expires else {

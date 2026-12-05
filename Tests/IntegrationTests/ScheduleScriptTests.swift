@@ -134,7 +134,7 @@ import Testing
 
   // MARK: Run and record
 
-  @Test func aScriptFromATerminalRunsOnItsIntervalAndRecordsItsExitAndLastLine() throws {
+  @Test func aScriptFromTheAppRunsOnItsIntervalAndRecordsItsExitAndLastLine() throws {
     let sbd = try Instance()
     let s = try sbd.idleSession()
     let made = try addScript(sbd, s.id, "echo hi", every: "1m")
@@ -503,7 +503,7 @@ import Testing
 
   // MARK: Who may add or change a script (Risk 1)
 
-  @Test func aScriptsCommandAndTimeoutEditFromATerminalIsStored() throws {
+  @Test func aScriptsCommandAndTimeoutEditFromTheAppIsStored() throws {
     let sbd = try Instance()
     let s = try sbd.idleSession()
     let made = try addScript(sbd, s.id, "echo hi")

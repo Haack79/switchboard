@@ -117,7 +117,7 @@ sb note <session> --todo "Tell Alex the fix shipped"
 sb rm <session> --worktree   # removes the session and its worktree
 ```
 
-Everything in the app also works from `sb`, and every command takes `--json`. See [The sb command](docs/cli.md).
+Most of what the app does also works from `sb`, and every command takes `--json`. A request that answers for you, such as `allow` or `merge`, works only from the app. See [The sb command](docs/cli.md).
 
 ## Documentation
 

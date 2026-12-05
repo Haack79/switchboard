@@ -25,7 +25,11 @@ extension Service {
     "hook", "ping", "ls", "get", "events", "screen", "terminals", "chat-log", "triage", "item-context", "reply",
     "hosts",
     "snapshots", "activity", "usage", "poll-health", "live", "group-ls", "accounts", "repos",
+    "followup-ls", "group-suggest", "plan-proposals", "issues", "selfdriving", "removal-notices", "removed-ls",
   ]
+
+  static let unreadPlaceRefusal =
+    "sbd couldn't read the app's parent processes or tmux's panes, so it can't confirm that the app sent this, and it did nothing. Try again"
 
   /// The ops whose `from` names the session that sends the request.
   static let senderFromOps: Set<String> = [
@@ -36,15 +40,22 @@ extension Service {
   /// the token still names a live process whose executable resolves to the same file as `appCode.appPath`, and its
   /// parents reach launchd outside every session pane, tracked run, and sbd's tmux server. A client that connects
   /// and then execs the app fails, because the token from its connect names the program that connected. A client
-  /// below exactly one session is that session. A request of an op in `unplacedOps` is `.unverified`. It runs off
-  /// the state queue, because it takes a snapshot.
-  func sender(of op: String, origin: RequestOrigin, caller: Caller) -> Sender {
+  /// below exactly one session is that session. A request of an op in `unplacedOps` is `.unverified`. It throws
+  /// when the client runs the app but sbd can't read its parents up to launchd or tmux's panes, so a request from the
+  /// app never runs as Claude's. `ancestors` reads a pid's parents. It runs off the state queue, because it takes a
+  /// snapshot.
+  func sender(
+    of op: String, origin: RequestOrigin, caller: Caller,
+    ancestors: (Int) -> Set<Int>? = Processes.ancestors(of:)
+  ) throws -> Sender {
     if case .remote(let host) = origin { return .host(host) }
     guard case .client(let pid, let token) = caller else { return .sbd }
+    if Self.unplacedOps.contains(op) { return .unverified }
     // A walk that stops before launchd (pid 1) read only part of the chain.
-    guard !Self.unplacedOps.contains(op), let ancestry = pid.flatMap(Processes.ancestors(of:)), ancestry.contains(1),
-      let fresh = buildSnapshot()
-    else { return .unverified }
+    guard let ancestry = pid.flatMap(ancestors), ancestry.contains(1), let fresh = buildSnapshot() else {
+      if let token, runsApp(token) { throw APIError(Self.unreadPlaceRefusal) }
+      return .unverified
+    }
     let place = queue.sync {
       install(fresh)
       return callerPlace(ancestry)

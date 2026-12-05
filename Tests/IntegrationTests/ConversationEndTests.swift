@@ -168,11 +168,10 @@ import Testing
     #expect(try !listed(sbd).contains(c.id))
   }
 
-  @Test(arguments: OperatorHandoffTests.Typed.allCases)
-  func aWaitThatTheUserTypedRefusesTheEnd(_ how: OperatorHandoffTests.Typed) throws {
+  @Test func aWaitThatTheAppSetRefusesTheEnd() throws {
     let sbd = try Instance()
     let c = try conversation(sbd)
-    let wait = try typedWait(sbd, c, env: how == .shellPane ? ["SB_SESSION_ID": c.id] : [:])
+    let wait = try typedWait(sbd, c, env: [:])
     let before = try sbd.get(c.id)
 
     let refused = try refusedEnd(sbd, c)

@@ -16,12 +16,7 @@ extension GroupDescriptionAuthorTests {
   /// needs an instance made with `besideApp: true`. It restarts sbd, so a test calls it before it starts a session.
   func waitingUserDescription(_ sbd: Instance, _ name: String, _ text: String) throws -> GroupSummary {
     let g = try sbd.appAddGroup(name, description: text)
-    sbd.stopSbd()
-    let r = try sbd.sqlite(
-      "UPDATE projects SET json = json_set(json, '$.descriptionApproved', json('false')) "
-        + "WHERE json_extract(json, '$.id') = '\(g.id)'")
-    try #require(r.status == 0, "\(r.stderr)")
-    try sbd.startSbd()
+    try sbd.rewriteProject(g.id, json: "json_set(json, '$.descriptionApproved', json('false'))")
     try #require(try sbd.descriptionApproved(g.id) == false)
     try #require(try listed(sbd, g.id).descriptionBy == .you)
     return g
@@ -338,12 +333,8 @@ extension GroupDescriptionAuthorTests {
   @Test func aDescriptionStoredBeforeApprovalsReachesAWorkSessionsPrompt() throws {
     let sbd = try Instance()
     let g = try add(sbd, "Flags", description: "Ship the flag cache.")
-    sbd.stopSbd()
-    let r = try sbd.sqlite(
-      "UPDATE projects SET json = json_remove(json_set(json, '$.descriptionBy', 'you'), '$.descriptionApproved') "
-        + "WHERE json_extract(json, '$.id') = '\(g.id)'")
-    try #require(r.status == 0, "\(r.stderr)")
-    try sbd.startSbd()
+    try sbd.rewriteProject(
+      g.id, json: "json_remove(json_set(json, '$.descriptionBy', 'you'), '$.descriptionApproved')")
     try #require(try sbd.descriptionApproved(g.id) == nil)
 
     let s = try member(sbd, g)
