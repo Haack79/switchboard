@@ -15,7 +15,9 @@ switchboard_setting() {
 
 check_prerequisites() {
   # bin/update runs the check, then runs bin/install, which would run it again.
-  [ -z "${SB_PREREQUISITES_CHECKED:-}" ] || return 0
+  # An older check set SB_PREREQUISITES_CHECKED without the sign-in check, so the
+  # marker has another name.
+  [ -z "${SB_PREREQUISITES_PASSED:-}" ] || return 0
   # The check searches only where sbd searches: launchd's PATH, which holds
   # only the system folders, plus the folders that findExecutable adds.
   # SB_TOOL_FOLDERS lets a test replace the added folders.
@@ -31,14 +33,16 @@ check_prerequisites() {
     printf '  %s\n' "${missing[@]}" >&2
     return 1
   fi
-  # sbd runs gh auth token for its GitHub token. gh auth status would also fail
-  # for another signed-out account or host. It also needs the network. launchd
-  # gives sbd only HOME and PATH of this shell's environment, so a token or a
-  # gh config folder that a shell variable names doesn't reach sbd.
-  if ! env -i HOME="$HOME" PATH="$PATH" "$gh" auth token >/dev/null 2>&1; then
+  # sbd runs gh auth token for its GitHub token and refuses an empty one. gh
+  # auth status would also fail for another signed-out account or host. It also
+  # needs the network. sbd runs under launchd, which passes none of this shell's
+  # variables, so the check runs gh with only HOME and PATH.
+  local token
+  token=$(env -i HOME="$HOME" PATH="$PATH" "$gh" auth token 2>/dev/null) || token=
+  if [ -z "$token" ]; then
     echo "gh is not signed in, so Switchboard can't follow pull requests. Run $gh auth login." >&2
     return 1
   fi
   command -v "$claude" >/dev/null || echo "Warning: can't find $claude. Switchboard's sessions run it." >&2
-  export SB_PREREQUISITES_CHECKED=1
+  export SB_PREREQUISITES_PASSED=1
 }

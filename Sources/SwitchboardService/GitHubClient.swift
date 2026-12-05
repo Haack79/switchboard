@@ -59,8 +59,11 @@ final class GitHubClient {
     req.httpBody = Data(JSON.object(["query": .string(query), "variables": variables]).text.utf8)
     let (status, _, _, json) = try send(req, stats: &stats)
     guard status == 200, let json, let data = json["data"], data != .null else {
-      throw APIError("GitHub answered \(status) \(GitHub.message(json))")
+      let error = "GitHub answered \(status) \(GitHub.message(json))"
+      failed(error)
+      throw APIError(error)
     }
+    http.withLock { $0.failure = nil }
     if json["errors"] != nil { logLine("github: \(GitHub.message(json))") }
     let cost = data["rateLimit"]?["cost"]?.int ?? 0
     stats.points += cost
@@ -70,7 +73,11 @@ final class GitHubClient {
 
   /// A request to `path` under the API base.
   func apiRequest(_ path: String) throws -> URLRequest {
-    guard let url = URL(string: "\(settings.url)/\(path)") else { throw APIError("bad github url \(settings.url)") }
+    guard let url = URL(string: "\(settings.url)/\(path)") else {
+      let error = "bad github url \(settings.url)"
+      failed(error)
+      throw APIError(error)
+    }
     // URLSession's cache would answer a conditional request itself and hide the 304.
     var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
     req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -107,10 +114,11 @@ final class GitHubClient {
       failed(error)
       throw APIError(error)
     }
-    // A 403 or a 404 can refuse one repo while GitHub answers the others. Only a 401 and a 5xx count as failures here.
-    if status == 401 || status >= 500 {
-      failed("GitHub answered \(status) \(GitHub.message(json))", fix: status == 401 ? GitHubLoginError.signIn : nil)
-    } else {
+    // A 403 or a 404 can refuse one repo while GitHub answers the others. Only a 401, a 429, and a 5xx count as
+    // failures here. `request` decides whether a GraphQL answer clears the failure, because a 200 can carry no data.
+    if status == 401 || status == 429 || status >= 500 {
+      failed("GitHub answered \(status) \(GitHub.message(json))", fix: status == 401 ? signIn : nil)
+    } else if !graphQL {
       http.withLock { $0.failure = nil }
     }
     return (status, headers, body, json)
@@ -176,18 +184,21 @@ final class GitHubClient {
     return limit.limited
   }
 
+  /// The command that signs in the gh that sbd runs.
+  var signIn: String { "Run `\(settings.gh) auth login`." }
+
   private func currentToken() throws -> String {
     if let token = http.withLock({ $0.token }) { return token }
     guard let gh = findExecutable(settings.gh) else {
       throw GitHubLoginError(
         description: "can't find \(settings.gh)",
-        fix: "Run `brew install gh`, or set github.gh in ~/.sb/config.json to the path of gh.")
+        fix: "Run `brew install gh`, or set github.gh in sbd's config.json to the path of gh.")
     }
     let r = try runCommand(gh, ["auth", "token"])
     let t = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     guard r.status == 0, !t.isEmpty else {
       throw GitHubLoginError(
-        description: "gh auth token failed: \(oneLine(r.stderr, max: 120))", fix: GitHubLoginError.signIn)
+        description: "gh auth token failed: \(oneLine(r.stderr, max: 120))", fix: signIn)
     }
     http.withLock { $0.token = t }
     return t
@@ -196,8 +207,6 @@ final class GitHubClient {
 
 /// sbd can't get a token from gh. `fix` says what the user runs to give it one.
 struct GitHubLoginError: Error, CustomStringConvertible {
-  static let signIn = "Run `gh auth login`."
-
   let description: String
   let fix: String
 }

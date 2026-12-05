@@ -19,7 +19,7 @@ private class StubMachine {
     repos = try Repos()
     try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(atPath: stubs, withIntermediateDirectories: true)
-    for tool in tools { try stub(tool) }
+    for tool in tools { try stub(tool, tool == "gh" ? "echo token" : "exit 0") }
   }
 
   func stub(_ name: String, _ body: String = "exit 0") throws { try writeScript("\(stubs)/\(name)", body) }
@@ -221,9 +221,34 @@ private final class NewMachine: StubMachine {
     let machine = try StubMachine(tools: ["tmux", "claude"])
     try machine.stub("gh", #"[ "$1 $2" = "auth token" ] && exit 1; exit 0"#)
 
-    let r = try check(machine, "check_prerequisites || echo \"refused checked=${SB_PREREQUISITES_CHECKED:-}\"")
+    let r = try check(machine, "check_prerequisites || echo \"refused passed=${SB_PREREQUISITES_PASSED:-}\"")
 
-    #expect(r.stdout.contains("refused checked=\n"), "\(r.stdout)")
+    #expect(r.stdout.contains("refused passed=\n"), "\(r.stdout)")
+    #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
+  }
+
+  /// sbd refuses a token that is empty.
+  @Test func aGhThatPrintsNoTokenIsRefused() throws {
+    let machine = try StubMachine(tools: ["tmux", "claude"])
+    try machine.stub("gh", "exit 0")
+
+    let r = try check(machine)
+
+    #expect(r.status == 1)
+    #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
+  }
+
+  /// The bin/update that an update starts from can be older than this check. Its check set SB_PREREQUISITES_CHECKED
+  /// without the sign-in check, and the new bin/install still checks the sign-in.
+  @Test func theMarkerOfAnOlderCheckDoesNotSkipTheSignInCheck() throws {
+    let machine = try StubMachine(tools: ["tmux", "claude"])
+    try machine.stub("gh", "exit 1")
+    var env = machine.env
+    env["SB_PREREQUISITES_CHECKED"] = "1"
+
+    let r = try check(machine, env: env)
+
+    #expect(r.status == 1)
     #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
   }
 
@@ -231,7 +256,7 @@ private final class NewMachine: StubMachine {
   @Test(arguments: ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "XDG_CONFIG_HOME"])
   func aGhLoginThatOnlyThisShellsEnvironmentGivesIsRefused(variable: String) throws {
     let machine = try StubMachine(tools: ["tmux", "claude"])
-    try machine.stub("gh", #"[ -n "$\#(variable)" ]"#)
+    try machine.stub("gh", #"[ -n "$\#(variable)" ] && echo token"#)
     var env = machine.env
     env[variable] = "from-this-shell"
 
@@ -244,7 +269,7 @@ private final class NewMachine: StubMachine {
   @Test func aToolOutsidePathInTheFoldersSbdSearchesPasses() throws {
     let machine = try StubMachine(tools: ["claude"])
     try writeScript("\(machine.fallback)/tmux", "exit 0")
-    try writeScript("\(machine.fallback)/gh", "exit 0")
+    try writeScript("\(machine.fallback)/gh", "echo token")
 
     let r = try check(machine)
 
@@ -270,7 +295,7 @@ private final class NewMachine: StubMachine {
   /// sbd runs the tools that config.json names, so a tool there passes even when PATH doesn't have it.
   @Test func theToolsThatConfigJsonNamesPass() throws {
     let machine = try StubMachine(tools: [])
-    for tool in Self.tools { try writeScript("\(machine.home)/tools/\(tool)", "exit 0") }
+    for tool in Self.tools { try writeScript("\(machine.home)/tools/\(tool)", tool == "gh" ? "echo token" : "exit 0") }
     try writeConfig(
       machine,
       #"{"tmux": "~/tools/tmux", "github": {"gh": "\#(machine.home)/tools/gh"}, "claude": "~/tools/claude"}"#)
@@ -294,7 +319,7 @@ private final class NewMachine: StubMachine {
   /// bin/update runs the check and then runs bin/install, which checks in a child process.
   @Test func aChildProcessSkipsTheCheckAfterItPasses() throws {
     let machine = try StubMachine(tools: ["tmux", "claude"])
-    try machine.stub("gh", "echo gh >>\"$HOME/gh-calls\"")
+    try machine.stub("gh", "echo gh >>\"$HOME/gh-calls\"; echo token")
     let child = "bash -c \(shellQuote("source \(shellQuote(Self.helper)); check_prerequisites"))"
 
     let r = try check(machine, "check_prerequisites\n\(child)")

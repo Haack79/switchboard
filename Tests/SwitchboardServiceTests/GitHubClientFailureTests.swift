@@ -47,7 +47,7 @@ import Testing
     send(c)
 
     #expect(c.failure?.error == "gh auth token failed: no oauth token found for github.com")
-    #expect(c.failure?.fix == GitHubLoginError.signIn)
+    #expect(c.failure?.fix == c.signIn)
   }
 
   /// A revoked token gets a 401, and so does the token that gh gives on the retry.
@@ -57,7 +57,7 @@ import Testing
     send(c)
 
     #expect(c.failure?.error == "GitHub answered 401 answer")
-    #expect(c.failure?.fix == GitHubLoginError.signIn)
+    #expect(c.failure?.fix == c.signIn)
   }
 
   @Test func aRateLimitIsAFailure() throws {
@@ -106,6 +106,57 @@ import Testing
     c.transport = { _ in (200, [:], Data("{}".utf8)) }
     send(c)
     #expect(c.failure == nil)
+  }
+
+  /// The fix names the gh that sbd runs, which can be off PATH.
+  @Test func theSignInCommandNamesTheConfiguredGh() throws {
+    let c = try client(gh: "exit 1")
+
+    send(c)
+
+    #expect(c.signIn == "Run `\(c.settings.gh) auth login`.")
+    #expect(c.failure?.fix == c.signIn)
+  }
+
+  /// GitHub can answer a 429 without a retry time or a message that names the rate limit.
+  @Test func aBare429IsAFailure() throws {
+    let c = try signedIn { 429 }
+
+    send(c)
+
+    #expect(c.failure?.error == "GitHub answered 429 answer")
+  }
+
+  /// A GraphQL answer with no data reads no PR, so it doesn't clear the failure that a 502 set.
+  @Test func aGraphQLAnswerWithoutDataIsAFailure() throws {
+    var status = 502
+    let c = try client(gh: "echo token")
+    c.transport = { _ in
+      (status, [:], Data(#"{"data":null,"errors":[{"type":"INTERNAL","message":"Internal error"}]}"#.utf8))
+    }
+    var stats = GitHubPoller.Stats()
+    _ = try? c.request("query { viewer { login } }", [:], stats: &stats)
+    let first = try #require(c.failure)
+
+    status = 200
+    _ = try? c.request("query { viewer { login } }", [:], stats: &stats)
+
+    #expect(c.failure?.error.hasPrefix("GitHub answered 200") == true, "\(String(describing: c.failure))")
+    #expect(c.failure?.since == first.since)
+    c.transport = { _ in (200, [:], Data(#"{"data":{"viewer":{"login":"a"}}}"#.utf8)) }
+    _ = try? c.request("query { viewer { login } }", [:], stats: &stats)
+    #expect(c.failure == nil)
+  }
+
+  @Test func anAPIURLThatDoesNotParseIsAFailure() throws {
+    var settings = GitHubSettings()
+    settings.url = "https://[invalid"
+    let c = GitHubClient(settings: settings)
+    var stats = GitHubPoller.Stats()
+
+    _ = try? c.request("query { viewer { login } }", [:], stats: &stats)
+
+    #expect(c.failure?.error == "bad github url https://[invalid")
   }
 
   /// GitHub refuses a repo that the token can't read, while it answers the others.

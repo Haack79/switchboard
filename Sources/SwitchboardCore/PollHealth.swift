@@ -45,9 +45,10 @@ public struct GitHubFailure: Codable, Equatable, Sendable {
 
   public func line(now: Int64) -> String {
     let error = error.hasSuffix(".") ? String(error.dropLast()) : error
+    // The app's banner shows two lines, so the fix comes before the error, which can be long.
     return
       "sbd's GitHub requests have failed for \(ago(since, now: now)), so PR status, checks, and reviews may be out "
-      + "of date: \(error).\(fix.map { " \($0)" } ?? "")"
+      + "of date.\(fix.map { " \($0)" } ?? "") The last error: \(error)."
   }
 }
 

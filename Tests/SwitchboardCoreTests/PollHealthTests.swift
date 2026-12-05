@@ -34,14 +34,15 @@ import Testing
       ])
   }
 
-  @Test func aGitHubFailureSaysHowLongItFailedWhatFailedAndTheFix() {
+  /// The fix comes before the error, because the app's banner shows two lines and the error can be long.
+  @Test func aGitHubFailureSaysHowLongItFailedTheFixAndWhatFailed() {
     let failure = GitHubFailure(
       error: "gh auth token failed: no oauth token found for github.com", fix: "Run `gh auth login`.", since: 0)
 
     #expect(
       PollHealth(lastPoll: 0, github: failure).lines(now: 120_000) == [
-        "sbd's GitHub requests have failed for 2m, so PR status, checks, and reviews may be out of date: gh auth token "
-          + "failed: no oauth token found for github.com. Run `gh auth login`."
+        "sbd's GitHub requests have failed for 2m, so PR status, checks, and reviews may be out of date. Run `gh auth "
+          + "login`. The last error: gh auth token failed: no oauth token found for github.com."
       ])
   }
 
@@ -51,8 +52,8 @@ import Testing
 
     #expect(
       failure.line(now: 5_000)
-        == "sbd's GitHub requests have failed for 5s, so PR status, checks, and reviews may be out of date: GitHub "
-        + "answered 502 Server Error.")
+        == "sbd's GitHub requests have failed for 5s, so PR status, checks, and reviews may be out of date. The last "
+        + "error: GitHub answered 502 Server Error.")
   }
 
   /// A short poll interval still gives a slow poll a minute.
