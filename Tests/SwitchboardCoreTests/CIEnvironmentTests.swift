@@ -1,22 +1,39 @@
 import Foundation
 import Testing
 
-/// GitHub's macOS runners refuse backtrace-on-crash for every process. With `SWIFT_BACKTRACE` set, each process
-/// prints the refusal on its stderr. Tests that read a tool's stderr then fail. CI takes its environment from the
-/// workflows and the `bin` scripts, so neither may set the variable.
-@Test func noCIFileSetsSwiftBacktrace() throws {
-  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent()
-  var scanned = 0
-  for folder in [".github", "bin"] {
-    let base = root.appendingPathComponent(folder)
-    for path in try FileManager.default.subpathsOfDirectory(atPath: base.path) {
-      guard let text = try? String(contentsOf: base.appendingPathComponent(path), encoding: .utf8) else { continue }
-      scanned += 1
-      for (index, line) in text.components(separatedBy: .newlines).enumerated() where line.contains("SWIFT_BACKTRACE") {
-        Issue.record("\(folder)/\(path):\(index + 1) mentions SWIFT_BACKTRACE")
+struct CIEnvironmentTests {
+  /// GitHub's macOS runners refuse backtrace-on-crash for every process. With `SWIFT_BACKTRACE` set, each process
+  /// prints the refusal on its stderr. Tests that read a tool's stderr then fail. CI takes its environment from the
+  /// workflows and the `bin` scripts, so neither may set the variable.
+  @Test func noCIFileSetsSwiftBacktrace() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let name = Data("SWIFT_BACKTRACE".utf8)
+    let manager = FileManager.default
+    var scanned = 0
+    for folder in [".github", "bin"] {
+      let base = root.appendingPathComponent(folder)
+      for path in try manager.subpathsOfDirectory(atPath: base.path) {
+        let url = base.appendingPathComponent(path)
+        var isFolder: ObjCBool = false
+        manager.fileExists(atPath: url.path, isDirectory: &isFolder)
+        if isFolder.boolValue {
+          // subpathsOfDirectory does not descend into a linked folder, so the scan would miss its files.
+          if try manager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeSymbolicLink {
+            Issue.record("\(folder)/\(path) links to a folder that the scan does not read")
+          }
+          continue
+        }
+        let data = try Data(contentsOf: url)
+        scanned += 1
+        var start = data.startIndex
+        while let match = data.range(of: name, in: start..<data.endIndex) {
+          let line = data[..<match.lowerBound].filter { $0 == UInt8(ascii: "\n") }.count + 1
+          Issue.record("\(folder)/\(path):\(line) mentions SWIFT_BACKTRACE")
+          start = match.upperBound
+        }
       }
     }
+    #expect(scanned > 0)
   }
-  #expect(scanned > 0)
 }
