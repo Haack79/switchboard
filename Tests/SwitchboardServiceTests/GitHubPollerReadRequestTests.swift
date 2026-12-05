@@ -11,7 +11,7 @@ import os
 /// Each poll that reads the PR sends one. `stacks` holds the stack size of the thread that sent each status read.
 /// `otherRequests` counts the other GraphQL requests, such as lookups. The poller holds the PR's stack as read just
 /// now, so no poll walks it.
-private final class RequestedReads {
+private final class RequestedReads: @unchecked Sendable {
   let h: PollerHarness
   let requests = OSAllocatedUnfairLock(initialState: 0)
   let otherRequests = OSAllocatedUnfairLock(initialState: 0)
@@ -63,7 +63,7 @@ private final class RequestedReads {
     poller.queue.sync { poller.requestRead(ids, after: after, trigger: trigger) }
   }
   /// Runs the wake on a large stack, as the poller's read timer does, because the wake can run a cycle.
-  func wake() { LargeStackThread.run { [poller] in poller.queue.sync { poller.readWake() } } }
+  func wake() { LargeStackThread.run { [self] in poller.queue.sync { poller.readWake() } } }
 
   /// What a poll at `now` would take from the requests, with each one's trigger.
   func pendingReads(now: Int64 = .max) -> [String: ReadTrigger] {
