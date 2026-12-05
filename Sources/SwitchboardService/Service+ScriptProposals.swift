@@ -40,10 +40,10 @@ extension Service {
   }
 
   /// Answers a `script` card, which `answer` takes only from the user. A deny closes it. An allow needs the app, so
-  /// sbd's own code never approves for the user. A card past its expiry closes as expired, and an edit whose schedule
-  /// no longer holds what the card showed closes as stale. Otherwise the allow stores the card's values through the same checks as an add or an edit, and
-  /// closes the card in the same step. A failed check leaves the card open with the reason. It runs on the state
-  /// queue.
+  /// sbd's own code never approves for the user. A card past its expiry closes as expired. An edit whose schedule no
+  /// longer holds what the card showed closes as stale. Otherwise the allow stores the card's values through the same
+  /// checks as an add or an edit, and it closes the card in the same step. A failed check leaves the card open with
+  /// the reason. It runs on the state queue.
   func decideScriptProposal(_ card: Card, allow: Bool, args: JSON, origin: RequestOrigin, caller: Caller) throws
     -> JSON
   {

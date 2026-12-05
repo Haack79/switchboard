@@ -1427,7 +1427,7 @@ check_group() {
   echo "Checking a project's description author, links, and notes on the Board…"
   new_session group-work
   group=$(sb group add group-context "$session" --json | jq -r '.id')
-  # sb in this shell runs outside the app, so sbd stores its description as Claude's, waiting for the user's approval.
+  # sb in this shell runs outside the app, so sbd stores its description as Claude's, and the description waits for the user's approval.
   sb group describe "$group" "Ship the flag cache." >/dev/null
   sb group note "$group" "Ask Ana before the deploy." >/dev/null
   sb group note "$group" "The cache lives in Redis." >/dev/null

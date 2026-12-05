@@ -2,9 +2,19 @@ import Foundation
 import SwitchboardCore
 import Testing
 
+/// A new folder from the mkdtemp `template` that holds a copy of sbd and a link to sb. The copy of sbd is a real
+/// file, because sbd resolves symlinks when it looks for its own folder.
+private func sbdFolder(_ template: String) throws -> String {
+  var template = Array(template.utf8CString)
+  guard let dir = mkdtemp(&template) else { throw TestError(description: "mkdtemp failed") }
+  let folder = String(cString: dir)
+  try FileManager.default.copyItem(atPath: "\(Instance.bin)/sbd", toPath: "\(folder)/sbd")
+  try FileManager.default.createSymbolicLink(atPath: "\(folder)/sb", withDestinationPath: "\(Instance.bin)/sb")
+  return folder
+}
+
 /// A folder that holds a copy of sbd, a link to sb, and a `Switchboard` beside them. sbd trusts the `Switchboard`
-/// in its own folder as the app, so a request that this `Switchboard` sends comes from the app as sbd sees it. The
-/// copy of sbd is a real file, because sbd resolves symlinks when it looks for its own folder.
+/// in its own folder as the app, so a request that this `Switchboard` sends comes from the app as sbd sees it.
 enum AppBeside {
   /// The C source of `Switchboard`. It takes a socket path and one request line, sends the line, and prints the one
   /// reply line that sbd sends back.
@@ -58,12 +68,7 @@ enum AppBeside {
   static func folder() throws -> String { try made.get() }
 
   private static func make() throws -> String {
-    var template = Array("/tmp/sb-app.XXXXXX".utf8CString)
-    guard let dir = mkdtemp(&template) else { throw TestError(description: "mkdtemp failed") }
-    let folder = String(cString: dir)
-    let fm = FileManager.default
-    try fm.copyItem(atPath: "\(Instance.bin)/sbd", toPath: "\(folder)/sbd")
-    try fm.createSymbolicLink(atPath: "\(folder)/sb", withDestinationPath: "\(Instance.bin)/sb")
+    let folder = try sbdFolder("/tmp/sb-app.XXXXXX")
     let source = "\(folder)/Switchboard.c"
     try Self.source.write(toFile: source, atomically: true, encoding: .utf8)
     let built = try runCommand("/usr/bin/xcrun", ["clang", "-o", "\(folder)/Switchboard", source], timeout: 120)
@@ -76,8 +81,7 @@ enum AppBeside {
 /// A folder that holds a copy of sbd and links to sb under its own name and as `Switchboard`. sbd trusts the
 /// `Switchboard` in its own folder as the app, so each `sb` that the test process runs outside every session counts
 /// as the app, and sbd takes it as the user. The test process's `Client` reaches sbd through `sb test-proxy` for
-/// the same reason. The copy of sbd is a real file, because sbd resolves symlinks when it
-/// looks for its own folder.
+/// the same reason.
 enum SbAsApp {
   /// The folder, made once per test process.
   static let made: Result<String, any Error> = Result { try make() }
@@ -85,13 +89,9 @@ enum SbAsApp {
   static func folder() throws -> String { try made.get() }
 
   private static func make() throws -> String {
-    var template = Array("/tmp/sb-sbapp.XXXXXX".utf8CString)
-    guard let dir = mkdtemp(&template) else { throw TestError(description: "mkdtemp failed") }
-    let folder = String(cString: dir)
-    let fm = FileManager.default
-    try fm.copyItem(atPath: "\(Instance.bin)/sbd", toPath: "\(folder)/sbd")
-    try fm.createSymbolicLink(atPath: "\(folder)/sb", withDestinationPath: "\(Instance.bin)/sb")
-    try fm.createSymbolicLink(atPath: "\(folder)/Switchboard", withDestinationPath: "\(Instance.bin)/sb")
+    let folder = try sbdFolder("/tmp/sb-sbapp.XXXXXX")
+    try FileManager.default.createSymbolicLink(
+      atPath: "\(folder)/Switchboard", withDestinationPath: "\(Instance.bin)/sb")
     return folder
   }
 

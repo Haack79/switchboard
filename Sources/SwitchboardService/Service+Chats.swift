@@ -8,8 +8,8 @@ extension Service {
   /// `text` to that chat of the group, or without text opens it. With neither, it does the same for the group's
   /// most recent chat, and starts one named `Chat.name(group:)` when the group has none. The answer is the chat's
   /// summary, with `delivery` when it took text. `author` is who wrote `text` that goes to a chat that exists, as
-  /// `openOrSend` takes it. Without `author`, the request's `from` and `insideClaude` say who wrote it, and only the
-  /// user starts a chat with a first prompt.
+  /// `openOrSend` takes it. Without `author`, the request's `from` and `insideClaude` say who wrote it. Only the user
+  /// starts a chat with a first prompt.
   func chatRequest(_ args: JSON, by author: MessageAuthor? = nil) -> Response {
     do {
       let group = try queue.sync {
