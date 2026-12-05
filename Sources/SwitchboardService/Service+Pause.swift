@@ -373,6 +373,7 @@ extension Service {
     let sent = sentEvent(id, eventId: e.launchSent, text: prompt)
     var extra: [String: JSON] = ["held": true]
     if sent?.data["runHere"]?.bool == true { extra["runHere"] = true }
+    if let sent { extra["resends"] = .number(Double(sent.id)) }
     let by = sent?.data["by"]?.string.flatMap(MessageAuthor.init(rawValue:)) ?? .you
     logFailure("can't hold the launch prompt of paused \(id)") {
       try queueFirst(id, prompt, by: by, from: sent?.data["from"]?.string, extra: extra)
@@ -458,6 +459,8 @@ extension Service {
     if let folderGone { throw folderGone }
     let text = pause.resumeText(outcome: outcome, override: message)
     let author = MessageAuthor(by)
+    // A launch prompt that claude never read goes back to the queue now, so the resume message goes ahead of it.
+    settleExitedLaunch(id)
     if claudeState(id) == .stopped, entries[id]!.pending.isEmpty {
       _ = try deliver(id, text, by: author, trigger: trigger, from: from)
       return

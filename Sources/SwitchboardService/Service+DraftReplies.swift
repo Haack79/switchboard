@@ -60,6 +60,13 @@ extension Service {
 
   private func triageJSON(_ id: String) throws -> JSON { try JSON(encoding: summary(id).triage) }
 
+  /// The session's item, or the reply's `url` when the post of the session's last unposted draft took it out of
+  /// the Inbox.
+  private func draftResult(_ id: String, posted url: String?) throws -> JSON {
+    if let item = summary(id).triage { return try JSON(encoding: item) }
+    return url.map { ["url": .string($0)] } ?? .null
+  }
+
   /// What `draft-check` reads with gh.
   private enum DraftCheck {
     case target(ReplyTarget)
@@ -137,8 +144,9 @@ extension Service {
     case .outcome(let attempt):
       let found = Result { try findReply(attempt) }
       return try finishCheck(job) {
-        settleOutcome(job.id, attempt, try found.get())
-        return try triageJSON(job.id)
+        let reply = try found.get()
+        settleOutcome(job.id, attempt, reply)
+        return try draftResult(job.id, posted: reply?.url)
       }
     }
   }
@@ -263,7 +271,7 @@ extension Service {
       case .posted(let url, let commentId):
         record(id, DraftReplies.postedEvent, try attempt.eventData(posted: (url, commentId)))
         guard entries[id] != nil else { return ["url": .string(url)] }
-        return try triageJSON(id)
+        return try draftResult(id, posted: url)
       case .failed(let error):
         record(id, DraftReplies.failedEvent, attempt.outcomeData(error: error))
         throw APIError(error)

@@ -797,6 +797,8 @@ public enum Attention {
     let drafts = count == 1 ? "a drafted reply" : "\(count) drafted replies"
     var out = Verdict(state: .needsYou, reason: oneLine("post \(drafts); \(verdict.reason)", max: 200))
     out.replacedByTurn = true
+    // `sb ack --undo` reads the flag to end a request hold.
+    out.requested = verdict.requested
     return out
   }
 

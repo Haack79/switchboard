@@ -113,6 +113,12 @@ private func refused(_ t: Int64, _ cause: CodeModeRefusal, retry: Bool, launch: 
     #expect(!CodeModeRefusal.shouldRead(facts(resumed()), session: session(), checked: nil, now: now))
   }
 
+  /// A send or a start replaces the dead pane, so it reads a refusal of any age first.
+  @Test func aLaunchReadsTheDeadPaneOfAnOldResume() {
+    let now = 1000 + CodeModeRefusal.windowMs
+    #expect(CodeModeRefusal.shouldRead(facts(resumed()), session: session(), checked: nil, now: now, window: false))
+  }
+
   @Test func sbdReadsEachLaunchsPaneOnce() {
     #expect(!CodeModeRefusal.shouldRead(facts(resumed()), session: session(), checked: 1000, now: 2000))
     let f = facts(resumed() + [refused(1500, .off, retry: true, launch: 1000)])

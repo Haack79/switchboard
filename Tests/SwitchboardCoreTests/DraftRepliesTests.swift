@@ -1191,6 +1191,18 @@ enum PushedPRStage: String, CaseIterable, Sendable, CustomTestStringConvertible 
     #expect(item.drafts.map(\.post) == [.ready(resolvedComment)])
   }
 
+  /// `sb ack --undo` can still end the request hold that a draft moved to Needs you.
+  @Test func aRequestHoldStaysUndoable() throws {
+    let f = try pushedWithDrafts([draft()], pr: PushedPRStage.reviewRequired.pr, [try resolvedEvent(4)])
+    var held = Verdict(state: .waiting, reason: "you asked")
+    held.requested = true
+
+    let v = Attention.unpostedDrafts(session(), held, f)
+
+    #expect(v.state == .needsYou, "\(v.reason)")
+    #expect(v.requested)
+  }
+
   /// sbd hasn't read the draft's target yet, so its Post button may still come.
   @Test func aDraftWhoseTargetIsStillCheckedCounts() throws {
     let v = Self.verdict(try pushedWithDrafts([draft()], pr: PushedPRStage.reviewRequired.pr))

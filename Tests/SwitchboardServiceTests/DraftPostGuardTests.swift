@@ -253,6 +253,25 @@ private func expectNothingDone(_ service: Service, _ home: Home) throws {
     }
   }
 
+  /// A session that only its draft kept in Needs you leaves the Inbox once the draft posts, so the answer carries the
+  /// reply's URL instead of the item.
+  @Test func aPostThatEmptiesTheInboxAnswersWithTheReplysURL() throws {
+    try withSessions { service, _ in
+      try service.queue.sync {
+        try service.update(session) { $0.waits = [Wait(id: "wa", kind: .ci, created: 0)] }
+        let e = try #require(service.entries[session])
+        let without = Attention.evaluate(e.session, e.facts, now: Int64(Date().timeIntervalSince1970 * 1000))
+        try #require(
+          without.state == .needsYou && without.reason.hasPrefix("post a drafted reply"), "\(without.reason)")
+      }
+
+      let response = service.handle(postRequest(), caller: .inProcess)
+
+      #expect(response.ok, "\(String(describing: response.error))")
+      #expect(response.result?["url"]?.string == "https://github.com/acme/widgets/pull/42#discussion_r5001")
+    }
+  }
+
   /// sbd itself, or a test that calls `handle` directly, has no ancestry to check.
   @Test func anInProcessCallerPosts() throws {
     try withSessions { service, home in

@@ -83,7 +83,7 @@ import Testing
   /// its sender, and its `runHere`.
   @Test func aPauseHoldsTheLaunchPromptWithTheSendsDetails() throws {
     try withService { service, _ in
-      _ = try Self.resumedWithRunHere(service, by: .claude, from: "m1")
+      let sent = try Self.resumedWithRunHere(service, by: .claude, from: "m1")
 
       service.queue.sync { service.holdUnreadLaunchPrompt("s1", service.entries["s1"]!) }
 
@@ -93,6 +93,7 @@ import Testing
       #expect(held.sent?.data["by"]?.string == "claude")
       #expect(held.sent?.data["from"]?.string == "m1")
       #expect(held.sent?.data["held"]?.bool == true)
+      #expect(held.sent?.data["resends"] == .number(Double(sent.id)))
     }
   }
 
@@ -145,6 +146,25 @@ import Testing
       #expect(pending.map(\.text) == [Self.prompt, "second"])
       Self.expectTheSend(pending.first, sent)
       #expect(service.queue.sync { service.entries["s1"]?.facts.trustCard } == nil)
+    }
+  }
+
+  /// claude exited at the trust dialog of a session that was then paused, and `sb resume -m` comes before the tick
+  /// closes the card. The resume message goes ahead of the launch's prompt, as it does after the tick.
+  @Test func aResumeAfterAnExitAtTheTrustDialogQueuesTheResumeMessageFirst() throws {
+    try withService { service, _ in
+      let sent = try Self.resumedWithRunHere(service)
+      let launch = try Self.lastLaunch(service)
+      try service.queue.sync {
+        service.liveCap = 0
+        Self.recordTrustDialog(service, sent, launch: launch)
+        try service.update("s1") { $0.pause = Pause(by: .you, since: 1) }
+        try service.unpause("s1", outcome: nil, message: "resume", trigger: .resume, by: .you, from: nil)
+      }
+
+      let pending = Self.pending(service)
+      #expect(pending.map(\.text) == ["resume", Self.prompt])
+      Self.expectTheSend(pending.last, sent)
     }
   }
 
