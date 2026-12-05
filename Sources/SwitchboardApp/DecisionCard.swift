@@ -68,7 +68,7 @@ struct DecisionCard: View {
         } else if session.decisionsSent == true {
           Text("Sent your answers. The session gets them as its next prompt.").foregroundStyle(.secondary)
         }
-        actions(reply.presentation, listOpen: list != nil)
+        actions(reply.presentation)
       }
     }
   }
@@ -127,11 +127,10 @@ struct DecisionCard: View {
     item.review != nil && !listOpen
   }
 
-  /// The indices of the options that the Action draws. While Before you merge shows, its threads draw the review
-  /// thread options as buttons, so the Action leaves those out and each option shows once.
-  static func actionOptionIndices(_ item: TriageItem, listOpen: Bool) -> [Int] {
-    guard showsReview(item, listOpen: listOpen) else { return Array(item.options.indices) }
-    return item.options.indices.filter { !item.options[$0].action.isReviewThreads }
+  /// The indices of the options that the Action draws. It never draws a review thread option. Only the threads of
+  /// Before you merge offer those, because only their buttons send the checked and the shown threads.
+  static func actionOptionIndices(_ item: TriageItem) -> [Int] {
+    item.options.indices.filter { !item.options[$0].action.isReviewThreads }
   }
 
   /// The numbers of the drafts that the threads of Before you merge show.
@@ -180,7 +179,7 @@ struct DecisionCard: View {
   }
 
   @ViewBuilder
-  private func actions(_ reply: ReplyPresentation, listOpen: Bool) -> some View {
+  private func actions(_ reply: ReplyPresentation) -> some View {
     if session.canMerge {
       MergeBatch(sessions: session.readyToMergeSessions(all: model.sessions))
     }
@@ -199,7 +198,7 @@ struct DecisionCard: View {
       }
     } else if !item.options.isEmpty {
       OptionList(
-        session: session, item: item, indices: Self.actionOptionIndices(item, listOpen: listOpen),
+        session: session, item: item, indices: Self.actionOptionIndices(item),
         takesShortcut: !item.hasDecisionList)
     } else if session.openPrompt {
       // A message would only queue behind the open dialog. The Summary says why the prompt has no card.

@@ -588,26 +588,45 @@ public enum Triage {
     return item
   }
 
+  /// The two review thread options, in the order that an item offers them.
+  public static let reviewThreadOptions = [
+    TriageOption(label: "Evaluate review comments", action: .evaluateThreads),
+    TriageOption(label: "Address review comments", action: .addressThreads),
+  ]
+
+  /// Whether `sb choose` reads `label` as the label of a review thread option.
+  public static func namesReviewThreadOption(_ label: String) -> Bool {
+    reviewThreadOptions.contains { optionKey(label, names: $0.label) }
+  }
+
   /// Offers the two review thread options after the item's other options while its review covers a thread, so every
   /// other option keeps its number. Neither is the main option. Either option sends a prompt. A prompt drops the item
-  /// with its drafts and the user's edits of them. So an item with a draft that is not posted offers neither.
+  /// with its drafts and the user's edits of them. So an item with a draft that can post and is not posted yet offers
+  /// neither. A copy-only draft has no Post button, so it does not count.
   /// `held` is true while a decision's clarification holds the item that the user asked from. That item's review
   /// is a saved copy whose threads can be stale, so it offers neither. The saved copy can carry both options. The
   /// function removes them.
   static func offerReviewThreadOptions(_ item: inout TriageItem, held: Bool = false) {
-    let unposted = item.drafts.contains { draft in
-      if case .posted = draft.post { return false }
-      return true
+    // `TriageCard.clean` refuses such a label. A card that an older sbd stored can still hold one.
+    // `sb choose` by that label would run the card's own action.
+    if item.source == .session || item.source == .summary {
+      item.options.removeAll { !$0.action.isReviewThreads && namesReviewThreadOption($0.label) }
     }
+    let unposted = item.drafts.contains { blocksReviewThreadOptions($0.post) }
     guard !held, !unposted, item.review?.covered.isEmpty == false else {
       item.options.removeAll { $0.action.isReviewThreads }
       return
     }
-    let options = [
-      TriageOption(label: "Evaluate review comments", action: .evaluateThreads),
-      TriageOption(label: "Address review comments", action: .addressThreads),
-    ]
-    item.options += options.filter { !item.offers($0) }
+    item.options += reviewThreadOptions.filter { !item.offers($0) }
+  }
+
+  /// Whether a draft in this state would lose the user's edits to the prompt that a review thread option sends: the
+  /// draft can post, or may post after a check, and GitHub doesn't have it yet.
+  static func blocksReviewThreadOptions(_ post: DraftPost) -> Bool {
+    switch post {
+    case .copyOnly, .posted: false
+    case .checking, .unresolved, .ready, .posting, .unknown, .failed: true
+    }
   }
 
   /// The open decision list, with the decisions of a later item in `newer`.

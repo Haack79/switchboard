@@ -771,24 +771,110 @@ extension Instance {
     #expect(try sentSince(sbd, s.id, before).isEmpty)
   }
 
-  /// A card's own option can take the label of Address review comments. sbd refuses thread ids for it, so a command
-  /// that names threads never runs another action.
+  /// sbd refuses thread ids for an option that doesn't address threads, so a command that names threads never runs
+  /// another action.
   @Test func threadsForAnOptionThatDoesNotAddressThreadsAreRefused() throws {
     let github = try FakeGitHub()
     let (sbd, s) = try threadsSession(github, [Self.repliedThread])
-    try setCalls(sbd, s.id, [], options: [["label": "Address review comments", "action": "send", "message": "Go on."]])
+    try setCalls(sbd, s.id, [], options: [["label": "Go on", "action": "send", "message": "Go on."]])
     let options = try #require(try sbd.get(s.id).triage?.options)
-    try #require(options.filter { $0.label == "Address review comments" }.map(\.action) == [.send], "\(options)")
+    let number = try #require(options.firstIndex { $0.label == "Go on" }) + 1
     let before = try sbd.sentTexts(s.id).count
 
-    let r = try chooseAddress(sbd, s.id, threads: String(Self.repliedRoot))
+    let r = try sbd.run(["choose", s.id, String(number), "--threads", String(Self.repliedRoot)])
 
     #expect(r.status != 0)
     #expect(r.stderr.contains("doesn't address review threads"), "\(r.stderr)")
     #expect(try sentSince(sbd, s.id, before).isEmpty)
-    let ok = try chooseAddress(sbd, s.id)
+    let ok = try sbd.run(["choose", s.id, String(number)])
     #expect(ok.status == 0, "\(ok.stderr)")
     #expect(try sentSince(sbd, s.id, before) == ["Go on."])
+  }
+
+  /// A card's own option can't take the label of Address review comments. Without the drop, `sb choose` by that
+  /// label would merge once the built-in option is absent, as it is when every thread has a reply.
+  @Test(arguments: [false, true])
+  func aCardOptionLabelledAddressReviewCommentsDropsAndCantMerge(_ covered: Bool) throws {
+    let github = try FakeGitHub()
+    let (sbd, s) = try threadsSession(github, covered ? Self.twoThreads : [Self.repliedThread])
+    let card = callsCard([], options: [["label": "Address review comments", "action": "merge"]])
+
+    let result = try setSummaryJSON(sbd, s.id, card)
+
+    #expect(
+      result["dropped"]
+        == [
+          "option \"Address review comments\": \"Address review comments\" is the label of an option that Switchboard adds to review threads"
+        ], "\(result)")
+    try sbd.waitFor(s.id, "the session's card") { $0.triage?.source == .session }
+    let options = try #require(try sbd.get(s.id).triage?.options)
+    #expect(!options.contains { $0.action == .merge && $0.label == "Address review comments" }, "\(options)")
+    let (review, pr, _) = try seen(sbd, s.id)
+    let before = try sbd.sentTexts(s.id).count
+
+    let r = try chooseAddress(sbd, s.id)
+
+    if covered {
+      #expect(r.status == 0, "\(r.stderr)")
+      #expect(try sentSince(sbd, s.id, before) == [try review.addressMessage(pr: pr, fix: [])])
+    } else {
+      #expect(r.status != 0)
+      #expect(try sentSince(sbd, s.id, before).isEmpty)
+    }
+    #expect(try sbd.events(s.id, kind: "merge").isEmpty)
+  }
+
+  // MARK: A host that may not read the session's repo
+
+  /// Appends the line that Claude Code writes to a transcript when the session opens a PR.
+  func linkPR(_ sbd: Instance, _ claudeSessionId: String, repo: String, number: Int) throws {
+    let path = try #require(sbd.boxTranscripts(claudeSessionId).first)
+    let handle = try #require(FileHandle(forWritingAtPath: path))
+    defer { try? handle.close() }
+    try handle.seekToEnd()
+    try handle.write(
+      contentsOf: Data((#"{"type":"pr-link","prNumber":\#(number),"prRepository":"\#(repo)"}"# + "\n").utf8))
+  }
+
+  /// Sends `summary-set` through mini's socket, as a program on mini does.
+  func hostSetSummary(_ sbd: Instance, _ id: String, _ card: String) throws -> JSON {
+    let answer = try sbd.sendLine(
+      Instance.requestLine("summary-set", ["session": .string(id), "card": try #require(JSON.parse(card))]),
+      to: sbd.hostSocket("mini"))
+    try #require(answer?["ok"] == true, "\(answer?.text ?? "no answer")")
+    return try #require(answer?["result"])
+  }
+
+  /// sbd still holds the PR that it read while mini's `repos` listed the repo. `get` on mini's socket hides that
+  /// PR, so sbd checks the calls that mini sets against no PR. The count and the reason are the same for a call on
+  /// the hidden PR and a call on another PR, so neither tells mini whether it guessed the PR.
+  @Test func aHostThatMayNotReadTheSessionsRepoSetsCallsAsIfTheSessionHadNoPR() throws {
+    let github = try FakeGitHub()
+    let sbd = try Instance.remote(host: Instance.listsPostHog, config: Instance.gitHubConfig(github))
+    try sbd.makeBoxFolder()
+    let id = try sbd.id(of: try sbd.newOnHost("~/sb-box-repo", "--prompt", "hello"))
+    let s = try sbd.waitFor(id, "the first reply on the box", timeout: 30) { $0.lastReply == "Done: hello" }
+    try sbd.waitFor("the transcript on the box") { !sbd.boxTranscripts(s.claudeSessionId).isEmpty }
+    try linkPR(sbd, s.claudeSessionId, repo: "PostHog/posthog", number: 122953)
+    try sbd.poll(all: true)
+    try sbd.waitFor(id, "the PR that the box's transcript links") { $0.pr?.number == 122953 }
+    let onPR = "https://github.com/PostHog/posthog/pull/122953#discussion_r1001"
+    let elsewhere = "https://github.com/PostHog/other/pull/7#discussion_r1001"
+    let shown = try hostSetSummary(sbd, id, callsCard([reviewCall(onPR, legit: true, reason: Self.legitReason)]))
+    try #require(shown["reviewCalls"]?.int == 1, "\(shown)")
+
+    try sbd.restart(setting: "hosts", to: ["mini": Instance.remoteHost()])
+    try #require(try sbd.get(id).pr?.number == 122953)
+    let got = try sbd.sendLine(Instance.requestLine("get", ["session": .string(id)]), to: sbd.hostSocket("mini"))
+    try #require(got?["ok"] == true, "\(got?.text ?? "no answer")")
+    try #require((got?["result"]?["pr"] ?? .null) == .null, "\(got?.text ?? "")")
+
+    for url in [onPR, elsewhere] {
+      let result = try hostSetSummary(sbd, id, callsCard([reviewCall(url, legit: true, reason: Self.legitReason)]))
+
+      #expect(result["reviewCalls"]?.int == 0, "\(result)")
+      #expect(result["dropped"] == [.string("review call \"\(url)\": the session has no PR")], "\(result)")
+    }
   }
 
   @Test(arguments: ["threads", "seen"])

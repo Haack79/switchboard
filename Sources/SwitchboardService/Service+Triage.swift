@@ -41,16 +41,9 @@ extension Service {
       )
     }
     guard let raw = args["card"] else { throw APIError("summary set needs the card as JSON") }
-    let cleaned = try TriageCard.clean(raw, now: nowMs())
+    // A host that may not read the session's repo sees no PR, so `clean` checks its calls against no PR.
+    let cleaned = try TriageCard.clean(raw, now: nowMs(), pr: shownFacts(id, for: origin).pr)
     var card = cleaned.card
-    var dropped = cleaned.dropped
-    // A call on another PR would show on no thread, so `dropped` names it.
-    let pr = entries[id]!.facts.pr
-    card.reviewCalls.removeAll { call in
-      guard let reason = ReviewCall.dropReason(call, pr: pr) else { return false }
-      dropped.append("review call \"\(oneLine(call.url, max: 80))\": \(reason)")
-      return true
-    }
     let shown = summary(id)
     card.seen = TriageSeen(pr: shown.pr?.line, state: shown.state)
     let event = record(id, Triage.sessionEvent, try JSON(encoding: card))
@@ -62,7 +55,7 @@ extension Service {
       "decisions": .number(Double(cleaned.card.decisions.count)),
       "drafts": .number(Double(cleaned.card.drafts.count)),
       "reviewCalls": .number(Double(card.reviewCalls.count)),
-      "dropped": .array(dropped.map(JSON.string)),
+      "dropped": .array(cleaned.dropped.map(JSON.string)),
       "childItems": .array(asks ? childItems(of: id, for: origin) : []),
     ]
   }

@@ -272,10 +272,14 @@ public struct MergeReview: Codable, Equatable, Sendable {
     threads = t
   }
 
-  /// The shown threads that the review comment flow covers: each has a root id, no reply from the user, and no
-  /// draft. The checkboxes, both review thread options, and both messages use this one set.
+  /// The shown threads that the review comment flow covers: each has a root id below `JSON.idLimit`, no reply from
+  /// the user, and no draft. The checkboxes, both review thread options, and both messages use this one set. A root
+  /// id at or above the limit may read back from event JSON as another thread's id. `ReviewCall.parse` refuses a
+  /// call on it.
   public var covered: [Thread] {
-    (threads?.shown ?? []).filter { $0.rootId != nil && !$0.replied && $0.drafts.isEmpty }
+    (threads?.shown ?? []).filter {
+      $0.rootId.map { $0 < JSON.idLimit } == true && !$0.replied && $0.drafts.isEmpty
+    }
   }
 
   public var coveredIDs: Set<Int64> { Set(covered.compactMap(\.rootId)) }

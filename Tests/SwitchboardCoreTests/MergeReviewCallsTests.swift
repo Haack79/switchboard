@@ -41,7 +41,7 @@ private func callEntry(_ id: Int64, legit: Bool, reason: String = "It names a re
 
 /// The calls that `sb summary set` keeps from `entries`.
 private func calls(_ entries: [JSON]) throws -> [ReviewCall] {
-  let cleaned = try TriageCard.clean(["summary": "Read each thread.", "reviewCalls": .array(entries)])
+  let cleaned = try TriageCard.clean(["summary": "Read each thread.", "reviewCalls": .array(entries)], pr: readyPR())
   try #require(cleaned.dropped.isEmpty, "\(cleaned.dropped)")
   return cleaned.card.reviewCalls
 }
@@ -185,6 +185,22 @@ extension MergeReviewTests {
       let r = withDrafts(review([thread(1001)]), [checking])
 
       #expect(r.covered.map(\.rootId) == [1001])
+    }
+
+    /// Event JSON stores a root id as a Double. 2^53 + 1 reads back as 2^53, so a thread at 2^53 may be another
+    /// thread. 2^53 + 2 survives exactly, but `ReviewCall.parse` refuses a call on it.
+    @Test(arguments: [Int64(1 << 53), (1 << 53) + 1, (1 << 53) + 2, .max])
+    func aThreadWhoseRootIdIsNotBelow2To53IsNotCovered(_ root: Int64) {
+      let r = review([thread(root), thread(1002)])
+
+      #expect(r.covered.map(\.rootId) == [1002])
+      #expect(!r.evaluateMessage(pr: messagePR).contains(String(root)))
+    }
+
+    @Test func aThreadWhoseRootIdIsJustBelow2To53IsCovered() {
+      let root: Int64 = (1 << 53) - 1
+
+      #expect(review([thread(root)]).covered.map(\.rootId) == [root])
     }
 
     @Test func everyThreadRepliedLeavesNothingCovered() {
@@ -772,9 +788,10 @@ private func postedEvent(_ id: Int64, root: Int64) throws -> Event {
 
 /// The Ready to merge item of a session whose own card has `drafts` and `reviewCalls`, on a PR with `threads`,
 /// after `more` events.
+/// `cleanedFor` is the PR that `TriageCard.clean` keeps the calls on. It is the session's PR unless given.
 private func readyCarded(
   drafts: [Int64] = [], copyOnly: [String] = [], calls: [JSON] = [], threads: [MergeDetails.ThreadDetail],
-  _ more: [Event] = []
+  cleanedFor: PullRequest? = nil, _ more: [Event] = []
 ) throws -> TriageItem {
   let raw: JSON = [
     "summary": "Read the review threads.\nThe calls are on the card.",
@@ -783,11 +800,18 @@ private func readyCarded(
         + copyOnly.map { ["label": "Slack note", "text": .string($0)] }),
     "reviewCalls": .array(calls),
   ]
-  let cleaned = try TriageCard.clean(raw)
+  let cleaned = try TriageCard.clean(raw, pr: cleanedFor ?? threadedPR(threads))
   try #require(cleaned.dropped.isEmpty, "\(cleaned.dropped)")
+  return try readyItem(card: cleaned.card, threads: threads, more)
+}
+
+/// The Ready to merge item of a session whose stored card is `card`, on a PR with `threads`, after `more` events.
+private func readyItem(card: TriageSummary, threads: [MergeDetails.ThreadDetail], _ more: [Event] = []) throws
+  -> TriageItem
+{
   let f = facts(
     [
-      event("UserPromptSubmit", 0, ["prompt": "go"]), try summaryEvent(2, 1, cleaned.card), stop(3, 2, "Pushed."),
+      event("UserPromptSubmit", 0, ["prompt": "go"]), try summaryEvent(2, 1, card), stop(3, 2, "Pushed."),
       try prEvent(3, threadedPR(threads)),
     ] + more)
   let v = Attention.evaluate(session(), f, now: 1000)
@@ -868,13 +892,55 @@ extension MergeAttentionTests {
       #expect(item.review?.covered.map(\.rootId) == [1002])
     }
 
-    /// A draft without `replyTo` can't post. A prompt would drop its text from the Inbox.
-    @Test func aCopyOnlyDraftOffersNeitherOption() throws {
+    /// A draft without `replyTo` can't post. If it blocked the options, the item would never offer them again.
+    @Test func aCopyOnlyDraftKeepsBothOptions() throws {
       let item = try readyCarded(copyOnly: ["Ship it on Monday."], threads: [thread(1001)])
       try #require(item.drafts.map(\.post) == [.copyOnly(reason: nil)])
       try #require(item.review?.covered.map(\.rootId) == [1001])
 
+      #expect(threadActions(item.options) == [.evaluateThreads, .addressThreads], "\(item.options.map(\.label))")
+    }
+
+    @Test func aCopyOnlyDraftBesideADraftThatCanPostOffersNeitherOption() throws {
+      let item = try readyCarded(
+        drafts: [1001], copyOnly: ["Ship it on Monday."], threads: [thread(1001), thread(1002)],
+        [try resolvedEvent(4, number: 1, root: 1001)])
+      try #require(item.review?.covered.map(\.rootId) == [1002])
+
       #expect(threadActions(item.options).isEmpty, "\(item.options.map(\.label))")
+    }
+
+    @Test(arguments: [
+      (DraftPost.copyOnly(reason: nil), false), (.copyOnly(reason: "it replies on acme/gadgets#42"), false),
+      (.posted(resolved(1001), url: commentURL(5001), text: "Done."), false), (.checking, true),
+      (.unresolved(error: "404"), true), (.ready(resolved(1001)), true), (.posting(resolved(1001)), true),
+      (.unknown(resolved(1001), error: "timed out"), true), (.failed(resolved(1001), error: "422"), true),
+    ])
+    func onlyADraftThatCanPostAndIsNotPostedBlocksTheOptions(_ post: DraftPost, _ blocks: Bool) {
+      #expect(Triage.blocksReviewThreadOptions(post) == blocks)
+    }
+
+    /// An older sbd stored the card before `TriageCard.clean` refused the label. `sb choose` by the label must not
+    /// run the card's merge.
+    @Test(arguments: [true, false])
+    func aStoredCardOptionWithAReviewThreadOptionsLabelIsRemoved(_ covered: Bool) throws {
+      let card = TriageSummary(
+        title: "Ready", kind: .decision, summary: "Ready to merge.",
+        options: [
+          TriageOption(label: "address REVIEW comments", action: .merge),
+          TriageOption(label: "Go on", action: .send, message: "Go on."),
+        ])
+      let item = try readyItem(card: card, threads: [thread(1001, replied: !covered)])
+
+      #expect(
+        !item.options.contains { !$0.action.isReviewThreads && Triage.namesReviewThreadOption($0.label) },
+        "\(item.options)")
+      #expect(item.options.contains { $0.label == "Go on" })
+      if covered {
+        #expect(try item.option(addressLabel).action == .addressThreads)
+      } else {
+        #expect(throws: (any Error).self) { try item.option(addressLabel) }
+      }
     }
 
     /// A draft whose post sbd can't confirm may not be on GitHub.
@@ -956,8 +1022,13 @@ extension MergeAttentionTests {
       "https://github.com/acme/gadgets/pull/42#discussion_r1001",
     ])
     func aCallOnAnotherPRAttachesToNoThread(_ url: String) throws {
+      let target = try ReplyTarget.parse(url)
+      var other = threadedPR([])
+      other.repo = target.repo
+      other.number = target.pr
       let item = try readyCarded(
-        calls: [["thread": .string(url), "legit": true, "reason": "Real bug."]], threads: [thread(1001)])
+        calls: [["thread": .string(url), "legit": true, "reason": "Real bug."]], threads: [thread(1001)],
+        cleanedFor: other)
 
       #expect(item.review?.threads?.shown.allSatisfy { $0.call == nil } == true)
       #expect(item.review?.defaultPicks.isEmpty == true)

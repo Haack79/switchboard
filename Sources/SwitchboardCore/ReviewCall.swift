@@ -19,15 +19,17 @@ public struct ReviewCall: Codable, Equatable, Sendable {
 
   public var id: Int64 { target.id }
 
-  /// The calls that a card's `reviewCalls` names, up to `MergeDetails.maxThreadDetails`. A later call on the same
-  /// comment of the same PR replaces an earlier one. Each entry that fails or doesn't fit adds a line to `dropped`.
-  static func read(_ list: JSON?, _ dropped: inout [String]) -> [ReviewCall] {
+  /// The calls on `pr` that a card's `reviewCalls` names, up to `MergeDetails.maxThreadDetails`. `pr` is the
+  /// session's PR as the writer of the card may see it. A later call on the same comment replaces an earlier one.
+  /// Each entry that fails to parse, is not on `pr`, or doesn't fit adds a line to `dropped`.
+  static func read(_ list: JSON?, pr: PullRequest?, _ dropped: inout [String]) -> [ReviewCall] {
     var calls: [ReviewCall] = []
     for call in TriageCard.keep(list, "review call", max: .max, &dropped, parse) {
-      let same = calls.firstIndex {
-        $0.id == call.id && $0.target.matches(repo: call.target.repo, pr: call.target.pr)
+      if let reason = dropReason(call, pr: pr) {
+        dropped.append("review call \"\(oneLine(call.url, max: 80))\": \(reason)")
+        continue
       }
-      if let same { calls[same] = call } else { calls.append(call) }
+      if let same = calls.firstIndex(where: { $0.id == call.id }) { calls[same] = call } else { calls.append(call) }
     }
     return TriageCard.cap(calls, "review call", max: MergeDetails.maxThreadDetails, &dropped)
   }
@@ -40,9 +42,6 @@ public struct ReviewCall: Codable, Equatable, Sendable {
     return call.target.matches(pr) ? nil : "it is not on the session's PR"
   }
 
-  /// Event JSON stores a number as a Double, which holds every whole number up to 2^53 exactly.
-  static let maxID: Int64 = 1 << 53
-
   static func parse(_ raw: JSON) throws -> ReviewCall {
     guard let thread = raw["thread"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !thread.isEmpty else {
       throw APIError("it has no thread URL")
@@ -53,8 +52,8 @@ public struct ReviewCall: Codable, Equatable, Sendable {
     guard let target = try? ReplyTarget.parse(thread), target.kind == .reviewComment else {
       throw APIError("its thread \"\(oneLine(thread, max: 80))\" is not the URL of a review comment on a pull request")
     }
-    guard target.id <= maxID else {
-      throw APIError("its comment id \(target.id) is above \(maxID), the largest id that sbd can store")
+    guard target.id < JSON.idLimit else {
+      throw APIError("its comment id \(target.id) is not below \(JSON.idLimit), so sbd can't store it exactly")
     }
     guard let legit = raw["legit"]?.bool else { throw APIError("its legit is not true or false") }
     guard let reason = TriageCard.nonEmptyLine(raw["reason"], max: TriageCard.lineLength) else {
