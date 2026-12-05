@@ -385,7 +385,7 @@ extension LinkRowsTests {
     @Test func aGroupLinkThatWaitsForApprovalIsPending() throws {
       let row = try #require(groupRows([linkFixture("l1", approved: false)], members: []).first)
 
-      #expect(row.pending)
+      #expect(row.waitsForApproval)
     }
 
     /// An approved link, and one that an older sbd stored, are trusted.
@@ -393,14 +393,14 @@ extension LinkRowsTests {
     func aGroupLinkThatDoesNotWaitIsNotPending(_ approved: Bool?) throws {
       let row = try #require(groupRows([linkFixture("l1", approved: approved)], members: []).first)
 
-      #expect(!row.pending)
+      #expect(!row.waitsForApproval)
     }
 
     /// sbd refuses to approve a link that Claude added, so its row offers no Approve.
     @Test func aClaudeGroupLinkIsNotPending() throws {
       let row = try #require(groupRows([linkFixture("l1", by: .claude, approved: false)], members: []).first)
 
-      #expect(!row.pending)
+      #expect(!row.waitsForApproval)
     }
 
     @Test func aMembersLinkInTheGroupListIsNotPending() throws {
@@ -408,13 +408,13 @@ extension LinkRowsTests {
 
       let row = try #require(groupRows(nil, live: [member]).first)
 
-      #expect(!row.pending)
+      #expect(!row.waitsForApproval)
     }
 
     @Test func aSessionPanelRowIsNotPending() throws {
       let row = try #require(sessionRows([linkFixture("l1", approved: false)]).first)
 
-      #expect(!row.pending)
+      #expect(!row.waitsForApproval)
     }
 
     @Test func aPendingRowsCaptionSaysItWaitsForApproval() throws {

@@ -39,9 +39,9 @@ extension Service {
         group.notes.append(try groupNote(args["text"]?.string, args, after: group.notes))
       }
     case "group-describe":
-      // A clear is allowed from anywhere, because it removes text.
       let by = try Author(parsing: args["by"]?.string)
       return try updateGroup(args) { group in
+        // A clear is allowed from anywhere, because it removes text.
         let clear = args["clear"]?.bool == true
         guard clear || args["text"]?.string != nil else { throw APIError("project describe needs text, or clear") }
         group.describe(

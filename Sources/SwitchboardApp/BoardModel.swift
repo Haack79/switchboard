@@ -1288,7 +1288,7 @@ final class BoardModel: ObservableObject {
     }
     guard clean != opened else { return true }
     // sbd stores the app's text as approved.
-    groups[index].describe(clean, by: nil, approved: true)
+    groups[index].describe(clean, by: .you, approved: true)
     if let clean {
       perform("group-describe", ["group": .string(id), "text": .string(clean), "by": .string(Author.you.rawValue)])
     } else {

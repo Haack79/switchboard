@@ -194,6 +194,27 @@ private func linkRow(_ link: ExternalLink = groupLink()) throws -> GroupArtifact
     #expect(row.caption == "added 5m ago · waits for your approval")
   }
 
+  /// sbd merges a waiting link with a session's artifact of the same URL and keeps the session's title. Approve sends
+  /// the link's title, so the row shows that title.
+  @Test func aSessionRowWithAWaitingLinkShowsTheLinksTitle() throws {
+    let link = groupLink(approved: false)
+    var r = row(title: "Delta Rates")
+    r.link = link.id
+
+    let shown = try #require(rows([r], links: [link]).first)
+
+    #expect(shown.pendingLink == link)
+    #expect(shown.title == "Flag evaluations plan")
+  }
+
+  @Test func aSessionRowWithALinkThatDoesNotWaitShowsTheArtifactsTitle() throws {
+    let link = groupLink(approved: true)
+    var r = row(title: "Delta Rates")
+    r.link = link.id
+
+    #expect(rows([r], links: [link]).map(\.title) == ["Delta Rates"])
+  }
+
   @Test(arguments: [(LinkAuthor.you, true), (.you, nil), (.claude, false)] as [(LinkAuthor, Bool?)])
   func aRowFromALinkThatDoesNotWaitOffersNoApproval(_ author: LinkAuthor, _ approved: Bool?) throws {
     let link = groupLink(by: author, approved: approved)

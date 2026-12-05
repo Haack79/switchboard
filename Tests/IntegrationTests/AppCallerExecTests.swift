@@ -80,6 +80,8 @@ import Testing
     try #require(parts.count == 2, "\(written)")
     #expect(parts[0] == app || parts[0].hasSuffix("/Switchboard"), "the client never ran the app: \(parts[0])")
     let reply = try #require(JSON.parse(parts[1].trimmingCharacters(in: .whitespacesAndNewlines)), "\(parts[1])")
+    // Every isApp refusal gives the same text. A client that exited would fail the ancestry walk, not the token check.
+    #expect(p.isRunning, "the app quit before the test read sbd's answer")
     #expect(reply["ok"]?.bool == false, "\(reply)")
     #expect(reply["error"]?.string?.contains(Instance.appOnlyRefusal) == true, "\(reply)")
     #expect(try sbd.linkEntry(g.id, link.id)["approved"]?.bool != true)

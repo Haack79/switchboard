@@ -19,6 +19,9 @@ struct GroupArtifactRows {
     var pendingLink: ExternalLink? = nil
 
     var id: String { artifact.url }
+    /// A row with a waiting link shows the link's own title, because Approve sends that title to sbd. A merged row's
+    /// artifact title comes from the session and can differ from it.
+    var title: String { pendingLink?.title ?? artifact.title }
   }
 
   let rows: [Row]
@@ -88,12 +91,12 @@ struct GroupArtifactList: View {
             Button {
               NSWorkspace.shared.open(url)
             } label: {
-              Text(verbatim: row.artifact.title)
+              Text(verbatim: row.title)
             }
             .buttonStyle(.link)
             .help(row.artifact.url)
           } else {
-            Text(verbatim: row.artifact.title)
+            Text(verbatim: row.title)
           }
           Text(verbatim: "\(row.sessionLabel) · \(row.caption)").font(.caption).foregroundStyle(.secondary)
         }
@@ -101,7 +104,7 @@ struct GroupArtifactList: View {
         action(row)
         // A row that a group link gives lists only here, not under Links, so its Approve and Remove are here too.
         if let pending = row.pendingLink {
-          LinkApproveButton(title: row.artifact.title, anchor: "group-artifact-\(pending.id)-approve") {
+          LinkApproveButton(title: row.title, anchor: "group-artifact-\(pending.id)-approve") {
             model.approveLink(pending, of: group.id)
           }
         }

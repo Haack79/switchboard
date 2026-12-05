@@ -43,7 +43,7 @@ struct LinkRows {
 
     /// Whether the row offers Approve: the group's own link waits for the user's approval. A member's link never
     /// reaches session prompts, so it has nothing to approve.
-    var pending: Bool {
+    var waitsForApproval: Bool {
       guard case .group = owner else { return false }
       return link.waitsForApproval
     }
@@ -105,7 +105,7 @@ struct LinkRows {
     let caption = [link.caption(now: now), link.status?.line(now: now)].compactMap { $0 }.joined(separator: " · ")
     var row = Row(
       link: link, owner: owner, ownerName: ownerName, caption: ownerName.map { "\($0) · \(caption)" } ?? caption)
-    row.caption = Self.caption(row.caption, waiting: row.pending)
+    row.caption = Self.caption(row.caption, waiting: row.waitsForApproval)
     return row
   }
 

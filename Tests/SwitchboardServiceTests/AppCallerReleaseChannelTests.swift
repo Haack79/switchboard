@@ -23,10 +23,10 @@ enum ReleaseChannelAudit {
     "SB_SNAPSHOT_SIZE", "SB_SNAPSHOT_EXIT", "SB_QUIT_FILE", "SB_TEST_VISIBLE",
   ]
 
-  static let read = try! NSRegularExpression(
-    pattern: #"(?:environment|env)\[\s*"(SB_[A-Z0-9_]+)"\s*\]|getenv\(\s*"(SB_[A-Z0-9_]+)"\s*\)"#)
+  /// Any quoted SB_ name in code. A read through a list or a constant also names the variable in a literal.
+  static let read = try! NSRegularExpression(pattern: #""(SB_[A-Z0-9_]+)""#)
 
-  /// Every read of an SB_ variable in one file's text, outside comments. A line is in a debug build only when an
+  /// Every SB_ name in one file's text, outside comments. A line is in a debug build only when an
   /// enclosing `#if DEBUG` holds it and no `#else` or `#elseif` of that `#if` has started.
   static func reads(file: String, text: String) -> [Read] {
     // One entry per open `#if`: whether that branch holds only debug code.
@@ -50,8 +50,7 @@ enum ReleaseChannelAudit {
       if line.hasPrefix("//") { continue }
       let range = NSRange(line.startIndex..., in: line)
       for match in read.matches(in: line, range: range) {
-        let group = match.range(at: 1).location != NSNotFound ? 1 : 2
-        guard let name = Range(match.range(at: group), in: line).map({ String(line[$0]) }) else { continue }
+        guard let name = Range(match.range(at: 1), in: line).map({ String(line[$0]) }) else { continue }
         found.append(Read(file: file, line: index + 1, name: name, inDebug: branches.contains(true)))
       }
     }
@@ -155,5 +154,12 @@ enum ReleaseChannelAudit {
     let text = "/// SB_SHELL_TEST=<folder> makes env[\"SB_SHELL_TEST\"] run commands."
 
     #expect(ReleaseChannelAudit.reads(file: "x.swift", text: text).isEmpty)
+  }
+
+  /// `BackgroundLaunch.hooks` reads its names through a list, so the scan counts a quoted name as a read.
+  @Test func aNameInAListThatTheAppReadsIsInAReleaseBuild() {
+    let text = "static let hooks = [\"SB_SHELL_TEST\"]\nlet on = hooks.contains { env[$0] != nil }"
+
+    #expect(ReleaseChannelAudit.reads(file: "x.swift", text: text).map(\.inDebug) == [false])
   }
 }

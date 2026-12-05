@@ -16,9 +16,13 @@ extension GroupAuthorCallerTests {
       "escape", "( env -u CLAUDECODE \(sb) project describe Flags \(shellQuote(Self.escaped)) & )")
     let r = try panes.runInPane(sbd, of: owner, "escape")
     try #require(r.status == 0, "\(r.stderr)")
-    _ = try sbd.waitFor("the escaped description", fetch: { try self.group(sbd, group) }) {
+    let described = try sbd.waitFor("the escaped description", fetch: { try self.group(sbd, group) }) {
       $0.description == Self.escaped
     }
+    // A write that sbd catches as Claude's stays out of prompts whatever its approval says.
+    try #require(
+      described.descriptionBy == .you,
+      "sbd caught the backgrounded write as Claude's, so these tests would not show what approval does")
   }
 
   @Test func aBackgroundedDescribeFromAClaudePaneWaitsForApproval() throws {

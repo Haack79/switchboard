@@ -164,7 +164,7 @@ extension GroupDescriptionAuthorTests {
     let text = try sbd.sb("group", "describe", "Flags", "Ship the cache.")
 
     #expect(text.contains(Self.waitsMark), "\(text)")
-    #expect(text.contains("app"), "\(text)")
+    #expect(text.contains("Switchboard app"), "\(text)")
   }
 
   @Test func addWithADescriptionFromATerminalSaysTheDescriptionWaitsForApproval() throws {

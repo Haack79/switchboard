@@ -26,9 +26,6 @@ public enum Caller: Sendable {
   /// The client's pid, or nil for `.inProcess` or a pid that sbd couldn't read.
   var pid: Int? { if case .client(let pid, _) = self { pid } else { nil } }
 
-  /// The client's audit token, or nil for `.inProcess` or a token that sbd couldn't read.
-  var auditToken: audit_token_t? { if case .client(_, let token) = self { token } else { nil } }
-
   /// The client's pid and each of its parents, read live, or nil for `.inProcess`. A client
   /// whose pid sbd can't read throws, because sbd then can't show that the client runs
   /// outside the session that `command` would stop.

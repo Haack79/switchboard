@@ -181,7 +181,7 @@ extension GroupContextTests {
   @Test func clearingADescriptionLeavesNoApproval() throws {
     var g = try described(approved: true)
 
-    g.describe(nil, by: .claude)
+    g.describe(nil, by: .claude, approved: nil)
 
     #expect(try encoded(g)["descriptionApproved"] == nil)
   }
@@ -250,27 +250,5 @@ extension GroupContextTests {
     #expect(merged.links?.count == 1)
     #expect(link.by == .you)
     #expect(try encoded(link)["approved"] as? Bool == true)
-  }
-}
-
-extension ChatGuideTests {
-  /// A project whose user-written description waits for approval, decoded from sbd's stored JSON.
-  func pending() throws -> SessionGroup {
-    let object: [String: Any] = [
-      "id": "g4rvrf", "name": "Flag Evaluations", "notes": [Any](), "created": 0, "description": Self.text,
-      "descriptionBy": "you", "descriptionApproved": false,
-    ]
-    return try JSONCoding.decoder.decode(SessionGroup.self, from: try JSONSerialization.data(withJSONObject: object))
-  }
-
-  @Test func aDescriptionThatWaitsForApprovalLeavesTheGuideThatEveryChatGets() throws {
-    #expect(Chat.guide(group: try pending()) == Chat.guide)
-  }
-
-  @Test func theNoticeForADescriptionThatWaitsForApprovalQuotesNothing() throws {
-    let notice = Chat.describedNotice(group: try pending())
-
-    #expect(!notice.contains(Self.text), "\(notice)")
-    #expect(notice == "Switchboard: this project no longer has a description that the user wrote or approved.")
   }
 }

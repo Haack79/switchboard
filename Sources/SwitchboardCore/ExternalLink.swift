@@ -10,8 +10,10 @@ public struct ExternalLink: Codable, Equatable, Sendable, Identifiable {
   public var by: LinkAuthor
   /// Milliseconds since the epoch.
   public var t: Int64
-  /// False while a project link waits for the user's approval in the app. Nil on a session's link and on a project
-  /// link that an older sbd stored, which keeps the trust that its author gives it.
+  /// False on a project link that sbd stored from outside the app. Such a link waits for the user's approval only
+  /// when the user added it, because Claude's link never reaches prompts. Nil on a session's link and on a project
+  /// link that an older sbd stored. A nil approval reads as approved, so the link reaches prompts when the user added
+  /// it.
   public var approved: Bool?
   /// What sbd read of a Slack link's thread. Only a session summary sets it, so stored links never carry it.
   public var status: SlackThreadStatus?

@@ -4,12 +4,16 @@ import Testing
 
 /// The CLAUDE.md that sbd keeps in a project chat's folder quotes the project's description only when
 /// `GroupContext` trusts it, the same rule that decides what reaches a work session's system prompt. A description
-/// that Claude wrote, or that a merge wrote, stays out.
+/// that Claude wrote, that a merge wrote, or that waits for the user's approval stays out.
 @Suite struct ChatGuideTests {
   static let text = "Ship the flag cache."
 
-  func project(description: String? = ChatGuideTests.text, by author: Author? = .you) -> SessionGroup {
-    SessionGroup(id: "g4rvrf", name: "Flag Evaluations", description: description, descriptionBy: author, created: 0)
+  func project(description: String? = ChatGuideTests.text, by author: Author? = .you, approved: Bool? = nil)
+    -> SessionGroup
+  {
+    SessionGroup(
+      id: "g4rvrf", name: "Flag Evaluations", description: description, descriptionBy: author,
+      descriptionApproved: approved, created: 0)
   }
 
   /// A project whose description the merge of two projects without one wrote. The merge writes it as Claude's.
@@ -20,7 +24,7 @@ import Testing
 
   /// Each way a project can hold a description, with whether the guide may quote it.
   enum Shape: String, CaseIterable, CustomTestStringConvertible {
-    case byYou, withoutAnAuthor, byClaude, mergeDefault
+    case byYou, withoutAnAuthor, byClaude, mergeDefault, pending
     var testDescription: String { rawValue }
 
     var trusted: Bool { self == .byYou || self == .withoutAnAuthor }
@@ -31,6 +35,7 @@ import Testing
       case .withoutAnAuthor: t.project(by: nil)
       case .byClaude: t.project(by: .claude)
       case .mergeDefault: t.merged()
+      case .pending: t.project(by: .you, approved: false)
       }
     }
   }
@@ -51,6 +56,10 @@ import Testing
 
   @Test func aMergeDescriptionLeavesTheGuideThatEveryChatGets() {
     #expect(Chat.guide(group: merged()) == Chat.guide)
+  }
+
+  @Test func aDescriptionThatWaitsForApprovalLeavesTheGuideThatEveryChatGets() {
+    #expect(Chat.guide(group: project(by: .you, approved: false)) == Chat.guide)
   }
 
   @Test func aProjectWithoutADescriptionGetsTheGuideAlone() {
@@ -76,9 +85,9 @@ import Testing
         == "Switchboard: this project no longer has a description that the user wrote or approved.")
   }
 
-  /// Claude's text over the user's description takes the trusted description away. The notice doesn't quote
-  /// Claude's text.
-  @Test(arguments: [Shape.byClaude, .mergeDefault])
+  /// Claude's text, or text that waits for approval, takes the trusted description away. The notice doesn't quote
+  /// the untrusted text.
+  @Test(arguments: [Shape.byClaude, .mergeDefault, .pending])
   func theNoticeForAnUntrustedDescriptionQuotesNothing(shape: Shape) throws {
     let group = shape.project(self)
     let description = try #require(group.description)

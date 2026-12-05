@@ -69,7 +69,7 @@ extension GroupLinkTests {
     let text = try sbd.sb("group", "link", "add", "Flags", Self.rfc, "--title", "RFC")
 
     #expect(text.contains(GroupDescriptionAuthorTests.waitsMark), "\(text)")
-    #expect(text.contains("app"), "\(text)")
+    #expect(text.contains("Switchboard app"), "\(text)")
   }
 
   @Test func lsMarksALinkThatWaitsForApproval() throws {

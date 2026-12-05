@@ -17,10 +17,10 @@ struct LinkRowView: View {
           url: $0, help: row.link.url, label: "Open link \(row.spokenTitle)", action: { model.openLink(row) })
       },
       caption: row.caption,
-      titleLines: 2,
+      titleLines: row.waitsForApproval ? nil : 2,
       titleHelp: row.link.url
     ) {
-      if row.pending {
+      if row.waitsForApproval {
         LinkApproveButton(title: row.spokenTitle, anchor: "\(anchor)-approve") { model.approveLink(row) }
       }
       Button("Remove") { model.removeLink(row) }

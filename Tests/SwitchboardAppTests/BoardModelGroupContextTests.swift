@@ -3,7 +3,7 @@ import Testing
 
 @testable import SwitchboardApp
 
-/// Approving a description that Claude wrote, and adding a link to a group.
+/// Editing a description that Claude wrote, and adding a link to a group.
 @MainActor
 @Suite struct BoardModelGroupContext {
   func model(description: String? = nil, by: Author? = nil) -> (BoardModel, SentRequests) {
@@ -24,35 +24,7 @@ import Testing
     return sent.value.filter { $0.op != "probe" }
   }
 
-  // MARK: Approve
-
-  @Test func approveSavesTheSameTextAsYoursAndShowsItBeforeSbdAnswers() async {
-    let (model, sent) = model(description: "Ship the cache.", by: .claude)
-
-    model.approveGroupDescription("g1", shown: "Ship the cache.")
-
-    #expect(model.groups[0].description == "Ship the cache.")
-    #expect(model.groups[0].descriptionBy == .you)
-    let got = await requests(model, sent)
-    #expect(got.map(\.op) == ["group-describe"])
-    #expect(got.first?.args == ["group": "g1", "text": "Ship the cache.", "by": "you"])
-  }
-
-  @Test(arguments: [nil, Author.you]) func approveSendsNothingForADescriptionYouWrote(_ by: Author?) async {
-    let (model, sent) = model(description: "Ship the cache.", by: by)
-
-    model.approveGroupDescription("g1", shown: "Ship the cache.")
-
-    #expect(await requests(model, sent).isEmpty)
-  }
-
-  @Test func approveSendsNothingWithoutADescription() async {
-    let (model, sent) = model()
-
-    model.approveGroupDescription("g1", shown: "Ship the cache.")
-
-    #expect(await requests(model, sent).isEmpty)
-  }
+  // MARK: Editing Claude's description
 
   /// The description field saves when it loses focus. Opening it and leaving the text as it was must not approve
   /// Claude's text.
@@ -70,7 +42,7 @@ import Testing
 
     model.describeGroup("g1", "Ship the flag cache.", opened: "Ship the cache.")
 
-    #expect(model.groups[0].descriptionBy == nil)
+    #expect(model.groups[0].descriptionBy == .you)
     let got = await requests(model, sent)
     #expect(got.first?.args == ["group": "g1", "text": "Ship the flag cache.", "by": "you"])
   }

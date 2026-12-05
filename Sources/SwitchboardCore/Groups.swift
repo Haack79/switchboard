@@ -10,7 +10,8 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
   /// Who wrote the description. Nil reads as `you`, which covers every description that an older sbd stored.
   public var descriptionBy: Author?
   /// False while the description waits for the user's approval in the app. Nil in a group without a description and
-  /// in a description that an older sbd stored, which keeps the trust that its author gives it.
+  /// in a description that an older sbd stored. A nil approval reads as approved, so the description reaches prompts
+  /// unless Claude wrote it.
   public var descriptionApproved: Bool?
   public var notes: [Note]
   /// Milliseconds since the epoch.
@@ -44,7 +45,7 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
 
   /// Sets the description, its author, and its approval together. A nil description has neither an author nor an
   /// approval.
-  public mutating func describe(_ text: String?, by author: Author?, approved: Bool? = nil) {
+  public mutating func describe(_ text: String?, by author: Author?, approved: Bool?) {
     description = text
     descriptionBy = text == nil ? nil : author
     descriptionApproved = text == nil ? nil : approved
@@ -137,7 +138,8 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
         kept.describe(theirs, by: other.descriptionBy, approved: other.descriptionApproved)
       } else {
         // Sessions can choose both group names.
-        kept.describe(try? Self.cleanDescription("Merged from \(name) and \(other.name)"), by: .claude)
+        kept.describe(
+          try? Self.cleanDescription("Merged from \(name) and \(other.name)"), by: .claude, approved: nil)
       }
     } else if let theirs = other.description, theirs != kept.description {
       kept.notes.append(

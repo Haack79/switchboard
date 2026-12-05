@@ -81,7 +81,7 @@ import Testing
 
   /// The request that Approve sent, or `stop` when it sent nothing, and the author and approval that the Board
   /// showed right after the click.
-  func approved(_ model: BoardModel) async -> (op: String, args: [String: JSON], by: Author?, approved: Bool?) {
+  func clickApprove(_ model: BoardModel) async -> (op: String, args: [String: JSON], by: Author?, approved: Bool?) {
     var group: GroupSummary?
     let (op, args) = await firstSent(model) {
       model.approveGroupDescription("g1", shown: Self.shown)
@@ -95,7 +95,7 @@ import Testing
   func approveOnAPendingUserDescriptionSendsTheShownTextByYou(_ by: Author?) async {
     let model = model(description: Self.shown, by: by, approved: false)
 
-    let sent = await approved(model)
+    let sent = await clickApprove(model)
 
     #expect(sent.op == "group-describe")
     #expect(sent.args == ["group": "g1", "text": .string(Self.shown), "by": "you"])
@@ -106,7 +106,7 @@ import Testing
   func approveOnAClaudeDescriptionSendsTheShownTextByYou(_ approval: Bool?) async {
     let model = model(description: Self.shown, by: .claude, approved: approval)
 
-    let sent = await approved(model)
+    let sent = await clickApprove(model)
 
     #expect(sent.op == "group-describe")
     #expect(sent.args == ["group": "g1", "text": .string(Self.shown), "by": "you"])
@@ -116,7 +116,7 @@ import Testing
   func approveShowsTheDescriptionAsTheUsersAndApprovedBeforeSbdAnswers(_ by: Author?) async {
     let model = model(description: Self.shown, by: by, approved: false)
 
-    let sent = await approved(model)
+    let sent = await clickApprove(model)
 
     #expect(sent.by == .you)
     #expect(sent.approved == true)
