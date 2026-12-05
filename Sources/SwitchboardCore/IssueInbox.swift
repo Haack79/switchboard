@@ -188,9 +188,9 @@ public struct IssueSettings: Codable, Equatable, Sendable {
   }
 
   /// The GitHub sources that pass `IssueSource.parse`, and why each other GitHub source fails, by its key. A source
-  /// with a host is left out: it is not a GitHub org or repository, and this PR does not read GitLab sources yet. A
-  /// source written into config.json by hand skips `sb issues source add`'s check, and an org without a filter would
-  /// read up to 1,000 issues.
+  /// with a host names a GitLab group or project, which the GitHub poll can't read, so it is left out. A source
+  /// written into config.json by hand skips `sb issues source add`'s check, and an org without a filter would read
+  /// up to 1,000 issues.
   public var checkedSources: (valid: [IssueSource], invalid: [String: String]) {
     var invalid: [String: String] = [:]
     let valid = sources.filter { source in
@@ -266,8 +266,11 @@ public struct InboxIssue: Codable, Equatable, Identifiable, Sendable {
   public var id: String { Self.id(repo, number, host: host) }
 
   /// owner/name#N for a GitHub issue, as `sb issues start` and `sb issue` read it. A GitLab issue's ref is its page,
-  /// because group/name#N reads as a GitHub issue.
-  public var ref: String { host == nil ? "\(repo)#\(number)" : url }
+  /// because group/name#N reads as a GitHub issue. It is built from the fields, so it parses back to this issue
+  /// whatever page `url` holds.
+  public var ref: String {
+    host.map { GitLab.issuePage(host: $0, project: repo, number: number) } ?? "\(repo)#\(number)"
+  }
 
   public var issueRef: IssueRef { IssueRef(repo: repo, number: number, host: host) }
 

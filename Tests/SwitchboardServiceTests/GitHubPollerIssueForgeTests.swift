@@ -15,7 +15,10 @@ import Testing
       throw APIError("github should not be called for a GitLab source")
     }
     h.service.queue.sync {
-      h.service.issueSettings.sources = [IssueSource(name: "acme/billing/ledger", host: "gitlab.com")]
+      h.service.issueSettings.sources = [
+        IssueSource(name: "acme/billing/ledger", host: "gitlab.com"),
+        IssueSource(name: "acme/ledger", host: "gitlab.com"),
+      ]
     }
 
     let error = h.poller.queue.sync { () -> String? in

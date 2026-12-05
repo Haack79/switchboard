@@ -1,0 +1,81 @@
+import Foundation
+import SwitchboardCore
+import Testing
+
+@testable import SwitchboardService
+
+private func issue(_ number: Int, host: String?, source: IssueSource) -> InboxIssue {
+  InboxIssue(
+    repo: "acme/ledger", number: number, title: "Invoice PDF currency",
+    url: Issues.url(repo: "acme/ledger", number: number, host: host) ?? "", createdAt: "2026-11-01T10:00:00Z",
+    updatedAt: "2026-11-10T10:00:00Z", sources: [source.key], host: host)
+}
+
+/// A `Service` in a temporary home whose config.json lists `sources`. The service never loads, so it starts no tmux
+/// server and no claude.
+private func withIssueService(sources: [IssueSource], _ body: (Service) throws -> Void) throws {
+  let home = Home(path: try makeShortTempFolder())
+  defer { try? FileManager.default.removeItem(atPath: home.path) }
+  let config = JSON.object(["claude": "/usr/bin/false", "issues": ["sources": try JSON(encoding: sources)]])
+  try config.text.write(toFile: home.config, atomically: true, encoding: .utf8)
+  try body(try Service(home: home, sbPath: "/usr/bin/true"))
+}
+
+/// A GitHub and a GitLab source or issue with the same path and number stay apart in sbd's requests.
+@Suite struct IssueForgeServiceTests {
+  @Test(arguments: [nil, "bug"] as [String?])
+  func removingAGitLabSourceKeepsTheGitHubSourceAndItsIssues(_ label: String?) throws {
+    let github = IssueSource(name: "acme/ledger", label: label)
+    let gitlab = IssueSource(name: "acme/ledger", label: label, host: "gitlab.com")
+    try withIssueService(sources: [github, gitlab]) { service in
+      service.queue.sync {
+        service.issueCache.issues = [issue(7, host: nil, source: github), issue(7, host: "gitlab.com", source: gitlab)]
+      }
+      var args: [String: JSON] = ["source": "acme/ledger", "host": "gitlab.com"]
+      if let label { args["label"] = .string(label) }
+
+      _ = try service.queue.sync { try service.issuesRequest("issues-source-rm", .object(args)) }
+
+      #expect(service.queue.sync { service.issueSettings.sources } == [github])
+      #expect(service.queue.sync { service.issueCache.issues.map(\.id) } == ["acme/ledger#7"])
+    }
+  }
+
+  @Test func removingAGitHubSourceByNameKeepsTheGitLabSource() throws {
+    let github = IssueSource(name: "acme/ledger")
+    let gitlab = IssueSource(name: "acme/ledger", host: "gitlab.com")
+    try withIssueService(sources: [github, gitlab]) { service in
+      _ = try service.queue.sync { try service.issuesRequest("issues-source-rm", ["source": "acme/ledger"]) }
+
+      #expect(service.queue.sync { service.issueSettings.sources } == [gitlab])
+    }
+  }
+
+  @Test func dismissingAGitLabIssueLeavesTheGitHubIssueOfTheSamePath() throws {
+    let github = IssueSource(name: "acme/ledger")
+    let gitlab = IssueSource(name: "acme/ledger", host: "gitlab.com")
+    try withIssueService(sources: [github, gitlab]) { service in
+      service.queue.sync {
+        service.issueCache.issues = [issue(7, host: nil, source: github), issue(7, host: "gitlab.com", source: gitlab)]
+      }
+
+      _ = try service.queue.sync {
+        try service.issuesRequest("issues-dismiss", ["issue": "https://gitlab.com/acme/ledger/-/issues/7"])
+      }
+
+      let dismissed = service.queue.sync { service.issueCache.dismissed }
+      #expect(dismissed["gitlab.com/acme/ledger#7"] != nil)
+      #expect(dismissed["acme/ledger#7"] == nil)
+    }
+  }
+
+  @Test func anIssueMissingFromTheCacheIsNamedAsTheUserWroteIt() throws {
+    try withIssueService(sources: []) { service in
+      let url = "https://gitlab.com/acme/billing/ledger/-/issues/7"
+      let error = #expect(throws: APIError.self) {
+        try service.queue.sync { try service.issuesRequest("issues-dismiss", ["issue": .string(url)]) }
+      }
+      #expect(error?.description == "\(url) isn't among the open issues from the sources. sb poll --all reads them")
+    }
+  }
+}

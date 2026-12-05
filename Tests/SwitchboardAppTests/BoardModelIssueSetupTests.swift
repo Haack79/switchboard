@@ -187,6 +187,16 @@ private func grace() async { try? await Task.sleep(nanoseconds: 300_000_000) }
     #expect(sent.args["labels"] == .array(["team/billing"]))
   }
 
+  /// A GitLab source goes with its host, so sbd removes it and not the GitHub source with the same name.
+  @Test func removeSendsAGitLabSourcesHost() async {
+    let sent = await firstRequest { model in
+      model.removeIssueSource(IssueSource(name: "acme/ledger", label: "bug", host: "gitlab.com")) { _ in }
+    }
+
+    #expect(sent.op == "issues-source-rm")
+    #expect(sent.args == ["source": "acme/ledger", "label": "bug", "host": "gitlab.com"])
+  }
+
   /// Settings ▸ Issues is its own window, so a refusal reaches the pane and not the main window's banner.
   @Test(arguments: ["issues-settings", "issues-source-rm"])
   func aRefusedSaveOrRemoveReachesDoneAndNotTheBanner(_ op: String) async {

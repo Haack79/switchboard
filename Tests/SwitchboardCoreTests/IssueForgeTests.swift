@@ -71,6 +71,7 @@ private func session(
     var settings = IssueSettings()
     settings.sources = [
       IssueSource(name: "acme/billing/ledger", host: "gitlab.com"),
+      IssueSource(name: "acme/ledger", host: "gitlab.com"),
       IssueSource(name: "acme"),
       IssueSource(name: "acme/ledger"),
     ]
@@ -80,6 +81,7 @@ private func session(
     #expect(checked.valid.map(\.name) == ["acme/ledger"])
     #expect(checked.invalid.keys.sorted() == ["acme"])
     #expect(checked.invalid["gitlab.com:acme/billing/ledger"] == nil)
+    #expect(checked.invalid["gitlab.com:acme/ledger"] == nil)
   }
 
   @Test(arguments: [
@@ -90,7 +92,10 @@ private func session(
     #expect(Issues.url(repo: repo, number: 3, host: host) == url)
   }
 
-  @Test(arguments: [("acme", "gitlab.com"), ("acme/../x", "gitlab.com"), ("acme/ledger", "gitlab.com/x")])
+  @Test(arguments: [
+    ("acme", "gitlab.com"), ("acme/../x", "gitlab.com"), ("acme/ledger", "gitlab.com/x"), ("acme/ledger", ""),
+    ("acme/ledger", "gitlab.com@evil.com"),
+  ])
   func aGitLabURLNeedsAProjectPathAndAHost(_ repo: String, _ host: String) {
     #expect(Issues.url(repo: repo, number: 3, host: host) == nil)
   }
@@ -121,6 +126,7 @@ private func session(
     #expect(inbox.bucket(of: issue("acme/ledger", 2, host: "gitlab.com", assignees: ["rkim"])) == .mine)
     #expect(inbox.bucket(of: issue("acme/ledger", 3, host: "gitlab.com", assignees: ["robin-k"])) == .other)
     #expect(inbox.bucket(of: issue("acme/ledger", 4, host: "gitlab.example.com", assignees: ["rkim"])) == .other)
+    #expect(inbox.bucket(of: issue("acme/ledger", 5, assignees: ["rkim"])) == .other)
   }
 
   @Test func aGitLabIssueTrustsTheUsersGitLabLogin() {
@@ -128,6 +134,18 @@ private func session(
 
     #expect(inbox.trusts(issue("acme/ledger", 1, host: "gitlab.com", author: "rkim")))
     #expect(!inbox.trusts(issue("acme/ledger", 2, host: "gitlab.com", author: "robin-k")))
+    #expect(!inbox.trusts(issue("acme/ledger", 3, author: "rkim")))
+    #expect(!inbox.trusts(issue("acme/ledger", 4, host: "gitlab.example.com", author: "rkim")))
+  }
+
+  @Test func theCachesInboxTrustsTheUsersGitLabLogin() {
+    var cache = IssueCache(viewer: "robin-k")
+    cache.gitlabViewers = ["gitlab.com": "rkim"]
+
+    let inbox = cache.inbox(team: IssueTeam())
+
+    #expect(inbox.trusts(issue("acme/ledger", 1, host: "gitlab.com", author: "rkim")))
+    #expect(inbox.bucket(of: issue("acme/ledger", 2, host: "gitlab.com", assignees: ["rkim"])) == .mine)
   }
 
   @Test func aGitLabAuthorIsNotTrustedJustBecauseTheTeamListsTheSameGitHubLogin() {
@@ -152,6 +170,25 @@ private func session(
     #expect(IssueRef(parsing: gitlab.ref) == gitlab.issueRef)
   }
 
+  /// The ref comes from the issue's fields, so a url in another form still names the issue.
+  @Test(arguments: ["https://gitlab.com/acme/billing/ledger/-/work_items/7", "", "https://other.example/x"])
+  func aGitLabIssueRefParsesBackWhateverItsURL(_ url: String) {
+    var gitlab = issue("acme/billing/ledger", 7, host: "gitlab.com")
+    gitlab.url = url
+
+    #expect(IssueRef(parsing: gitlab.ref) == gitlab.issueRef)
+  }
+
+  @Test func theSessionNamerNamesAGitLabIssueByItsPage() {
+    #expect(SessionNamer.issue(IssueRef(number: 7), repository: "acme/ledger") == "acme/ledger#7")
+    #expect(
+      SessionNamer.issue(
+        IssueRef(repo: "acme/billing/ledger", number: 7, host: "gitlab.com"), repository: "acme/ledger")
+        == "https://gitlab.com/acme/billing/ledger/-/issues/7")
+    #expect(SessionNamer.issue(IssueRef(number: 7, host: "gitlab.com"), repository: "acme/ledger") == nil)
+    #expect(SessionNamer.issue(nil, repository: "acme/ledger") == nil)
+  }
+
   @Test func aSessionOnAGitLabIssueWorksOnTheGitLabIssueOnly() {
     let github = issue("acme/ledger", 7)
     let gitlab = issue("acme/ledger", 7, host: "gitlab.com")
@@ -162,7 +199,7 @@ private func session(
     let listed = IssueInbox(viewer: nil, team: IssueTeam()).list([github, gitlab], sessions: [worker])
 
     #expect(listed.first { $0.issue.id == gitlab.id }?.bucket == .workedOn)
-    #expect(listed.first { $0.issue.id == github.id }?.bucket != .workedOn)
+    #expect(listed.first { $0.issue.id == github.id }?.bucket == .other)
   }
 
   @Test func aGitLabIssueWithNoRepoDoesNotFallBackToTheGitHubRepository() {
@@ -173,7 +210,7 @@ private func session(
 
     let listed = IssueInbox(viewer: nil, team: IssueTeam()).list([gitlab], sessions: [worker])
 
-    #expect(listed.first?.bucket != .workedOn)
+    #expect(listed.map(\.bucket) == [.other])
   }
 
   @Test func aCacheFromBeforeGitLabSourcesReads() throws {

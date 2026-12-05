@@ -398,6 +398,23 @@ private let withBacklog = [backlogRows[0]] + rows + [backlogRows[1]]
     #expect(model.newSession?.manualMode == manual)
   }
 
+  /// The list's GitLab login decides trust for a GitLab issue, as the viewer does for a GitHub one.
+  @Test(arguments: [("rkim", false), ("robin-k", true)])
+  func editThePromptFirstTrustsTheUsersGitLabLoginOnAGitLabIssue(author: String, manual: Bool) {
+    let model = model()
+    var gitlabList = list(rows)
+    gitlabList.gitlabViewers = ["gitlab.com": "rkim"]
+    model.issueList = gitlabList
+    let issue = ListedIssue(
+      issue: InboxIssue(
+        repo: "acme/ledger", number: 11, title: "Issue 11", url: "https://gitlab.com/acme/ledger/-/issues/11",
+        author: author, createdAt: "2026-11-01T10:00:00Z", updatedAt: "2026-11-10T10:00:00Z", host: "gitlab.com"),
+      bucket: .other)
+    model.editIssuePrompt(issue, preset: IssuePreset(name: "go", prompt: "/go --yolo {url}"))
+
+    #expect(model.newSession?.manualMode == manual)
+  }
+
   @Test(arguments: [("robin-k", false), ("zed-q", true), (nil, true)] as [(String?, Bool)])
   func followUpFencesTheTitleOnTheIssuesBranchAndStartsInManualModeForAnOutsideAuthor(
     author: String?, manual: Bool

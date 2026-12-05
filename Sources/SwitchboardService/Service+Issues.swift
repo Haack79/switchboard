@@ -121,20 +121,23 @@ extension Service {
     }
   }
 
-  /// The source that `args` names: by its name and filters when it has a label or a person, else by a name that
-  /// only one source has.
+  /// The source that `args` names on its forge: by its name and filters when it has a label or a person, else by a
+  /// name that only one source on that forge has. A request without a `host` names a GitHub source.
   private func issueSource(_ args: JSON) throws -> IssueSource {
     let name = args["source"]?.string ?? ""
     let label = args["label"]?.string
     let person = args["person"]?.string
+    let host = args["host"]?.string
     if label != nil || person != nil {
-      let key = IssueSource(name: name, label: label, person: person).key
+      let key = IssueSource(name: name, label: label, person: person, host: host).key
       guard let source = issueSettings.sources.first(where: { $0.key == key }) else {
         throw APIError("no source \(key)")
       }
       return source
     }
-    let named = issueSettings.sources.filter { $0.name.lowercased() == name.lowercased() }
+    let named = issueSettings.sources.filter {
+      $0.name.lowercased() == name.lowercased() && $0.host?.lowercased() == host?.lowercased()
+    }
     guard named.count == 1 else {
       throw APIError(
         named.isEmpty ? "no source \(name)" : "\(name) names \(named.count) sources. Pass --label or --person")
@@ -170,7 +173,7 @@ extension Service {
     guard let repo = ref.repo else { throw APIError("name the issue as owner/name#N or by its URL") }
     guard let issue = issueCache.issues.first(where: { $0.id == InboxIssue.id(repo, ref.number, host: ref.host) })
     else {
-      throw APIError("\(repo)#\(ref.number) isn't among the open issues from the sources. sb poll --all reads them")
+      throw APIError("\(text) isn't among the open issues from the sources. sb poll --all reads them")
     }
     return issue
   }
