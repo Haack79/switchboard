@@ -156,7 +156,7 @@ extension GroupLinkTests {
 
   /// Each way an approve can name something other than what the app showed for the link.
   enum Mismatch: String, CaseIterable, CustomTestStringConvertible {
-    case otherURL, otherTitle, noURL, noTitle, titleOfAnotherLink
+    case otherURL, otherTitle, noURL, noTitle, titleOfAnotherLink, projectByName
     var testDescription: String { rawValue }
 
     func args(_ group: String, _ link: ExternalLink) -> [String: JSON] {
@@ -167,6 +167,8 @@ extension GroupLinkTests {
       case .noURL: args["url"] = nil
       case .noTitle: args["title"] = nil
       case .titleOfAnotherLink: args["title"] = "Cache design"
+      // An approve names the project by the id that the app showed. A name could find another project.
+      case .projectByName: args["group"] = "Flags"
       }
       return args
     }
@@ -201,6 +203,24 @@ extension GroupLinkTests {
     #expect(message != "no error")
     #expect(!message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try approved(sbd, g.id, replaced) == false)
+  }
+
+  /// Swift's `==` finds the two spellings of "Café" equal. The user saw one spelling, so an approve of the other is
+  /// refused. Foundation's `Process` decomposes the arguments of a command, so the composed title goes over the
+  /// socket and the approve sends the decomposed one.
+  @Test func anApproveOfATitleThatDiffersOnlyInItsBytesIsRefused() throws {
+    let sbd = try Instance(besideApp: true)
+    let g = try addGroup(sbd, "Flags")
+    let added = try sbd.client.call(
+      "group-link-add", ["group": "Flags", "url": .string(Self.rfc), "title": "Caf\u{E9} RFC", "by": "you"],
+      as: GroupSummary.self)
+    var shown = try link(added, Self.rfc)
+    shown.title = "Cafe\u{301} RFC"
+
+    let message = try sbd.appFailure("group-link-approve", Instance.approveArgs(g.id, shown))
+
+    #expect(message != "no error")
+    #expect(try approved(sbd, g.id, shown) == false)
   }
 
   /// Claude's link is an artifact with no title of its own, not a prompt link.

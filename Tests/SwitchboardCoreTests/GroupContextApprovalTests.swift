@@ -259,12 +259,24 @@ extension GroupContextTests {
     let survivor = try linked(storedLink(approved: false))
     var absorbed = try linked(storedLink(approved: approval))
     absorbed.id = "g2"
+    absorbed.links?[0].id = "l-absorbed"
 
     let merged = survivor.absorbing(absorbed, now: 30)
 
     let links = try #require(merged.links)
-    #expect(links.count == 1)
+    #expect(links.map(\.id) == survivor.links?.map(\.id))
     #expect(links.map(GroupContext.trusts) == [true])
+  }
+
+  /// Swift's `==` finds the two spellings of "café" equal, but each URL names a different page.
+  @Test func aTrustedLinkWhoseURLDiffersInItsBytesLeavesTheSurvivorsLinkWaiting() throws {
+    let survivor = try linked(storedLink("https://docs.example/cafe\u{301}", approved: false))
+    var absorbed = try linked(storedLink("https://docs.example/caf\u{E9}", approved: true))
+    absorbed.id = "g2"
+
+    let merged = survivor.absorbing(absorbed, now: 30)
+
+    #expect(merged.links?.first.map(GroupContext.trusts) == false)
   }
 
   /// A trusted link with another title is not what the user approved for the survivor's link.

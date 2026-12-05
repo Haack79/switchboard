@@ -131,7 +131,7 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
     for link in other.links ?? [] {
       guard !kept.addLink(link), GroupContext.trusts(link) else { continue }
       if let waiting = kept.links?.firstIndex(where: {
-        $0.waitsForApproval && $0.url == link.url && $0.title == link.title
+        $0.waitsForApproval && $0.url.hasSameBytes(as: link.url) && $0.title.hasSameBytes(as: link.title)
       }) {
         kept.links?[waiting].approved = true
       } else if let claudes = kept.links?.first(where: { $0.by == .claude && $0.target == link.target }) {
@@ -549,4 +549,11 @@ public enum BoardRows {
   public static func group(of session: SessionSummary, known: Set<String>) -> String? {
     session.group.flatMap { known.contains($0) ? $0 : nil }
   }
+}
+
+extension String {
+  /// Whether the two strings have the same UTF-8 bytes. Swift's `==` treats canonically equivalent strings as equal,
+  /// such as "é" and "e" followed by a combining accent. A URL built from them names a different page, so an
+  /// approval compares bytes.
+  public func hasSameBytes(as other: String) -> Bool { utf8.elementsEqual(other.utf8) }
 }

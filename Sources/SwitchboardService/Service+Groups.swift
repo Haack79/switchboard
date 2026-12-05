@@ -51,9 +51,9 @@ extension Service {
       guard fromApp else {
         throw APIError("a project description can be approved only from the Switchboard app, where the user sees it")
       }
-      return try updateGroup(args) { group in
+      return try updateGroup(args, exactId: true) { group in
         // The approval binds to the text that the app showed.
-        guard let text = group.description, args["text"]?.string == text else {
+        guard let text = group.description, args["text"]?.string?.hasSameBytes(as: text) == true else {
           throw APIError(
             "the description of \(group.name) changed since the app showed it. Look at it again, then approve it")
         }
@@ -83,14 +83,16 @@ extension Service {
       guard fromApp else {
         throw APIError("a project link can be approved only from the Switchboard app, where the user sees it")
       }
-      return try updateGroup(args) { group in
+      return try updateGroup(args, exactId: true) { group in
         let id = args["link"]?.string ?? ""
         let (index, link) = try group.link(id: id)
         guard link.by == .you else {
           throw APIError("\(id) is Claude's link to an artifact. Only a link that the user added can be approved")
         }
         // The approval binds to the URL and title that the app showed.
-        guard args["url"]?.string == link.url, args["title"]?.string == link.title else {
+        guard args["url"]?.string?.hasSameBytes(as: link.url) == true,
+          args["title"]?.string?.hasSameBytes(as: link.title) == true
+        else {
           throw APIError("the link \(id) changed since the app showed it. Look at it again, then approve it")
         }
         group.links?[index].approved = true
@@ -223,10 +225,13 @@ extension Service {
   }
 
   /// Applies `change` to the request's group, saves the group as `saveGroup` does, and answers with its summary. A
-  /// throw from `change` saves nothing.
-  private func updateGroup(_ args: JSON, _ change: (inout SessionGroup) throws -> Void) throws -> JSON {
-    let id = try lookupGroup(args)
-    var group = groups[id]!
+  /// throw from `change` saves nothing. With `exactId`, the request must name the group by its id. An approval
+  /// names the group that the app showed, and a name or a prefix could find another group once that one is gone.
+  private func updateGroup(_ args: JSON, exactId: Bool = false, _ change: (inout SessionGroup) throws -> Void)
+    throws -> JSON
+  {
+    let id = exactId ? args["group"]?.string ?? "" : try lookupGroup(args)
+    guard var group = groups[id] else { throw APIError("no project \(id)") }
     try change(&group)
     try saveGroup(group)
     return try JSON(encoding: groupSummary(id))

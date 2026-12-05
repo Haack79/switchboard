@@ -131,8 +131,8 @@ extension GroupDescriptionAuthorTests {
     #expect(try sbd.descriptionApproved(g.id) == true)
   }
 
-  /// A client that is not the app can't approve: `sb` in a terminal, a session's command, or an app that a session
-  /// started. The description keeps its author and still waits.
+  /// A client that is not the app can't approve, whoever wrote the description. The description keeps its author and
+  /// still waits. `AppCallerTests` covers an app that runs inside a session.
   @Test(arguments: [false, true])
   func anApproveFromAClientThatIsNotTheAppIsRefused(byClaude: Bool) throws {
     let sbd = try Instance()
@@ -158,6 +158,32 @@ extension GroupDescriptionAuthorTests {
     #expect(message != "no error")
     #expect(!message.contains(Instance.appOnlyRefusal), "\(message)")
     #expect(try listed(sbd, g.id).description == "Ship Monday.")
+    #expect(try sbd.descriptionApproved(g.id) == false)
+  }
+
+  /// An approve names the project by the id that the app showed. A name could find another project.
+  @Test func anApproveThatNamesTheProjectByNameIsRefused() throws {
+    let sbd = try Instance(besideApp: true)
+    let g = try add(sbd, "Flags", description: "Ship the cache.")
+
+    let message = try sbd.appFailure("group-describe-approve", ["group": "Flags", "text": "Ship the cache."])
+
+    #expect(message != "no error")
+    #expect(try sbd.descriptionApproved(g.id) == false)
+  }
+
+  /// Swift's `==` finds the two spellings of "café" equal, but a URL built from each names a different page. The
+  /// user saw one spelling, so an approve of the other is refused. Foundation's `Process` decomposes the arguments
+  /// of a command, so the composed text goes over the socket and the approve sends the decomposed one.
+  @Test func anApproveOfTextThatDiffersOnlyInItsBytesIsRefused() throws {
+    let sbd = try Instance(besideApp: true)
+    let g = try add(sbd, "Flags")
+    _ = try sbd.client.call("group-describe", ["group": .string(g.id), "text": "Read https://docs.example/caf\u{E9}"])
+
+    let message = try sbd.appFailure(
+      "group-describe-approve", ["group": .string(g.id), "text": "Read https://docs.example/cafe\u{301}"])
+
+    #expect(message != "no error")
     #expect(try sbd.descriptionApproved(g.id) == false)
   }
 
