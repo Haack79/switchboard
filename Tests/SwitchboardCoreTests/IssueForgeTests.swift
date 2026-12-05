@@ -13,12 +13,17 @@ private func issue(
     createdAt: "2026-11-01T10:00:00Z", updatedAt: "2026-11-10T10:00:00Z", host: host)
 }
 
-/// A work session that lists `issues`, in a checkout of `repository`.
-private func session(_ id: String, repository: String?, issues: [SessionIssue]) -> SessionSummary {
+/// A work session that lists `issues`, in a checkout of `repository` and optionally `gitlabProject`.
+private func session(
+  _ id: String, repository: String?, gitlabProject: String? = nil, issues: [SessionIssue],
+  pr: PRSummary? = nil
+) -> SessionSummary {
   var s = SessionSummary(
     id: id, name: id, cwd: "/tmp/\(id)", repo: nil, branch: nil, claudeSessionId: id, state: .working, reason: "",
-    since: 0, lastActivity: 0, live: true, claudePid: nil, attached: false, lastReply: nil, waits: [], notes: [])
+    since: 0, lastActivity: 0, live: true, claudePid: nil, attached: false, lastReply: nil, waits: [], notes: [],
+    pr: pr)
   s.repository = repository
+  s.gitlabProject = gitlabProject
   s.repositoryRead = true
   s.issues = issues
   return s
@@ -55,10 +60,26 @@ private func session(_ id: String, repository: String?, issues: [SessionIssue]) 
     #expect(cache.issues.count == 2)
   }
 
-  @Test func aGitHubSourceKeepsItsKeyAndAGitLabSourceStartsWithItsHost() {
+  @Test func aGitHubSourceKeepsItsKeyAndAGitLabSourceJoinsItsHostWithAColon() {
     #expect(IssueSource(name: "Acme/Ledger", label: "bug").key == "acme/ledger label:bug")
     #expect(
-      IssueSource(name: "Acme/Ledger", label: "bug", host: "GitLab.com").key == "gitlab.com/acme/ledger label:bug")
+      IssueSource(name: "Acme/Ledger", label: "bug", host: "GitLab.com").key == "gitlab.com:acme/ledger label:bug")
+    #expect(IssueSource(name: "acme", host: "gitlab").key != IssueSource(name: "gitlab/acme").key)
+  }
+
+  @Test func checkedSourcesLeavesOutAGitLabSourceWithoutCallingItInvalid() {
+    var settings = IssueSettings()
+    settings.sources = [
+      IssueSource(name: "acme/billing/ledger", host: "gitlab.com"),
+      IssueSource(name: "acme"),
+      IssueSource(name: "acme/ledger"),
+    ]
+
+    let checked = settings.checkedSources
+
+    #expect(checked.valid.map(\.name) == ["acme/ledger"])
+    #expect(checked.invalid.keys.sorted() == ["acme"])
+    #expect(checked.invalid["gitlab.com:acme/billing/ledger"] == nil)
   }
 
   @Test(arguments: [
@@ -83,6 +104,16 @@ private func session(_ id: String, repository: String?, issues: [SessionIssue]) 
     #expect(shown?.first?.host == "gitlab.com")
   }
 
+  @Test func aGitLabIssueSetByNumberAloneDoesNotTakeAGitHubPRsRepo() {
+    let pr = PullRequest(
+      id: "PR_1", number: 1, url: "https://github.com/acme/ledger/pull/1", repo: "acme/ledger", state: .open)
+    let set = IssueRef(number: 5, host: "gitlab.com")
+
+    let shown = Issues.shown(set: set, pr: pr, branch: nil)
+
+    #expect(shown == [SessionIssue(repo: nil, number: 5, via: .set, host: "gitlab.com")])
+  }
+
   @Test func eachForgeAssignsToItsOwnLogin() {
     let inbox = IssueInbox(viewer: "robin-k", gitlabViewers: ["gitlab.com": "rkim"], team: IssueTeam())
 
@@ -99,11 +130,20 @@ private func session(_ id: String, repository: String?, issues: [SessionIssue]) 
     #expect(!inbox.trusts(issue("acme/ledger", 2, host: "gitlab.com", author: "robin-k")))
   }
 
+  @Test func aGitLabAuthorIsNotTrustedJustBecauseTheTeamListsTheSameGitHubLogin() {
+    let inbox = IssueInbox(
+      viewer: "robin-k", gitlabViewers: ["gitlab.com": "rkim"], team: IssueTeam(people: ["ana-m"]))
+
+    #expect(inbox.trusts(issue("acme/ledger", 1, author: "ana-m")))
+    #expect(!inbox.trusts(issue("acme/ledger", 2, host: "gitlab.com", author: "ana-m")))
+  }
+
   @Test func aSessionOnAGitLabIssueWorksOnTheGitLabIssueOnly() {
     let github = issue("acme/ledger", 7)
     let gitlab = issue("acme/ledger", 7, host: "gitlab.com")
     let worker = session(
-      "s1", repository: "acme/ledger", issues: [SessionIssue(repo: nil, number: 7, via: .set, host: "gitlab.com")])
+      "s1", repository: "acme/ledger", gitlabProject: "acme/ledger",
+      issues: [SessionIssue(repo: nil, number: 7, via: .set, host: "gitlab.com")])
 
     let listed = IssueInbox(viewer: nil, team: IssueTeam()).list([github, gitlab], sessions: [worker])
 
@@ -111,13 +151,33 @@ private func session(_ id: String, repository: String?, issues: [SessionIssue]) 
     #expect(listed.first { $0.issue.id == github.id }?.bucket != .workedOn)
   }
 
+  @Test func aGitLabIssueWithNoRepoDoesNotFallBackToTheGitHubRepository() {
+    let gitlab = issue("acme/ledger", 7, host: "gitlab.com")
+    let worker = session(
+      "s1", repository: "acme/ledger",
+      issues: [SessionIssue(repo: nil, number: 7, via: .set, host: "gitlab.com")])
+
+    let listed = IssueInbox(viewer: nil, team: IssueTeam()).list([gitlab], sessions: [worker])
+
+    #expect(listed.first?.bucket != .workedOn)
+  }
+
   @Test func aCacheFromBeforeGitLabSourcesReads() throws {
-    let text = #"{"viewer":"robin-k","issues":[],"polls":{},"marks":[],"dismissed":{},"sourceErrors":{}}"#
+    let text = """
+      {"viewer":"robin-k","issues":[{"repo":"acme/ledger","number":7,"title":"Invoice",\
+      "url":"https://github.com/acme/ledger/issues/7","body":"","state":"OPEN","labels":[],"assignees":[],\
+      "createdAt":"2026-11-01T10:00:00Z","updatedAt":"2026-11-10T10:00:00Z","sources":["acme/ledger"]}],\
+      "polls":{},"marks":[{"repo":"acme/ledger","number":8,"pr":3}],"dismissed":{},"sourceErrors":{}}
+      """
 
     let cache = try JSONCoding.decode(IssueCache.self, from: text)
 
     #expect(cache.viewer == "robin-k")
     #expect(cache.gitlabViewers == nil)
+    #expect(cache.issues.map(\.host) == [nil])
+    #expect(cache.marks.map(\.host) == [nil])
+    #expect(cache.issues[0].id == "acme/ledger#7")
+    #expect(cache.marks[0].id == "acme/ledger#8")
   }
 
   @Test func aPollKeepsTheGitLabLoginsItDidNotRead() {
@@ -133,6 +193,19 @@ private func session(_ id: String, repository: String?, issues: [SessionIssue]) 
     #expect(cache.gitlabViewers == ["gitlab.com": "rkim", "gitlab.example.com": "robin"])
   }
 
+  @Test func aPollLowercasesTheGitLabHostOfALogin() {
+    var cache = IssueCache()
+    var poll = IssuePoll(started: 1, ended: 2, since: "2026-11-01T00:00:00Z")
+    poll.gitlabViewers = ["GitLab.Example.com": "robin"]
+
+    cache.apply(poll, sources: [])
+
+    #expect(cache.gitlabViewers == ["gitlab.example.com": "robin"])
+    #expect(
+      IssueInbox(viewer: nil, gitlabViewers: cache.gitlabViewers ?? [:], team: IssueTeam())
+        .viewer(for: issue("acme/ledger", 1, host: "gitlab.example.com")) == "robin")
+  }
+
   @Test func aMarkOnAGitLabIssueHidesOnlyThatIssue() {
     let github = issue("acme/ledger", 7)
     let gitlab = issue("acme/ledger", 7, host: "gitlab.com")
@@ -141,5 +214,21 @@ private func session(_ id: String, repository: String?, issues: [SessionIssue]) 
     let listed = IssueInbox(viewer: nil, team: IssueTeam()).list([github, gitlab], sessions: [], marks: [mark])
 
     #expect(listed.map(\.issue.id) == [github.id])
+  }
+
+  @Test func removingAMergedGitLabSessionMarksTheGitLabIssue() {
+    let gitlab = issue("acme/ledger", 7, host: "gitlab.com")
+    let github = issue("acme/ledger", 7)
+    let pr = PRSummary(
+      PullRequest(
+        id: "https://gitlab.com/acme/ledger/-/merge_requests/3", number: 3,
+        url: "https://gitlab.com/acme/ledger/-/merge_requests/3", repo: "acme/ledger", state: .merged))
+    let removed = session(
+      "s1", repository: "acme/ledger", gitlabProject: "acme/ledger",
+      issues: [SessionIssue(repo: "acme/ledger", number: 7, via: .set, host: "gitlab.com")], pr: pr)
+
+    let marks = IssueMark.marks(removing: removed, open: [github, gitlab])
+
+    #expect(marks == [IssueMark(repo: "acme/ledger", number: 7, pr: 3, host: "gitlab.com")])
   }
 }

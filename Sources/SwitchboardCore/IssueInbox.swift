@@ -19,10 +19,10 @@ public struct IssueSource: Codable, Equatable, Hashable, Sendable {
 
   public var isOrg: Bool { !name.contains("/") }
 
-  /// Names the source in the cache and in `sb issues source rm`. A GitLab source's key starts with its host, so it
-  /// never matches a GitHub source's key, whose owner holds no dot.
+  /// Names the source in the cache and in `sb issues source rm`. A GitLab source's key joins its host with `:`, which
+  /// a GitHub `owner/name` can't hold, so `acme` on host `gitlab` never shares a key with GitHub's `gitlab/acme`.
   public var key: String {
-    let place = host.map { "\($0.lowercased())/\(name.lowercased())" } ?? name.lowercased()
+    let place = host.map { "\($0.lowercased()):\(name.lowercased())" } ?? name.lowercased()
     return ([place] + [label.map { "label:\($0)" }, person.map { "person:\($0)" }].compactMap { $0 })
       .joined(separator: " ")
   }
@@ -187,12 +187,14 @@ public struct IssueSettings: Codable, Equatable, Sendable {
     return IssuePreset.choose(presets, last: nil, default: defaultPreset) ?? presets[0]
   }
 
-  /// The sources that pass `IssueSource.parse`, and why each other one fails, by its key. A source written into
-  /// config.json by hand skips `sb issues source add`'s check, and an org without a filter would read up to 1,000
-  /// issues.
+  /// The GitHub sources that pass `IssueSource.parse`, and why each other GitHub source fails, by its key. A source
+  /// with a host is left out: it is not a GitHub org or repository, and this PR does not read GitLab sources yet. A
+  /// source written into config.json by hand skips `sb issues source add`'s check, and an org without a filter would
+  /// read up to 1,000 issues.
   public var checkedSources: (valid: [IssueSource], invalid: [String: String]) {
     var invalid: [String: String] = [:]
     let valid = sources.filter { source in
+      if source.host != nil { return false }
       do {
         _ = try IssueSource.parse(source.name, label: source.label, person: source.person)
         return true
@@ -269,12 +271,10 @@ public struct InboxIssue: Codable, Equatable, Identifiable, Sendable {
 
   public var issueRef: IssueRef { IssueRef(repo: repo, number: number, host: host) }
 
-  /// A GitHub issue's or PR's id, `owner/name#N`.
-  public static func id(_ repo: String, _ number: Int) -> String { "\(repo.lowercased())#\(number)" }
-
-  /// The id of an issue on GitHub, or on the GitLab `host`, where it starts with the host.
-  public static func id(_ repo: String, _ number: Int, host: String?) -> String {
-    host.map { "\($0.lowercased())/\(id(repo, number))" } ?? id(repo, number)
+  /// The id of an issue on GitHub, `owner/name#N`, or on the GitLab `host`, where it starts with the host.
+  public static func id(_ repo: String, _ number: Int, host: String? = nil) -> String {
+    let base = "\(repo.lowercased())#\(number)"
+    return host.map { "\($0.lowercased())/\(base)" } ?? base
   }
 
   /// The branch that Start makes. The number goes first, so `Issues.branchNumber` links a same-repo session to the
@@ -443,7 +443,9 @@ public struct IssueInbox: Sendable {
   /// Anyone else can write an issue that tells the session to do something, so its session starts in manual mode.
   public func trusts(_ issue: InboxIssue) -> Bool {
     guard let author = issue.author else { return false }
-    return ([viewer(for: issue)].compactMap { $0 } + team.people).contains { Wait.sameLogin($0, author) }
+    // team.people are GitHub logins. A GitLab author that happens to match one must not start the session in auto mode.
+    let people = issue.host == nil ? team.people : []
+    return ([viewer(for: issue)].compactMap { $0 } + people).contains { Wait.sameLogin($0, author) }
   }
 
   /// The login that the issue's forge knows the user by: the GitHub login, or the username on the issue's GitLab host.
@@ -481,10 +483,12 @@ public struct IssueInbox: Sendable {
   }
 
   /// The ids of the issues that a session lists. An issue with no repo, which a branch name gives, is in the
-  /// session's repository. A session with no known repository lists none of those.
+  /// session's GitHub repository, or in its GitLab project when the issue has a host. A session with no known
+  /// repository or project for that forge lists none of those.
   static func ids(of session: SessionSummary) -> [String] {
     (session.issues ?? []).compactMap { issue in
-      (issue.repo ?? session.repository).map { InboxIssue.id($0, issue.number, host: issue.host) }
+      let repo = issue.repo ?? (issue.host == nil ? session.repository : session.gitlabProject)
+      return repo.map { InboxIssue.id($0, issue.number, host: issue.host) }
     }
   }
 }
@@ -578,7 +582,11 @@ public struct IssueCache: Codable, Equatable, Sendable {
       }
     }
     if let viewer = poll.viewer { self.viewer = viewer }
-    if !poll.gitlabViewers.isEmpty { gitlabViewers = (gitlabViewers ?? [:]).merging(poll.gitlabViewers) { $1 } }
+    if !poll.gitlabViewers.isEmpty {
+      var lowered: [String: String] = [:]
+      for (host, user) in poll.gitlabViewers { lowered[host.lowercased()] = user }
+      gitlabViewers = (gitlabViewers ?? [:]).merging(lowered) { $1 }
+    }
     if poll.error == nil { polledAt = poll.ended }
     error = poll.error
     sourceErrors = poll.sourceErrors

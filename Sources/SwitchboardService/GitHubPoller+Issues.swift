@@ -32,9 +32,8 @@ extension GitHubPoller {
     let (settings, polls) = service.queue.sync { (service.issueSettings, service.issueCache.polls) }
     guard !settings.sources.isEmpty else { return nil }
     issuesReadAt = now
-    let (checked, invalid) = settings.checkedSources
-    // A GitLab path is not a GitHub repository or org, so a GitLab source never goes to GitHub.
-    let sources = checked.filter { $0.host == nil }
+    // checkedSources leaves out sources with a host, so a GitLab path never goes to GitHub or into sourceErrors.
+    let (sources, invalid) = settings.checkedSources
     var poll = IssuePoll(started: now, ended: now, since: Self.isoTime(now - Self.issuesSinceSlackMs))
     poll.sourceErrors = invalid
     poll.full = Set(

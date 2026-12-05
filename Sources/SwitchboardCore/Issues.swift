@@ -227,12 +227,7 @@ public enum Issues {
 
   /// Whether `repo` is `owner/name` in the characters that GitHub allows.
   public static func validRepo(_ repo: String) -> Bool {
-    let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
-    return parts.count == 2
-      && parts.allSatisfy { part in
-        !part.isEmpty && part != "." && part != ".."
-          && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_.-".contains($0)) }
-      }
+    repo.split(separator: "/", omittingEmptySubsequences: false).count == 2 && GitLab.validPath(repo)
   }
 
   /// An issue number: 1 to 9 ASCII digits, and not 0.
