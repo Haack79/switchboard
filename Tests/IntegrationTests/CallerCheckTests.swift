@@ -75,6 +75,26 @@ import Testing
     try sbd.waitFor("the card to close") { try sbd.cards().isEmpty }
   }
 
+  /// Issue 663: a terminal's pause of the Manager is Claude's, so sbd refuses it, and the app's pause goes through.
+  @Test func aTerminalCanNotPauseTheManager() throws {
+    let sbd = try Instance(besideApp: true)
+    let manager = try sbd.appCall("manager", [:])
+    let id = try #require(manager["id"]?.string, "\(manager.text)")
+    try sbd.waitFor(id, "claude's pid") { $0.claudePid != nil }
+    let args: [String: JSON] = ["session": .string(id), "by": "you", "insideClaude": false]
+
+    let terminal = Result { try sbd.client.call("pause", args) }
+
+    guard case .failure(let error) = terminal else {
+      Issue.record("sbd took the terminal's pause")
+      return
+    }
+    #expect("\(error)".contains("only the user can pause the Manager"), "\(error)")
+    #expect(try sbd.get(id).pause == nil)
+    let app = try sbd.appFailure("pause", args)
+    #expect(!app.contains("only the user can pause"), "\(app)")
+  }
+
   /// Issue 663: a pane's `sb ack` of its own session is refused with CLAUDECODE and SB_SESSION_ID unset, both in
   /// the pane and from a process that leaves the pane's process tree for launchd.
   @Test(arguments: [false, true])
