@@ -38,7 +38,7 @@ public final class Server {
   private func serve(_ client: Int32) {
     defer { close(client) }
     if case .remote = origin { Server.limitSends(client, seconds: service.hostSendTimeoutSeconds) }
-    let caller = Caller.client(pid: UnixSocket.peerPid(client))
+    let caller = Caller.client(pid: UnixSocket.peerPid(client), auditToken: UnixSocket.peerToken(client))
     var reader = UnixSocket.LineReader(fd: client, maxLineBytes: maxLineBytes)
     while let line = try? reader.next() {
       if line.isEmpty { continue }

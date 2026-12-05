@@ -279,6 +279,8 @@ public final class Service {
   var afterHostAuthorize: (() -> Void)?
   /// Runs this Mac's `sb` for the hosts' `cli` requests. Only tests replace it.
   var hostCLIRunner: HostCLIRunner
+  /// Finds the program behind a client's audit token for `isApp`. Only tests replace it.
+  var appCode: any AppCodeLookup = SecAppCodeLookup()
   /// How long a write of an answer on a host's socket may wait for the client to read before sbd drops the
   /// connection. Only tests change it.
   var hostSendTimeoutSeconds: Double = 30
@@ -501,7 +503,7 @@ public final class Service {
     migrateOperatorName()
     migrateReadState()
     try? refreshManagerGuide()
-    try? refreshChatGuides()
+    refreshChatGuides()
     try startMCPServers()
     github = GitHubPoller(
       service: self, settings: config.github, depot: config.depot, trunk: config.trunk, gitlab: config.gitlab)
@@ -590,7 +592,14 @@ public final class Service {
   func route(_ request: Request, origin: RequestOrigin, caller: Caller, hookGone: @escaping @Sendable () -> Bool) throws
     -> Response
   {
-    let request = withCallerAuthor(request, origin: origin, caller: caller)
+    // `isApp` and `withCallerAuthor` take a snapshot, so they run before the state queue block. A client that
+    // `isApp` accepts runs outside every session, so `withCallerAuthor` would leave its request as it is.
+    let fromApp = Self.appWriteOps.contains(request.op) ? isApp(origin: origin, caller: caller) : nil
+    let request = fromApp == true ? request : withCallerAuthor(request, origin: origin, caller: caller)
+    if let fromApp {
+      return try .success(
+        prepared(request, origin: origin) { try groupRequest(request.op, request.args, fromApp: fromApp) })
+    }
     switch request.op {
     case "hook":
       return try handleHook(request.args, caller: caller, hookGone: hookGone)
@@ -1047,12 +1056,11 @@ public final class Service {
       return try liveRequest(.object([:]))
     case "group-show":
       return try JSON(encoding: groupShow(args, origin: origin))
-    case "group-ls", "group-add", "group-rm", "group-move", "group-note", "group-describe", "group-link-add",
-      "group-link-rm", "group-account",
+    case "group-ls", "group-rm", "group-move", "group-note", "group-link-rm", "group-account",
       "group-suggest",
       "send-group",
       "send-pending":
-      return try groupRequest(op, args)
+      return try groupRequest(op, args, fromApp: false)
     case "plan-ls", "plan-get", "plan-detach", "plan-auto":
       return try planRequest(op, args)
     case "issues", "issues-source-add", "issues-source-rm", "issues-settings", "issues-dismiss":

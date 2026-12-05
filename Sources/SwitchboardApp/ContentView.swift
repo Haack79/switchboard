@@ -867,6 +867,12 @@ private struct LaneHeader: View {
         Text(count == 1 ? "1 session" : "\(count) sessions")
           .font(.caption).foregroundStyle(.secondary)
         if let group {
+          let pending = group.pendingApprovals
+          if pending > 0 {
+            Text(pending == 1 ? "1 change to approve" : "\(pending) changes to approve")
+              .font(.caption).foregroundStyle(.orange)
+              .help("Approve each change at the description, under Links, or under Artifacts")
+          }
           GroupAccountMenu(group: group)
           GroupChatButton(group: group)
           Button("Delete") { model.requestDeleteGroup(group) }

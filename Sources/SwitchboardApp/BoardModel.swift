@@ -1309,8 +1309,8 @@ final class BoardModel: ObservableObject {
       return false
     }
     guard clean != opened else { return true }
-    groups[index].description = clean
-    groups[index].descriptionBy = nil
+    // sbd stores the app's text as approved.
+    groups[index].describe(clean, by: .you, approved: true)
     if let clean {
       perform("group-describe", ["group": .string(id), "text": .string(clean), "by": .string(Author.you.rawValue)])
     } else {
@@ -2188,6 +2188,22 @@ final class BoardModel: ObservableObject {
   /// and hides a link that it found. When it deletes a session's added link, it also hides a found link to the same
   /// page.
   func removeLink(_ row: LinkRows.Row) { removeLink(row.link.id, of: row.owner) }
+
+  /// Approves the row's link when a group owns it, as `approveLink(_:of:)` does.
+  func approveLink(_ row: LinkRows.Row) {
+    guard case .group(let id) = row.owner else { return }
+    approveLink(row.link, of: id)
+  }
+
+  /// Approves the group's link as the app shows it. sbd approves only a link whose stored URL and title match the
+  /// request, so the request carries the stored title and not the shorter title that a row shows. Only a click on
+  /// Approve may call it.
+  func approveLink(_ link: ExternalLink, of group: String) {
+    guard link.waitsForApproval else { return }
+    perform(
+      "group-link-approve",
+      ["group": .string(group), "link": .string(link.id), "url": .string(link.url), "title": .string(link.title)])
+  }
 
   /// Removes the link with the id `link` from its session or group, as `removeLink(_:)` does for a row.
   func removeLink(_ link: String, of owner: LinkRows.Owner) {
