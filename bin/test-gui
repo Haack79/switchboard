@@ -1416,7 +1416,8 @@ check_group() {
   echo "Checking a project's description author, links, and notes on the Board…"
   new_session group-work
   group=$(sb group add group-context "$session" --json | jq -r '.id')
-  CLAUDECODE=1 sb group describe "$group" "Ship the flag cache." >/dev/null
+  # sb in this shell runs outside the app, so sbd stores its description and link as waiting for the user's approval.
+  sb group describe "$group" "Ship the flag cache." >/dev/null
   sb group note "$group" "Ask Ana before the deploy." >/dev/null
   sb group note "$group" "The cache lives in Redis." >/dev/null
   sb group link add "$group" https://example.com/rfc --title RFC >/dev/null
@@ -1424,20 +1425,34 @@ check_group() {
   rfc=$(group_json '.links[0].id')
   notes=$(group_json '[.notes[].id | "group-note-" + . + ":in"] | sort | join(",")')
   author_is() { [ "$(group_json '.descriptionBy // "you"')" = "$1" ]; }
+  # jq's // replaces false, so the approval reads use no fallback.
+  description_approved_is() { [ "$(group_json .descriptionApproved)" = "$1" ]; }
+  rfc_approved_is() { [ "$(group_json "(.links[] | select(.id == \"$rfc\") | .approved)")" = "$1" ]; }
   links_are() { [ "$(group_json '[.links[]?.title]')" = "$1" ]; }
   shows() { [ "$(app where)" = "$1" ]; }
+  approve_shown() { result=$(app anchors "group-description-approve-$group"); [[ $result == *":in"* ]]; }
   # A control can draw a moment after the Board shows, so each first click on it is retried.
   notes_shown() { [ "$(app anchors group-note-)" = "$notes" ]; }
-  author_is claude || fail "sb did not record Claude as the author: $(group_json .descriptionBy)"
+  author_is you || fail "sb did not record the user as the author: $(group_json .descriptionBy)"
+  description_approved_is false ||
+    fail "the description from sb did not wait for approval: $(group_json .descriptionApproved)"
+  rfc_approved_is false || fail "the RFC link from sb did not wait for approval: $(group_json .links)"
 
   SB_HISTORY=board SB_SHELL_TEST="$shots" "$bin_dir/Switchboard" -boardLanes group >>"$shots/app.log" 2>&1 &
   app_pid=$!
   wait_for 60 shows board || fail "the app did not show the Board: $(app where)"
   pinned
-  wait_for 10 clicked "group-description-accept-$group" || fail "the app could not click Accept: $result"
-  wait_for 10 author_is you || fail "Accept did not make the description yours: $(group_json .descriptionBy)"
-  [ "$(group_json .description)" = "Ship the flag cache." ] || fail "Accept changed the text: $(group_json .description)"
+  wait_for 10 approve_shown || fail "the description did not offer Approve inside the window: $result"
+  app snapshot "$shots/pending.png" >/dev/null
+  wait_for 10 clicked "group-description-approve-$group" || fail "the app could not click Approve: $result"
+  wait_for 10 description_approved_is true ||
+    fail "Approve did not approve the description: $(group_json .descriptionApproved)"
+  author_is you || fail "Approve changed the author: $(group_json .descriptionBy)"
+  [ "$(group_json .description)" = "Ship the flag cache." ] || fail "Approve changed the text: $(group_json .description)"
   wait_for 10 clicked "group-links-$group" || fail "the app could not open the links: $result"
+  wait_for 5 clicked "group-link-$group-$rfc-approve" || fail "the links popover did not offer Approve on the RFC link: $result"
+  wait_for 10 rfc_approved_is true || fail "Approve did not approve the RFC link: $(group_json .links)"
+  links_are '["RFC"]' || fail "Approve changed the link: $(group_json .links)"
   wait_for 5 clicked "group-link-$group-$rfc-remove" || fail "the links popover did not show the RFC link: $result"
   wait_for 10 links_are '[]' || fail "Remove did not remove the link: $(group_json .links)"
   [ "$(app fill 'Link URL|https://example.com/design')" = filled ] || fail "the app could not fill the URL field"
@@ -1461,7 +1476,7 @@ check_group() {
   app width restore >/dev/null
   end_app
   save_shots
-  echo "ok: group (Accept, links add and remove, notes, 1024 pt)"
+  echo "ok: group (Approve on a description and a link, links add and remove, notes, 1024 pt)"
 }
 
 if wants group; then check_group; fi

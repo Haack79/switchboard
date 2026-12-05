@@ -103,6 +103,10 @@ struct ContentView: View {
         if let error = model.actionError {
           WarningBanner(error) { Button("Dismiss") { model.actionError = nil } }
         }
+        // A stall's elapsed time grows with the clock alone, while `pollHealth` stays the same.
+        TimelineView(.everyMinute) { _ in
+          VStack(spacing: 0) { ForEach(model.pollHealth.lines(), id: \.self) { WarningBanner($0) } }
+        }
         switch column {
         case .multiSelection: MultiSelectionView()
         case .followup(let s, let f): FollowupView(session: s, followup: f).id(s.id)
@@ -863,6 +867,12 @@ private struct LaneHeader: View {
         Text(count == 1 ? "1 session" : "\(count) sessions")
           .font(.caption).foregroundStyle(.secondary)
         if let group {
+          let pending = group.pendingApprovals
+          if pending > 0 {
+            Text(pending == 1 ? "1 change to approve" : "\(pending) changes to approve")
+              .font(.caption).foregroundStyle(.orange)
+              .help("Approve each change at the description, under Links, or under Artifacts")
+          }
           GroupAccountMenu(group: group)
           GroupChatButton(group: group)
           Button("Delete") { model.requestDeleteGroup(group) }

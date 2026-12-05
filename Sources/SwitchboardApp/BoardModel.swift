@@ -460,6 +460,8 @@ final class BoardModel: ObservableObject {
   @Published var accounts: [AccountInfo] = []
   /// Each account's last usage reading.
   @Published var usage: [AccountUsage] = []
+  /// Whether sbd's GitHub poll keeps up. The window shows a banner for each of its lines.
+  @Published var pollHealth = PollHealth()
   /// A switch of the active account that waits for the user to say whether
   /// the sessions on the other accounts move too.
   @Published var switchingAccount: AccountSwitch?
@@ -547,6 +549,14 @@ final class BoardModel: ObservableObject {
   var followupsDue: Bool { Date().timeIntervalSince(followupsRead) >= 5 }
   /// sbd reads the usage every few minutes, so the app asks once a minute.
   private var usageRead = Date.distantPast
+  private var pollHealthRead = Date.distantPast
+
+  /// Whether `seconds` have passed since `last`. When they have, `last` becomes now.
+  private static func due(_ last: inout Date, every seconds: TimeInterval) -> Bool {
+    guard Date().timeIntervalSince(last) >= seconds else { return false }
+    last = Date()
+    return true
+  }
 
   static let orgFilterKey = "orgFilter"
   static let groupFilterKey = "groupFilter"
@@ -896,8 +906,8 @@ final class BoardModel: ObservableObject {
     let client = client
     let readFollowups = followups || followupsDue
     if readFollowups { followupsRead = Date() }
-    let readUsage = Date().timeIntervalSince(usageRead) >= 60
-    if readUsage { usageRead = Date() }
+    let readUsage = Self.due(&usageRead, every: 60)
+    let readPollHealth = Self.due(&pollHealthRead, every: 10)
     let readNotices = readFollowups || !removalNotices.isEmpty || allSessions.contains(where: \.isBeingRemoved)
     let readRemoved = takeRemovedRead()
     poller.async {
@@ -912,6 +922,7 @@ final class BoardModel: ObservableObject {
       let issues = readFollowups ? try? client.call("issues", as: IssueList.self) : nil
       let selfDriving = readFollowups ? try? client.call("selfdriving", as: SelfDrivingList.self) : nil
       let usage = readUsage ? try? client.usage() : nil
+      let pollHealth = readPollHealth ? try? client.call("poll-health", as: PollHealth.self) : nil
       let removed = readRemoved ? try? client.call("removed-ls", as: [RemovedSession].self) : nil
       let activity = readFollowups ? try? client.call("activity", ["counts": false], as: ActivityStatus.self) : nil
       Task { @MainActor in
@@ -923,6 +934,7 @@ final class BoardModel: ObservableObject {
         if let issues, self.issueList != issues { self.issueList = issues }
         if let selfDriving { self.apply(selfDrivingList: selfDriving) }
         if let usage, self.usage != usage { self.usage = usage }
+        if let pollHealth, self.pollHealth != pollHealth { self.pollHealth = pollHealth }
         if let notices, self.removalNotices != notices { self.removalNotices = notices }
         self.apply(result, followups: more, groups: groups, removed: removed, readRemoved: readRemoved)
       }
@@ -1297,8 +1309,8 @@ final class BoardModel: ObservableObject {
       return false
     }
     guard clean != opened else { return true }
-    groups[index].description = clean
-    groups[index].descriptionBy = nil
+    // sbd stores the app's text as approved.
+    groups[index].describe(clean, by: .you, approved: true)
     if let clean {
       perform("group-describe", ["group": .string(id), "text": .string(clean), "by": .string(Author.you.rawValue)])
     } else {
@@ -2176,6 +2188,22 @@ final class BoardModel: ObservableObject {
   /// and hides a link that it found. When it deletes a session's added link, it also hides a found link to the same
   /// page.
   func removeLink(_ row: LinkRows.Row) { removeLink(row.link.id, of: row.owner) }
+
+  /// Approves the row's link when a group owns it, as `approveLink(_:of:)` does.
+  func approveLink(_ row: LinkRows.Row) {
+    guard case .group(let id) = row.owner else { return }
+    approveLink(row.link, of: id)
+  }
+
+  /// Approves the group's link as the app shows it. sbd approves only a link whose stored URL and title match the
+  /// request, so the request carries the stored title and not the shorter title that a row shows. Only a click on
+  /// Approve may call it.
+  func approveLink(_ link: ExternalLink, of group: String) {
+    guard link.waitsForApproval else { return }
+    perform(
+      "group-link-approve",
+      ["group": .string(group), "link": .string(link.id), "url": .string(link.url), "title": .string(link.title)])
+  }
 
   /// Removes the link with the id `link` from its session or group, as `removeLink(_:)` does for a row.
   func removeLink(_ link: String, of owner: LinkRows.Owner) {

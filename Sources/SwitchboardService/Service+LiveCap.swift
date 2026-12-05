@@ -239,7 +239,7 @@ extension Service {
       liveEntries(onHost: host).map { e in
         var s = LiveStatus.LiveSession(
           session: e.session.id, name: e.session.name, pid: claudePid(e.session.id),
-          state: Attention.evaluate(e.session, e.facts, now: now, stateOf: lastState).state)
+          state: evaluate(e.session, e.facts, now: now).state)
         s.priority = livePriorityEntry(e)
         if e.facts.exiting { s.stopping = true }
         return s
