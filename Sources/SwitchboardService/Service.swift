@@ -1801,23 +1801,22 @@ public final class Service {
     return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
   }
 
-  /// Starts claude in the session's Claude pane. A launch resumes the
-  /// conversation when its transcript exists, and starts it otherwise.
-  /// `prompt` becomes the first prompt. The pane runs only claude, so the pane
-  /// dies when claude exits. tmux keeps the dead pane's last screen until the
-  /// next launch. It ignores the live cap. Callers use `launch` unless they
-  /// have already found a free slot.
   /// Puts back the prompt of the stopped claude's last launch when claude never read it, before a send or a start
   /// replaces the dead pane. It ends an open trust card and reads the pane for a Code Mode refusal, as the tick does.
+  /// `deliver` and `launch` call it, so a start that the live cap queued ran it when it queued.
   func settleExitedLaunch(_ id: String) {
     guard claudeState(id) == .stopped else { return }
     if let card = entries[id]?.facts.trustCard { closeTrust(card) }
     noteCodeModeRefusalBeforeLaunch(id)
   }
 
-  /// `sent` is the `sent` event of the message that `prompt` delivers.
+  /// Starts claude in the session's Claude pane. A launch resumes the
+  /// conversation when its transcript exists, and starts it otherwise.
+  /// `prompt` becomes the first prompt. The pane runs only claude, so the pane
+  /// dies when claude exits. tmux keeps the dead pane's last screen until the
+  /// next launch. It ignores the live cap. Callers use `launch` unless they
+  /// have already found a free slot. `sent` is the `sent` event of the message that `prompt` delivers.
   func startClaude(_ id: String, prompt: String?, sent: Event? = nil, trigger: LaunchTrigger) throws {
-    settleExitedLaunch(id)
     // A session on a host runs under the host's Claude login, with the host's hook settings and no shared
     // MCP servers or `claudeArgs` of this Mac. It gets the triage nudge, because claude on the host runs `sb`
     // through the host's wrapper. This Mac's trust file and groups do not apply.

@@ -372,7 +372,7 @@ extension Service {
     // The held message keeps the author and the send details of the prompt's own `sent` event.
     let sent = launchSent(id, e.launchSent, text: prompt)
     var extra: [String: JSON] = ["held": true]
-    if sent.map({ QueuedMessage(text: prompt, sent: $0).runHere }) == true { extra["runHere"] = true }
+    if sent?.data["runHere"]?.bool == true { extra["runHere"] = true }
     let by = sent?.data["by"]?.string.flatMap(MessageAuthor.init(rawValue:)) ?? .you
     logFailure("can't hold the launch prompt of paused \(id)") {
       try queueFirst(id, prompt, by: by, from: sent?.data["from"]?.string, extra: extra)

@@ -46,7 +46,7 @@ import Testing
       let sent = try Self.resumedWithRunHere(service)
       let launch = try Self.lastLaunch(service)
 
-      service.queue.sync { _ = service.recordCodeModeRefusal("s1", cause, launchedAt: launch) }
+      service.queue.sync { service.recordCodeModeRefusal("s1", cause, launchedAt: launch) }
 
       Self.expectTheSend(Self.pending(service).first, sent)
     }
@@ -137,9 +137,9 @@ import Testing
         "This session was started in Code Mode (experimental), which is off, so it can't be resumed.\n\n"
         + Service.stoppedPaneMessage + "\n"
 
-      let trigger = service.queue.sync { service.noteDeadScreen("s1", launch: launch, .success(screen)) }
+      service.queue.sync { service.noteDeadScreen("s1", launch: launch, .success(screen)) }
 
-      #expect(trigger == .send)
+      #expect(service.queue.sync { service.entries["s1"]?.facts.codeModeRetry } == .send)
       Self.expectTheSend(Self.pending(service).first, sent)
       #expect(service.queue.sync { service.entries["s1"]?.codeModeChecked } == launch)
     }
