@@ -620,6 +620,17 @@ public enum Triage {
     item.options += reviewThreadOptions.filter { !item.offers($0) }
   }
 
+  /// The number of drafts in the session's own summary that can post, or may post after a check, and that GitHub
+  /// doesn't have yet. Each draft's `post` comes from the same facts that the summary's item reads.
+  static func unpostedDrafts(_ facts: SessionFacts) -> Int {
+    guard let own = facts.sessionSummary?.value, !own.drafts.isEmpty, let ref = sessionSummaryRef(facts) else {
+      return 0
+    }
+    return TriageItem(own, source: .session, ref: ref).drafts.filter {
+      blocksReviewThreadOptions(DraftReplies.state($0, ref: ref, pr: facts.pr, facts: facts.draftReplies))
+    }.count
+  }
+
   /// Whether a draft in this state would lose the user's edits to the prompt that a review thread option sends: the
   /// draft can post, or may post after a check, and GitHub doesn't have it yet.
   static func blocksReviewThreadOptions(_ post: DraftPost) -> Bool {

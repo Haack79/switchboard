@@ -772,7 +772,23 @@ public enum Attention {
     let verdict = unheld(session, facts, now: now, stateOf: stateOf, requestedMs: requestedMs)
     // A held verdict is Waiting. The hold comes after `readyForReview`, which would turn it into Ready for review.
     // While sbd can't read the host, the hold must not move the kept state either.
-    return facts.unread != nil || verdict.savedAtAsk ? verdict : requested(verdict, facts, now: now)
+    if facts.unread != nil || verdict.savedAtAsk { return verdict }
+    return unpostedDrafts(session, requested(verdict, facts, now: now), facts)
+  }
+
+  /// Needs you while an idle session that the other rules leave out of the Inbox has a draft reply in its own
+  /// summary that can post and that GitHub doesn't have yet. Only the Inbox item shows the draft's Post button, and
+  /// a reviewer can wait on the reply. Done and Working keep their state. It returns `verdict` otherwise.
+  static func unpostedDrafts(_ session: Session, _ verdict: Verdict, _ facts: SessionFacts) -> Verdict {
+    guard Triage.summarizes(session.kind), [.waiting, .readyForReview, .stale].contains(verdict.state) else {
+      return verdict
+    }
+    let count = Triage.unpostedDrafts(facts)
+    guard count > 0 else { return verdict }
+    let drafts = count == 1 ? "a drafted reply" : "\(count) drafted replies"
+    var out = Verdict(state: .needsYou, reason: oneLine("post \(drafts); \(verdict.reason)", max: 200))
+    out.replacedByTurn = true
+    return out
   }
 
   /// The verdict without the hold of the user's request, which a new
