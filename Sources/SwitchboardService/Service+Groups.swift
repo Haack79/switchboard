@@ -47,6 +47,18 @@ extension Service {
         group.describe(
           clear ? nil : try SessionGroup.cleanDescription(args["text"]?.string), by: by, approved: fromApp)
       }
+    case "group-describe-approve":
+      guard fromApp else {
+        throw APIError("a project description can be approved only from the Switchboard app, where the user sees it")
+      }
+      return try updateGroup(args) { group in
+        // The approval binds to the text that the app showed.
+        guard let text = group.description, args["text"]?.string == text else {
+          throw APIError(
+            "the description of \(group.name) changed since the app showed it. Look at it again, then approve it")
+        }
+        group.describe(text, by: .you, approved: true)
+      }
     case "group-link-add":
       let by = try Author(parsing: args["by"]?.string)
       return try updateGroup(args) { group in

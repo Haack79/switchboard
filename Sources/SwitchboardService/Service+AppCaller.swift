@@ -39,7 +39,9 @@ struct SecAppCodeLookup: AppCodeLookup {
 extension Service {
   /// The group requests that store what the app approves, or that only the app may send. `route` asks `isApp` about
   /// each one.
-  static let appWriteOps: Set<String> = ["group-add", "group-describe", "group-link-add", "group-link-approve"]
+  static let appWriteOps: Set<String> = [
+    "group-add", "group-describe", "group-describe-approve", "group-link-add", "group-link-approve",
+  ]
 
   /// Whether the request comes from the Switchboard app beside sbd. It is true only when the request comes from
   /// this Mac's socket, sbd read the client's pid and audit token at connect, the token still names a live process

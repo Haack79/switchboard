@@ -53,16 +53,17 @@ extension BoardModel {
     perform("group-rm", ["group": .string(id)])
   }
 
-  /// Approves a description that Claude wrote or that waits for the user's approval: sbd saves the text with
-  /// `by: you`, and stores it as approved because the app sent it. `shown` is the text that the Approve button
-  /// showed. It sends nothing when sbd changed the text since then, because the user did not see the new text. The
-  /// Board shows the new author and approval before sbd answers. Only a click on Approve may call it.
+  /// Approves a description that Claude wrote or that waits for the user's approval: sbd marks the text as the
+  /// user's and approved. `shown` is the text that the Approve button showed. The app sends nothing when its copy
+  /// changed since then, and sbd refuses the approval when its stored text differs from `shown`, because the user
+  /// did not see the new text. The Board shows the new author and approval before sbd answers. Only a click on
+  /// Approve may call it.
   func approveGroupDescription(_ id: String, shown: String) {
     guard let index = groups.firstIndex(where: { $0.id == id }), groups[index].descriptionNeedsApproval,
       let text = groups[index].description, text == shown
     else { return }
     groups[index].describe(text, by: .you, approved: true)
-    perform("group-describe", ["group": .string(id), "text": .string(text), "by": .string(Author.you.rawValue)])
+    perform("group-describe-approve", ["group": .string(id), "text": .string(text)])
   }
 
   /// Adds a link to the group. A blank title leaves sbd to use the URL. `added` runs once sbd stores the link. It

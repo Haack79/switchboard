@@ -116,19 +116,59 @@ extension GroupDescriptionAuthorTests {
     #expect(try sbd.descriptionApproved(g.id) == true)
   }
 
-  /// The app's Approve sends the text that it shows with `by: you`.
+  /// The app's Approve sends the text that it shows, and sbd makes that text the user's and approved.
   @Test(arguments: [false, true])
-  func theAppsAcceptOfAWaitingDescriptionApprovesIt(byClaude: Bool) throws {
+  func theAppsApproveOfAWaitingDescriptionApprovesIt(byClaude: Bool) throws {
     let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: "Ship the cache.", env: byClaude ? try claude(sbd) : [:])
     try #require(try sbd.descriptionApproved(g.id) != true)
 
-    try sbd.appDescribe(g.id, "Ship the cache.")
+    try sbd.appApproveDescription(g.id, "Ship the cache.")
 
     let after = try listed(sbd, g.id)
     #expect(after.description == "Ship the cache.")
     #expect(after.descriptionBy == .you)
     #expect(try sbd.descriptionApproved(g.id) == true)
+  }
+
+  /// A client that is not the app can't approve: `sb` in a terminal, a session's command, or an app that a session
+  /// started. The description keeps its author and still waits.
+  @Test(arguments: [false, true])
+  func anApproveFromAClientThatIsNotTheAppIsRefused(byClaude: Bool) throws {
+    let sbd = try Instance()
+    let g = try add(sbd, "Flags", description: "Ship the cache.", env: byClaude ? try claude(sbd) : [:])
+    let before = try listed(sbd, g.id).descriptionBy
+
+    let message = failure(sbd, "group-describe-approve", ["group": .string(g.id), "text": "Ship the cache."])
+
+    #expect(message.contains(Instance.appOnlyRefusal), "\(message)")
+    #expect(try listed(sbd, g.id).descriptionBy == before)
+    #expect(try sbd.descriptionApproved(g.id) != true)
+  }
+
+  /// A write from elsewhere can replace the description after the app showed it. The approve names the old text, so
+  /// sbd refuses it and keeps the newer text waiting.
+  @Test func anApproveOfTextThatChangedSinceTheAppShowedItIsRefused() throws {
+    let sbd = try Instance(besideApp: true)
+    let g = try add(sbd, "Flags", description: "Ship Friday.")
+    _ = try describe(sbd, "Flags", "Ship Monday.")
+
+    let message = try sbd.appFailure("group-describe-approve", ["group": .string(g.id), "text": "Ship Friday."])
+
+    #expect(message != "no error")
+    #expect(!message.contains(Instance.appOnlyRefusal), "\(message)")
+    #expect(try listed(sbd, g.id).description == "Ship Monday.")
+    #expect(try sbd.descriptionApproved(g.id) == false)
+  }
+
+  @Test func anApproveWithoutADescriptionIsRefused() throws {
+    let sbd = try Instance(besideApp: true)
+    let g = try add(sbd, "Flags")
+
+    let message = try sbd.appFailure("group-describe-approve", ["group": .string(g.id), "text": "Ship the cache."])
+
+    #expect(message != "no error")
+    #expect(try listed(sbd, g.id).description == nil)
   }
 
   // MARK: Clears

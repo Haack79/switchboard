@@ -502,7 +502,7 @@ public final class Service {
     migrateOperatorName()
     migrateReadState()
     try? refreshManagerGuide()
-    try? refreshChatGuides()
+    refreshChatGuides()
     try startMCPServers()
     github = GitHubPoller(
       service: self, settings: config.github, depot: config.depot, trunk: config.trunk, gitlab: config.gitlab)

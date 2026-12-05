@@ -109,11 +109,17 @@ extension Instance {
     return try appCall("group-add", args, as: GroupSummary.self)
   }
 
-  /// Saves the description from the app, as its description view and its Approve button do.
+  /// Saves the description from the app, as its description view does.
   @discardableResult
   func appDescribe(_ group: String, _ text: String) throws -> GroupSummary {
     try appCall(
       "group-describe", ["group": .string(group), "text": .string(text), "by": "you"], as: GroupSummary.self)
+  }
+
+  /// Approves the description from the app, as its Approve button does with the text that it shows.
+  @discardableResult
+  func appApproveDescription(_ group: String, _ shown: String) throws -> GroupSummary {
+    try appCall("group-describe-approve", ["group": .string(group), "text": .string(shown)], as: GroupSummary.self)
   }
 
   /// Adds a link from the app's Links popover.

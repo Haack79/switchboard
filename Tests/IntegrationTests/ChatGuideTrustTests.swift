@@ -151,40 +151,40 @@ import Testing
     #expect(!texts.contains { $0.contains(merged) }, "\(texts)")
   }
 
-  // MARK: Accepting a Claude description
+  // MARK: Approving a Claude description
 
-  @Test func acceptingAClaudeDescriptionPutsItInTheChatGuide() throws {
+  @Test func approvingAClaudeDescriptionPutsItInTheChatGuide() throws {
     let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
     try #require(try !guide(c).contains(Self.claudeText))
 
-    try sbd.appDescribe(g.id, Self.claudeText)
+    try sbd.appApproveDescription(g.id, Self.claudeText)
 
     let text = try guide(c)
     #expect(text.hasPrefix(Chat.guide))
     #expect(text.hasSuffix("> \(Self.claudeText)"), "\(text)")
   }
 
-  @Test func acceptingAClaudeDescriptionTellsTheChatOnce() throws {
+  @Test func approvingAClaudeDescriptionTellsTheChatOnce() throws {
     let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
 
-    try sbd.appDescribe(g.id, Self.claudeText)
+    try sbd.appApproveDescription(g.id, Self.claudeText)
 
     let notices = try descriptionNotices(sbd, c)
     #expect(notices.count == 1, "\(notices)")
     #expect(notices.first?.contains(Self.claudeText) == true, "\(notices)")
   }
 
-  @Test func acceptingTheSameDescriptionAgainSendsNoSecondNotice() throws {
+  @Test func approvingTheSameDescriptionAgainSendsNoSecondNotice() throws {
     let sbd = try Instance(besideApp: true)
     let g = try add(sbd, "Flags", description: Self.claudeText, by: .claude)
     let c = try described.liveChat(sbd, "Flags")
 
-    try sbd.appDescribe(g.id, Self.claudeText)
-    try sbd.appDescribe(g.id, Self.claudeText)
+    try sbd.appApproveDescription(g.id, Self.claudeText)
+    try sbd.appApproveDescription(g.id, Self.claudeText)
 
     let notices = try descriptionNotices(sbd, c)
     #expect(notices.count == 1, "\(notices)")
@@ -212,7 +212,7 @@ import Testing
     let c = try described.liveChat(sbd, "Flags")
     try #require(try guide(c) == Chat.guide)
 
-    try sbd.appDescribe(g.id, Self.userText)
+    try sbd.appApproveDescription(g.id, Self.userText)
 
     let text = try guide(c)
     #expect(text.hasSuffix("> \(Self.userText)"), "\(text)")

@@ -251,4 +251,40 @@ extension GroupContextTests {
     #expect(link.by == .you)
     #expect(try encoded(link)["approved"] as? Bool == true)
   }
+
+  /// The absorbed project's trusted copy of a link that waits in the survivor approves the survivor's link, so the
+  /// sessions that move over keep the link in their prompts.
+  @Test(arguments: [true as Bool?, nil])
+  func anIdenticalTrustedLinkApprovesTheSurvivorsWaitingLink(_ approval: Bool?) throws {
+    let survivor = try linked(storedLink(approved: false))
+    var absorbed = try linked(storedLink(approved: approval))
+    absorbed.id = "g2"
+
+    let merged = survivor.absorbing(absorbed, now: 30)
+
+    let links = try #require(merged.links)
+    #expect(links.count == 1)
+    #expect(links.map(GroupContext.trusts) == [true])
+  }
+
+  /// A trusted link with another title is not what the user approved for the survivor's link.
+  @Test func aTrustedLinkWithAnotherTitleLeavesTheSurvivorsLinkWaiting() throws {
+    let survivor = try linked(storedLink(approved: false))
+    var absorbed = try linked(storedLink(title: "Another title", approved: true))
+    absorbed.id = "g2"
+
+    let merged = survivor.absorbing(absorbed, now: 30)
+
+    #expect(merged.links?.map(GroupContext.trusts) == [false])
+  }
+
+  @Test func aWaitingIdenticalLinkLeavesTheSurvivorsLinkWaiting() throws {
+    let survivor = try linked(storedLink(approved: false))
+    var absorbed = try linked(storedLink(approved: false))
+    absorbed.id = "g2"
+
+    let merged = survivor.absorbing(absorbed, now: 30)
+
+    #expect(merged.links?.map(GroupContext.trusts) == [false])
+  }
 }

@@ -49,10 +49,9 @@ struct GroupDescriptionView: View {
       opened = group.description
       editing = true
     } label: {
-      InlineText(plain: group.description ?? "Add a description", links: false)
+      descriptionText
         .font(.caption)
         .foregroundStyle(group.description == nil ? .tertiary : .secondary)
-        .lineLimit(2)
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -62,6 +61,16 @@ struct GroupDescriptionView: View {
     .accessibilityLabel(group.description ?? "Add a description")
     .accessibilityHint("Edit description")
     .accessibilityIdentifier("group-description-\(group.id)")
+  }
+
+  /// A description that Approve would accept shows its whole raw text, because Approve puts all of it into session
+  /// prompts. Another description shows two lines with its Markdown links as their labels.
+  @ViewBuilder private var descriptionText: some View {
+    if Self.note(for: group) != nil, let text = group.description {
+      Text(verbatim: text)
+    } else {
+      InlineText(plain: group.description ?? "Add a description", links: false).lineLimit(2)
+    }
   }
 
   /// Why the description needs Approve, or nil when it reaches session prompts as it is.

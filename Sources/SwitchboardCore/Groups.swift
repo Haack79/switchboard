@@ -119,7 +119,9 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
   /// `other`'s kept artifact rows after its own, and `other`'s links after
   /// its own, leaving out each link that `addLink` refuses. A link that
   /// `GroupContext` trusts replaces Claude's link to the same artifact, so the
-  /// merge keeps your title. The description and each link keep their approval.
+  /// merge keeps your title. It also approves this group's waiting link with the
+  /// same URL and title, so the merge keeps the approval. The description and
+  /// each other link keep their approval.
   public func absorbing(_ other: SessionGroup, now: Int64) -> SessionGroup {
     var kept = keeping(other.keptArtifacts ?? [])
     for var note in other.notes {
@@ -127,11 +129,15 @@ public struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
       kept.notes.append(note)
     }
     for link in other.links ?? [] {
-      guard !kept.addLink(link), GroupContext.trusts(link),
-        let claudes = kept.links?.first(where: { $0.by == .claude && $0.target == link.target })
-      else { continue }
-      _ = kept.removeLink(id: claudes.id)
-      kept.addLink(link)
+      guard !kept.addLink(link), GroupContext.trusts(link) else { continue }
+      if let waiting = kept.links?.firstIndex(where: {
+        $0.waitsForApproval && $0.url == link.url && $0.title == link.title
+      }) {
+        kept.links?[waiting].approved = true
+      } else if let claudes = kept.links?.first(where: { $0.by == .claude && $0.target == link.target }) {
+        _ = kept.removeLink(id: claudes.id)
+        kept.addLink(link)
+      }
     }
     if kept.description == nil {
       if let theirs = other.description {

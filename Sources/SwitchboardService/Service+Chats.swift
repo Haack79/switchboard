@@ -185,11 +185,11 @@ extension Service {
     try writeGuide(Chat.guide(group: group), in: folder)
   }
 
-  /// Rewrites CLAUDE.md in each chat folder that exists. A folder is named
-  /// for its group's id.
-  func refreshChatGuides() throws {
+  /// Rewrites CLAUDE.md in each chat folder that exists. A folder is named for its group's id. A folder that fails
+  /// is logged, so the other folders still get their guide.
+  func refreshChatGuides() {
     for name in (try? FileManager.default.contentsOfDirectory(atPath: home.chatsFolder)) ?? [] {
-      try refreshChatGuide(name)
+      logFailure("chats: can't rewrite the guide of \(name)") { try refreshChatGuide(name) }
     }
   }
 

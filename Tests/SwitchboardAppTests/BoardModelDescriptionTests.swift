@@ -92,24 +92,24 @@ import Testing
 
   /// A description from `sb` in a terminal names the user as its author, or no author, and waits for approval.
   @Test(arguments: [Author?.none, .you])
-  func approveOnAPendingUserDescriptionSendsTheShownTextByYou(_ by: Author?) async {
+  func approveOnAPendingUserDescriptionSendsTheShownText(_ by: Author?) async {
     let model = model(description: Self.shown, by: by, approved: false)
 
     let sent = await clickApprove(model)
 
-    #expect(sent.op == "group-describe")
-    #expect(sent.args == ["group": "g1", "text": .string(Self.shown), "by": "you"])
+    #expect(sent.op == "group-describe-approve")
+    #expect(sent.args == ["group": "g1", "text": .string(Self.shown)])
   }
 
   /// A Claude description stored before approvals existed has no approval state, and still needs one.
   @Test(arguments: [false, nil] as [Bool?])
-  func approveOnAClaudeDescriptionSendsTheShownTextByYou(_ approval: Bool?) async {
+  func approveOnAClaudeDescriptionSendsTheShownText(_ approval: Bool?) async {
     let model = model(description: Self.shown, by: .claude, approved: approval)
 
     let sent = await clickApprove(model)
 
-    #expect(sent.op == "group-describe")
-    #expect(sent.args == ["group": "g1", "text": .string(Self.shown), "by": "you"])
+    #expect(sent.op == "group-describe-approve")
+    #expect(sent.args == ["group": "g1", "text": .string(Self.shown)])
   }
 
   @Test(arguments: [Author?.none, .you, .claude])
