@@ -4,8 +4,7 @@ import Testing
 @testable import SwitchboardCore
 @testable import SwitchboardService
 
-/// The client keeps the failure of GitHub's requests until a request gets a status other than a 401, a 5xx, or a rate
-/// limit. The app's banner, `sb ls`, and `sb triage` show it.
+/// The failure of GitHub's requests that the client keeps for the app's banner, `sb ls`, and `sb triage`.
 @Suite struct GitHubClientFailureTests {
   /// A client whose gh runs `gh` as a bash script, or a gh that doesn't exist when `gh` is nil.
   private func client(gh: String?) throws -> GitHubClient {

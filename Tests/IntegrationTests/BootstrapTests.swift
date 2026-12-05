@@ -228,7 +228,7 @@ private final class NewMachine: StubMachine {
   }
 
   /// sbd runs under launchd, whose environment lacks a token or a gh login that only this shell sets.
-  @Test(arguments: ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR"])
+  @Test(arguments: ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "XDG_CONFIG_HOME"])
   func aGhLoginThatOnlyThisShellsEnvironmentGivesIsRefused(variable: String) throws {
     let machine = try StubMachine(tools: ["tmux", "claude"])
     try machine.stub("gh", #"[ -n "$\#(variable)" ]"#)

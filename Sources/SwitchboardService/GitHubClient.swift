@@ -36,8 +36,7 @@ final class GitHubClient {
 
   var graphQLPausedUntil: Int64 { http.withLock { $0.graphQLPausedUntil } }
 
-  /// The latest failure of the requests. A request that gets a status other than a 401, a 5xx, or a rate limit
-  /// clears it.
+  /// The latest failure of the requests. `authorized` and `send` set it, and `send` clears it.
   var failure: GitHubFailure? { http.withLock { $0.failure } }
 
   /// The later of the GraphQL and REST pauses.
@@ -92,8 +91,8 @@ final class GitHubClient {
       do {
         return try transport(req)
       } catch {
-        // A URLError's interpolation is the NSError dump with its UserInfo. APIError isn't a LocalizedError.
-        failed(error is URLError ? error.localizedDescription : "\(error)")
+        // The interpolation of a URLError prints the whole NSError, with its userInfo.
+        failed((error as? URLError)?.localizedDescription ?? "\(error)")
         throw error
       }
     }
@@ -108,8 +107,7 @@ final class GitHubClient {
       failed(error)
       throw APIError(error)
     }
-    // A 403 or a 404 can refuse one repo while GitHub answers the others, so they clear the failure. Of the statuses
-    // that aren't a rate limit, only a 401 and a 5xx count as failures.
+    // A 403 or a 404 can refuse one repo while GitHub answers the others. Only a 401 and a 5xx count as failures here.
     if status == 401 || status >= 500 {
       failed("GitHub answered \(status) \(GitHub.message(json))", fix: status == 401 ? GitHubLoginError.signIn : nil)
     } else {

@@ -29,8 +29,7 @@ public struct GitStall: Codable, Equatable, Sendable {
   }
 }
 
-/// The latest failure of sbd's GitHub requests: a transport error, a token error from gh, a rate limit, a 401, or a
-/// 5xx. A request that gets any other status clears it.
+/// The latest failure of sbd's GitHub requests. `GitHubClient` sets and clears it.
 public struct GitHubFailure: Codable, Equatable, Sendable {
   public var error: String
   /// What the user runs to fix it, when sbd knows.
