@@ -156,8 +156,8 @@ jobs:
       # than the CPU count.
       - run: bin/test --shards 4 --part "${{ matrix.part }}/$SB_CI_PARTS"
       # macOS writes a crash report for each process that crashes, such as a
-      # test process that dies of SIGBUS. The log has no backtrace, because the
-      # runner refuses backtrace-on-crash for every process.
+      # test process that dies of SIGBUS. The job log shows no backtrace of the
+      # crash, because the runner refuses backtrace-on-crash for every process.
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

@@ -14,7 +14,7 @@ import Testing
       guard let text = try? String(contentsOf: base.appendingPathComponent(path), encoding: .utf8) else { continue }
       scanned += 1
       for (index, line) in text.components(separatedBy: .newlines).enumerated() where line.contains("SWIFT_BACKTRACE") {
-        Issue.record("\(folder)/\(path):\(index + 1) sets SWIFT_BACKTRACE")
+        Issue.record("\(folder)/\(path):\(index + 1) mentions SWIFT_BACKTRACE")
       }
     }
   }
