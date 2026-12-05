@@ -628,12 +628,19 @@ public enum Triage {
   /// The number of drafts in the session's own summary that can post, or may post after a check, and that GitHub
   /// doesn't have yet.
   static func unpostedDrafts(_ facts: SessionFacts) -> Int {
+    sessionDrafts(facts).filter { blocksReviewThreadOptions($0.post) }.count
+  }
+
+  /// The drafts of the session's own summary, each with the `post` that the summary's item shows.
+  public static func sessionDrafts(_ facts: SessionFacts) -> [InboxDraft] {
     guard let own = facts.sessionSummary?.value, !own.drafts.isEmpty, let ref = sessionSummaryRef(facts) else {
-      return 0
+      return []
     }
-    return TriageItem(own, source: .session, ref: ref).drafts.filter {
-      blocksReviewThreadOptions(sessionDraftPost($0, ref: ref, facts: facts))
-    }.count
+    return TriageItem(own, source: .session, ref: ref).drafts.map { draft in
+      var draft = draft
+      draft.post = sessionDraftPost(draft, ref: ref, facts: facts)
+      return draft
+    }
   }
 
   /// Whether a draft in this state would lose the user's edits to the prompt that a review thread option sends: the

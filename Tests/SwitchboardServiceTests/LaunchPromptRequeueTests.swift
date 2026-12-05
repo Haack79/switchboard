@@ -97,6 +97,21 @@ import Testing
     }
   }
 
+  /// A refusal that sbd reads after a pause held the launch's prompt queues the prompt once.
+  @Test func aRefusalAfterAPauseHeldThePromptQueuesItOnce() throws {
+    try withService { service, _ in
+      _ = try Self.resumedWithRunHere(service)
+      let launch = try Self.lastLaunch(service)
+
+      service.queue.sync {
+        service.holdUnreadLaunchPrompt("s1", service.entries["s1"]!)
+        service.recordCodeModeRefusal("s1", .off, launchedAt: launch)
+      }
+
+      #expect(Self.pending(service).map(\.text) == [Self.prompt])
+    }
+  }
+
   /// A requeue whose `sent` event the log no longer holds queues the text alone.
   @Test func aPromptWhoseSentEventIsGoneQueuesTheTextAlone() throws {
     try withService { service, _ in

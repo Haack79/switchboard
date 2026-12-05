@@ -268,7 +268,14 @@ private func expectNothingDone(_ service: Service, _ home: Home) throws {
       let response = service.handle(postRequest(), caller: .inProcess)
 
       #expect(response.ok, "\(String(describing: response.error))")
-      #expect(response.result?["url"]?.string == "https://github.com/acme/widgets/pull/42#discussion_r5001")
+      let url = "https://github.com/acme/widgets/pull/42#discussion_r5001"
+      #expect(response.result?["url"]?.string == url)
+      let draft = try JSONCoding.convert(try #require(response.result?["draft"]), to: InboxDraft.self)
+      guard case .posted(_, let posted, _) = draft.post else {
+        Issue.record("\(draft.post)")
+        return
+      }
+      #expect(posted == url)
     }
   }
 

@@ -60,11 +60,16 @@ extension Service {
 
   private func triageJSON(_ id: String) throws -> JSON { try JSON(encoding: summary(id).triage) }
 
-  /// The session's item, or the reply's `url` when the post of the session's last unposted draft took it out of
-  /// the Inbox.
-  private func draftResult(_ id: String, posted url: String?) throws -> JSON {
+  /// The session's item. A session that left the Inbox when its last unposted draft settled answers with that
+  /// `draft`, and with the reply's `url` after a post.
+  private func draftResult(_ id: String, draft number: Int, posted url: String?) throws -> JSON {
     if let item = summary(id).triage { return try JSON(encoding: item) }
-    return url.map { ["url": .string($0)] } ?? .null
+    var out: [String: JSON] = [:]
+    if let url { out["url"] = .string(url) }
+    if let draft = entries[id].flatMap({ Triage.sessionDrafts($0.facts).first { $0.number == number } }) {
+      out["draft"] = try JSON(encoding: draft)
+    }
+    return .object(out)
   }
 
   /// What `draft-check` reads with gh.
@@ -139,14 +144,14 @@ extension Service {
       let result = resolve(target)
       return try finishCheck(job) {
         recordTarget(job.id, ref: job.ref, number: number, result)
-        return try triageJSON(job.id)
+        return try draftResult(job.id, draft: number, posted: nil)
       }
     case .outcome(let attempt):
       let found = Result { try findReply(attempt) }
       return try finishCheck(job) {
         let reply = try found.get()
         settleOutcome(job.id, attempt, reply)
-        return try draftResult(job.id, posted: reply?.url)
+        return try draftResult(job.id, draft: number, posted: reply?.url)
       }
     }
   }
@@ -271,7 +276,7 @@ extension Service {
       case .posted(let url, let commentId):
         record(id, DraftReplies.postedEvent, try attempt.eventData(posted: (url, commentId)))
         guard entries[id] != nil else { return ["url": .string(url)] }
-        return try draftResult(id, posted: url)
+        return try draftResult(id, draft: attempt.number, posted: url)
       case .failed(let error):
         record(id, DraftReplies.failedEvent, attempt.outcomeData(error: error))
         throw APIError(error)

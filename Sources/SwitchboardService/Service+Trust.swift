@@ -68,7 +68,10 @@ extension Service {
   /// The caller records the prompt in an event. `SessionReplay` queues the event's text alone at the front, so a
   /// restart loses the `sent` event's `runHere` and author.
   func requeueLaunchPrompt(_ id: String, _ prompt: String?, sent: Int64?) -> String? {
-    guard let prompt, !prompt.isEmpty else { return nil }
+    guard let prompt, !prompt.isEmpty,
+      // A pause's hold put the prompt back already.
+      entries[id]?.pending.contains(where: { $0.text == prompt && $0.sent?.data["resends"] != nil }) == false
+    else { return nil }
     entries[id]?.pending.insert(QueuedMessage(text: prompt, sent: sentEvent(id, eventId: sent, text: prompt)), at: 0)
     return prompt
   }
