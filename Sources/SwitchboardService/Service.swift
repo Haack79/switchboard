@@ -158,7 +158,7 @@ public final class Service {
   /// launched again for it, unless a resume came while it ran. A Code Mode retry that hasn't started claude launches
   /// with or without a message. These launches come at most every 5 s. A paused session's messages wait for the
   /// resume, and a start that the live cap queued waits for its slot.
-  func relaunchTrigger(_ e: Entry, now: Int64) -> LaunchTrigger? {
+  static func relaunchTrigger(_ e: Entry, now: Int64) -> LaunchTrigger? {
     guard Pause.blocker(e.session) == nil, e.queuedSince == nil, now - (e.facts.lastLaunch ?? 0) >= 5_000 else {
       return nil
     }
@@ -3245,7 +3245,7 @@ public final class Service {
           if live || entries[id]?.facts.launchPromptPending(now: now) == true { record(id, "exited") }
           // Once claude is gone, a queued start's message waits for the next launch. The hold ends here.
           entries[id]?.startedFromQueue = false
-          if let e = entries[id], let trigger = relaunchTrigger(e, now: now), !mcpStarting(now: now) {
+          if let e = entries[id], let trigger = Self.relaunchTrigger(e, now: now), !mcpStarting(now: now) {
             try? launch(id, prompt: nil, trigger: trigger)
           }
         case .starting:

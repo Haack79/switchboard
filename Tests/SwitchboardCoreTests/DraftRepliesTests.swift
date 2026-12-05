@@ -1185,6 +1185,7 @@ enum PushedPRStage: String, CaseIterable, Sendable, CustomTestStringConvertible 
 
     #expect(v.state == .needsYou, "\(v.reason)")
     #expect(v.reason == "post a drafted reply; \(without.reason)")
+    #expect(v.replacedByTurn)
     let item = try #require(Triage.item(f, v, kind: .work))
     #expect(item.source == .session)
     #expect(item.drafts.map(\.post) == [.ready(resolvedComment)])

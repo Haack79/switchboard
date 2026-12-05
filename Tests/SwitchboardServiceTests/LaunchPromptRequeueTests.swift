@@ -9,19 +9,31 @@ import Testing
 @Suite struct LaunchPromptRequeueTests {
   static let prompt = "/go x"
 
-  /// Adds a stopped session and records the user's `sb send --run-here` of `prompt` that resumed it, as `deliver`
-  /// and `startClaude` record it. It returns the `sent` event.
-  static func resumedWithRunHere(_ service: Service, cwd: String = "/tmp") throws -> Event {
+  /// Adds a stopped session and records the `sb send --run-here` of `prompt` that resumed it, as `deliver` and
+  /// `startClaude` record it. It returns the `sent` event.
+  static func resumedWithRunHere(
+    _ service: Service, cwd: String = "/tmp", by: MessageAuthor = .you, from: String? = nil
+  ) throws -> Event {
     let s = Session(id: "s1", name: "t", cwd: cwd, branch: nil, claudeSessionId: "c-s1", model: nil, created: 0)
     try service.store.save(s)
     return try service.queue.sync {
       service.entries["s1"] = Service.Entry(session: s)
-      let sent = try service.recordSent("s1", prompt, .resumed, by: .you, from: nil, extra: ["runHere": true])
+      let sent = try service.recordSent("s1", prompt, .resumed, by: by, from: from, extra: ["runHere": true])
       service.record("s1", "resumed", ["prompt": .string(prompt), "trigger": .string(LaunchTrigger.send.rawValue)])
       // `startClaude` keeps the id of the `sent` event whose message it launches with.
       service.entries["s1"]?.launchSent = sent.id
       return sent
     }
+  }
+
+  /// Records the trust dialog of the launch that `resumedWithRunHere` recorded. The caller runs it on the state queue.
+  static func recordTrustDialog(_ service: Service, _ sent: Event, launch: Int64) {
+    service.record(
+      "s1", "trust_dialog",
+      [
+        "folder": "/tmp", "prompt": .string(prompt), "sent": .number(Double(sent.id)),
+        "launch": .number(Double(launch)),
+      ])
   }
 
   static func pending(_ service: Service) -> [Service.QueuedMessage] {
@@ -57,12 +69,7 @@ import Testing
       let sent = try Self.resumedWithRunHere(service)
       let launch = try Self.lastLaunch(service)
       let card = try service.queue.sync {
-        service.record(
-          "s1", "trust_dialog",
-          [
-            "folder": "/tmp", "prompt": .string(Self.prompt), "sent": .number(Double(sent.id)),
-            "launch": .number(Double(launch)),
-          ])
+        Self.recordTrustDialog(service, sent, launch: launch)
         return try #require(service.entries["s1"]?.facts.trustCard)
       }
 
@@ -72,18 +79,19 @@ import Testing
     }
   }
 
-  /// A pause holds the prompt of a launch whose claude never read it. The held message keeps the send's author and
-  /// its `runHere`.
+  /// A pause holds the prompt of a launch whose claude never read it. The held message keeps the send's author,
+  /// its sender, and its `runHere`.
   @Test func aPauseHoldsTheLaunchPromptWithTheSendsDetails() throws {
     try withService { service, _ in
-      _ = try Self.resumedWithRunHere(service)
+      _ = try Self.resumedWithRunHere(service, by: .claude, from: "m1")
 
       service.queue.sync { service.holdUnreadLaunchPrompt("s1", service.entries["s1"]!) }
 
       let held = try #require(Self.pending(service).first)
       #expect(held.text == Self.prompt)
       #expect(held.runHere)
-      #expect(held.sent?.data["by"]?.string == "you")
+      #expect(held.sent?.data["by"]?.string == "claude")
+      #expect(held.sent?.data["from"]?.string == "m1")
       #expect(held.sent?.data["held"]?.bool == true)
     }
   }
@@ -101,34 +109,8 @@ import Testing
     }
   }
 
-  // MARK: A send before the tick reads the dead pane
-
-  /// claude exited at the trust dialog, and a send comes before the tick closes the card. The launch's prompt goes
-  /// first, ahead of the new message. The live cap of 0 queues the start, so the test launches no claude.
-  @Test func aSendAfterAnExitAtTheTrustDialogQueuesTheLaunchPromptFirst() throws {
-    try withService { service, _ in
-      let sent = try Self.resumedWithRunHere(service)
-      let launch = try Self.lastLaunch(service)
-      try service.queue.sync {
-        service.liveCap = 0
-        service.record(
-          "s1", "trust_dialog",
-          [
-            "folder": "/tmp", "prompt": .string(Self.prompt), "sent": .number(Double(sent.id)),
-            "launch": .number(Double(launch)),
-          ])
-        _ = try service.deliver("s1", "second", by: .you, trigger: .send)
-      }
-
-      let pending = Self.pending(service)
-      #expect(pending.map(\.text) == [Self.prompt, "second"])
-      Self.expectTheSend(pending.first, sent)
-      #expect(service.queue.sync { service.entries["s1"]?.facts.trustCard } == nil)
-    }
-  }
-
-  /// The dead pane shows the refusal, and a send comes before the tick reads it. The read that comes before the
-  /// launch finds it, so the refused launch's prompt goes first.
+  /// A dead pane that shows the refusal requeues the refused launch's prompt and asks for the retry. The test hands
+  /// `noteDeadScreen` the screen, because the service has no fake site that returns one.
   @Test func aDeadScreenThatShowsARefusalRequeuesThePromptAndAsksForTheRetry() throws {
     try withService { service, _ in
       let sent = try Self.resumedWithRunHere(service)
@@ -142,6 +124,46 @@ import Testing
       #expect(service.queue.sync { service.entries["s1"]?.facts.codeModeRetry } == .send)
       Self.expectTheSend(Self.pending(service).first, sent)
       #expect(service.queue.sync { service.entries["s1"]?.codeModeChecked } == launch)
+    }
+  }
+
+  // MARK: A send or a start before the tick reads the dead pane
+
+  /// claude exited at the trust dialog, and a send comes before the tick closes the card. The launch's prompt goes
+  /// first, ahead of the new message. The live cap of 0 queues the start, so the test launches no claude.
+  @Test func aSendAfterAnExitAtTheTrustDialogQueuesTheLaunchPromptFirst() throws {
+    try withService { service, _ in
+      let sent = try Self.resumedWithRunHere(service)
+      let launch = try Self.lastLaunch(service)
+      try service.queue.sync {
+        service.liveCap = 0
+        Self.recordTrustDialog(service, sent, launch: launch)
+        _ = try service.deliver("s1", "second", by: .you, trigger: .send)
+      }
+
+      let pending = Self.pending(service)
+      #expect(pending.map(\.text) == [Self.prompt, "second"])
+      Self.expectTheSend(pending.first, sent)
+      #expect(service.queue.sync { service.entries["s1"]?.facts.trustCard } == nil)
+    }
+  }
+
+  /// claude exited at the trust dialog, and a start without a message comes before the tick closes the card. The
+  /// launch's prompt goes back to the queue. The live cap of 0 queues the start, so the test launches no claude.
+  @Test func aStartAfterAnExitAtTheTrustDialogQueuesTheLaunchPrompt() throws {
+    try withService { service, _ in
+      let sent = try Self.resumedWithRunHere(service)
+      let launch = try Self.lastLaunch(service)
+      try service.queue.sync {
+        service.liveCap = 0
+        Self.recordTrustDialog(service, sent, launch: launch)
+        try service.launch("s1", prompt: nil, trigger: .send)
+      }
+
+      let pending = Self.pending(service)
+      #expect(pending.map(\.text) == [Self.prompt])
+      Self.expectTheSend(pending.first, sent)
+      #expect(service.queue.sync { service.entries["s1"]?.facts.trustCard } == nil)
     }
   }
 
@@ -165,40 +187,38 @@ import Testing
     return e
   }
 
-  static func relaunch(_ e: Service.Entry, now: Int64 = 10_000) throws -> LaunchTrigger? {
-    var trigger: LaunchTrigger?
-    try withService { service, _ in trigger = service.queue.sync { service.relaunchTrigger(e, now: now) } }
-    return trigger
+  static func relaunch(_ e: Service.Entry, now: Int64 = 10_000) -> LaunchTrigger? {
+    Service.relaunchTrigger(e, now: now)
   }
 
   /// A refused resume that carried no message launches its retry too.
   @Test func aRetryLaunchesWithoutAMessage() throws {
-    #expect(try Self.relaunch(Self.entry(retry: .send)) == .send)
+    #expect(Self.relaunch(Self.entry(retry: .send)) == .send)
   }
 
   @Test func aRetryLaunchesWithAMessage() throws {
-    #expect(try Self.relaunch(Self.entry(pending: ["hello"], retry: .resume)) == .resume)
+    #expect(Self.relaunch(Self.entry(pending: ["hello"], retry: .resume)) == .resume)
   }
 
   @Test func aRetryWaitsForAStartThatTheLiveCapQueued() throws {
-    #expect(try Self.relaunch(Self.entry(retry: .send, queued: true)) == nil)
+    #expect(Self.relaunch(Self.entry(retry: .send, queued: true)) == nil)
   }
 
   @Test func aRetryWaitsForTheResumeOfAPausedSession() throws {
-    #expect(try Self.relaunch(Self.entry(retry: .send, paused: true)) == nil)
+    #expect(Self.relaunch(Self.entry(retry: .send, paused: true)) == nil)
   }
 
   @Test func aRetryWaitsFiveSecondsAfterTheLastLaunch() throws {
-    #expect(try Self.relaunch(Self.entry(retry: .send), now: 5_999) == nil)
+    #expect(Self.relaunch(Self.entry(retry: .send), now: 5_999) == nil)
   }
 
   @Test func aMessageAfterAStartedClaudeLaunches() throws {
-    #expect(try Self.relaunch(Self.entry(pending: ["hello"], started: true)) == .pending)
+    #expect(Self.relaunch(Self.entry(pending: ["hello"], started: true)) == .pending)
   }
 
   /// A claude that died before its SessionStart isn't launched again for a message alone.
   @Test func aMessageAfterAClaudeThatNeverStartedWaits() throws {
-    #expect(try Self.relaunch(Self.entry(pending: ["hello"])) == nil)
+    #expect(Self.relaunch(Self.entry(pending: ["hello"])) == nil)
   }
 
   /// A retry that the live cap queued, whose start then fails for a reason other than an unread host, loses its
@@ -219,7 +239,7 @@ import Testing
 
       let e = try #require(service.queue.sync { service.entries["s1"] })
       #expect(e.queuedSince == nil)
-      #expect(service.queue.sync { service.relaunchTrigger(e, now: launch + 5_000) } == .send)
+      #expect(Service.relaunchTrigger(e, now: launch + 5_000) == .send)
     }
   }
 }

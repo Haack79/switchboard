@@ -369,8 +369,8 @@ extension Service {
       let prompt = e.facts.lastLaunchPrompt, !prompt.isEmpty,
       !e.pending.contains(where: { $0.text == prompt })
     else { return }
-    // The held message keeps the author and the send details of the prompt's own `sent` event.
-    let sent = launchSent(id, e.launchSent, text: prompt)
+    // The held message keeps the author, `from`, and `runHere` of the prompt's own `sent` event.
+    let sent = sentEvent(id, eventId: e.launchSent, text: prompt)
     var extra: [String: JSON] = ["held": true]
     if sent?.data["runHere"]?.bool == true { extra["runHere"] = true }
     let by = sent?.data["by"]?.string.flatMap(MessageAuthor.init(rawValue:)) ?? .you
@@ -389,8 +389,8 @@ extension Service {
   }
 
   /// Resumes the session or each paused session of the group that the request names, with the request's
-  /// message, else each pause's own. A session that isn't paused launches as `sb resume` always did, with the
-  /// message as its prompt. A group skips a session that isn't paused.
+  /// message, else each pause's own. A session that isn't paused launches with the message as its prompt, or
+  /// queues the message behind the messages that already wait. A group skips a session that isn't paused.
   func resumeRequest(_ args: JSON, origin: RequestOrigin = .mac) throws -> JSON {
     let target = try pauseTarget(args)
     let message = args["message"]?.string

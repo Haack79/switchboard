@@ -65,15 +65,16 @@ extension Service {
   /// Puts a launch's prompt that claude never read at the front of the queue, so the next start delivers it before
   /// later messages. `sent` is the id of the prompt's `sent` event. The queued message keeps that event, so its
   /// paste keeps the send's details, such as `runHere`. It returns the prompt, or nil when there is none to queue.
-  /// The caller records the prompt in an event that `SessionReplay` queues the same way.
+  /// The caller records the prompt in an event. `SessionReplay` queues the event's text alone at the front, so a
+  /// restart loses the `sent` event's `runHere` and author.
   func requeueLaunchPrompt(_ id: String, _ prompt: String?, sent: Int64?) -> String? {
     guard let prompt, !prompt.isEmpty else { return nil }
-    entries[id]?.pending.insert(QueuedMessage(text: prompt, sent: launchSent(id, sent, text: prompt)), at: 0)
+    entries[id]?.pending.insert(QueuedMessage(text: prompt, sent: sentEvent(id, eventId: sent, text: prompt)), at: 0)
     return prompt
   }
 
   /// The session's `sent` event with the id `sent` and the text `text`, or nil when the log no longer holds it.
-  func launchSent(_ id: String, _ sent: Int64?, text: String) -> Event? {
+  func sentEvent(_ id: String, eventId sent: Int64?, text: String) -> Event? {
     guard let sent, let row = try? store.event(id: sent), row.session == id, row.kind == "sent",
       row.data["text"]?.string == text
     else { return nil }

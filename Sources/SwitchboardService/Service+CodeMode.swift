@@ -25,10 +25,10 @@ extension Service {
     }
   }
 
-  /// Reads the dead Claude pane of the session's last launch on the state queue, as `noteCodeModeRefusals` does,
-  /// and records the refusal that it finds. A send or a start calls it before it launches claude, because the launch
-  /// replaces the dead pane before the tick reads it. The caller's launch is the retry. A host that doesn't answer
-  /// the read leaves the pane unread.
+  /// Reads the dead Claude pane of the session's last launch and records the refusal that it finds. A send or a
+  /// start calls it before it launches claude, because the launch replaces the dead pane before the tick reads it.
+  /// It reads on the state queue, unlike `noteCodeModeRefusals`, because the caller needs the result before it
+  /// launches. The caller's launch is the retry. A host that doesn't answer the read leaves the pane unread.
   func noteCodeModeRefusalBeforeLaunch(_ id: String) {
     guard let launch = codeModeReadDue(id, now: nowMs()), let site = try? site(of: id) else { return }
     noteDeadScreen(id, launch: launch, Result { try site.deadScreen(paneName(id, .claude)) })
