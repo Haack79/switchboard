@@ -26,3 +26,12 @@ func printPollStats(_ result: JSON) {
   }
   for line in health.lines(now: now) { print(line) }
 }
+
+/// Prints a warning on stderr for each line of sbd's poll health, as the app shows a banner for each. A sbd that can't
+/// answer adds no warning, because the command already printed what sbd answered.
+func warnPollHealth() {
+  guard let answer = try? client.call("poll-health", [:], timeout: 5),
+    let health = try? JSONCoding.convert(answer, to: PollHealth.self)
+  else { return }
+  for line in health.lines() { warn(line) }
+}

@@ -63,6 +63,7 @@ func commaKeys(_ key: String) -> JSON {
 /// in the order to go through them.
 func triage(_ a: Args) {
   guard let list = resultUnlessJSON(a, "triage", as: [SessionSummary].self) else { return }
+  defer { warnPollHealth() }
   if list.isEmpty { return print("Nothing needs you.") }
   for (i, s) in list.enumerated() {
     if i > 0 { print("") }

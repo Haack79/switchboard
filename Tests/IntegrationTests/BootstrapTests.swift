@@ -180,6 +180,8 @@ private final class NewMachine: StubMachine {
 @Suite(.blocking(timeLimit: .seconds(60))) struct PrerequisiteTests {
   static let tools = ["tmux", "gh", "claude"]
   static var helper: String { Instance.root.appendingPathComponent("bin/lib/prerequisites.sh").path }
+  /// The marker that lets a child process skip the check, as a shell expansion that set -u allows when it is unset.
+  static let checkedVariable = "$" + "{SB_PREREQUISITES_CHECKED:-}"
 
   private func check(
     _ machine: StubMachine, _ body: String = "check_prerequisites", env: [String: String]? = nil
@@ -208,14 +210,21 @@ private final class NewMachine: StubMachine {
     #expect(r.stderr.contains("brew install gh"), "\(r.stderr)")
   }
 
-  @Test func aMissingClaudeAndASignedOutGhOnlyWarn() throws {
-    let machine = try StubMachine(tools: ["tmux"])
-    try machine.stub("gh", "exit 1")
-
-    let r = try check(machine)
+  @Test func aMissingClaudeOnlyWarns() throws {
+    let r = try check(try StubMachine(tools: ["tmux", "gh"]))
 
     #expect(r.status == 0, "\(r.stderr)")
     #expect(r.stderr.contains("can't find claude"), "\(r.stderr)")
+  }
+
+  /// sbd reads every PR with the token from gh auth token, so a gh without one is refused.
+  @Test func aSignedOutGhIsRefused() throws {
+    let machine = try StubMachine(tools: ["tmux", "claude"])
+    try machine.stub("gh", #"[ "$1 $2" = "auth token" ] && exit 1; exit 0"#)
+
+    let r = try check(machine, "check_prerequisites || echo \"refused checked=\(Self.checkedVariable)\"")
+
+    #expect(r.stdout.contains("refused checked=\n"), "\(r.stdout)")
     #expect(r.stderr.contains("gh auth login"), "\(r.stderr)")
   }
 
@@ -285,14 +294,24 @@ private final class NewMachine: StubMachine {
   /// The swift stub fails loudly, so bin/install fails with the wrong message if it skips the check. The osascript
   /// stub records each call, so bin/update fails the test if it asks about or quits the app before the check.
   @Test(arguments: ["bin/install", "bin/update"]) func aScriptChecksBeforeItBuildsOrQuitsTheApp(script: String) throws {
-    let machine = try StubMachine(tools: ["gh", "claude"])
+    try expectRefusedBeforeBuildOrQuit(
+      try StubMachine(tools: ["gh", "claude"]), script: script, says: "brew install tmux")
+  }
+
+  @Test(arguments: ["bin/install", "bin/update"]) func aScriptRefusesASignedOutGh(script: String) throws {
+    let machine = try StubMachine(tools: ["tmux", "claude"])
+    try machine.stub("gh", "exit 1")
+    try expectRefusedBeforeBuildOrQuit(machine, script: script, says: "gh auth login")
+  }
+
+  private func expectRefusedBeforeBuildOrQuit(_ machine: StubMachine, script: String, says: String) throws {
     try machine.stub("swift", "echo 'swift ran' >&2; exit 99")
     try machine.stub("osascript", "echo osascript >>\"$HOME/osascript-calls\"; echo false")
 
     let r = try runCommand(Instance.root.appendingPathComponent(script).path, [], env: machine.env, timeout: 30)
 
     #expect(r.status == 1)
-    #expect(r.stderr.contains("brew install tmux"), "\(r.stderr)")
+    #expect(r.stderr.contains(says), "\(r.stderr)")
     #expect(!r.stderr.contains("swift ran"), "\(r.stderr)")
     #expect(!FileManager.default.fileExists(atPath: "\(machine.home)/osascript-calls"))
   }

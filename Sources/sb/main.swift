@@ -1286,6 +1286,7 @@ case "ls", "list":
       } else {
         printSessionList(listed, filter: filter)
       }
+      warnPollHealth()
     }
   }
 case "new":
