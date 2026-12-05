@@ -118,12 +118,17 @@ public enum GitLab {
 
   /// The merge request's page, which is also the id the poller stores.
   public static func page(host: String, project: String, number: Int) -> String {
-    "https://\(host)/\(project)/-/merge_requests/\(number)"
+    pageURL(host: host, project: project, kind: "merge_requests", number: number)
   }
 
   /// The issue's page.
   public static func issuePage(host: String, project: String, number: Int) -> String {
-    "https://\(host)/\(project)/-/issues/\(number)"
+    pageURL(host: host, project: project, kind: "issues", number: number)
+  }
+
+  /// The page that `pageRef(_:kind:)` reads back.
+  private static func pageURL(host: String, project: String, kind: String, number: Int) -> String {
+    "https://\(host)/\(project)/-/\(kind)/\(number)"
   }
 
   /// Whether `path` is a group or project path of at least `minParts` parts, such as `group/sub/name`, in the

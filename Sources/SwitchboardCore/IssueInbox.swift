@@ -446,10 +446,13 @@ public struct IssueInbox: Sendable {
   /// Anyone else can write an issue that tells the session to do something, so its session starts in manual mode.
   public func trusts(_ issue: InboxIssue) -> Bool {
     guard let author = issue.author else { return false }
-    // team.people are GitHub logins. A GitLab author that happens to match one must not start the session in auto mode.
-    let people = issue.host == nil ? team.people : []
+    let people = teamPeopleCount(for: issue) ? team.people : []
     return ([viewer(for: issue)].compactMap { $0 } + people).contains { Wait.sameLogin($0, author) }
   }
+
+  /// Whether `team.people` can name the issue's author or assignees. They are GitHub logins, so a GitLab login that
+  /// happens to match one neither earns trust nor puts the issue in a team bucket.
+  private func teamPeopleCount(for issue: InboxIssue) -> Bool { issue.host == nil }
 
   /// The login that the issue's forge knows the user by: the GitHub login, or the username on the issue's GitLab host.
   public func viewer(for issue: InboxIssue) -> String? {
@@ -461,8 +464,7 @@ public struct IssueInbox: Sendable {
   public func bucket(of issue: InboxIssue) -> IssueBucket {
     let assignees = Set(issue.assignees.map { $0.lowercased() })
     if let viewer = viewer(for: issue), assignees.contains(viewer.lowercased()) { return .mine }
-    // team.people are GitHub logins, as in `trusts`. A GitLab assignee that happens to match one stays in Other.
-    let teamPeople = issue.host == nil ? people : []
+    let teamPeople = teamPeopleCount(for: issue) ? people : []
     guard issue.labels.contains(where: { labels.contains($0.lowercased()) }) || !assignees.isDisjoint(with: teamPeople)
     else { return .other }
     return assignees.isEmpty ? .teamUnassigned : .teamAssigned
