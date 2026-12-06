@@ -754,15 +754,15 @@ extension Instance {
     #expect(prompts.last == "the task", "\(prompts)")
   }
 
-  /// A launch prompt that a Claude Code sent keeps its author and its sending session when the pause holds it.
-  @Test func aHeldLaunchPromptKeepsItsAuthor() throws {
+  /// A new session's first prompt has no `sent` event. When a Claude Code wrote it, the pause holds it with Claude as
+  /// its author and the asking session as its sender.
+  @Test func aHeldFirstPromptKeepsItsAuthor() throws {
     let sbd = try Instance()
-    let s = try sbd.liveIdle()
     let sender = try sbd.new(name: "sender")
-    try sbd.sb("stop", s.id)
-    try sbd.waitFor(s.id, "the stop") { !$0.live && $0.claudePid == nil }
     sbd.hold("hold-start")
-    try sbd.sb(["send", s.id, "the task"], env: ["CLAUDECODE": "1", "SB_SESSION_ID": sender.id])
+    let s = try sbd.client.call(
+      "new", ["path": .string(sbd.work), "prompt": "the task", "insideClaude": true, "caller": .string(sender.id)],
+      as: SessionSummary.self)
     try sbd.waitFor(s.id, "the held claude") { $0.claudePid != nil }
 
     try sbd.pauseJSON(s.id)

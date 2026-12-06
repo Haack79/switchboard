@@ -366,11 +366,17 @@ public enum Decision: Equatable, Sendable {
 extension Card {
   /// The card for Claude Code's trust dialog, from a `trust_dialog` event. Its
   /// summary and cwd are the folder that the dialog shows. Its input holds
-  /// the prompt that the launch carried, which Exit keeps for the next start.
+  /// the prompt that the launch carried, which Exit keeps for the next start,
+  /// and the id of the prompt's `sent` event.
   init(trustDialog event: Event) {
     let folder = event.data["folder"]?.string ?? ""
     self.init(decision: event, kind: .trust, tool: "trust", summary: folder)
-    input = event.data["prompt"]?.string.map { ["prompt": .string($0)] } ?? [:]
+    var input: [String: JSON] = [:]
+    if let prompt = event.data["prompt"]?.string {
+      input["prompt"] = .string(prompt)
+      if let sent = event.data["sent"], sent.int != nil { input["sent"] = sent }
+    }
+    self.input = .object(input)
     cwd = folder
   }
 }
@@ -517,11 +523,12 @@ extension SessionFacts {
   /// result, a message from another session, or a message that sbd sent on
   /// its own. A wait's outcome and the answer to a deferred card are sbd's
   /// own messages. This remembers each one from its `sent` event and forgets
-  /// it when claude reports it.
+  /// it when claude reports it. A `sent` event that resends an earlier one, as
+  /// a pause's hold of an unread launch prompt does, adds nothing.
   mutating func isUserPrompt(_ event: Event) -> Bool {
     let text = event.data[event.kind == "sent" ? "text" : "prompt"]?.string ?? ""
     switch event.kind {
-    case "sent" where event.data["by"]?.string == "sbd":
+    case "sent" where event.data["by"]?.string == "sbd" && event.data["resends"] == nil:
       sbdMessages.append(text)
     case "UserPromptSubmit" where !Attention.isSubagentResult(text) && !Attention.isPeerMessage(text):
       guard

@@ -4,7 +4,7 @@ import Testing
 
 extension Instance {
   /// The health in `sb poll --stats --json`.
-  fileprivate func pollHealth() throws -> PollHealth {
+  func pollHealth() throws -> PollHealth {
     let output = try sb("poll", "--stats", "--json")
     let health = try #require(JSON.parse(output)?["health"], "sb poll --stats --json has no health: \(output)")
     return try JSONCoding.decode(PollHealth.self, from: health.text)
