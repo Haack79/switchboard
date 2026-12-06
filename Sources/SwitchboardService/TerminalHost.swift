@@ -12,6 +12,9 @@ struct PaneRow {
   var server: Int = 0
   /// The title that the pane's program set.
   var title = ""
+  /// The tmux session has more than one pane, such as a window that a program in the pane opened. `pid` is the
+  /// first pane that tmux lists, and sbd can't tell which pane it started.
+  var shared = false
 
   /// Reads the output of `list-panes -F` with `TerminalHost.paneFormat`. A
   /// field may be empty: tmux 3.8 prints no pid for a pane whose program
@@ -22,6 +25,10 @@ struct PaneRow {
     for line in output.split(separator: "\n") {
       let f = line.split(separator: "\t", omittingEmptySubsequences: false)
       guard let name = f.first, !name.isEmpty else { continue }
+      if rows[String(name)] != nil {
+        rows[String(name)]?.shared = true
+        continue
+      }
       func field(_ i: Int) -> Substring { i < f.count ? f[i] : "" }
       rows[String(name)] = PaneRow(
         pid: Int(field(1)) ?? 0, dead: field(2) == "1", clients: Int(field(3)) ?? 0, server: Int(field(4)) ?? 0,

@@ -53,18 +53,22 @@ extension Service {
 /// The test process as the app connects: its pid and its audit token.
 var testProcessAsApp: Caller { .client(pid: Int(getpid()), auditToken: try? ownAuditToken()) }
 
-/// A code lookup that answers from a table keyed by the token's bytes. A token that the table lacks names no live
-/// process, as a token of a process that exited or exec'd does.
+/// A code lookup that answers from a table keyed by the token's bytes. A token that the table lacks has no code
+/// path, as a token of a process that exited or exec'd has none. Every token but those in `dead` names a live
+/// process.
 struct FakeAppCode: AppCodeLookup {
   let appPath: String
   let paths: [[UInt8]: String]
+  var dead: Set<[UInt8]> = []
 
-  init(appPath: String, paths: [(audit_token_t, String)]) {
+  init(appPath: String, paths: [(audit_token_t, String)], dead: [audit_token_t] = []) {
     self.appPath = appPath
     self.paths = Dictionary(paths.map { (tokenBytes($0.0), $0.1) }) { first, _ in first }
+    self.dead = Set(dead.map(tokenBytes))
   }
 
   func codePath(of token: audit_token_t) -> String? { paths[tokenBytes(token)] }
+  func isLive(_ token: audit_token_t) -> Bool { !dead.contains(tokenBytes(token)) }
 }
 
 /// A folder under /tmp that stands for the bundle's Contents/MacOS and its neighbors. /tmp is a symlink to

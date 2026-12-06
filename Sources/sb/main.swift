@@ -1335,7 +1335,8 @@ case "new":
     parent: author == .claude ? ProcessInfo.processInfo.environment["SB_SESSION_ID"] : nil,
     account: a.values["--account"], group: a.values["--project"],
     autoMode: a.switches.contains("--no-auto") ? false : nil, planMode: planMode(a), host: host)
-  printSessionAnswer(a, call("new", (try? JSON(encoding: args).object) ?? [:], timeout: 300))
+  let request = ((try? JSON(encoding: args).object) ?? [:]).merging(insideClaudeArg) { $1 }
+  printSessionAnswer(a, call("new", request, timeout: 300))
 case "spawn":
   spawn(a)
 case "account", "accounts":

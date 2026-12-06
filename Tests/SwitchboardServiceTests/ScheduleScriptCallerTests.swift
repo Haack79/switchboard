@@ -784,3 +784,47 @@ extension ScheduleScriptCallerTests {
     }
   }
 }
+
+// MARK: - A pane's client whose place sbd can't confirm
+
+@Suite struct UnconfirmedPlaceTests {
+  /// A connection outlives the process that opened it when that process passes it on, and the OS can then give the
+  /// pid to a process in a session's pane. The token from the connect no longer names a live process, so the pid's
+  /// parents don't place the client.
+  @Test(arguments: [false, true])
+  func aClientWhoseTokenNamesNoLiveProcessIsNotTheSession(_ dead: Bool) throws {
+    try withSessions { service in
+      placeMe(service, in: work)
+      service.appCode = FakeAppCode(appPath: "/nonexistent", paths: [], dead: dead ? [try ownAuditToken()] : [])
+
+      let sender = try service.sender(of: "send", origin: .mac, caller: me)
+
+      #expect(sender == (dead ? .unverified : .session(work)))
+    }
+  }
+
+  /// A client with no audit token can't show that its pid still names the process that connected.
+  @Test func aClientWithNoTokenIsNotTheSession() throws {
+    try withSessions { service in
+      placeMe(service, in: work)
+
+      let sender = try service.sender(of: "send", origin: .mac, caller: terminal)
+
+      #expect(sender == .unverified)
+    }
+  }
+
+  /// A program in a pane can open a second window in the pane's tmux session and move it ahead of sbd's own. sbd
+  /// then can't tell which pane it started, so no client of that session is placed.
+  @Test(arguments: [Pane.claude, .shell])
+  func aPaneWhoseTmuxSessionHoldsASecondPaneIsNotTheSession(_ pane: Pane) throws {
+    try withSessions { service in
+      placeMe(service, in: work)
+      service.queue.sync { service.mac.snapshot.panes[service.paneName(work, pane)]?.shared = true }
+
+      let sender = try service.sender(of: "send", origin: .mac, caller: me)
+
+      #expect(sender == .unverified)
+    }
+  }
+}

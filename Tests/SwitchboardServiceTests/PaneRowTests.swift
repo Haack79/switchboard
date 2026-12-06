@@ -40,6 +40,15 @@ import Testing
     #expect(PaneRow.parse("a\n")["a"] != nil)
   }
 
+  /// A program in a pane can open a second window in the pane's tmux session. The row keeps the first pane that tmux
+  /// lists and says that the session holds more than one.
+  @Test func marksATmuxSessionWithASecondPaneAsShared() {
+    let rows = PaneRow.parse("s9azgg-claude\t5601\t0\t0\ns9azgg-claude\t7777\t0\t0\ns9azgg-shell\t5574\t0\t0\n")
+    #expect(rows["s9azgg-claude"]?.pid == 5601)
+    #expect(rows["s9azgg-claude"]?.shared == true)
+    #expect(rows["s9azgg-shell"]?.shared == false)
+  }
+
   @Test func skipsABlankLine() {
     #expect(PaneRow.parse("\n\t\t\t\n").isEmpty)
     #expect(PaneRow.parse("").isEmpty)

@@ -282,6 +282,24 @@ extension Instance {
     #expect(sent.data["by"]?.string == (insideClaude ? "claude" : "you"))
   }
 
+  /// A new session's first prompt that queues past the cap records who wrote it. A prompt from inside Claude Code
+  /// is Claude's.
+  @Test(arguments: [true, false])
+  func aQueuedFirstPromptRecordsItsAuthor(_ insideClaude: Bool) throws {
+    let sbd = try instance(cap: 1)
+    _ = try busySession(sbd, name: "b")
+
+    let c = try decode(
+      SessionSummary.self,
+      sbd.sb(
+        ["new", sbd.work, "--name", "c", "--prompt", "hello", "--json"], env: insideClaude ? ["CLAUDECODE": "1"] : [:]))
+
+    try waitForQueued(sbd, c.id, cap: 1)
+    let sent = try #require(try sbd.events(c.id).last { $0.kind == "sent" })
+    #expect(sent.data["text"]?.string == "hello")
+    #expect(sent.data["by"]?.string == (insideClaude ? "claude" : "you"))
+  }
+
   // MARK: A slot frees
 
   @Test func aQueuedStartRunsWhenAProcessStops() throws {

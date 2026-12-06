@@ -604,7 +604,10 @@ public final class Service {
       return try handleHook(request.args, caller: caller, hookGone: hookGone)
     case "new":
       return try .success(
-        JSON(encoding: newSession(JSONCoding.convert(request.args, to: NewSession.self), origin: origin)))
+        JSON(
+          encoding: newSession(
+            JSONCoding.convert(request.args, to: NewSession.self), origin: origin,
+            promptBy: Self.promptAuthor(request.args))))
     case "spawn":
       return try .success(JSON(encoding: spawn(request.args, origin: origin)))
     case "repos":
@@ -1130,6 +1133,9 @@ public final class Service {
       return nil
     }
     let kind = payload["hook_event_name"]?.string ?? "unknown"
+    guard HostHook.agentKinds.contains(kind) else {
+      throw APIError("a hook needs the name of an agent's hook in hook_event_name, and \(kind) is not one")
+    }
     if let ancestry, let peer = ancestry.all.first?.pid, let conversation = payload["session_id"]?.string,
       conversation != session.claudeSessionId,
       Service.isOtherClaude(
@@ -1503,7 +1509,8 @@ public final class Service {
   /// from this Mac with no host and a parent on a host fails, because `sb new` resolved its folder on this Mac.
   /// `configure` changes the session before its record is first saved, as `create` says.
   func newSession(
-    _ args: NewSession, origin: RequestOrigin = .mac, configure: (inout Session) -> Void = { _ in }
+    _ args: NewSession, origin: RequestOrigin = .mac, promptBy: PromptAuthor = .you,
+    configure: (inout Session) -> Void = { _ in }
   ) throws -> SessionSummary {
     let parentHost = queue.sync { host(ofParent: args.parent) }
     if origin == .mac, args.host == nil, let parentHost {
@@ -1512,21 +1519,23 @@ public final class Service {
     }
     var args = args
     args.host = try SessionHost.choose(named: args.host, parent: parentHost, origin: origin)
-    return try startSession(args, origin: origin, configure: configure)
+    return try startSession(args, origin: origin, promptBy: promptBy, configure: configure)
   }
 
   /// Makes the session's folder and worktree off the state queue, then creates the session and launches claude.
   /// `args.host` is a host of config.json, or nil for this Mac. `origin` is the machine that asked, which `create`
   /// checks the parent against.
   func startSession(
-    _ args: NewSession, origin: RequestOrigin, configure: (inout Session) -> Void = { _ in }
+    _ args: NewSession, origin: RequestOrigin, promptBy: PromptAuthor = .you,
+    configure: (inout Session) -> Void = { _ in }
   ) throws -> SessionSummary {
     // Before either path sets an auto branch, which would read as a branch that the caller chose.
     let namingPrompt =
       args.name == nil && (args.branch ?? "").isEmpty
         && !(args.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? args.prompt : nil
     if let host = args.host {
-      return try startSession(args, onHost: host, origin: origin, namingPrompt: namingPrompt, configure: configure)
+      return try startSession(
+        args, onHost: host, origin: origin, promptBy: promptBy, namingPrompt: namingPrompt, configure: configure)
     }
     var args = args
     args.branch = try branch(of: args, repo: (args.path as NSString).standardizingPath, at: mac)
@@ -1560,7 +1569,7 @@ public final class Service {
     return try queue.sync {
       // The launch reads the cached checkout, so git doesn't run on the state queue.
       if let main { memoryCheckouts[folder.cwd] = main }
-      let summary = try create(args, folder, origin: origin, configure: configure)
+      let summary = try create(args, folder, origin: origin, promptBy: promptBy, configure: configure)
       queueSessionName(summary.id, prompt: namingPrompt, worktree: args.worktree == true)
       // The session's creation time keeps the repo in its place in the list after the session is removed.
       if let main { try? store.remember(repo: main, used: summary.created ?? nowMs()) }
@@ -1572,7 +1581,7 @@ public final class Service {
   /// It waits for the host, makes the folder and worktree there off the state queue, and reads the host's
   /// panes and processes before it creates the session.
   private func startSession(
-    _ args: NewSession, onHost host: String, origin: RequestOrigin, namingPrompt: String?,
+    _ args: NewSession, onHost host: String, origin: RequestOrigin, promptBy: PromptAuthor, namingPrompt: String?,
     configure: (inout Session) -> Void
   ) throws -> SessionSummary {
     let site = try remoteSite(host)
@@ -1597,7 +1606,7 @@ public final class Service {
     let read = try readSnapshot(onHost: host)
     return try queue.sync {
       install(read, onHost: host)
-      let summary = try create(args, folder, origin: origin, configure: configure)
+      let summary = try create(args, folder, origin: origin, promptBy: promptBy, configure: configure)
       queueSessionName(summary.id, prompt: namingPrompt, worktree: args.worktree == true)
       return summary
     }
@@ -1656,7 +1665,7 @@ public final class Service {
   /// on h, which this checks in the state queue block that saves the record.
   func create(
     _ args: NewSession, _ folder: (cwd: String, branch: String?, repo: String?), origin: RequestOrigin = .mac,
-    configure: (inout Session) -> Void = { _ in }
+    promptBy: PromptAuthor = .you, configure: (inout Session) -> Void = { _ in }
   ) throws -> SessionSummary {
     let id = newSessionID()
     var session = Session(
@@ -1704,7 +1713,7 @@ public final class Service {
     if session.shellClosed != true {
       try site(for: session).terminals().create(paneName(id, .shell), cwd: folder.cwd, env: newPaneEnv(id))
     }
-    try launch(id, prompt: args.prompt, trigger: .create)
+    try launch(id, prompt: args.prompt, by: promptBy.by, from: promptBy.from, trigger: .create)
     return summary(id)
   }
 
@@ -2402,6 +2411,7 @@ public final class Service {
     do {
       let id: String = try queue.sync {
         let id = try lookup(args)
+        if entries[id]?.session.kind.isUserConversation == true { try requireUser(args, Self.conversationEndRefusal) }
         if let refusal = removalRefusal(id) ?? trashRefusal(id) { throw refusal }
         guard removing.insert(id).inserted else { throw APIError("\(id) is being deleted") }
         return id

@@ -9,6 +9,9 @@ protocol AppCodeLookup: Sendable {
   /// The main executable of the process that `token` names, or nil when the token names no live process. A token
   /// that the kernel recorded before its process exited or exec'd names no live process.
   func codePath(of token: audit_token_t) -> String?
+  /// Whether `token` still names a live process. A token stops naming its process when the process exits or execs,
+  /// even when the OS gives its pid to another process.
+  func isLive(_ token: audit_token_t) -> Bool
 }
 
 /// The lookup that sbd uses. It expects the `Switchboard` executable in sbd's own folder, which is
@@ -18,6 +21,13 @@ struct SecAppCodeLookup: AppCodeLookup {
 
   init(appPath: String = siblingExecutable("Switchboard")) {
     self.appPath = appPath
+  }
+
+  func isLive(_ token: audit_token_t) -> Bool {
+    let audit = withUnsafeBytes(of: token) { Data($0) }
+    var guest: SecCode?
+    return SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: audit] as CFDictionary, [], &guest)
+      == errSecSuccess && guest != nil
   }
 
   func codePath(of token: audit_token_t) -> String? {

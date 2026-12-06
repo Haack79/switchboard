@@ -9,6 +9,18 @@ extension Service {
     args["from"] != nil || args["insideClaude"]?.bool == true ? .claude : .you
   }
 
+  /// Who wrote a new session's first prompt: `author`, and the asking session that `attributed` set as `caller`.
+  struct PromptAuthor {
+    var by: MessageAuthor
+    var from: String?
+    static let you = PromptAuthor(by: .you)
+  }
+
+  static func promptAuthor(_ args: JSON) -> PromptAuthor {
+    let by = author(args)
+    return PromptAuthor(by: by, from: by == .claude ? args["caller"]?.string : nil)
+  }
+
   /// Whether the user sent the request: the app, or sbd's own code. `attributed` sets `by` and `insideClaude` on
   /// every other request. A request that names an asking session in `caller` is never the user's either. It
   /// ignores `from`, because the app's `parent` request uses `from` for the old parent.

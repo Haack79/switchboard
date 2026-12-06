@@ -67,7 +67,42 @@ import Testing
     let app = try sbd.appFailure(request.op, args)
 
     #expect(terminal.contains(request.refusal), "\(terminal)")
-    #expect(!app.contains(request.refusal), "\(app)")
+    #expect(!Self.callerRefusals.contains { app.contains($0) }, "\(app)")
+  }
+
+  /// Words that each of sbd's refusals of a sender use. The app's request of a `userOnly` op may fail on its
+  /// arguments, but never with these.
+  static let callerRefusals = [
+    "only you can", "Only you can", "only the user can", "can't tell which session", "from the Switchboard app",
+  ]
+
+  /// `rm` deletes a Manager conversation as `manager-end` does, so a terminal's `rm` of one is refused too.
+  @Test func aTerminalCanNotRemoveAConversation() throws {
+    let sbd = try Instance(besideApp: true)
+    let manager = try sbd.appCall("manager", ["new": true])
+    let id = try #require(manager["id"]?.string, "\(manager.text)")
+    let args: [String: JSON] = ["session": .string(id), "by": "you", "insideClaude": false]
+
+    let terminal = failure(sbd, "rm", args)
+
+    #expect(terminal.contains("only you can end a conversation"), "\(terminal)")
+    #expect(try sbd.get(id).id == id)
+    let app = try sbd.appFailure("rm", args)
+    #expect(!app.contains("only you can end a conversation"), "\(app)")
+  }
+
+  /// A hook records only the events that an agent's hook sends. Every other kind is one that sbd records itself,
+  /// such as an ack, so a hook of that kind is refused and records nothing.
+  @Test(arguments: ["ack", "sent", "answered"])
+  func aHookCanNotRecordAnEventThatSbdRecords(_ kind: String) throws {
+    let sbd = try Instance(besideApp: true)
+    let s = try work(sbd)
+    let payload: JSON = ["hook_event_name": .string(kind), "session_id": .string(s.claudeSessionId)]
+
+    let terminal = failure(sbd, "hook", ["session": .string(s.id), "payload": payload])
+
+    #expect(terminal.contains("is not one"), "\(terminal)")
+    #expect(try sbd.events(s.id, kind: kind).isEmpty)
   }
 
   /// A terminal's `choose` of Allow on a permission card is refused, and the app's answers the card.

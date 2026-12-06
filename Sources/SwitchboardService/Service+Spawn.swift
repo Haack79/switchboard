@@ -37,7 +37,8 @@ extension Service {
         NewSession(
           path: checkout, branch: spawn.branch, base: spawn.base, name: spawn.name, prompt: spawn.prompt,
           model: spawn.model, parent: spawn.parent, account: spawn.account, group: spawn.group,
-          autoMode: spawn.autoMode, planMode: spawn.planMode, host: host), origin: origin)
+          autoMode: spawn.autoMode, planMode: spawn.planMode, host: host), origin: origin,
+        promptBy: Self.promptAuthor(args))
       guard let wait = spawn.wait, let parent = child.parent else { return child }
       try queue.sync { try armSessionWait(holder: parent, target: child.id, state: wait) }
       return queue.sync { summary(child.id) }

@@ -76,6 +76,8 @@ extension Service {
   /// does not name. A wait handed to the operator sits on the operator, so it never blocks. `removalEntry` and
   /// `forgetSession` both call it, because a wait, a pause, or a message can land while the panes stop. It runs
   /// on the state queue.
+  static let conversationEndRefusal = "only you can end a conversation, from the Switchboard app"
+
   func refuseConversationRemoval(_ id: String) throws {
     guard let e = entries[id], e.session.kind.isUserConversation else { return }
     let session = e.session
@@ -119,7 +121,7 @@ extension Service {
   /// same rules as a delete of a work session. Only the user ends a conversation, as `isUser` decides. It runs off the
   /// state queue, because `remove` does.
   func managerEnd(_ args: JSON, caller: Caller) throws -> JSON {
-    try requireUser(args, "only you can end a conversation, from the Switchboard app")
+    try requireUser(args, Self.conversationEndRefusal)
     let ref = args["session"]?.string ?? ""
     guard !ref.isEmpty else { throw APIError("name a Manager conversation") }
     let drops = Set(args["drop"]?.array?.compactMap(\.string) ?? [])
