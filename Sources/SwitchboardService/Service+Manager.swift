@@ -374,10 +374,10 @@ extension Service {
     return out
   }
 
-  static let addServersRefusal =
-    "only you can add MCP servers to a conversation, from the Switchboard app. A conversation can call the request_mcp_server tool instead"
-  static let pickServersRefusal =
-    "only you can pick a new conversation's MCP servers, from the Switchboard app. A conversation can call the request_mcp_server tool instead"
+  private static let askForServers =
+    "from the Switchboard app. A conversation can call the request_mcp_server tool instead"
+  static let addServersRefusal = "only you can add MCP servers to a conversation, \(askForServers)"
+  static let pickServersRefusal = "only you can pick a new conversation's MCP servers, \(askForServers)"
 
   /// The `manager-mcp` request: shows the MCP servers of a conversation or the operator, or
   /// changes them with `add`, `rm`, `all`, or `none`.
