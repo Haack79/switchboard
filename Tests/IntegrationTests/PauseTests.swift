@@ -754,6 +754,27 @@ extension Instance {
     #expect(prompts.last == "the task", "\(prompts)")
   }
 
+  /// A launch prompt that a Claude Code sent keeps its author and its sending session when the pause holds it.
+  @Test func aHeldLaunchPromptKeepsItsAuthor() throws {
+    let sbd = try Instance()
+    let s = try sbd.liveIdle()
+    let sender = try sbd.new(name: "sender")
+    try sbd.sb("stop", s.id)
+    try sbd.waitFor(s.id, "the stop") { !$0.live && $0.claudePid == nil }
+    sbd.hold("hold-start")
+    try sbd.sb(["send", s.id, "the task"], env: ["CLAUDECODE": "1", "SB_SESSION_ID": sender.id])
+    try sbd.waitFor(s.id, "the held claude") { $0.claudePid != nil }
+
+    try sbd.pauseJSON(s.id)
+    try sbd.release("hold-start")
+    try sbd.waitForPausedExit(s.id)
+
+    let held = try #require(try sbd.events(s.id).last { $0.kind == "sent" && $0.data["held"]?.bool == true })
+    #expect(held.data["text"]?.string == "the task")
+    #expect(held.data["by"]?.string == "claude", "\(held.data.text)")
+    #expect(held.data["from"]?.string == sender.id, "\(held.data.text)")
+  }
+
   /// A claude that waits before SessionStart and takes 10 s to exit after SIGTERM, through the stub's
   /// `hold-start` and `start-linger` gates. It returns the claude's pid.
   private func slowExitingClaudeBeforeStart(_ sbd: Instance, _ s: SessionSummary) throws -> Int {

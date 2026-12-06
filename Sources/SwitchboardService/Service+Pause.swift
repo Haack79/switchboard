@@ -370,7 +370,9 @@ extension Service {
       !e.pending.contains(where: { $0.text == prompt })
     else { return }
     logFailure("can't hold the launch prompt of paused \(id)") {
-      try queueFirst(id, prompt, by: .you, from: nil, extra: ["held": true])
+      let launch = try store.events(session: id, kinds: ["started", "resumed"]).last
+      let by = launch?.data["promptBy"]?.string.flatMap(MessageAuthor.init(rawValue:)) ?? .you
+      try queueFirst(id, prompt, by: by, from: launch?.data["promptFrom"]?.string, extra: ["held": true])
     }
   }
 

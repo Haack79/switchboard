@@ -74,6 +74,7 @@ import Testing
   /// arguments, but never with these.
   static let callerRefusals = [
     "only you can", "Only you can", "only the user can", "can't tell which session", "from the Switchboard app",
+    "can't confirm that the app sent this",
   ]
 
   /// `rm` deletes a Manager conversation as `manager-end` does, so a terminal's `rm` of one is refused too.
@@ -88,7 +89,7 @@ import Testing
     #expect(terminal.contains("only you can end a conversation"), "\(terminal)")
     #expect(try sbd.get(id).id == id)
     let app = try sbd.appFailure("rm", args)
-    #expect(!app.contains("only you can end a conversation"), "\(app)")
+    #expect(!Self.callerRefusals.contains { app.contains($0) }, "\(app)")
   }
 
   /// A hook records only the events that an agent's hook sends. Every other kind is one that sbd records itself,

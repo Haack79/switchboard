@@ -814,17 +814,23 @@ extension ScheduleScriptCallerTests {
     }
   }
 
-  /// A program in a pane can open a second window in the pane's tmux session and move it ahead of sbd's own. sbd
-  /// then can't tell which pane it started, so no client of that session is placed.
+  /// A program in a pane can open a second window in the pane's tmux session. A client in that window is that
+  /// session, and a removal of the session refuses it as it refuses a client in the pane.
   @Test(arguments: [Pane.claude, .shell])
-  func aPaneWhoseTmuxSessionHoldsASecondPaneIsNotTheSession(_ pane: Pane) throws {
+  func aClientInASecondWindowOfAPaneIsTheSession(_ pane: Pane) throws {
     try withSessions { service in
-      placeMe(service, in: work)
-      service.queue.sync { service.mac.snapshot.panes[service.paneName(work, pane)]?.shared = true }
+      service.queue.sync {
+        service.mac.snapshot.panes[service.paneName(work, pane)] = PaneRow(
+          pid: unrelatedPane, dead: false, clients: 0, others: [myPid])
+      }
 
       let sender = try service.sender(of: "send", origin: .mac, caller: me)
+      let refusal = service.queue.sync {
+        service.insideRefusal(work, try? Caller.client(pid: myPid).ancestry(command: "sb rm"), command: "sb rm")
+      }
 
-      #expect(sender == .unverified)
+      #expect(sender == .session(work))
+      #expect(refusal != nil)
     }
   }
 }

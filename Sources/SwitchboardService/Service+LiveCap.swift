@@ -84,7 +84,7 @@ extension Service {
   ) throws {
     if prompt != nil, author == .claude { try refuseOnOperatorChat(id, Self.operatorChatSendRefusal) }
     let host = entries[id]?.session.host
-    if hasRoom(onHost: host) { return try startClaude(id, prompt: prompt, trigger: trigger) }
+    if hasRoom(onHost: host) { return try startClaude(id, prompt: prompt, by: author, from: from, trigger: trigger) }
     _ = try requireStartable(id)
     if entries[id]?.queuedSince == nil {
       entries[id]?.queuedSince = nowMs()

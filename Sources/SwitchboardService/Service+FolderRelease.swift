@@ -41,7 +41,7 @@ public enum Caller: Sendable {
 extension Service {
   /// The pids of the session's `panes` that still run. It runs on the state queue.
   func livePanePids(_ id: String, panes: [Pane] = [.claude, .shell]) -> [Int] {
-    panes.compactMap { paneRow(id, $0) }.filter { !$0.dead }.map(\.pid).filter(Processes.isValidPid)
+    panes.compactMap { paneRow(id, $0) }.flatMap(\.livePids).filter(Processes.isValidPid)
   }
 
   /// Whether `ancestry` holds the pid of a live pane of `panes` of a session on this Mac. A session on a host never
@@ -54,9 +54,8 @@ extension Service {
   /// below, in id order, and whether it runs below sbd's tmux server. A program that a session starts with
   /// `tmux new-session` or `tmux new-window` runs below the server and outside every pane. A run's pid counts only
   /// while its start time matches the one that sbd recorded, so a reused pid places no client. It runs on the state
-  /// queue, after `install` of a fresh snapshot. `shared` is true when one of those sessions has a pane whose tmux
-  /// session holds more than one pane, because sbd then can't tell its own pane from one that a program opened.
-  func callerPlace(_ ancestry: Set<Int>) -> (inside: [String], inServer: Bool, shared: Bool) {
+  /// queue, after `install` of a fresh snapshot.
+  func callerPlace(_ ancestry: Set<Int>) -> (inside: [String], inServer: Bool) {
     let servers = Set(mac.snapshot.panes.values.map(\.server).filter(Processes.isValidPid))
     // A run outlives its schedule and its session by up to its kill grace, so its session needn't be in `entries`.
     // A run whose start time sbd couldn't read counts by its pid alone, so the check fails closed.
@@ -64,8 +63,7 @@ extension Service {
       ancestry.contains($0.pid) && ($0.start == 0 || Processes.startTime(of: $0.pid) == $0.start)
     }
     let inside = Set(entries.keys.filter { isInside($0, ancestry) }).union(runs.map(\.session))
-    let shared = inside.contains { id in [Pane.claude, .shell].contains { paneRow(id, $0)?.shared == true } }
-    return (inside.sorted(), !ancestry.isDisjoint(with: servers), shared)
+    return (inside.sorted(), !ancestry.isDisjoint(with: servers))
   }
 
   /// The refusal for a caller that runs below the session's Claude or shell pane, or nil.

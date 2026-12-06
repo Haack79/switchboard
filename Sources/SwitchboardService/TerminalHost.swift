@@ -1,10 +1,12 @@
 import Foundation
 import SwitchboardCore
 
-/// One pane from `list-panes`, keyed by its tmux session name.
+/// One tmux session from `list-panes`, keyed by its name. sbd starts each pane as a tmux session of its own, and a
+/// program in the pane can open more windows in it. The row then covers every pane of that tmux session.
 struct PaneRow {
+  /// The first live pane that tmux lists, or the first pane when none is live.
   var pid: Int
-  /// The pane's program exited. tmux keeps the pane with its last screen.
+  /// Every pane's program exited. tmux keeps a pane with its last screen.
   var dead: Bool
   /// The number of terminals attached to the pane's tmux session.
   var clients: Int
@@ -12,9 +14,11 @@ struct PaneRow {
   var server: Int = 0
   /// The title that the pane's program set.
   var title = ""
-  /// The tmux session has more than one pane, such as a window that a program in the pane opened. `pid` is the
-  /// first pane that tmux lists, and sbd can't tell which pane it started.
-  var shared = false
+  /// The pids of the tmux session's live panes after `pid`.
+  var others: [Int] = []
+
+  /// The pids of the tmux session's live panes.
+  var livePids: [Int] { (dead ? [] : [pid]) + others }
 
   /// Reads the output of `list-panes -F` with `TerminalHost.paneFormat`. A
   /// field may be empty: tmux 3.8 prints no pid for a pane whose program
@@ -25,14 +29,21 @@ struct PaneRow {
     for line in output.split(separator: "\n") {
       let f = line.split(separator: "\t", omittingEmptySubsequences: false)
       guard let name = f.first, !name.isEmpty else { continue }
-      if rows[String(name)] != nil {
-        rows[String(name)]?.shared = true
-        continue
-      }
       func field(_ i: Int) -> Substring { i < f.count ? f[i] : "" }
-      rows[String(name)] = PaneRow(
+      let row = PaneRow(
         pid: Int(field(1)) ?? 0, dead: field(2) == "1", clients: Int(field(3)) ?? 0, server: Int(field(4)) ?? 0,
         title: f.count > 5 ? f[5...].joined(separator: "\t") : "")
+      guard var first = rows[String(name)] else {
+        rows[String(name)] = row
+        continue
+      }
+      if first.dead, !row.dead {
+        first.pid = row.pid
+        first.dead = false
+      } else if !row.dead {
+        first.others.append(row.pid)
+      }
+      rows[String(name)] = first
     }
     return rows
   }

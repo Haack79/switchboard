@@ -40,8 +40,7 @@ extension Service {
   /// the token still names a live process whose executable resolves to the same file as `appCode.appPath`, and its
   /// parents reach launchd outside every session pane, tracked run, and sbd's tmux server. A client that connects
   /// and then execs the app fails, because the token from its connect names the program that connected. A client
-  /// below exactly one session is that session while its token names a live process and none of the session's
-  /// tmux sessions holds a second pane. A request of an op in `unplacedOps` is `.unverified`. It throws
+  /// below exactly one session is that session while its token names a live process. A request of an op in `unplacedOps` is `.unverified`. It throws
   /// when the client runs the app but sbd can't read its parents up to launchd or tmux's panes, so a request from the
   /// app never runs as Claude's. `ancestors` reads a pid's parents. It runs off the state queue, because it takes a
   /// snapshot.
@@ -64,7 +63,7 @@ extension Service {
     if place.inside.count == 1 {
       // The pid's parents name a session only while the token from the connect still names the live process. A
       // connection that a process passed on outlives it, and the OS can give its pid to a process in a session.
-      guard !place.shared, let token, appCode.isLive(token) else { return .unverified }
+      guard let token, appCode.isLive(token) else { return .unverified }
       return .session(place.inside[0])
     }
     guard place.inside.isEmpty, !place.inServer, let token, runsApp(token) else { return .unverified }

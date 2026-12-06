@@ -51,6 +51,7 @@ extension Service {
       "prompt": .string(spawn.prompt), "repository": .string(repository), "branch": .string(spawn.branch),
     ]
     if let after = spawn.after { add["after"] = .string(after) }
+    for key in ["by", "insideClaude", "caller"] { add[key] = args[key] }
     if let autoMode = spawn.autoMode { add["autoMode"] = .bool(autoMode) }
     if let planMode = spawn.planMode { add["planMode"] = .bool(planMode) }
     for (key, value) in [

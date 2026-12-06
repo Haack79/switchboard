@@ -28,6 +28,5 @@ func spawn(_ a: Args) {
   if author == .claude, let parent = ProcessInfo.processInfo.environment["SB_SESSION_ID"] {
     args["parent"] = .string(parent)
   }
-  args.merge(insideClaudeArg) { $1 }
   printSessionAnswer(a, call("spawn", args, timeout: 300))
 }

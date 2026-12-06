@@ -1805,7 +1805,9 @@ public final class Service {
   /// dies when claude exits. tmux keeps the dead pane's last screen until the
   /// next launch. It ignores the live cap. Callers use `launch` unless they
   /// have already found a free slot.
-  func startClaude(_ id: String, prompt: String?, trigger: LaunchTrigger) throws {
+  func startClaude(
+    _ id: String, prompt: String?, by author: MessageAuthor = .you, from: String? = nil, trigger: LaunchTrigger
+  ) throws {
     // A session on a host runs under the host's Claude login, with the host's hook settings and no shared
     // MCP servers or `claudeArgs` of this Mac. It gets the triage nudge, because claude on the host runs `sb`
     // through the host's wrapper. This Mac's trust file and groups do not apply.
@@ -1874,13 +1876,17 @@ public final class Service {
     entries[id]?.skillBypass = nil
     entries[id]?.inFlight =
       prompt.flatMap { $0.isEmpty ? nil : InFlight(nowMs(), startsTurn: !SlashCommand.isBuiltIn(prompt: $0)) }
-    record(
-      id, resume ? "resumed" : "started",
-      [
-        "prompt": prompt.map(JSON.string) ?? .null, "mcp": local ? mcpListening : [],
-        "permission_mode": start.mode.map(JSON.string) ?? .null,
-        "trigger": .string(trigger.rawValue),
-      ])
+    var launched: [String: JSON] = [
+      "prompt": prompt.map(JSON.string) ?? .null, "mcp": local ? mcpListening : [],
+      "permission_mode": start.mode.map(JSON.string) ?? .null,
+      "trigger": .string(trigger.rawValue),
+    ]
+    // A pause before claude reads the prompt queues it again with this author.
+    if prompt != nil, author == .claude {
+      launched["promptBy"] = .string(author.rawValue)
+      launched["promptFrom"] = from.map(JSON.string) ?? .null
+    }
+    record(id, resume ? "resumed" : "started", .object(launched))
     // The block carries only the number of notes. A resumed conversation therefore hears a change it missed as a
     // notice at its next prompt.
     if !resume { hearGroupContext(id) }
@@ -2056,7 +2062,7 @@ public final class Service {
       // startClaude's checks come before `sent` is stored, so a start that they refuse stores no message.
       _ = try requireStartable(id)
       let sent = try recordSent(id, text, .resumed, by: by, from: from, extra: extra.merging(resumeMark(id)) { $1 })
-      try startClaude(id, prompt: text, trigger: trigger)
+      try startClaude(id, prompt: text, by: by, from: from, trigger: trigger)
       if runHere { armSkillBypass(id, text) }
       return SentMessage(delivery: .resumed, sent: sent)
     } else if case .running = claudeState(id), entries[id]!.pending.isEmpty, readyForPaste(id, now: now) {
