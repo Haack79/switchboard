@@ -11,10 +11,10 @@ extension Service {
     case "issues-source-add":
       // `sources` adds several in one write. A refusal of any one adds none of them. A host on the request itself
       // refuses them all.
+      let refusal = APIError("sbd can't add a GitLab source yet")
+      guard try Self.issueHost(args) == nil else { throw refusal }
       let sources = try (args["sources"]?.array ?? [args]).map {
-        guard try Self.issueHost(args) == nil, try Self.issueHost($0) == nil else {
-          throw APIError("sbd can't add a GitLab source yet")
-        }
+        guard try Self.issueHost($0) == nil else { throw refusal }
         return try IssueSource.parse(
           $0["source"]?.string ?? "", label: $0["label"]?.string, person: $0["person"]?.string)
       }

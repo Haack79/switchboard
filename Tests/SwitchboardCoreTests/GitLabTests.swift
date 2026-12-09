@@ -105,6 +105,17 @@ private let gitlabMergeStatuses: [(String, Mergeable)] = [
     #expect(GitLab.ref(url) == nil)
   }
 
+  /// `groups` is a routing prefix that no project path starts with. A group's epic is a work item under it.
+  @Test(arguments: [
+    "https://gitlab.com/groups/gitlab-org/-/work_items/16344",
+    "https://gitlab.com/groups/gitlab-org/plan/-/work_items/5",
+    "https://gitlab.com/Groups/gitlab-org/-/issues/7",
+  ])
+  func aGroupPageIsNotAProjectIssue(_ url: String) {
+    #expect(GitLab.issue(url) == nil)
+    #expect(IssueRef(parsing: url) == nil)
+  }
+
   @Test func aPageKeepsTheServersPort() {
     let url = "https://gitlab.example.com:8443/acme/widgets/-/merge_requests/4"
     let ref = GitLab.ref(url)

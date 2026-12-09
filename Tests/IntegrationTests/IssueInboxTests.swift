@@ -285,16 +285,19 @@ private final class Inbox {
     #expect(try inbox.sources() == [IssueSource(name: ledger)])
   }
 
-  /// sb ignores a flag it doesn't know. A flag meant to name a GitLab source would then act on the GitHub source.
-  @Test(arguments: ["add", "rm"], ["--gitlab", "--host=gitlab.com"])
-  func sourceWithAnUnknownFlagIsRefusedAndChangesNothing(_ verb: String, _ flag: String) throws {
+  /// sb ignores a flag it doesn't know, and a valued flag that another command reads. A flag meant to name a GitLab
+  /// source would then act on the GitHub source.
+  @Test(
+    arguments: ["add", "rm"],
+    [["--gitlab"], ["--host=gitlab.com"], ["--repo", "https://gitlab.com/acme/ledger"], ["--org", "gitlab"]])
+  func sourceWithAnUnknownFlagIsRefusedAndChangesNothing(_ verb: String, _ flag: [String]) throws {
     let inbox = try Inbox()
     try inbox.sbd.sb("issues", "source", "add", ledger)
 
-    let r = try inbox.sbd.run("issues", "source", verb, ledger, flag)
+    let r = try inbox.sbd.run(["issues", "source", verb, ledger] + flag)
 
     #expect(r.status != 0)
-    #expect(r.stderr.contains("sb issues source doesn't take \(flag)"))
+    #expect(r.stderr.contains("sb issues source doesn't take \(flag[0])"))
     #expect(try inbox.sources() == [IssueSource(name: ledger)])
   }
 

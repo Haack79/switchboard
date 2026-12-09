@@ -99,10 +99,11 @@ public enum GitLab {
   /// Reads an `http` or `https` issue page the same way `ref(_:)` reads a merge request, with `/-/issues/N`
   /// instead of `/-/merge_requests/N`. GitLab redirects an issue's page to `/-/work_items/N`, which names the same
   /// issue. nil for a host or a project that `Issues.url` can't write back, and for a project path with a percent
-  /// escape, because `%2F` decodes to the slash of another project's path.
+  /// escape, because `%2F` decodes to the slash of another project's path. nil for a path under `groups`, which
+  /// GitLab reserves for group pages such as an epic's `/groups/<group>/-/work_items/N`.
   public static func issue(_ text: String) -> Ref? {
     guard let ref = pageRef(text, kind: "issues") ?? pageRef(text, kind: "work_items"), validHost(ref.host),
-      validPath(ref.project),
+      validPath(ref.project), !ref.project.lowercased().hasPrefix("groups/"),
       let path = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.path(percentEncoded: true),
       path.hasPrefix("/\(ref.project)/-/")
     else { return nil }

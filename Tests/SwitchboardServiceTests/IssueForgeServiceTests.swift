@@ -92,6 +92,7 @@ private func withIssueService(sources: [IssueSource], _ body: (Service) throws -
       ["source": "acme/ledger", "host": "gitlab.com"],
       ["sources": [["source": "robin-k/dotkit"], ["source": "acme/ledger", "host": "gitlab.com"]]],
       ["host": "gitlab.com", "sources": [["source": "acme/ledger"]]],
+      ["host": "gitlab.com", "sources": []],
     ] as [JSON])
   func addingAGitLabSourceIsRefusedAndAddsNothing(_ args: JSON) throws {
     try withIssueService(sources: []) { service in
