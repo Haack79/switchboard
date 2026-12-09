@@ -13,8 +13,10 @@ extension Service {
   /// wait that resumes the session when the PR merges. A failed command
   /// records its error and fails the request. It changes nothing else. It
   /// refuses a session that the removal job holds or whose files `rm` or
-  /// `cleanup` is removing.
+  /// `cleanup` is removing. Only the user merges or dismisses, as `isUser`
+  /// decides.
   func mergeRequest(_ args: JSON) throws -> JSON {
+    try requireUser(args, "only you can merge or dismiss a PR's merge item, from the Switchboard app")
     let (id, pr, method): (String, PullRequest?, MergeMethod) = try queue.sync {
       let id = try sessionByPR(args)
       let name = entries[id]!.session.name
@@ -62,7 +64,7 @@ extension Service {
     if merging.contains(id) {
       return .busy(APIError("\(e.facts.pr.map { "#\($0.number)" } ?? e.session.name) is already merging"))
     }
-    let verdict = Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState)
+    let verdict = evaluate(e.session, e.facts, now: nowMs())
     return verdict.state == .readyToMerge ? .ready(e, verdict) : .notReady(verdict)
   }
 

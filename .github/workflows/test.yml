@@ -155,6 +155,15 @@ jobs:
       # higher value would count as 2, because the width never exceeds one less
       # than the CPU count.
       - run: bin/test --shards 4 --part "${{ matrix.part }}/$SB_CI_PARTS"
+      # macOS writes a crash report for each process that crashes, such as a
+      # test process that dies of SIGBUS. The job log shows no backtrace of the
+      # crash, because the runner refuses backtrace-on-crash for every process.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-reports-${{ matrix.part }}
+          path: ~/Library/Logs/DiagnosticReports/*.ips
+          if-no-files-found: ignore
 
   # bin/test-gui drives the real app, so it needs a logged-in session with a
   # display. GitHub's macOS runners log in a user. The job leaves out the

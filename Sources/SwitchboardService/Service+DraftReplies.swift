@@ -60,6 +60,18 @@ extension Service {
 
   private func triageJSON(_ id: String) throws -> JSON { try JSON(encoding: summary(id).triage) }
 
+  /// The session's item. A session that left the Inbox when its last unposted draft settled answers with that
+  /// `draft`, and with the reply's `url` after a post.
+  private func draftResult(_ id: String, draft number: Int, posted url: String?) throws -> JSON {
+    if let item = summary(id).triage { return try JSON(encoding: item) }
+    var out: [String: JSON] = [:]
+    if let url { out["url"] = .string(url) }
+    if let draft = entries[id].flatMap({ Triage.sessionDrafts($0.facts).first { $0.number == number } }) {
+      out["draft"] = try JSON(encoding: draft)
+    }
+    return .object(out)
+  }
+
   /// What `draft-check` reads with gh.
   private enum DraftCheck {
     case target(ReplyTarget)
@@ -132,13 +144,14 @@ extension Service {
       let result = resolve(target)
       return try finishCheck(job) {
         recordTarget(job.id, ref: job.ref, number: number, result)
-        return try triageJSON(job.id)
+        return try draftResult(job.id, draft: number, posted: nil)
       }
     case .outcome(let attempt):
       let found = Result { try findReply(attempt) }
       return try finishCheck(job) {
-        settleOutcome(job.id, attempt, try found.get())
-        return try triageJSON(job.id)
+        let reply = try found.get()
+        settleOutcome(job.id, attempt, reply)
+        return try draftResult(job.id, draft: number, posted: reply?.url)
       }
     }
   }
@@ -197,23 +210,18 @@ extension Service {
   /// leading and trailing blank lines, as the user's reply to the draft's
   /// target. Only a `ready` or `failed` draft on the item that the caller
   /// saw posts, and only while its target is on the session's current PR.
-  /// sbd refuses a caller that runs below any session's pane or below its
-  /// tmux server, or whose ancestry it can't read, because only the user's
-  /// click may post. It refuses a text with a NUL, which gh can't take. It
-  /// stores `draft_posting` before gh runs, so a crash during the POST leaves
-  /// a record that the restart turns into `unknown`.
-  func postDraft(_ args: JSON, caller: Caller) throws -> JSON {
-    let command = "sb draft post"
+  /// Only the user's click may post, so sbd refuses a request that the user
+  /// didn't send, as `isUser` decides. It refuses a text with a NUL, which gh
+  /// can't take. It stores `draft_posting` before gh runs, so a crash during
+  /// the POST leaves a record that the restart turns into `unknown`.
+  func postDraft(_ args: JSON) throws -> JSON {
+    try requireUser(args, "only you can post a reply, from the Switchboard app")
     guard let number = args["draft"]?.int else { throw APIError("name a draft by its number") }
     guard let ref = args["ref"]?.string else { throw APIError("name the item that you looked at by its ref") }
     guard let raw = args["text"]?.string else { throw APIError("give the reply's text") }
-    let ancestry = try caller.ancestry(command: command)
     let text = TriageDrafts.trimBlankLines(raw)
-    let fresh = buildSnapshot()
     let (id, flight, attempt) = try queue.sync { () -> (String, String, PostAttempt) in
       let id = try lookup(args)
-      install(fresh)
-      if let refusal = postCallerRefusal(ancestry, command: command) { throw refusal }
       let e = entries[id]!
       let name = e.session.name
       guard let item = summary(id).triage else { throw APIError("\(name) needs nothing from you") }
@@ -263,7 +271,7 @@ extension Service {
       case .posted(let url, let commentId):
         record(id, DraftReplies.postedEvent, try attempt.eventData(posted: (url, commentId)))
         guard entries[id] != nil else { return ["url": .string(url)] }
-        return try triageJSON(id)
+        return try draftResult(id, draft: attempt.number, posted: url)
       case .failed(let error):
         record(id, DraftReplies.failedEvent, attempt.outcomeData(error: error))
         throw APIError(error)
@@ -274,18 +282,6 @@ extension Service {
         throw APIError(DraftReplies.unknownLine(error: error, session: id, number: attempt.number))
       }
     }
-  }
-
-  /// The refusal for a caller that runs below any session's pane or below
-  /// sbd's tmux server, or nil. It runs on the state queue, after `install`
-  /// of a fresh snapshot.
-  private func postCallerRefusal(_ ancestry: Set<Int>?, command: String) -> APIError? {
-    guard let ancestry else { return nil }
-    let advice = "Posting needs your click, so run it from a terminal outside the sessions."
-    let place = callerPlace(ancestry)
-    if let inside = place.inside.first { return APIError("`\(command)` runs inside \(inside). \(advice)") }
-    if place.inServer { return APIError("`\(command)` runs in sbd's tmux server, where the sessions run. \(advice)") }
-    return nil
   }
 
   /// The target of a draft that may post, or the refusal that says why it may not.

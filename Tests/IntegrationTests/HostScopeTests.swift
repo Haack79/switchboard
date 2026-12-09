@@ -395,7 +395,7 @@ private let otherDestination = "haacked@other.local"
     "usage", "mcp",
     "hosts",
     "host-connect", "host-disconnect", "live", "auto-mode", "open-shell", "auto-remove", "autocontinue", "snapshots",
-    "poll",
+    "poll", "poll-health",
     "sources", "repos",
     "repo-add",
     "clock",
@@ -454,7 +454,7 @@ private let otherDestination = "haacked@other.local"
     add("done", ["session": l], scope)
     add("done", ["session": .string(b.local.name)], scope)
     add("ack", ["session": s])
-    add("answer", ["session": l, "behavior": "allow"], scope)
+    add("answer", ["session": l, "behavior": "allow"], "only you can answer a card")
     add("rename", ["session": l, "name": text], scope)
     add("rename", ["session": o, "name": text], scope)
     add("note", ["session": l, "text": text], scope)

@@ -2,7 +2,11 @@ import Foundation
 import SwitchboardCore
 
 extension Service {
+  /// Runs a decision op. Every op but `decisions` acts for the user, so only the user sends it, as `isUser` decides.
   func decisionRequest(_ op: String, _ args: JSON) throws -> Response {
+    if op != "decisions" {
+      try requireUser(args, "only you can answer a session's decisions, from the Switchboard app")
+    }
     switch op {
     case "decision-submit":
       return submitDecisions(args)
@@ -159,7 +163,7 @@ extension Service {
       let (list, decision, text, message) = try askable(id, args)
       let e = entries[id]!
       let askId = shortId("q", taken: list.exchanges.map(\.askId))
-      let verdict = Attention.evaluate(e.session, e.facts, now: nowMs(), stateOf: lastState)
+      let verdict = evaluate(e.session, e.facts, now: nowMs())
       guard let item = Triage.item(e.facts, verdict, kind: e.session.kind) else {
         throw APIError("\(e.session.name) shows no item to ask about")
       }

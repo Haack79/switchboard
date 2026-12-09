@@ -120,14 +120,15 @@ extension NewSession {
   /// A branch name for a worktree that the user didn't name: `prefix` and the
   /// slug of `name`, or "session" when the slug is empty. A name for which
   /// `exists` is true gets a random suffix, redrawn until `exists` is false.
+  /// An error from `exists` ends the search.
   public static func freeAutoBranch(
-    prefix: String, name: String?, exists: (String) -> Bool,
+    prefix: String, name: String?, exists: (String) throws -> Bool,
     suffix: () -> String = randomSuffix
-  ) -> String {
+  ) rethrows -> String {
     let slug = Followup.slug(name ?? "", max: 40)
     let stem = prefix + (slug.isEmpty ? "session" : slug)
     var branch = stem
-    while exists(branch) { branch = "\(stem)-\(suffix())" }
+    while try exists(branch) { branch = "\(stem)-\(suffix())" }
     return branch
   }
 }
@@ -266,7 +267,7 @@ public struct ImportResult: Codable, Sendable {
 
 /// Who wrote a message that sbd sends to a session. Its `sent` event records it as `by`.
 public enum MessageAuthor: String, Codable, Sendable {
-  /// The user, from a terminal or the app.
+  /// The user, from the Switchboard app.
   case you
   /// A Claude Code, inside a session or outside Switchboard.
   case claude

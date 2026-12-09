@@ -26,7 +26,7 @@ extension Service {
     let repos = host.map { config.hosts[$0]?.repos ?? [:] } ?? config.repos
     let (checkout, named) = try site.scoped("the checkout of \(spawn.repository)") { scope in
       let found = try spawnCheckout(spawn.repository, repos: repos, at: scope.site)
-      if branchOrFolderTaken(found.path, spawn.branch, at: scope.site) {
+      if try branchOrFolderTaken(found.path, spawn.branch, at: scope.site) {
         throw APIError("branch \(spawn.branch) or its worktree folder exists for \(found.path). Name a new branch")
       }
       return found
@@ -37,7 +37,8 @@ extension Service {
         NewSession(
           path: checkout, branch: spawn.branch, base: spawn.base, name: spawn.name, prompt: spawn.prompt,
           model: spawn.model, parent: spawn.parent, account: spawn.account, group: spawn.group,
-          autoMode: spawn.autoMode, planMode: spawn.planMode, host: host), origin: origin)
+          autoMode: spawn.autoMode, planMode: spawn.planMode, host: host), origin: origin,
+        promptBy: Self.promptAuthor(args))
       guard let wait = spawn.wait, let parent = child.parent else { return child }
       try queue.sync { try armSessionWait(holder: parent, target: child.id, state: wait) }
       return queue.sync { summary(child.id) }
@@ -50,6 +51,7 @@ extension Service {
       "prompt": .string(spawn.prompt), "repository": .string(repository), "branch": .string(spawn.branch),
     ]
     if let after = spawn.after { add["after"] = .string(after) }
+    for key in ["by", "insideClaude", "caller"] { add[key] = args[key] }
     if let autoMode = spawn.autoMode { add["autoMode"] = .bool(autoMode) }
     if let planMode = spawn.planMode { add["planMode"] = .bool(planMode) }
     for (key, value) in [

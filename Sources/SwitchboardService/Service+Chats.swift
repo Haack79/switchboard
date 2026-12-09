@@ -8,12 +8,13 @@ extension Service {
   /// `text` to that chat of the group, or without text opens it. With neither, it does the same for the group's
   /// most recent chat, and starts one named `Chat.name(group:)` when the group has none. The answer is the chat's
   /// summary, with `delivery` when it took text. `author` is who wrote `text` that goes to a chat that exists, as
-  /// `openOrSend` takes it.
+  /// `openOrSend` takes it. Without `author`, the request's `from` and `insideClaude` say who wrote it. Only the user
+  /// starts a chat with a first prompt.
   func chatRequest(_ args: JSON, by author: MessageAuthor? = nil) -> Response {
     do {
       let group = try queue.sync {
         let group = try lookupGroup(args)
-        try ensureChatFolder(group, description: groups[group]?.description)
+        try ensureChatFolder(groups[group]!)
         return group
       }
       let text = args["text"]?.string.flatMap { $0.isEmpty ? nil : $0 }
@@ -21,19 +22,20 @@ extension Service {
       let ref = args["session"]?.string.flatMap { $0.isEmpty ? nil : $0 }
       if isNew, ref != nil { throw APIError("pass session or new, not both") }
       if !isNew, let id = try queue.sync(execute: { try groupChat(ref, of: group) }) {
-        return try openOrSend(id, text, by: author)
+        return try openOrSend(id, text, sender: args, by: author)
       }
       awaitMCPServers()
       // Another request can create the chat or remove the group while this one
       // waits off the queue, so the checks run again on it.
       let (id, created, queued) = try queue.sync { () -> (String, SessionSummary?, Bool) in
         if !isNew, let id = mostRecentChat(of: group) { return (id, nil, false) }
+        if text != nil, author == nil { try requireUser(args, Self.firstPromptRefusal) }
         guard let groupName = groups[group]?.name else { throw APIError("project \(group) was removed") }
         let name = isNew ? args["name"]?.string.flatMap { $0.isEmpty ? nil : $0 } : Chat.name(group: groupName)
         let chat = try createConversation(chat: group, name: name, prompt: text, mcp: nil)
         return (chat.id, chat, entries[chat.id]?.queuedSince != nil)
       }
-      guard let created else { return try openOrSend(id, text, by: author) }
+      guard let created else { return try openOrSend(id, text, sender: args, by: author) }
       return try createdAnswer(created, text: text, queued: queued)
     } catch {
       return .failure("\(error)")
@@ -179,36 +181,38 @@ extension Service {
     return mostRecentChat(of: group)
   }
 
-  func ensureChatFolder(_ group: String, description: String?) throws {
-    let folder = home.chatFolder(group)
+  func ensureChatFolder(_ group: SessionGroup) throws {
+    let folder = home.chatFolder(group.id)
     try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    try writeGuide(Chat.guide(description: description), in: folder)
+    try writeGuide(Chat.guide(group: group), in: folder)
   }
 
-  /// Rewrites CLAUDE.md in each chat folder that exists. A folder is named
-  /// for its group's id.
-  func refreshChatGuides() throws {
+  /// Rewrites CLAUDE.md in each chat folder that exists. A folder is named for its group's id. A folder that fails
+  /// is logged, so the other folders still get their guide.
+  func refreshChatGuides() {
     for name in (try? FileManager.default.contentsOfDirectory(atPath: home.chatsFolder)) ?? [] {
-      try refreshChatGuide(name)
+      logFailure("chats: can't rewrite the guide of \(name)") { try refreshChatGuide(name) }
     }
   }
 
-  /// Writes the group chat's CLAUDE.md with the group's description, when the chat's folder exists.
+  /// Writes the group chat's CLAUDE.md, when the chat's folder exists. The folder of a removed group gets the guide
+  /// without a description.
   private func refreshChatGuide(_ group: String) throws {
     let folder = home.chatFolder(group)
-    if isDirectory(folder) { try writeGuide(Chat.guide(description: groups[group]?.description), in: folder) }
+    if isDirectory(folder) { try writeGuide(groups[group].map(Chat.guide(group:)) ?? Chat.guide, in: folder) }
   }
 
   /// Rewrites the group's chat guide, and tells each chat of the group that is not done and whose claude runs. A
   /// chat whose claude is not live reads the new guide when it starts. The pane reads `starting` while a stopped
   /// claude exits, so the check reads `live` and not the pane. A failed send is logged, so the other chats still
   /// get the notice.
-  func groupDescribed(_ group: String) throws {
-    try refreshChatGuide(group)
-    for id in chats(of: group) {
+  func groupDescribed(_ group: SessionGroup) throws {
+    try refreshChatGuide(group.id)
+    let notice = Chat.describedNotice(group: group)
+    for id in chats(of: group.id) {
       guard let e = entries[id], !e.session.done, e.facts.live else { continue }
-      logFailure("groups: can't tell \(id) about the description of \(group)") {
-        _ = try deliver(id, Chat.describedNotice(groups[group]?.description), by: .sbd, trigger: .chat)
+      logFailure("groups: can't tell \(id) about the description of \(group.id)") {
+        _ = try deliver(id, notice, by: .sbd, trigger: .chat)
       }
     }
   }

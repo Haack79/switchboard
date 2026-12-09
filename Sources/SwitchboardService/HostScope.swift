@@ -8,7 +8,7 @@ import SwitchboardCore
 ///
 /// `authorize` runs on the state queue before the op. The op checks again in the state queue block that runs it,
 /// through `Service.requireOnHost`, that each session the request names is still on h. `create` checks a new
-/// session's parent itself, and `answer` checks a `send` card's targets.
+/// session's parent itself. A host's request never counts as the user's, so no op here answers for the user.
 enum HostScope {
   struct Rule {
     /// Every key that the op reads.
@@ -59,8 +59,6 @@ enum HostScope {
     ),
     // No `images`, so the path that reads image files never runs.
     "send": Rule(keys: ["session", "text", "from"], refs: ["session", "from"]),
-    "answer": Rule(
-      keys: ["session", "card", "behavior", "autoMode", "always", "message", "answers"], refs: ["session"]),
     "summary-set": Rule(keys: ["session", "card"], refs: ["session"]),
     // From a host, the op refuses every group but the one of the session that `session` names.
     "group-show": Rule(keys: ["session", "group"], refs: ["session"]),
@@ -91,7 +89,9 @@ enum HostScope {
     for op in ["rm", "cleanup", "rm-done", "manager-end"] { refused[op] = stops }
     for op in [
       "send-group", "send-pending", "group-ls", "group-add", "group-rm", "group-move", "group-note", "group-describe",
-      "group-link-add", "group-link-rm", "group-account", "group-suggest", "manager", "manager-ls", "manager-hint",
+      "group-describe-approve", "group-link-add", "group-link-approve", "group-link-rm", "group-account",
+      "group-suggest", "manager",
+      "manager-ls", "manager-hint",
       "manager-mcp", "manager-skills", "chat", "chat-log", "chat-ls",
       "parent",
     ] {
@@ -112,7 +112,7 @@ enum HostScope {
       "rm-cancel", "rm-keep", "rm-retry",
       "removal-notices", "removal-notice-dismiss",
       "host-disconnect", "live", "live-next", "auto-mode", "open-shell", "auto-remove", "autocontinue", "snapshots",
-      "poll", "sources",
+      "poll", "poll-health", "sources",
       "repos",
       "repo-add",
       "clock",
@@ -137,6 +137,7 @@ enum HostScope {
     for op in ["argocd-login-start", "argocd-login-wait", "argocd-status"] {
       refused[op] = "the ArgoCD login runs on the Mac, in its browser"
     }
+    refused["answer"] = "only you can answer a card, from the Switchboard app"
     return refused
   }()
 
