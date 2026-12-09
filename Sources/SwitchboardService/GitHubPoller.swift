@@ -115,8 +115,8 @@ final class GitHubPoller {
   private let createdAt = nowMs()
 
   /// Whether the poll keeps up: since when no poll has finished, once that is longer than
-  /// `PollHealth.stalledAfterMs`, with what the running poll waits on, and the repos where git didn't answer. With the
-  /// timer off, no poll is due, so none counts as late.
+  /// `PollHealth.stalledAfterMs`, with what the running poll waits on, the repos where git didn't answer, and the
+  /// failure of GitHub's requests. With the timer off, no poll is due, so none counts as late.
   func health(now: Int64) -> PollHealth {
     let p = progress.withLock { $0 }
     let since = p.started ?? p.finished ?? createdAt
@@ -125,7 +125,7 @@ final class GitHubPoller {
       ? since : nil
     return PollHealth(
       stalledSince: stalled, step: stalled == nil ? nil : p.step, lastPoll: p.finished,
-      stalls: service.gitStalls.list(now: now))
+      stalls: service.gitStalls.list(now: now), github: client.failure)
   }
 
   /// The session's count, unless `pr` calls for another base than the count used. The poller records a PR change

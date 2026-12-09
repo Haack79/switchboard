@@ -29,7 +29,30 @@ public struct GitStall: Codable, Equatable, Sendable {
   }
 }
 
-/// Whether sbd's GitHub poll keeps up, for `sb poll --stats` and the app's banner.
+/// The latest failure of sbd's GitHub requests. `GitHubClient` sets and clears it.
+public struct GitHubFailure: Codable, Equatable, Sendable {
+  public var error: String
+  /// What the user runs to fix it, when sbd knows.
+  public var fix: String?
+  /// When the first of the failures in a row happened.
+  public var since: Int64
+
+  public init(error: String, fix: String? = nil, since: Int64) {
+    self.error = error
+    self.fix = fix
+    self.since = since
+  }
+
+  public func line(now: Int64) -> String {
+    let error = error.hasSuffix(".") ? String(error.dropLast()) : error
+    // The app's banner shows two lines, so the fix comes before the error, which can be long.
+    return
+      "sbd's GitHub requests have failed for \(ago(since, now: now)), so PR status, checks, and reviews may be out "
+      + "of date.\(fix.map { " \($0)" } ?? "") The last error: \(error)."
+  }
+}
+
+/// Whether sbd's GitHub poll keeps up, for `sb poll --stats`, `sb ls`, `sb triage`, and the app's banner.
 public struct PollHealth: Codable, Equatable, Sendable {
   /// Since when no poll has finished, once that is longer than `PollHealth.stalledAfterMs`: the start of the poll
   /// that still runs, else the end of the last poll, else sbd's start.
@@ -39,12 +62,17 @@ public struct PollHealth: Codable, Equatable, Sendable {
   /// When the last poll finished, or nil before the first one since sbd started.
   public var lastPoll: Int64?
   public var stalls: [GitStall]
+  public var github: GitHubFailure?
 
-  public init(stalledSince: Int64? = nil, step: String? = nil, lastPoll: Int64? = nil, stalls: [GitStall] = []) {
+  public init(
+    stalledSince: Int64? = nil, step: String? = nil, lastPoll: Int64? = nil, stalls: [GitStall] = [],
+    github: GitHubFailure? = nil
+  ) {
     self.stalledSince = stalledSince
     self.step = step
     self.lastPoll = lastPoll
     self.stalls = stalls
+    self.github = github
   }
 
   /// How long a poll runs before it counts as stalled: three poll intervals, and at least a minute.
@@ -52,7 +80,7 @@ public struct PollHealth: Codable, Equatable, Sendable {
 
   /// One line for each problem, or none when the poll keeps up.
   public func lines(now: Int64 = nowMs()) -> [String] {
-    var out: [String] = []
+    var out = github.map { [$0.line(now: now)] } ?? []
     if let since = stalledSince {
       out.append(
         since == lastPoll
