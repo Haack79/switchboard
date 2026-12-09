@@ -4,11 +4,11 @@ import Testing
 
 @testable import SwitchboardService
 
-private func issue(_ number: Int, host: String?, source: IssueSource) -> InboxIssue {
+private func issue(_ number: Int, host: String?, source: IssueSource, assignees: [String] = []) -> InboxIssue {
   InboxIssue(
     repo: "acme/ledger", number: number, title: "Invoice PDF currency",
-    url: Issues.url(repo: "acme/ledger", number: number, host: host) ?? "", createdAt: "2026-11-01T10:00:00Z",
-    updatedAt: "2026-11-10T10:00:00Z", sources: [source.key], host: host)
+    url: Issues.url(repo: "acme/ledger", number: number, host: host) ?? "", assignees: assignees,
+    createdAt: "2026-11-01T10:00:00Z", updatedAt: "2026-11-10T10:00:00Z", sources: [source.key], host: host)
 }
 
 /// A `Service` in a temporary home whose config.json lists `sources`. The service never loads, so it starts no tmux
@@ -48,6 +48,24 @@ private func withIssueService(sources: [IssueSource], _ body: (Service) throws -
       _ = try service.queue.sync { try service.issuesRequest("issues-source-rm", ["source": "acme/ledger"]) }
 
       #expect(service.queue.sync { service.issueSettings.sources } == [gitlab])
+    }
+  }
+
+  /// The `issues` reply buckets a GitLab issue by the GitLab username and carries the usernames to the app's trust
+  /// check.
+  @Test func theIssueListUsesTheGitLabUsernames() throws {
+    let gitlab = IssueSource(name: "acme/ledger", host: "gitlab.com")
+    try withIssueService(sources: [gitlab]) { service in
+      service.queue.sync {
+        service.issueCache.gitlabViewers = ["gitlab.com": "rkim"]
+        service.issueCache.issues = [issue(7, host: "gitlab.com", source: gitlab, assignees: ["rkim"])]
+      }
+
+      let reply = try service.queue.sync { try service.issuesRequest("issues", .object([:])) }
+      let list = try JSONCoding.decode(IssueList.self, from: reply.text)
+
+      #expect(list.issues.map(\.bucket) == [.mine])
+      #expect(list.gitlabViewers == ["gitlab.com": "rkim"])
     }
   }
 
