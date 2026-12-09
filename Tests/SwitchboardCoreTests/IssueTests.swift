@@ -56,6 +56,9 @@ private let badRepos = [
     "https://github.com/PostHog/posthog/pull/123/files",
     "https://gitlab.com/PostHog/posthog/issues/123",
     "https://gitlab.com/acme/ledger/-/merge_requests/3",
+    "https://gitlab.com/other/bad%20project/-/issues/7",
+    "https://gitlab.com/other/bad%2Fproject/-/issues/7",
+    "https://[::1]/acme/ledger/-/issues/7",
     "https://github.com.evil.com/PostHog/posthog/issues/123",
     "https://github.com/PostHog/issues/123",
     "https://github.com/PostHog/posthog/issues/",
@@ -461,6 +464,19 @@ private let badRepos = [
   @Test func issueInAnotherRepoIsLabeledWithItsRepo() {
     #expect(
       SessionIssue(repo: "PostHog/charts", number: 9, via: .body, url: nil).label(from: own) == "PostHog/charts#9")
+  }
+
+  /// A GitLab issue in a project with the path of the GitHub PR's repository is not that repository's issue.
+  @Test func aGitLabIssueIsLabeledWithItsHostBesideAGitHubPR() {
+    let gitlab = SessionIssue(repo: own, number: 7, via: .set, url: nil, host: "GitLab.com:443")
+
+    #expect(gitlab.label(from: own) == "gitlab.com/acme/widgets#7")
+    #expect(gitlab.label(from: nil) == "gitlab.com/acme/widgets#7")
+    #expect(gitlab.label(from: own, prHost: "gitlab.example.com") == "gitlab.com/acme/widgets#7")
+    #expect(gitlab.label(from: own, prHost: "gitlab.com") == "#7")
+    #expect(
+      SessionIssue(repo: own, number: 7, via: .body, url: nil).label(from: own, prHost: "gitlab.com")
+        == "acme/widgets#7")
   }
 
   @Test func issueWithARepoAndNoPRIsLabeledWithItsRepo() {

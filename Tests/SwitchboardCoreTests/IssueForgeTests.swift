@@ -291,6 +291,19 @@ private func session(
         .viewer(for: issue("acme/ledger", 1, host: "gitlab.example.com")) == "robin")
   }
 
+  /// A cache read from disk can hold a host that `GitLab.hostKey` would write differently. The poll's login
+  /// replaces it.
+  @Test func aPollReplacesTheLoginStoredUnderAnotherSpellingOfTheHost() {
+    var cache = IssueCache()
+    cache.gitlabViewers = ["GitLab.Example:443": "former", "gitlab.com": "rkim"]
+    var poll = IssuePoll(started: 1, ended: 2, since: "2026-11-01T00:00:00Z")
+    poll.gitlabViewers = ["gitlab.example": "current"]
+
+    cache.apply(poll, sources: [])
+
+    #expect(cache.gitlabViewers == ["gitlab.example": "current", "gitlab.com": "rkim"])
+  }
+
   @Test func aMarkOnAGitLabIssueHidesOnlyThatIssue() {
     let github = issue("acme/ledger", 7)
     let gitlab = issue("acme/ledger", 7, host: "gitlab.com")

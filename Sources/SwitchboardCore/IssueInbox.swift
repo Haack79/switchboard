@@ -593,9 +593,11 @@ public struct IssueCache: Codable, Equatable, Sendable {
     }
     if let viewer = poll.viewer { self.viewer = viewer }
     if !poll.gitlabViewers.isEmpty {
-      var lowered: [String: String] = [:]
-      for (host, user) in poll.gitlabViewers { lowered[GitLab.hostKey(host)] = user }
-      gitlabViewers = (gitlabViewers ?? [:]).merging(lowered) { $1 }
+      // A cache read from disk can hold a host that `GitLab.hostKey` would write differently.
+      var viewers: [String: String] = [:]
+      for (host, user) in gitlabViewers ?? [:] { viewers[GitLab.hostKey(host)] = user }
+      for (host, user) in poll.gitlabViewers { viewers[GitLab.hostKey(host)] = user }
+      gitlabViewers = viewers
     }
     if poll.error == nil { polledAt = poll.ended }
     error = poll.error

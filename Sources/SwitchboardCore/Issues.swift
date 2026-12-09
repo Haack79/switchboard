@@ -82,10 +82,15 @@ public struct SessionIssue: Codable, Equatable, Sendable {
   public var link: URL? { url.flatMap(URL.init(httpsOnly:)) }
 
   /// `#N` for an issue in `repo` or in an unknown repo, and `owner/name#N`
-  /// for an issue in another repo.
-  public func label(from repo: String?) -> String {
-    let same = self.repo.map { own in repo.map { Dependencies.sameRepo(own, $0) } ?? false } ?? true
-    return Wait.PullRequest(repository: same ? nil : self.repo, number: number).text
+  /// for an issue in another repo. `prHost` is the GitLab host of the PR that `repo` comes from, or nil for
+  /// GitHub. A GitLab issue beside a PR on another forge or host is in another repo, and its label starts with its
+  /// host.
+  public func label(from repo: String?, prHost: String? = nil) -> String {
+    let sameForge = host.map(GitLab.hostKey) == prHost.map(GitLab.hostKey)
+    guard let own = self.repo, !(sameForge && repo.map({ Dependencies.sameRepo(own, $0) }) == true) else {
+      return "#\(number)"
+    }
+    return host.map { "\(GitLab.hostKey($0))/\(own)#\(number)" } ?? "\(own)#\(number)"
   }
 }
 

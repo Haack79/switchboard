@@ -41,6 +41,10 @@ func issues(_ a: Args) {
 private func issueSource(_ a: Args, _ words: [String]) {
   // --host names a Switchboard host for sb new. Here it would read as a GitLab host, which sb can't name yet.
   if a.values["--host"] != nil { die("sb issues source can't name a GitLab source yet") }
+  // sb ignores a flag it doesn't know, so one meant to name a GitLab source would act on the GitHub source.
+  if let unknown = a.switches.subtracting(["--json"]).sorted().first {
+    die("sb issues source doesn't take \(unknown)")
+  }
   var args = a.strings(["--label": "label", "--person": "person"])
   let result: JSON
   switch words.first {

@@ -103,6 +103,18 @@ private let withBacklog = [backlogRows[0]] + rows + [backlogRows[1]]
       model.issueSections.map(\.id) == ["repo:acme/ledger", "repo:acme/ledger-web", "repo:robin-k/dotkit", "workedOn"])
   }
 
+  @Test func groupByRepoKeepsTheSamePathOnAnotherForgeInItsOwnSection() {
+    let model = model()
+    model.issueList = list(rows + [gitlabRow(author: "rkim")])
+    model.issueScope = .all
+    model.issuesByRepo = true
+
+    let sections = model.issueSections
+    #expect(sections.first { $0.id == "repo:gitlab.com/acme/ledger" }?.issues.map(\.issue.number) == [11])
+    #expect(sections.first { $0.id == "repo:acme/ledger" }?.issues.map(\.issue.number).contains(11) == false)
+    #expect(sections.first { $0.id == "repo:gitlab.com/acme/ledger" }?.title == "gitlab.com/acme/ledger")
+  }
+
   @Test func collapsedSectionsLeaveTheMoveOrder() {
     let model = model()
     let numbers = { model.issueOrder.compactMap { id in rows.first { $0.id == id }?.issue.number } }

@@ -91,6 +91,7 @@ private func withIssueService(sources: [IssueSource], _ body: (Service) throws -
     arguments: [
       ["source": "acme/ledger", "host": "gitlab.com"],
       ["sources": [["source": "robin-k/dotkit"], ["source": "acme/ledger", "host": "gitlab.com"]]],
+      ["host": "gitlab.com", "sources": [["source": "acme/ledger"]]],
     ] as [JSON])
   func addingAGitLabSourceIsRefusedAndAddsNothing(_ args: JSON) throws {
     try withIssueService(sources: []) { service in
@@ -126,6 +127,26 @@ private func withIssueService(sources: [IssueSource], _ body: (Service) throws -
 
       #expect(error?.description.contains("as a GitLab host") == true)
       #expect(service.queue.sync { service.issueSettings.sources } == [gitlab])
+    }
+  }
+
+  /// A GitLab source's key starts with its host and a colon, which a request without a host can put in the name.
+  @Test(arguments: ["label", "person"])
+  func removingByFiltersWithAHostInTheNameKeepsTheGitLabSource(_ filter: String) throws {
+    let gitlab = IssueSource(
+      name: "acme/ledger", label: filter == "label" ? "bug" : nil, person: filter == "person" ? "bug" : nil,
+      host: "gitlab.com")
+    try withIssueService(sources: [gitlab]) { service in
+      service.queue.sync { service.issueCache.issues = [issue(7, host: "gitlab.com", source: gitlab)] }
+
+      #expect(throws: APIError.self) {
+        try service.queue.sync {
+          try service.issuesRequest("issues-source-rm", ["source": "gitlab.com:acme/ledger", filter: "bug"])
+        }
+      }
+
+      #expect(service.queue.sync { service.issueSettings.sources } == [gitlab])
+      #expect(service.queue.sync { service.issueCache.issues.map(\.id) } == ["gitlab.com/acme/ledger#7"])
     }
   }
 

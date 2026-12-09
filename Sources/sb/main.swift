@@ -967,7 +967,8 @@ func printSession(_ s: SessionSummary) {
   if let earlier = s.earlierPRs { print("  earlier PRs: " + earlier.map { "#\($0)" }.joined(separator: ", ")) }
   for issue in s.issues ?? [] {
     print(
-      "  issue:   \(issue.label(from: s.pr?.repo)) (\(issue.via.title))\(issue.url.map { "  \($0)" } ?? "")".printable)
+      "  issue:   \(issue.label(from: s.pr?.repo, prHost: s.pr?.gitlabHost)) (\(issue.via.title))\(issue.url.map { "  \($0)" } ?? "")"
+        .printable)
   }
   if let b = s.board {
     let back = b.back.map { "; \($0.text)" } ?? ""

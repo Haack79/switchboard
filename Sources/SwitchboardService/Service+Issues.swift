@@ -9,9 +9,12 @@ extension Service {
     case "issues":
       return try JSON(encoding: issueList())
     case "issues-source-add":
-      // `sources` adds several in one write. A refusal of any one adds none of them.
+      // `sources` adds several in one write. A refusal of any one adds none of them. A host on the request itself
+      // refuses them all.
       let sources = try (args["sources"]?.array ?? [args]).map {
-        guard try Self.issueHost($0) == nil else { throw APIError("sbd can't add a GitLab source yet") }
+        guard try Self.issueHost(args) == nil, try Self.issueHost($0) == nil else {
+          throw APIError("sbd can't add a GitLab source yet")
+        }
         return try IssueSource.parse(
           $0["source"]?.string ?? "", label: $0["label"]?.string, person: $0["person"]?.string)
       }
@@ -130,16 +133,16 @@ extension Service {
     let label = args["label"]?.string
     let person = args["person"]?.string
     let host = try Self.issueHost(args)
+    let onForge = { (source: IssueSource) in source.host.map(GitLab.hostKey) == host.map(GitLab.hostKey) }
     if label != nil || person != nil {
+      // A key starts with a GitLab source's host, which a request without a host can put in its name.
       let key = IssueSource(name: name, label: label, person: person, host: host).key
-      guard let source = issueSettings.sources.first(where: { $0.key == key }) else {
+      guard let source = issueSettings.sources.first(where: { $0.key == key && onForge($0) }) else {
         throw APIError("no source \(key)")
       }
       return source
     }
-    let named = issueSettings.sources.filter {
-      $0.name.lowercased() == name.lowercased() && $0.host.map(GitLab.hostKey) == host.map(GitLab.hostKey)
-    }
+    let named = issueSettings.sources.filter { $0.name.lowercased() == name.lowercased() && onForge($0) }
     guard named.count == 1 else {
       throw APIError(
         named.isEmpty ? "no source \(name)" : "\(name) names \(named.count) sources. Pass --label or --person")

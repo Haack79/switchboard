@@ -23,7 +23,7 @@ enum IssueScope: String, CaseIterable {
 
 /// One heading of the Issues list and its issues.
 struct IssueSection: Identifiable, Equatable {
-  /// A bucket's raw value, `repo:<owner/name>`, or `backlogID`.
+  /// A bucket's raw value, `repo:<owner/name>`, `repo:<host>/<project>` for a GitLab project, or `backlogID`.
   var id: String
   var title: String
   var issues: [ListedIssue]
@@ -64,7 +64,11 @@ extension BoardModel {
     }
     var sections: [IssueSection]
     if issuesByRepo {
-      sections = Dictionary(grouping: shown.filter { $0.bucket != .workedOn }, by: \.issue.repo)
+      // A GitLab project is not the GitHub repository of the same path, so its section starts with its host.
+      let place = { (row: ListedIssue) in
+        row.issue.host.map { "\(GitLab.hostKey($0))/\(row.issue.repo)" } ?? row.issue.repo
+      }
+      sections = Dictionary(grouping: shown.filter { $0.bucket != .workedOn }, by: place)
         .sorted { $0.key.lowercased() < $1.key.lowercased() }
         .map { IssueSection(id: "repo:\($0.key)", title: $0.key, issues: sorted($0.value)) }
       sections.append(section(.workedOn))

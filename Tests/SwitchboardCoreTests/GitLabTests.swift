@@ -98,6 +98,13 @@ private let gitlabMergeStatuses: [(String, Mergeable)] = [
     #expect(GitLab.issuePage(host: "gitlab.com", project: "acme/team/widgets", number: 12) == url)
   }
 
+  /// GitLab redirects an issue's page to `/-/work_items/N`, which is the URL the browser shows.
+  @Test func aWorkItemPageIsTheIssueOfTheSameNumber() {
+    let url = "https://gitlab.com/acme/team/widgets/-/work_items/12"
+    #expect(GitLab.issue(url) == GitLab.Ref(host: "gitlab.com", project: "acme/team/widgets", number: 12))
+    #expect(GitLab.ref(url) == nil)
+  }
+
   @Test func aPageKeepsTheServersPort() {
     let url = "https://gitlab.example.com:8443/acme/widgets/-/merge_requests/4"
     let ref = GitLab.ref(url)
